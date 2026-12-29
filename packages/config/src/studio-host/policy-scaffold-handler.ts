@@ -19,17 +19,16 @@
  * writes nothing — it routes to the manual-edit/migration path.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, isAbsolute, relative } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 
-import type { CodegenOptions } from "@lunora/codegen";
 import { listLunoraSourceFiles } from "@lunora/codegen";
 import { LunoraError } from "@lunora/errors";
 
-import join from "../path";
 import type { DestructivePolicyEdit, PolicyEdit, PolicyScaffoldFailureReason, ScaffoldPolicyEdit, WireRlsEdit } from "../schema-edit/policy-scaffold";
 import { classifyPolicyEdit, exportsDeclaration, resolveServerModule, scaffoldPolicyFile, wireRlsIntoProcedure } from "../schema-edit/policy-scaffold";
 import type { StudioSourceWrite } from "./codegen-options";
 import { runStudioCodegen } from "./codegen-options";
+import type { LocalEndpointRequest, LocalEndpointResponse } from "./serve-json-handler";
 import writeFileAtomic from "./write-atomic";
 
 /**
@@ -49,28 +48,10 @@ interface WirePolicyEdit extends WireRlsEdit {
 type PolicyScaffoldBody = DestructivePolicyEdit | ScaffoldPolicyEdit | WirePolicyEdit;
 
 /** A request adapted from the host transport. */
-interface PolicyScaffoldRequest {
-    /** API-spec mode the host runs codegen with; forwarded to the regeneration. */
-    readonly apiSpec?: CodegenOptions["apiSpec"];
-    /** Parsed JSON body of the `POST`. */
-    readonly body?: unknown;
-    /** Lazy function mode the host runs codegen with; forwarded to the regeneration. */
-    readonly lazyFunctions?: CodegenOptions["lazyFunctions"];
-    /** HTTP method — only `POST` is handled. */
-    readonly method: string;
-    /** Project root containing the `lunora/` directory. */
-    readonly projectRoot: string;
-    /** Override the lunora subdirectory name. Defaults to `"lunora"`. */
-    readonly schemaDirectory?: string;
-    /** The wrangler config (absolute) the dev worker runs, whose queues and assets a studio edit regenerates from. */
-    readonly workerConfigPath?: string;
-}
+type PolicyScaffoldRequest = LocalEndpointRequest;
 
 /** A response the host transport serialises back as JSON with `status`. */
-interface PolicyScaffoldResponse {
-    readonly body: unknown;
-    readonly status: number;
-}
+type PolicyScaffoldResponse = LocalEndpointResponse;
 
 /** Map a scaffolder failure reason to an HTTP status. */
 const statusForFailure = (reason: PolicyScaffoldFailureReason): number => {
@@ -82,9 +63,9 @@ const statusForFailure = (reason: PolicyScaffoldFailureReason): number => {
         return 409;
     }
 
-    // invalid-identifier / unknown-policies / unsupported-procedure-shape / destructive: the
-    // request shape is the problem, not server state.
-    return reason === "destructive" ? 409 : 422;
+    // invalid-identifier / unknown-policies / unsupported-procedure-shape: the request shape is
+    // the problem, not server state.
+    return 422;
 };
 
 /**
@@ -216,7 +197,7 @@ const handlePolicyScaffoldRequest = (request: PolicyScaffoldRequest): PolicyScaf
 
     const { body } = request;
 
-    if (body === undefined || body === null || typeof body !== "object" || typeof (body as { kind?: unknown }).kind !== "string") {
+    if (body === null || typeof body !== "object" || typeof (body as { kind?: unknown }).kind !== "string") {
         return { body: { error: "invalid-edit", ok: false }, status: 400 };
     }
 

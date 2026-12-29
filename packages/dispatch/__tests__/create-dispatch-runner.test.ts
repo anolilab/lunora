@@ -2,11 +2,17 @@ import { LunoraError } from "@lunora/errors";
 import { encodeWire } from "@lunora/wire";
 import { describe, expect, it, vi } from "vitest";
 
-import { createDispatchLogger } from "../src/create-dispatch-logger";
 import { createDispatchRunner, isDeterministicDispatchFailure, isDispatchDecline } from "../src/create-dispatch-runner";
 
 const ENV = { LUNORA_ADMIN_TOKEN: "tok", LUNORA_ORIGIN_URL: "https://app.example.com/" };
 const REF = { __lunoraRef: "messages:send" };
+
+/** What `promise` rejected with, or `undefined` when it resolved. */
+const rejectionOf = async (promise: Promise<unknown>): Promise<unknown> =>
+    promise.then(
+        () => undefined,
+        (error: unknown) => error,
+    );
 
 describe("createDispatchRunner", () => {
     it("pOSTs to /_lunora/scheduler/dispatch with the bearer + envelope and resolves the decoded result", async () => {
@@ -109,10 +115,7 @@ describe("createDispatchRunner", () => {
             Response.json({ error: { code: "BAD_REQUEST", data: { field: "to" }, message: "missing `to`" } }, { status: 400 })) as unknown as typeof fetch;
         const run = createDispatchRunner({ env: ENV, fetchImpl, label: "@lunora/queue" });
 
-        const error = (await run(REF).then(
-            () => undefined,
-            (error_: unknown) => error_,
-        )) as { code?: unknown; data?: unknown; message?: unknown; status?: unknown };
+        const error = (await rejectionOf(run(REF))) as { code?: unknown; data?: unknown; message?: unknown; status?: unknown };
 
         expect(error.code).toBe("BAD_REQUEST");
         expect(error.status).toBe(400);
@@ -125,10 +128,7 @@ describe("createDispatchRunner", () => {
 
         const run = createDispatchRunner({ env: ENV, fetchImpl: async () => new Response("<html>502</html>", { status: 502 }), label: "@lunora/queue" });
 
-        const error = (await run(REF).then(
-            () => undefined,
-            (error_: unknown) => error_,
-        )) as { code?: unknown; status?: unknown };
+        const error = (await rejectionOf(run(REF))) as { code?: unknown; status?: unknown };
 
         expect(error.code).toBe("INTERNAL");
         expect(error.status).toBe(502);
@@ -139,10 +139,7 @@ describe("createDispatchRunner", () => {
 
         const run = createDispatchRunner({ env: ENV, fetchImpl: async () => new Response("<html>oops</html>", { status: 200 }), label: "@lunora/workflow" });
 
-        const error = (await run(REF).then(
-            () => undefined,
-            (error_: unknown) => error_,
-        )) as { code?: unknown; message?: unknown };
+        const error = (await rejectionOf(run(REF))) as { code?: unknown; message?: unknown };
 
         expect(error.code).toBe("INTERNAL");
         expect(error.message).toMatch(/@lunora\/workflow: function dispatch returned a non-JSON body \(200\):/);
@@ -156,10 +153,7 @@ describe("createDispatchRunner", () => {
 
         const run = createDispatchRunner({ env: ENV, fetchImpl: async () => reply(), label: "@lunora/workflow" });
 
-        const error = (await run(REF).then(
-            () => undefined,
-            (error_: unknown) => error_,
-        )) as { code?: unknown; status?: unknown };
+        const error = (await rejectionOf(run(REF))) as { code?: unknown; status?: unknown };
 
         expect(error.code).toBe("INTERNAL");
         expect(error.status).toBe(502);
@@ -360,13 +354,12 @@ describe("createDispatchRunner", () => {
 
 describe("isDispatchDecline", () => {
     const failWith = async (status: number, code: string, headers: Record<string, string> = {}): Promise<unknown> =>
-        createDispatchRunner({
-            env: ENV,
-            fetchImpl: async () => Response.json({ error: { code, message: "m" } }, { headers, status }),
-            label: "@lunora/queue",
-        })(REF).then(
-            () => undefined,
-            (error: unknown) => error,
+        rejectionOf(
+            createDispatchRunner({
+                env: ENV,
+                fetchImpl: async () => Response.json({ error: { code, message: "m" } }, { headers, status }),
+                label: "@lunora/queue",
+            })(REF),
         );
 
     it("is true for the shard's claim decline, which carries the declined header", async () => {
@@ -393,13 +386,12 @@ describe("isDeterministicDispatchFailure", () => {
 
         // A real dispatch failure: the endpoint's `{ error: { code, … } }` envelope.
         const errorWithStatus = async (status: number): Promise<unknown> =>
-            createDispatchRunner({
-                env: ENV,
-                fetchImpl: async () => Response.json({ error: { code: "BAD_REQUEST", message: "boom" } }, { status }),
-                label: "@lunora/queue",
-            })(REF).then(
-                () => undefined,
-                (error: unknown) => error,
+            rejectionOf(
+                createDispatchRunner({
+                    env: ENV,
+                    fetchImpl: async () => Response.json({ error: { code: "BAD_REQUEST", message: "boom" } }, { status }),
+                    label: "@lunora/queue",
+                })(REF),
             );
 
         expect(isDeterministicDispatchFailure(await errorWithStatus(400))).toBe(true);
@@ -421,13 +413,12 @@ describe("isDeterministicDispatchFailure", () => {
         // consumer would ack the message and a workflow step would fail for
         // good — and if the first attempt then died, the job would never run:
         // at-least-once silently turned into at-most-once.
-        const declined = await createDispatchRunner({
-            env: ENV,
-            fetchImpl: async () => Response.json({ error: { code: "DISPATCH_IN_PROGRESS", message: "already running" } }, { status: 409 }),
-            label: "@lunora/queue",
-        })(REF).then(
-            () => undefined,
-            (error: unknown) => error,
+        const declined = await rejectionOf(
+            createDispatchRunner({
+                env: ENV,
+                fetchImpl: async () => Response.json({ error: { code: "DISPATCH_IN_PROGRESS", message: "already running" } }, { status: 409 }),
+                label: "@lunora/queue",
+            })(REF),
         );
 
         // A real, branded dispatch failure — so it is the classification, not the brand, that keeps it retryable.
@@ -444,13 +435,12 @@ describe("isDeterministicDispatchFailure", () => {
         // it as deterministic dead-letters the whole queue batch / burns the
         // workflow step permanently, so it must stay retryable.
         const htmlBody = async (status: number): Promise<unknown> =>
-            createDispatchRunner({
-                env: ENV,
-                fetchImpl: async () => new Response("<!DOCTYPE html><html><body>Attention Required! | Cloudflare</body></html>", { status }),
-                label: "@lunora/queue",
-            })(REF).then(
-                () => undefined,
-                (error: unknown) => error,
+            rejectionOf(
+                createDispatchRunner({
+                    env: ENV,
+                    fetchImpl: async () => new Response("<!DOCTYPE html><html><body>Attention Required! | Cloudflare</body></html>", { status }),
+                    label: "@lunora/queue",
+                })(REF),
             );
 
         expect(isDeterministicDispatchFailure(await htmlBody(403))).toBe(false);
@@ -480,56 +470,6 @@ describe("createDispatchRunner wire bracketing", () => {
     const shardEnvelope = async (result: unknown, extra: Record<string, unknown> = {}): Promise<Response> =>
         Response.json({ ...extra, result: encodeWire(result) }, { status: 200 });
 
-    it("resolves the DECODED result off the `{ result }` envelope, not the envelope itself", async () => {
-        expect.assertions(1);
-
-        const value = { status: "cancelled", total: 5n, when: new Date(0) };
-        const run = createDispatchRunner({ env: ENV, fetchImpl: async () => shardEnvelope(value), label: "@lunora/workflow" });
-
-        // The documented workflow guard — `if (order.status === "cancelled")` —
-        // reads `undefined` off the raw envelope.
-        await expect(run(REF)).resolves.toStrictEqual(value);
-    });
-
-    it("round-trips bigint, bytes, Date and NaN through the result", async () => {
-        expect.assertions(4);
-
-        const value = { blob: new Uint8Array([1, 2, 3]), missed: Number.NaN, total: 9_007_199_254_740_993n, when: new Date("2024-03-04T05:06:07.008Z") };
-        const run = createDispatchRunner({ env: ENV, fetchImpl: async () => shardEnvelope(value), label: "@lunora/queue" });
-        const resolved = (await run(REF)) as typeof value;
-
-        expect(resolved.total).toBe(9_007_199_254_740_993n);
-        expect(resolved.blob).toStrictEqual(new Uint8Array([1, 2, 3]));
-        expect(resolved.when).toStrictEqual(new Date("2024-03-04T05:06:07.008Z"));
-        expect(resolved.missed).toBeNaN();
-    });
-
-    it("unwraps the mutation envelope variants (`commitCursor`, `lastMutationId`) the same way", async () => {
-        expect.assertions(2);
-
-        const withCursor = createDispatchRunner({ env: ENV, fetchImpl: async () => shardEnvelope({ id: 1n }, { commitCursor: 42 }), label: "@lunora/queue" });
-        const withSeq = createDispatchRunner({ env: ENV, fetchImpl: async () => shardEnvelope({ id: 2n }, { lastMutationId: 7 }), label: "@lunora/queue" });
-
-        await expect(withCursor(REF)).resolves.toStrictEqual({ id: 1n });
-        await expect(withSeq(REF)).resolves.toStrictEqual({ id: 2n });
-    });
-
-    it("wire-encodes args so a bigint/bytes/Date ARGUMENT survives instead of throwing on JSON.stringify", async () => {
-        expect.assertions(2);
-
-        const fetchImpl = vi.fn<typeof fetch>(async () => shardEnvelope(undefined));
-        const run = createDispatchRunner({ env: ENV, fetchImpl, label: "@lunora/queue" });
-        const args = { amount: 5n, blob: new Uint8Array([1, 2]), when: new Date(0) };
-
-        await expect(run(REF, args)).resolves.toBeUndefined();
-
-        const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
-
-        // The shard `decodeWire`s `payload.args`, so the encoded tagged form is
-        // exactly what makes it back to a `bigint`/`Uint8Array`/`Date` there.
-        expect(JSON.parse(init.body as string)).toStrictEqual({ args: encodeWire(args), functionPath: "messages:send" });
-    });
-
     it("throws INTERNAL for a 200 JSON body that is not an envelope object", async () => {
         expect.assertions(2);
 
@@ -537,10 +477,7 @@ describe("createDispatchRunner wire bracketing", () => {
         // TypeError that escapes as neither a dispatch failure nor a timeout.
         const run = createDispatchRunner({ env: ENV, fetchImpl: async () => new Response("null", { status: 200 }), label: "@lunora/workflow" });
 
-        const error = (await run(REF).then(
-            () => undefined,
-            (error_: unknown) => error_,
-        )) as { code?: unknown; message?: unknown };
+        const error = (await rejectionOf(run(REF))) as { code?: unknown; message?: unknown };
 
         expect(error.code).toBe("INTERNAL");
         expect(error.message).toMatch(/@lunora\/workflow: function dispatch returned a JSON body that is not a \{ result \} envelope \(200\)/);
@@ -560,22 +497,10 @@ describe("createDispatchRunner wire bracketing", () => {
 
         const run = createDispatchRunner({ env: ENV, fetchImpl: async () => new Response(body, { status: 200 }), label: "@lunora/workflow" });
 
-        const error = (await run(REF).then(
-            () => undefined,
-            (error_: unknown) => error_,
-        )) as { code?: unknown; message?: unknown };
+        const error = (await rejectionOf(run(REF))) as { code?: unknown; message?: unknown };
 
         expect(error.code).toBe("INTERNAL");
         expect(error.message).toMatch(/@lunora\/workflow: function dispatch returned a JSON body that is not a \{ result \} envelope \(200\)/);
-    });
-
-    // A genuine `undefined` return still resolves — the key is present, tagged.
-    it("resolves undefined for the shard's tagged-undefined envelope", async () => {
-        expect.assertions(1);
-
-        const run = createDispatchRunner({ env: ENV, fetchImpl: async () => shardEnvelope(undefined), label: "@lunora/queue" });
-
-        await expect(run(REF)).resolves.toBeUndefined();
     });
 
     // `encodeWire` rejects any non-plain object, where `JSON.stringify` swallowed
@@ -588,18 +513,5 @@ describe("createDispatchRunner wire bracketing", () => {
         const run = createDispatchRunner({ env: ENV, fetchImpl: async () => shardEnvelope(undefined), label: "@lunora/queue" });
 
         await expect(run(REF, { pattern: /nope/u })).rejects.toThrow(/@lunora\/queue: cannot encode args for 'messages:send' — /);
-    });
-});
-
-describe("createDispatchLogger", () => {
-    it("prefixes every level", () => {
-        expect.assertions(1);
-
-        const spy = vi.spyOn(console, "info").mockImplementation(() => {});
-        createDispatchLogger("[queue:email]").info("hello", 1);
-
-        expect(spy).toHaveBeenCalledWith("[queue:email]", "hello", 1);
-
-        spy.mockRestore();
     });
 });

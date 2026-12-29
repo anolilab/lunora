@@ -1,8 +1,7 @@
 import { runShardMigrations } from "@lunora/shard-engine";
 import { describe, expect, it } from "vitest";
 
-import type { ShardDOState } from "../src/shard-do";
-import { ShardDO } from "../src/shard-do";
+import { CountingMutatorShard, makeState } from "./_helpers/counting-mutator-shard";
 import messagesSchema from "./_helpers/messages-schema";
 import createSqliteExec from "./_helpers/node-sqlite";
 
@@ -19,36 +18,13 @@ import createSqliteExec from "./_helpers/node-sqlite";
  * authoritative executions so a skip/halt is observable.
  */
 
-class CountingMutatorShard extends ShardDO {
-    public runs = 0;
-
-    public override handleRpc(): Promise<unknown> {
-        // Mirror the codegen subclass: a mutation commits its replay bookkeeping
-        // (dedup row + watermark advance) INSIDE its own transaction.
-        return this.runInTransaction(() => {
-            this.runs += 1;
-
-            const result = { runs: this.runs };
-
-            this.commitMutationBookkeeping(result);
-
-            return result;
-        });
-    }
-
-    // eslint-disable-next-line class-methods-use-this -- test stub override: classifies by `functionPath` alone, no instance state.
-    protected override isCustomMutator(functionPath: string): boolean {
-        return functionPath === "messages:sendMutator";
-    }
-}
-
 /**
  * Like {@link CountingMutatorShard} but its handler throws until `shouldThrow` is
  * cleared — so the transaction (and the watermark advance committed inside it via
  * `commitMutationBookkeeping`) rolls back together. Proves the watermark never
  * advances for a mutation that didn't commit, so the same seq re-runs on retry.
  */
-class AtomicMutatorShard extends ShardDO {
+class AtomicMutatorShard extends CountingMutatorShard {
     public shouldThrow = true;
 
     public override handleRpc(): Promise<unknown> {
@@ -64,22 +40,7 @@ class AtomicMutatorShard extends ShardDO {
             return result;
         });
     }
-
-    // eslint-disable-next-line class-methods-use-this -- test stub override: classifies by `functionPath` alone, no instance state.
-    protected override isCustomMutator(functionPath: string): boolean {
-        return functionPath === "messages:sendMutator";
-    }
 }
-
-const makeState = (database: ReturnType<typeof createSqliteExec>): ShardDOState => {
-    return {
-        acceptWebSocket() {},
-        getWebSockets() {
-            return [];
-        },
-        storage: { sql: database.sql as unknown as ShardDOState["storage"]["sql"] },
-    };
-};
 
 const push = (clientId: string, seq: number, functionPath = "messages:sendMutator"): Request =>
     new Request("https://shard.internal/rpc", {

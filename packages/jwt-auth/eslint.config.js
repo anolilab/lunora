@@ -49,32 +49,6 @@ export default createConfig(
                 "error",
                 { ignores: ["crypto", "CryptoKey", "SubtleCrypto", "Storage", "sessionStorage", "localStorage"] },
             ],
-            // Leading-underscore identifiers that are framework API by design: _id /
-            // _creationTime are the public document fields; __lunora* are internal markers;
-            // _meta/__doc__ are data-model internals; __name is a bundler helper. Accidental
-            // dangles (and the trailing-underscore variety) are still flagged.
-            "no-underscore-dangle": [
-                "error",
-                {
-                    allow: [
-                        "_id",
-                        "_creationTime",
-                        "_meta",
-                        "_parse",
-                        "_count",
-                        "_checks",
-                        "_chunk",
-                        "__doc__",
-                        "__name",
-                        "__lunoraRef",
-                        "__lunoraVisibility",
-                        "__lunoraProcedure",
-                        "__lunoraCtx",
-                        "__lunoraTable",
-                        "__lunoraPreloaded",
-                    ],
-                },
-            ],
         },
     },
     // Formatting rules that conflict with Prettier (which owns formatting). Like

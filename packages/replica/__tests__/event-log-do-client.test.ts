@@ -4,91 +4,8 @@ import { defineMaterializer, MaterializerRuntime } from "../src/define-materiali
 import { EventLogDO } from "../src/event-log-do";
 import { EventLogDOClient } from "../src/event-log-do-client";
 import { InMemorySnapshotStore } from "../src/snapshot-store";
+import { createMockSql } from "./_helpers/mock-event-log-sql";
 import { TEST_ENV, TEST_INSTANCE } from "./_helpers/signed-request";
-
-// ── Mock SqlStorage ────────────────────────────────────────────────────
-
-interface StoredRow {
-    client_id: string | null;
-    parent_seq: number | null;
-    payload: string;
-    seq: number;
-    session_id: string | null;
-    timestamp: number;
-    type: string;
-}
-
-const createMockSql = () => {
-    const tables = new Map<string, StoredRow[]>([["events", []]]);
-
-    const sql = {
-        exec(query: string, ...params: unknown[]): { toArray: () => StoredRow[] } {
-            const upper = query.trim().toUpperCase();
-
-            if (upper.startsWith("CREATE TABLE")) {
-                const m = query.match(/CREATE TABLE\s+(?:IF NOT EXISTS\s+)?(\w+)/i);
-                if (m && !tables.has(m[1]!)) {
-                    tables.set(m[1]!, []);
-                }
-                return { toArray: () => [] };
-            }
-
-            if (upper.startsWith("INSERT")) {
-                const m = query.match(/INSERT\s+INTO\s+(\w+)/i);
-                if (m) {
-                    const table = tables.get(m[1]!);
-                    if (table) {
-                        table.push({
-                            seq: params[0] as number,
-                            type: params[1] as string,
-                            payload: params[2] as string,
-                            timestamp: params[3] as number,
-                            client_id: (params[4] as string | null) ?? null,
-                            session_id: (params[5] as string | null) ?? null,
-                            parent_seq: (params[6] as number | null) ?? null,
-                        });
-                    }
-                }
-                return { toArray: () => [] };
-            }
-
-            if (upper.includes("COALESCE") && upper.includes("MAX(SEQ)")) {
-                const table = tables.get("events") ?? [];
-                const maxSeq = table.length > 0 ? Math.max(...table.map((r) => r.seq)) : -1;
-                return { toArray: () => [{ next_seq: maxSeq + 1 } as unknown as StoredRow] };
-            }
-
-            if (upper.includes("COUNT(*)") && upper.includes("EVENTS")) {
-                const table = tables.get("events") ?? [];
-                return { toArray: () => [{ count: table.length } as unknown as StoredRow] };
-            }
-
-            if (upper.includes("FROM EVENTS")) {
-                let table = [...(tables.get("events") ?? [])];
-
-                const seqMatch = query.match(/WHERE\s+seq\s*>=\s*\?/i);
-                if (seqMatch && params.length > 0) {
-                    table = table.filter((r) => r.seq >= Number(params[0]));
-                }
-
-                // ORDER BY seq ASC — before the limit, as SQLite does.
-                table.sort((a, b) => a.seq - b.seq);
-
-                // LIMIT ? (bound — the handlers' form) or LIMIT <n>
-                const limitMatch = query.match(/LIMIT\s+(\?|\d+)/i);
-                if (limitMatch) {
-                    table = table.slice(0, limitMatch[1] === "?" ? Number(params.at(-1)) : Number(limitMatch[1]));
-                }
-
-                return { toArray: () => table };
-            }
-
-            return { toArray: () => [] };
-        },
-    };
-
-    return sql;
-};
 
 /** Create an EventLogDO instance backed by the in-memory mock SQL. */
 const createDO = (): EventLogDO => {
@@ -103,6 +20,21 @@ const createClient = (do_: EventLogDO): EventLogDOClient =>
         env: TEST_ENV,
         fetch: (req) => do_.fetch(req),
         instance: TEST_INSTANCE,
+    });
+
+/** A fresh materializer that counts `increment` entries. */
+const createCounter = () =>
+    defineMaterializer({
+        name: "counter",
+        initial: () => {
+            return { total: 0 };
+        },
+        handle: (state, entry) => {
+            if (entry.type === "increment") {
+                return { total: state.total + 1 };
+            }
+            return state;
+        },
     });
 
 // ── Tests ──────────────────────────────────────────────────────────────
@@ -195,18 +127,7 @@ describe("eventLogDOClient + MaterializerRuntime", () => {
         const do_ = createDO();
         const client = createClient(do_);
 
-        const counter = defineMaterializer({
-            name: "counter",
-            initial: () => {
-                return { total: 0 };
-            },
-            handle: (state, entry) => {
-                if (entry.type === "increment") {
-                    return { total: state.total + 1 };
-                }
-                return state;
-            },
-        });
+        const counter = createCounter();
 
         const runtime = new MaterializerRuntime([counter], {
             doClient: client,
@@ -236,18 +157,7 @@ describe("eventLogDOClient + MaterializerRuntime", () => {
             { type: "increment", payload: {} },
         ]);
 
-        const counter = defineMaterializer({
-            name: "counter",
-            initial: () => {
-                return { total: 0 };
-            },
-            handle: (state, entry) => {
-                if (entry.type === "increment") {
-                    return { total: state.total + 1 };
-                }
-                return state;
-            },
-        });
+        const counter = createCounter();
 
         const runtime = new MaterializerRuntime([counter], {
             doClient: client,
@@ -272,18 +182,7 @@ describe("eventLogDOClient + MaterializerRuntime", () => {
             { type: "increment", payload: {} },
         ]);
 
-        const counter = defineMaterializer({
-            name: "counter",
-            initial: () => {
-                return { total: 0 };
-            },
-            handle: (state, entry) => {
-                if (entry.type === "increment") {
-                    return { total: state.total + 1 };
-                }
-                return state;
-            },
-        });
+        const counter = createCounter();
 
         const runtime = new MaterializerRuntime([counter], {
             doClient: client,
@@ -315,18 +214,7 @@ describe("eventLogDOClient + MaterializerRuntime", () => {
             },
         } as unknown as EventLogDOClient;
 
-        const counter = defineMaterializer({
-            name: "counter",
-            initial: () => {
-                return { total: 0 };
-            },
-            handle: (state, entry) => {
-                if (entry.type === "increment") {
-                    return { total: state.total + 1 };
-                }
-                return state;
-            },
-        });
+        const counter = createCounter();
 
         const runtime = new MaterializerRuntime([counter], { doClient: client });
 
@@ -354,18 +242,7 @@ describe("eventLogDOClient + MaterializerRuntime", () => {
             },
         } as unknown as EventLogDOClient;
 
-        const counter = defineMaterializer({
-            name: "counter",
-            initial: () => {
-                return { total: 0 };
-            },
-            handle: (state, entry) => {
-                if (entry.type === "increment") {
-                    return { total: state.total + 1 };
-                }
-                return state;
-            },
-        });
+        const counter = createCounter();
 
         const runtime = new MaterializerRuntime([counter], { doClient: client });
 
@@ -402,18 +279,7 @@ describe("eventLogDOClient + MaterializerRuntime", () => {
             },
         } as unknown as EventLogDOClient;
 
-        const counter = defineMaterializer({
-            name: "counter",
-            initial: () => {
-                return { total: 0 };
-            },
-            handle: (state, entry) => {
-                if (entry.type === "increment") {
-                    return { total: state.total + 1 };
-                }
-                return state;
-            },
-        });
+        const counter = createCounter();
 
         const runtime = new MaterializerRuntime([counter], { doClient: client });
 

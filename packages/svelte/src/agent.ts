@@ -1,44 +1,10 @@
-import type { FunctionReference, LunoraClient, SubscriptionErrorCallback } from "@lunora/client";
+import type { AgentThreadRecord, AgentThreadStatus, FunctionReference, LunoraClient, SubscriptionErrorCallback } from "@lunora/client";
 import type { Readable } from "svelte/store";
 import { writable } from "svelte/store";
 
 import { isBrowser } from "../../../shared/is-browser";
 import { getLunoraClient } from "./context";
 import { mutation } from "./mutation";
-
-/**
- * The lifecycle status stored on an agent thread. Client-safe mirror of
- * `@lunora/agent`'s `AgentThreadStatus` — re-declared here (rather than imported)
- * so this Svelte entry never pulls in the server-only `@lunora/agent` module graph
- * (the adapter stays Svelte + `@lunora/client` only). Keep in sync with
- * `packages/agent/src/types.ts`.
- */
-type AgentThreadStatus = "awaiting_input" | "cancelled" | "error" | "idle" | "running";
-
-/**
- * The live thread record surfaced by the `agents:agentThread` query. A structural
- * subset of the persisted thread row — every field beyond `status` is optional so
- * the shape stays forgiving as the server schema grows. Keep in sync with the
- * `agent_threads` table in `packages/agent/src/component.ts`.
- */
-interface AgentThreadRecord {
-    createdAt?: number;
-
-    /**
-     * The failure message when `status === "error"`, `null` once a later run
-     * cleared it, absent on a thread that has never failed. Read it for
-     * truthiness — `null` and absent both mean "no error".
-     */
-    error?: null | string;
-    /** The workflow instance id of the in-flight run — the handle `cancel` targets. */
-    instanceId?: string;
-    messageCount?: number;
-    /** The verified thread owner, when the run was started with one. */
-    owner?: string;
-    status: AgentThreadStatus;
-    title?: string;
-    updatedAt?: number;
-}
 
 /**
  * The `agents.agentThread` reference the handle subscribes to for live thread
@@ -163,16 +129,12 @@ const createAgentHandle = (client: LunoraClient, options: AgentOptions): AgentHa
         await cancelMutation.mutate({ instanceId, threadKey });
     };
 
-    const teardown = (): void => {
-        unsubscribe();
-    };
-
     return {
         cancel,
         pending: runMutation.pending,
         run,
         status: { subscribe: statusStore.subscribe },
-        teardown,
+        teardown: unsubscribe,
         thread: { subscribe: threadStore.subscribe },
     };
 };
@@ -202,5 +164,6 @@ export function agent(clientOrOptions: AgentOptions | LunoraClient, maybeOptions
     return createAgentHandle(client, options);
 }
 
-export type { AgentApi, AgentHandle, AgentOptions, AgentThreadRecord, AgentThreadStatus };
+export type { AgentApi, AgentHandle, AgentOptions };
+export type { AgentThreadRecord, AgentThreadStatus } from "@lunora/client";
 export { isClient, NO_MUTATION_REF };

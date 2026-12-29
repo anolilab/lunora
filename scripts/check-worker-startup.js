@@ -62,17 +62,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { fail, kib } from "./size-gate.js";
+
 const rootDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const fixturePath = join(rootDir, "worker-startup.json");
 const update = process.argv.includes("--update");
 const skipCpu = process.argv.includes("--no-cpu") || process.env.CI_SKIP_CPU === "1";
-
-const fail = (message) => {
-    process.stderr.write(`${message}\n`);
-    process.exit(1);
-};
-
-const kib = (bytes) => `${(bytes / 1024).toFixed(1)} KiB`;
 
 const PROCEDURES_PER_MODULE = 20;
 

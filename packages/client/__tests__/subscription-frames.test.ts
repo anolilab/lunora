@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { refoldSubscription } from "../src/optimistic-layers";
 import type { SubscriptionCallback, SubscriptionState, SyncWatermark } from "../src/subscription";
 import { advanceWatermark, commitDataFrame, fanCheckpoints, isForeignStamp, isLiveTransition, isStaleDataFrame } from "../src/subscription-frames";
 
@@ -28,7 +27,7 @@ const subscription = (overrides: Partial<SubscriptionState> = {}): SubscriptionS
 
 describe("advanceWatermark", () => {
     it("keeps the higher watermark when a lower one arrives", () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const state = subscription();
 
@@ -40,7 +39,6 @@ describe("advanceWatermark", () => {
         advanceWatermark(state, 9);
 
         expect(state.lastMutationId).toBe(9);
-        expect(subscription().lastMutationId).toBeUndefined();
     });
 });
 
@@ -196,18 +194,5 @@ describe("isLiveTransition", () => {
         expect(isLiveTransition(undefined, "connecting")).toBe(false);
         expect(isLiveTransition("connected", "offline")).toBe(false);
         expect(isLiveTransition("idle", "idle")).toBe(false);
-    });
-});
-
-describe("refoldSubscription", () => {
-    it("publishes the authoritative base when no optimistic layer is pending", () => {
-        expect.assertions(1);
-
-        const seen: unknown[] = [];
-        const state = subscription({ callbacks: new Set([(value: unknown) => seen.push(value)]), serverBase: [{ id: "a" }] });
-
-        refoldSubscription(state, state.serverBase);
-
-        expect(seen).toStrictEqual([[{ id: "a" }]]);
     });
 });

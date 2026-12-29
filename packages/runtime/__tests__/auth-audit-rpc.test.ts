@@ -87,13 +87,6 @@ describe("createWorker — getAuthAuditLog admin RPC", () => {
 
         expect(response.status).toBe(200);
 
-        // The envelope, not a bare `{ entries }`. This op is served by the WORKER
-        // rather than forwarded to a shard, but the caller is the same
-        // `client.query()`, which reads `decodeWire(body.result)` — so a bare body
-        // decodes to `undefined`, and TanStack Query rejects that outright
-        // ("Query data cannot be undefined") before the panel can render an error.
-        // This assertion used to demand the bare shape, which is how the Studio's
-        // Auth audit page shipped broken.
         const body: { result: unknown } = await response.json();
 
         expect(body).toHaveProperty("result");
@@ -125,7 +118,7 @@ describe("createWorker — getAuthAuditLog admin RPC", () => {
     });
 
     it("returns a generic AUTH_AUDIT_READ_FAILED (500) without leaking a backend error", async () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
@@ -144,5 +137,6 @@ describe("createWorker — getAuthAuditLog admin RPC", () => {
         const body: { error: { code: string; message: string } } = await response.json();
 
         expect(body.error.code).toBe("AUTH_AUDIT_READ_FAILED");
+        expect(body.error.message).not.toContain("D1_SCHEMA_LEAK");
     });
 });

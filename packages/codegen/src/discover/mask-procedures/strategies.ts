@@ -1,11 +1,7 @@
-import type { CallExpression, Node as TsNode, Project } from "ts-morph";
-import { Node } from "ts-morph";
+import type { CallExpression, Project } from "ts-morph";
 
 import type { MaskStrategyIR } from "../../ir";
-import { listLunoraSourceFiles, lunoraRelativePath } from "../ast";
-import { exportedNameOf, exportedVariableDeclarationsOf } from "../attribution";
-import { classifyProcedureCall } from "../functions/classify-procedure-call";
-import { maskCallsInChain, memberName, strategyOf } from "./internal/mask-call";
+import { forEachMaskColumn, maskCallSites, strategyOf } from "./internal/mask-call";
 
 /**
  * Extract `{ column, line, strategy, table }` rows for masked columns declared
@@ -17,69 +13,17 @@ import { maskCallsInChain, memberName, strategyOf } from "./internal/mask-call";
  * several columns.
  */
 const extractMaskStrategyRows = (maskCall: CallExpression, exportName: string, relativePath: string): MaskStrategyIR[] => {
-    const argument = maskCall.getArguments()[0];
-
-    if (!argument || !Node.isObjectLiteralExpression(argument)) {
-        return [];
-    }
-
     const rows: MaskStrategyIR[] = [];
 
-    for (const tableProperty of argument.getProperties()) {
-        const table = memberName(tableProperty);
+    forEachMaskColumn(maskCall, (table, column, columnProperty) => {
+        const strategy = strategyOf(columnProperty);
 
-        if (table === undefined || !Node.isPropertyAssignment(tableProperty)) {
-            continue;
-        }
-
-        const initializer = tableProperty.getInitializer();
-
-        if (!initializer || !Node.isObjectLiteralExpression(initializer)) {
-            continue;
-        }
-
-        for (const columnProperty of initializer.getProperties()) {
-            const column = memberName(columnProperty);
-
-            if (column === undefined) {
-                continue;
-            }
-
-            const strategy = strategyOf(columnProperty);
-
-            if (strategy === "custom") {
-                continue;
-            }
-
+        if (strategy !== "custom") {
             rows.push({ column, exportName, file: relativePath, line: columnProperty.getStartLineNumber(), strategy, table });
         }
-    }
+    });
 
     return rows;
-};
-
-/**
- * Reduce one exported declaration to the {@link MaskStrategyIR} rows its
- * `.use(mask(...))` chain declares, or `[]` when it isn't a procedure builder
- * or carries no mask chain. Mirrors `procedureIrFromDeclaration`'s
- * classify-then-walk shape, split out so {@link discoverMaskStrategies} stays a
- * plain file/statement/declaration walk.
- */
-const maskStrategyRowsFromDeclaration = (declaration: TsNode, relativePath: string): MaskStrategyIR[] => {
-    if (!Node.isVariableDeclaration(declaration)) {
-        return [];
-    }
-
-    const initializer = declaration.getInitializer();
-    const classified = initializer && Node.isCallExpression(initializer) ? classifyProcedureCall(initializer) : undefined;
-
-    if (!classified?.receiver) {
-        return [];
-    }
-
-    return maskCallsInChain(classified.receiver).flatMap((maskCall) =>
-        extractMaskStrategyRows(maskCall, exportedNameOf(declaration) ?? declaration.getName(), relativePath),
-    );
 };
 
 /**
@@ -96,13 +40,8 @@ const maskStrategyRowsFromDeclaration = (declaration: TsNode, relativePath: stri
 const discoverMaskStrategies = (project: Project, lunoraDirectory: string): MaskStrategyIR[] => {
     const rows: MaskStrategyIR[] = [];
 
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-        const relativePath = lunoraRelativePath(lunoraDirectory, filePath);
-
-        for (const declaration of exportedVariableDeclarationsOf(sourceFile)) {
-            rows.push(...maskStrategyRowsFromDeclaration(declaration, relativePath));
-        }
+    for (const { exportName, file, maskCall } of maskCallSites(project, lunoraDirectory)) {
+        rows.push(...extractMaskStrategyRows(maskCall, exportName, file));
     }
 
     return rows;

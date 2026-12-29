@@ -11,12 +11,8 @@
  * place for it to go missing, and the deadline is what stops a hung model
  * pinning the DO's single-threaded admin dispatch.
  *
- * Modelled on `issue-explainer.ts`, which established this shape: a pure
- * parse → ground → call → shape unit over an INJECTED Workers AI binding, with
- * `ShardDO` as the thin adapter that supplies `env.AI`. Sharing the shape is
- * deliberate — the caps, the untrusted fence, the timeout, and the
- * degrade-don't-throw contract are all load-bearing, and a second AI surface
- * inventing its own versions is how one of them ends up missing.
+ * Structured like `issue-explainer.ts`: parse → ground → call → shape over an INJECTED Workers AI binding, with `ShardDO`
+ * as the thin adapter that supplies `env.AI`.
  *
  * **The generated statement is never privileged.** It is validated against the
  * SAME `shared/sql-readonly.ts` gate that `runSql` enforces, and returned to the
@@ -28,8 +24,6 @@
  * and column names, so the model names things that exist. Grounding is what
  * makes the difference between a useful draft and plausible fiction.
  */
-
-/* eslint-disable import/exports-last -- a contract + engine module: the wire types are declared next to the caps and the code that produces them, mirroring `issue-explainer.ts`. */
 
 import { isCronExpression } from "./cron-expression";
 import { classifyStatement } from "./sql-readonly";
@@ -81,8 +75,6 @@ export interface GenerateSqlArgs {
     failedError?: string;
     /** The failing statement, when asking for a repair rather than a fresh draft. */
     failedSql?: string;
-    /** Optional Workers AI model-id override. */
-    model?: string;
     /** What the operator asked for, in their own words. Required. */
     prompt: string;
 }
@@ -426,12 +418,7 @@ const generateSql = async (binding: unknown, rawArgs: Record<string, unknown>, s
                 return statement;
             }
 
-            // Discarding is the posture; discarding SILENTLY was the bug. The
-            // operator only ever sees `unsafe-response`, which reads the same
-            // whether the model really wrote a `DELETE` or the gate misread a
-            // read-only shape as a write — so a systematic false refusal was
-            // undiagnosable. Server-side only, and only on an admin-gated
-            // surface.
+            // Discarded, but logged; server-side only, on an admin-gated surface.
             // eslint-disable-next-line no-console -- intentional operational notice: the caller only learns "unsafe-response", so without this a gate that refuses a legitimate shape is indistinguishable from a bad completion
             console.warn(`[@lunora/do] sql-assistant: discarded a generated statement (${rejection.code}): ${statement}`);
 

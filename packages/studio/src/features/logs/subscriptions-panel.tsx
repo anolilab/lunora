@@ -5,6 +5,7 @@ import { ShardInput } from "../../components/shard-input";
 import { Badge } from "../../components/ui/badge";
 import { Card, CardContent } from "../../components/ui/card";
 import { EmptyState } from "../../components/ui/empty-state";
+import { Icon } from "../../components/ui/icon";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import { useAdminQuery } from "../../hooks/use-admin-query";
 import { useAutoRefresh } from "../../hooks/use-auto-refresh";
@@ -96,10 +97,7 @@ const SubscriptionsPanel = ({ initialShardKey }: SubscriptionsPanelProps): React
 
     const { queryShardKey, setShardKey, shardKey } = useShardKey(initialShardKey);
 
-    // A point-in-time DO read (no write-flush fires on socket connect/disconnect),
-    // so a one-shot read keyed by the debounced shard; the poll below keeps it
-    // current. `keepPreviousData` holds the last snapshot visible while a new
-    // shard's read is in flight.
+    // `keepPreviousData` holds the last snapshot visible while a new shard's read is in flight.
     const {
         data: result,
         error,
@@ -107,8 +105,6 @@ const SubscriptionsPanel = ({ initialShardKey }: SubscriptionsPanelProps): React
         poll,
     } = useAdminQuery<SubscriptionsResult>(ADMIN_FUNCTIONS.listSubscriptions, {}, { keepPreviousData: true, shardKey: queryShardKey });
 
-    // No write-flush fires on socket connect/disconnect, so poll the committed
-    // shard to keep the snapshot current without a manual refresh.
     useAutoRefresh(poll, true);
 
     const rows = result === undefined ? [] : toRows(result.connections);
@@ -130,19 +126,7 @@ const SubscriptionsPanel = ({ initialShardKey }: SubscriptionsPanelProps): React
             {error === null && result !== undefined && rows.length === 0 && (
                 <EmptyState
                     description={t("Active WebSocket subscriptions on this shard.")}
-                    icon={
-                        <svg
-                            aria-hidden="true"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={1.6}
-                            viewBox="0 0 24 24"
-                        >
-                            <path d="M5 12a7 7 0 0 1 14 0M8 12a4 4 0 0 1 8 0M12 12v8m0-8a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" />
-                        </svg>
-                    }
+                    icon={<Icon d="M5 12a7 7 0 0 1 14 0M8 12a4 4 0 0 1 8 0M12 12v8m0-8a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" />}
                     testId="subs-empty"
                     title={t("No active subscriptions.")}
                 />

@@ -26,20 +26,10 @@ const Cursor = ({ cursor }: { cursor: Document_<"cursors"> }): ReactElement => (
 const COLORS = ["#e63946", "#1d3557", "#2a9d8f", "#f4a261", "#9d4edd", "#0096c7"] as const;
 const FRAME_INTERVAL_MS = 1000 / 30; // throttle pointer events to ~30fps
 
-// Presence session id — a non-secret correlation handle. Minted from Web Crypto
-// (never Math.random) so it isn't treated as insecure randomness in a security
-// context; this demo only ever runs in the browser, where crypto is present.
+// Web Crypto, never Math.random, so neither value reads as insecure randomness.
 const randomId = (): string => Array.from(crypto.getRandomValues(new Uint8Array(4)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 
-/**
- * A uniform integer in `[0, bound)` drawn from the CSPRNG.
- *
- * The rejection loop is the point: `draw % bound` is NOT uniform unless `bound`
- * divides 2^32, because the leftover values at the top of the range map onto the
- * first few buckets twice. Discarding that tail is what makes the draw unbiased.
- * It retries with probability under `bound / 2^32` — for a palette, effectively
- * never.
- */
+/** Uniform integer in `[0, bound)`: rejection sampling, because `draw % bound` alone is biased. */
 const randomBelow = (bound: number): number => {
     const ceiling = Math.floor(0x1_00_00_00_00 / bound) * bound;
     let draw = ceiling;
@@ -51,9 +41,6 @@ const randomBelow = (bound: number): number => {
     return draw % bound;
 };
 
-// `crypto.getRandomValues` rather than `Math.random()`: the colour is cosmetic,
-// but keeping the example free of a PRNG means nobody copies one out of here into
-// a place where predictability matters.
 const pickColor = (): string => COLORS[randomBelow(COLORS.length)] ?? "#1d3557";
 
 /**
@@ -82,7 +69,7 @@ export const App = (): ReactElement => {
     const color = colorReference.current;
     const [name] = useState<string>(() => `guest-${sessionId.slice(0, 4)}`);
 
-    const cursors = useQuery(api.cursors.listCursors, { roomId }, { shardKey: roomId }) as Document_<"cursors">[] | undefined;
+    const cursors = useQuery(api.cursors.listCursors, { roomId }, { shardKey: roomId });
 
     const { mutate: join } = useMutation(api.cursors.joinRoom);
     const { mutate: move } = useMutation(api.cursors.updateCursor);

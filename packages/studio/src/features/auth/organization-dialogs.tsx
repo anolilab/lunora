@@ -55,13 +55,37 @@ const jsonInitial = (value: unknown): string => {
 /** What a field left blank sends: `cleared` when it held a value, since the server keeps whatever is left out, else nothing. */
 const whenCleared = <T,>(cleared: T, stored: string): T | undefined => (stored === "" ? undefined : cleared);
 
-/** One labelled `<input>` row. */
-const Field = ({ children, htmlFor, label }: { children: ReactNode; htmlFor: string; label: string }): ReactElement => (
-    <div className="flex flex-col gap-1">
-        <Label htmlFor={htmlFor}>{label}</Label>
-        {children}
-    </div>
-);
+/** One labelled text control; `id` doubles as its `data-testid`. */
+const TextField = ({
+    id,
+    label,
+    multiline,
+    onChange,
+    type,
+    value,
+}: {
+    readonly id: string;
+    readonly label: string;
+    readonly multiline?: boolean;
+    readonly onChange: (value: string) => void;
+    readonly type?: string;
+    readonly value: string;
+}): ReactElement => {
+    const onValueChange = (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>): void => {
+        onChange(event.target.value);
+    };
+
+    return (
+        <div className="flex flex-col gap-1">
+            <Label htmlFor={id}>{label}</Label>
+            {multiline ? (
+                <Textarea data-testid={id} id={id} onChange={onValueChange} value={value} />
+            ) : (
+                <Input data-testid={id} id={id} onChange={onValueChange} type={type} value={value} />
+            )}
+        </div>
+    );
+};
 
 /** The shared modal chrome: title, body, error, and a cancel / submit footer. */
 const DialogForm = ({
@@ -170,58 +194,11 @@ const OrgFormDialog = ({ mode, onClose, onDone, org }: { mode: "create" | "edit"
             testId="org-form"
             title={mode === "create" ? t("New organization") : t("Edit organization")}
         >
-            <Field htmlFor="org-form-name" label={t("name")}>
-                <Input
-                    data-testid="org-form-name"
-                    id="org-form-name"
-                    onChange={(event: ChangeEvent<HTMLInputElement>): void => {
-                        setName(event.target.value);
-                    }}
-                    value={name}
-                />
-            </Field>
-            <Field htmlFor="org-form-slug" label={t("Slug (optional — derived from name)")}>
-                <Input
-                    data-testid="org-form-slug"
-                    id="org-form-slug"
-                    onChange={(event: ChangeEvent<HTMLInputElement>): void => {
-                        setSlug(event.target.value);
-                    }}
-                    value={slug}
-                />
-            </Field>
-            <Field htmlFor="org-form-logo" label={t("Logo URL (optional)")}>
-                <Input
-                    data-testid="org-form-logo"
-                    id="org-form-logo"
-                    onChange={(event: ChangeEvent<HTMLInputElement>): void => {
-                        setLogo(event.target.value);
-                    }}
-                    value={logo}
-                />
-            </Field>
-            {mode === "create" && (
-                <Field htmlFor="org-form-owner" label={t("Owner user id (optional)")}>
-                    <Input
-                        data-testid="org-form-owner"
-                        id="org-form-owner"
-                        onChange={(event: ChangeEvent<HTMLInputElement>): void => {
-                            setOwnerId(event.target.value);
-                        }}
-                        value={ownerId}
-                    />
-                </Field>
-            )}
-            <Field htmlFor="org-form-metadata" label={t("Metadata (JSON, optional)")}>
-                <Textarea
-                    data-testid="org-form-metadata"
-                    id="org-form-metadata"
-                    onChange={(event: ChangeEvent<HTMLTextAreaElement>): void => {
-                        setMetadata(event.target.value);
-                    }}
-                    value={metadata}
-                />
-            </Field>
+            <TextField id="org-form-name" label={t("name")} onChange={setName} value={name} />
+            <TextField id="org-form-slug" label={t("Slug (optional — derived from name)")} onChange={setSlug} value={slug} />
+            <TextField id="org-form-logo" label={t("Logo URL (optional)")} onChange={setLogo} value={logo} />
+            {mode === "create" && <TextField id="org-form-owner" label={t("Owner user id (optional)")} onChange={setOwnerId} value={ownerId} />}
+            <TextField id="org-form-metadata" label={t("Metadata (JSON, optional)")} multiline onChange={setMetadata} value={metadata} />
         </DialogForm>
     );
 };
@@ -254,26 +231,8 @@ const MemberAddDialog = ({ onClose, onDone, organizationId }: { onClose: () => v
             testId="org-add-member"
             title={t("Add member")}
         >
-            <Field htmlFor="org-add-member-user" label={t("User id")}>
-                <Input
-                    data-testid="org-add-member-user"
-                    id="org-add-member-user"
-                    onChange={(event: ChangeEvent<HTMLInputElement>): void => {
-                        setUserId(event.target.value);
-                    }}
-                    value={userId}
-                />
-            </Field>
-            <Field htmlFor="org-add-member-role" label={t("Role (optional)")}>
-                <Input
-                    data-testid="org-add-member-role"
-                    id="org-add-member-role"
-                    onChange={(event: ChangeEvent<HTMLInputElement>): void => {
-                        setRole(event.target.value);
-                    }}
-                    value={role}
-                />
-            </Field>
+            <TextField id="org-add-member-user" label={t("User id")} onChange={setUserId} value={userId} />
+            <TextField id="org-add-member-role" label={t("Role (optional)")} onChange={setRole} value={role} />
         </DialogForm>
     );
 };
@@ -306,27 +265,8 @@ const MemberInviteDialog = ({ onClose, onDone, organizationId }: { onClose: () =
             testId="org-invite-member"
             title={t("Invite member")}
         >
-            <Field htmlFor="org-invite-member-email" label={t("email")}>
-                <Input
-                    data-testid="org-invite-member-email"
-                    id="org-invite-member-email"
-                    onChange={(event: ChangeEvent<HTMLInputElement>): void => {
-                        setEmail(event.target.value);
-                    }}
-                    type="email"
-                    value={email}
-                />
-            </Field>
-            <Field htmlFor="org-invite-member-role" label={t("Role (optional)")}>
-                <Input
-                    data-testid="org-invite-member-role"
-                    id="org-invite-member-role"
-                    onChange={(event: ChangeEvent<HTMLInputElement>): void => {
-                        setRole(event.target.value);
-                    }}
-                    value={role}
-                />
-            </Field>
+            <TextField id="org-invite-member-email" label={t("email")} onChange={setEmail} type="email" value={email} />
+            <TextField id="org-invite-member-role" label={t("Role (optional)")} onChange={setRole} value={role} />
         </DialogForm>
     );
 };
@@ -359,16 +299,7 @@ const MemberRoleDialog = ({ member, onClose, onDone }: { member: Row; onClose: (
             testId="org-member-role"
             title={t("Change member role")}
         >
-            <Field htmlFor="org-member-role-value" label={t("Role")}>
-                <Input
-                    data-testid="org-member-role-value"
-                    id="org-member-role-value"
-                    onChange={(event: ChangeEvent<HTMLInputElement>): void => {
-                        setRole(event.target.value);
-                    }}
-                    value={role}
-                />
-            </Field>
+            <TextField id="org-member-role-value" label={t("Role")} onChange={setRole} value={role} />
         </DialogForm>
     );
 };
@@ -415,16 +346,7 @@ const TeamFormDialog = ({
             testId="org-team-form"
             title={mode === "create" ? t("New team") : t("Rename team")}
         >
-            <Field htmlFor="org-team-form-name" label={t("name")}>
-                <Input
-                    data-testid="org-team-form-name"
-                    id="org-team-form-name"
-                    onChange={(event: ChangeEvent<HTMLInputElement>): void => {
-                        setName(event.target.value);
-                    }}
-                    value={name}
-                />
-            </Field>
+            <TextField id="org-team-form-name" label={t("name")} onChange={setName} value={name} />
         </DialogForm>
     );
 };
@@ -456,16 +378,7 @@ const TeamMemberAddDialog = ({ onClose, onDone, teamId }: { onClose: () => void;
             testId="org-team-add-member"
             title={t("Add team member")}
         >
-            <Field htmlFor="org-team-add-member-user" label={t("User id")}>
-                <Input
-                    data-testid="org-team-add-member-user"
-                    id="org-team-add-member-user"
-                    onChange={(event: ChangeEvent<HTMLInputElement>): void => {
-                        setUserId(event.target.value);
-                    }}
-                    value={userId}
-                />
-            </Field>
+            <TextField id="org-team-add-member-user" label={t("User id")} onChange={setUserId} value={userId} />
         </DialogForm>
     );
 };
@@ -515,28 +428,14 @@ const RoleFormDialog = ({
             testId="org-role-form"
             title={mode === "create" ? t("New role") : t("Edit role")}
         >
-            {mode === "create" && (
-                <Field htmlFor="org-role-form-name" label={t("Role name")}>
-                    <Input
-                        data-testid="org-role-form-name"
-                        id="org-role-form-name"
-                        onChange={(event: ChangeEvent<HTMLInputElement>): void => {
-                            setName(event.target.value);
-                        }}
-                        value={name}
-                    />
-                </Field>
-            )}
-            <Field htmlFor="org-role-form-permission" label={t('Permission (JSON, e.g. {"project":["create","update"]})')}>
-                <Textarea
-                    data-testid="org-role-form-permission"
-                    id="org-role-form-permission"
-                    onChange={(event: ChangeEvent<HTMLTextAreaElement>): void => {
-                        setPermission(event.target.value);
-                    }}
-                    value={permission}
-                />
-            </Field>
+            {mode === "create" && <TextField id="org-role-form-name" label={t("Role name")} onChange={setName} value={name} />}
+            <TextField
+                id="org-role-form-permission"
+                label={t('Permission (JSON, e.g. {"project":["create","update"]})')}
+                multiline
+                onChange={setPermission}
+                value={permission}
+            />
         </DialogForm>
     );
 };

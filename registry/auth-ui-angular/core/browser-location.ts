@@ -1,11 +1,5 @@
 /**
- * Reading the browser's URL, once.
- *
- * Every screen that lands on a link needs a query parameter out of it — the
- * verification token, the invitation id, the device code, the consent id — and
- * none of that is framework-specific. It was nonetheless written five times,
- * once per port, beside a sixth spelling of the same SSR guard in
- * `invitations.ts`. This is that one place.
+ * Reading the browser's URL.
  *
  * Both helpers return a benign value off the browser rather than throwing, so a
  * server render of an auth screen produces "no parameter" instead of a crash.

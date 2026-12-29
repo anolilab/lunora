@@ -18,7 +18,8 @@ import { Node, SyntaxKind } from "ts-morph";
 import type { CoverageProblem, TableClassification } from "../../../../shared/privacy-coverage";
 import { AUTH_DEFAULT_TABLES, checkCoverage, classifyTables } from "../../../../shared/privacy-coverage";
 import type { TableIR, ValidatorIR } from "../ir";
-import { descendantsOfKind, findObjectProperty, listLunoraSourceFiles } from "./ast";
+import { descendantsOfKind, findObjectProperty, listLunoraSourceFiles, propertyKeyName } from "./ast";
+import { bareCalleeName } from "./callee";
 
 /** The package whose declaration turns the lint on. Read from the same manifest signal `studio-features` uses. */
 const PRIVACY_PACKAGE = "@lunora/privacy";
@@ -29,7 +30,7 @@ const OWNER_COLUMN = "userId";
 /** The tables a `v.id` must name to mark its row as holding a user's data: the app's own and the better-auth one. */
 const USER_TABLES: ReadonlySet<string> = new Set(["user", "users"]);
 
-/** Same normalisation as `toPosixPath` in `run-codegen.ts`: `getFilePath()` is POSIX, OS paths may not be. */
+/** `getFilePath()` is POSIX, OS paths may not be. */
 const toPosixPath = (path: string): string => path.replaceAll("\\", "/");
 
 /** The package's own extension key. Its tables are the only exemption: an app table named `privacy_*` is checked. */
@@ -74,7 +75,7 @@ const stringValue = (node: Node | undefined): string | undefined =>
     node !== undefined && (Node.isStringLiteral(node) || Node.isNoSubstitutionTemplateLiteral(node)) ? node.getLiteralText() : undefined;
 
 /** The key of a property assignment, without its quotes. */
-const keyOf = (property: Node): string => (Node.isPropertyAssignment(property) ? property.getName().replaceAll(/^["']|["']$/gu, "") : "");
+const keyOf = (property: Node): string => (Node.isPropertyAssignment(property) ? propertyKeyName(property) : "");
 
 /** The property assignments of an object literal. */
 const assignmentsOf = (object: ObjectLiteralExpression): Node[] => object.getProperties().filter((property) => Node.isPropertyAssignment(property));
@@ -85,13 +86,6 @@ const literalProperty = (object: ObjectLiteralExpression, name: string): ObjectL
     const value = Node.isPropertyAssignment(property) ? property.getInitializer() : undefined;
 
     return value !== undefined && Node.isObjectLiteralExpression(value) ? value : undefined;
-};
-
-/** The bare identifier a call is made through, or `undefined` for member or computed calls. */
-const calleeName = (call: CallExpression): string | undefined => {
-    const callee = call.getExpression();
-
-    return Node.isIdentifier(callee) ? callee.getText() : undefined;
 };
 
 /** `defineDataset(id, config)`: every table the config lists is covered by the dataset id. */
@@ -242,7 +236,7 @@ const readPrivacyConfig = (config: ReadonlyMap<string, Node> | undefined, state:
 
 /** Route one call expression to the handler for its callee. `definePrivacy` is read by {@link scanFile}. */
 const visitCall = (call: CallExpression, state: CoverageState): void => {
-    switch (calleeName(call)) {
+    switch (bareCalleeName(call)) {
         case "actionCacheDataset": {
             coverNamedTable(call, state, "actionCache");
             break;
@@ -267,11 +261,11 @@ const visitCall = (call: CallExpression, state: CoverageState): void => {
 
 /** `true` when the node is a `defineDataset(...)` call. */
 const isDefineDatasetCall = (node: Node | undefined): node is CallExpression =>
-    node !== undefined && Node.isCallExpression(node) && calleeName(node) === "defineDataset";
+    node !== undefined && Node.isCallExpression(node) && bareCalleeName(node) === "defineDataset";
 
 /** `true` when the node is a call to a built-in dataset factory. */
 const isBuiltinDatasetCall = (node: Node | undefined): node is CallExpression =>
-    node !== undefined && Node.isCallExpression(node) && BUILTIN_DATASET_CALLS.has(calleeName(node) ?? "");
+    node !== undefined && Node.isCallExpression(node) && BUILTIN_DATASET_CALLS.has(bareCalleeName(node) ?? "");
 
 /**
  * The variable an identifier refers to, following an import alias to its source, when that variable is a
@@ -353,7 +347,7 @@ const scanFile = (file: SourceFile, state: CoverageState): FileFacts => {
     for (const call of descendantsOfKind(file, SyntaxKind.CallExpression)) {
         visitCall(call, state);
 
-        if (calleeName(call) === "definePrivacy") {
+        if (bareCalleeName(call) === "definePrivacy") {
             const config = privacyConfigOf(call);
 
             readPrivacyConfig(config, state);

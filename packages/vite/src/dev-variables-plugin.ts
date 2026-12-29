@@ -11,32 +11,13 @@ import {
     ensureDevWorkerEnv,
     ENV_FILENAME,
     fillDevSecrets,
-    inferLunoraBindings,
     lunoraLine,
-    secretSourcesFromBindings,
+    secretSourcesOrUndefined,
 } from "@lunora/config";
 import type { Plugin, ViteDevServer } from "vite";
 
 import type { ResolvedLunoraPluginOptions } from "./types";
 import watchPath from "./watch-path";
-
-/**
- * The project's secret sources, read with the schema directory the plugin was given. When its bindings cannot be read, every dev
- * secret is generated as before the sources were passed, so a broken tsconfig or barrel does not stop dev startup.
- */
-const secretSourcesOrUndefined = async (
-    projectRoot: string,
-    schemaDirectory: string,
-    info: (message: string) => void,
-): Promise<ReadonlyArray<string> | undefined> => {
-    try {
-        return secretSourcesFromBindings(await inferLunoraBindings({ projectRoot, schemaDir: schemaDirectory }));
-    } catch (error) {
-        info(`could not read the project's bindings, so every dev secret is generated: ${error instanceof Error ? error.message : String(error)}`);
-
-        return undefined;
-    }
-};
 
 /**
  * The dev sidecar config the SvelteKit / Nuxt worker runs (`wrangler dev -c

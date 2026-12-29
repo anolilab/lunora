@@ -2,10 +2,8 @@ import { USAGE_ATTRIBUTE, usageStatus } from "@lunora/ai/create";
 import type { Telemetry } from "ai";
 
 import type { CommonOptions } from "./common";
-import { contentText, failedTurnEvent, readField, summarizeUsage, toolInputOf } from "./common";
+import { contentText, readField, stringOr, summarizeUsage, toolInputOf } from "./common";
 import { createInFlightCalls } from "./in-flight-calls";
-
-const stringOr = (value: unknown, fallback: string): string => (typeof value === "string" && value.length > 0 ? value : fallback);
 
 /** The span context both `startSpan` and `startSpanManual` are called with. */
 interface SentrySpanContext {
@@ -151,32 +149,6 @@ export const sentryTelemetry = (options: SentryTelemetryOptions): Telemetry => {
         },
     );
 
-    /**
-     * Close the call an `onAbort` / `onError` event names. Both carry the model
-     * call's `callId` in ai@7; an event without one closes nothing rather than
-     * charging the failure to an unrelated run's still-open span.
-     */
-    const closeByCallId = (event: unknown, raw: unknown, fallbackMessage: string): void => {
-        const callId = readField(event, "callId");
-
-        if (typeof callId !== "string") {
-            return;
-        }
-
-        // Only a real message is preferred over the fallback: `String(unknown)`
-        // renders an event object as "[object Object]", which is worse than
-        // saying nothing. A DOMException abort reason IS an Error here.
-        let message = fallbackMessage;
-
-        if (raw instanceof Error) {
-            message = raw.message;
-        } else if (typeof raw === "string" && raw.length > 0) {
-            message = raw;
-        }
-
-        calls.close(callId, false, message, failedTurnEvent(raw));
-    };
-
     return {
         executeLanguageModelCall: (options_) => {
             const { callId } = options_;
@@ -212,9 +184,7 @@ export const sentryTelemetry = (options: SentryTelemetryOptions): Telemetry => {
 
                     return result;
                 } catch (error) {
-                    // The provider call itself failed, so this IS the end of the
-                    // span and no end event will follow.
-                    calls.close(callId, false, error instanceof Error ? error.message : String(error), failedTurnEvent(error));
+                    calls.closeThrown(callId, error);
 
                     throw error;
                 }
@@ -238,7 +208,7 @@ export const sentryTelemetry = (options: SentryTelemetryOptions): Telemetry => {
             return sentry.startSpan({ attributes, name: `execute_tool ${stringOr(toolName, "tool")}`, op: "gen_ai.execute_tool" }, () => options_.execute());
         },
         onAbort: (event: unknown) => {
-            closeByCallId(event, readField(event, "reason"), "aborted");
+            calls.closeFailed(event, readField(event, "reason"), "aborted");
         },
         onEnd: (event: unknown) => {
             calls.fromLifecycle(event);
@@ -247,20 +217,9 @@ export const sentryTelemetry = (options: SentryTelemetryOptions): Telemetry => {
             // ai@7 dispatches `{ callId, error }`; a caller invoking the hook by
             // hand passes the thrown value itself, and both must reach Sentry.
             sentry.captureException(readField(event, "error") ?? event);
-            closeByCallId(event, readField(event, "error"), "the model call failed");
+            calls.closeFailed(event, readField(event, "error"), "the model call failed");
         },
         onLanguageModelCallEnd: (event: unknown) => {
-            const callId = readField(event, "callId");
-
-            if (typeof callId !== "string") {
-                return;
-            }
-
-            // Fired after the response has been normalized and parsed — for a
-            // stream that is after its `finish` part, so this is the first moment
-            // the call's real duration AND its token usage are both known.
-            // The registry grades the end event by its `finishReason`, so an error finish that
-            // reaches the end event (the turn guard forwards it) closes as a failure, not a success.
             calls.fromLifecycle(event);
         },
         onStepEnd: (event: unknown) => {

@@ -330,7 +330,7 @@ describe("auth jurisdiction move in workerd", () => {
         const pairs = await Promise.all(names.map(async (name) => [await count("move-many", name), await count("eu:move-many", name)]));
 
         expect(result.done).toBe(true);
-        expect(most).toBeLessThanOrEqual(50);
+        expect(most).toBeLessThan(50);
         expect(pairs.filter(([source, target]) => source !== target)).toEqual([]);
     });
 

@@ -14,7 +14,6 @@ export default defineConfig({
     validation: {
         dependencies: {
             hoisted: { exclude: ["@lunora/scheduler", "@lunora/values", "hono"] },
-            unused: { exclude: [] },
         },
     },
     rollup: {

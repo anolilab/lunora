@@ -70,6 +70,20 @@ const rowData = (options: { archive?: boolean; ignoreDelete?: boolean } = {}) =>
     return { archive, port, tables };
 };
 
+/** `port` with an `eraseBatch` that throws while `isCrashing` answers true. */
+const crashingOn = (port: DataPort, isCrashing: () => boolean): DataPort => {
+    return {
+        ...port,
+        eraseBatch: async (...args) => {
+            if (isCrashing()) {
+                throw new Error("storage unavailable");
+            }
+
+            return port.eraseBatch(...args);
+        },
+    };
+};
+
 const build = (data: DataPort, datasets = [billing]) => setup({ data, datasets, presets: [germany()] });
 
 describe("retention during erasure", () => {
@@ -145,16 +159,7 @@ describe("retention during erasure", () => {
         const { port } = rowData({ archive: false });
         let crashing = false;
         // The tombstone is the first step, so the erasure has written it when its first drain throws. Rows may already be gone.
-        const failing = {
-            ...port,
-            eraseBatch: async (...args: Parameters<DataPort["eraseBatch"]>) => {
-                if (crashing) {
-                    throw new Error("storage unavailable");
-                }
-
-                return port.eraseBatch(...args);
-            },
-        };
+        const failing = crashingOn(port, () => crashing);
         const { privacy, store } = build(failing);
         const exported = await privacy.requestExport();
 
@@ -173,16 +178,7 @@ describe("retention during erasure", () => {
         const { port } = rowData({ archive: false });
         let crashing = false;
         // The tombstone is written first, so a drain that throws here leaves rows gone: the failure may have erased data.
-        const failing = {
-            ...port,
-            eraseBatch: async (...args: Parameters<DataPort["eraseBatch"]>) => {
-                if (crashing) {
-                    throw new Error("storage unavailable");
-                }
-
-                return port.eraseBatch(...args);
-            },
-        };
+        const failing = crashingOn(port, () => crashing);
         const { privacy, store } = build(failing);
         const erasure = await privacy.requestErasure();
 
@@ -202,16 +198,7 @@ describe("retention during erasure", () => {
         const memory = memoryTombstones();
         let crashing = false;
         let refusing = false;
-        const failingData = {
-            ...port,
-            eraseBatch: async (...args: Parameters<DataPort["eraseBatch"]>) => {
-                if (crashing) {
-                    throw new Error("storage unavailable");
-                }
-
-                return port.eraseBatch(...args);
-            },
-        };
+        const failingData = crashingOn(port, () => crashing);
         const tombstones: TombstonePort = {
             add: async (key, at) => {
                 if (refusing) {

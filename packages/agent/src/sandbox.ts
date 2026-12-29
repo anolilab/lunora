@@ -379,16 +379,11 @@ const browserTool = (options: BrowserToolOptions = {}): AgentToolDefinition<Brow
  * ceiling that remains.
  *
  * By default a read-only (GET/HEAD/OPTIONS, or method-omitted) `fetch` runs
- * unattended while everything else is gated behind a human approval — an
- * `exec`; a `fetch` whose path resolves to the privileged exec route (both
- * reach the same command-execution path in the container, so gating on the
- * `op` name alone would let a `fetch` to it run a command unattended);
- * and a `fetch` using a non-idempotent method (POST/PUT/PATCH/DELETE) to ANY
- * route, since a prompt-injected model could otherwise mutate container state
- * through some other privileged route just by avoiding the literal exec
- * path. A `fetch` can still reach any *other read* route unattended, so scope
- * the container's GET routes accordingly. Pass `opts.needsApproval` to widen
- * or disable the gate.
+ * unattended, while an `exec` and a `fetch` using a non-idempotent method
+ * (POST/PUT/PATCH/DELETE) to ANY route are gated behind a human approval, since a
+ * prompt-injected model could otherwise mutate container state. A `fetch` can
+ * still reach any *read* route unattended, so scope the container's GET routes
+ * accordingly. Pass `opts.needsApproval` to widen or disable the gate.
  *
  * ```ts
  * import { containerTool, defineAgent } from "@lunora/agent/sandbox";
@@ -405,11 +400,7 @@ const containerTool = (name: string, options: ContainerToolOptions = {}): AgentT
         throw new LunoraError("INTERNAL", "@lunora/agent: containerTool requires a container `name` (the ctx.containers.<name> key from lunora/containers.ts)");
     }
 
-    // Default gate: any command execution, plus any state-mutating fetch. A
-    // read-only fetch (GET/HEAD/OPTIONS) runs unattended; an exec — or a fetch
-    // that resolves to the exec route, or uses a non-idempotent method —
-    // pauses for approval unless overridden. See `defaultContainerGate`.
-    const needsApproval: ((input: ContainerToolInput) => boolean) | boolean = options.needsApproval ?? defaultContainerGate;
+    const needsApproval = options.needsApproval ?? defaultContainerGate;
 
     return {
         description: options.description ?? DEFAULT_CONTAINER_DESCRIPTION,

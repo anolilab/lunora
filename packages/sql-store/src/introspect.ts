@@ -23,7 +23,7 @@
  */
 
 import { LunoraError } from "@lunora/errors";
-import type { SchemaLike } from "@lunora/shard-engine";
+import type { FacetColumnResult, FacetValue, SchemaLike } from "@lunora/shard-engine";
 import { DEFAULT_GLOBAL_DATABASE, holdsGlobalRows, isInternalTableName } from "@lunora/shard-engine";
 import { encodeWire, needsWireEncoding } from "@lunora/wire";
 import type { SQL } from "drizzle-orm";
@@ -109,21 +109,15 @@ interface FacetGlobalColumnOptions {
 }
 
 /** One distinct value of a faceted global column with its row count over the active view. */
-interface GlobalFacetValue {
-    count: number;
-    value: unknown;
-}
+type GlobalFacetValue = FacetValue;
 
 /**
  * Payload of a {@link facetSqlGlobalColumn} call: the top-N distinct `values` (each
  * with a `count`) ordered by frequency, plus `truncated` — `true` when more
  * distinct values existed beyond the cap, so the UI can say so rather than imply
- * the list is exhaustive. Mirrors the shard browser's `FacetColumnResult`.
+ * the list is exhaustive.
  */
-interface GlobalFacetResult {
-    truncated: boolean;
-    values: GlobalFacetValue[];
-}
+type GlobalFacetResult = FacetColumnResult;
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 500;
@@ -169,19 +163,16 @@ const sqlitePrimaryKey = (info: ReadonlyArray<Record<string, unknown>>): string[
         .map((column) => String(column["name"]));
 
 /**
- * The catalog reads, the only SQL here that differs by engine. SQLite keeps the
- * `PRAGMA` statements D1 authorises; Postgres and MySQL read `information_schema`.
+ * The catalog reads that differ by engine: Postgres and MySQL read `information_schema`. Only `foreignKeys`
+ * serves SQLite (through the `PRAGMA` D1 authorises); `resolveColumns` reads SQLite's columns and key itself.
  */
 const catalog = {
     columns: async (exec: SqlContextExec, dialect: SqlDialect, table: string): Promise<string[]> => {
-        const rows =
-            dialect.name === "sqlite"
-                ? await queryAll(exec, dialect, sql`PRAGMA table_info(${sql.identifier(table)})`)
-                : await queryAll(
-                      exec,
-                      dialect,
-                      sql`SELECT column_name AS name FROM information_schema.columns WHERE table_schema = ${schemaScope(dialect)} AND table_name = ${table} ORDER BY ordinal_position`,
-                  );
+        const rows = await queryAll(
+            exec,
+            dialect,
+            sql`SELECT column_name AS name FROM information_schema.columns WHERE table_schema = ${schemaScope(dialect)} AND table_name = ${table} ORDER BY ordinal_position`,
+        );
 
         return rows.map((row) => String(row["name"]));
     },
@@ -205,10 +196,6 @@ const catalog = {
         });
     },
     primaryKey: async (exec: SqlContextExec, dialect: SqlDialect, table: string): Promise<string[]> => {
-        if (dialect.name === "sqlite") {
-            return sqlitePrimaryKey(await queryAll(exec, dialect, sql`PRAGMA table_info(${sql.identifier(table)})`));
-        }
-
         const rows = await queryAll(
             exec,
             dialect,
@@ -260,13 +247,10 @@ const isRedactedColumn = (table: string, column: string): boolean =>
  *
  * `holdsGlobalRows(definition, database)` is the whole test, and it is not a formality:
  * only a `.global()` table of THIS database lives in it, so a same-named `.shardBy()`/root table
- * describes a Durable Object's storage, not this one. A schema declaring (say) a
- * shard-local `user` alongside better-auth's D1 `user` table made every read of
- * the D1 table take the schema branch — decoding it as a `.global()` row, so
- * {@link SENSITIVE_COLUMN} redaction never ran, and simultaneously turning off
- * the two guards that exist because redaction is imperfect
- * ({@link buildEqPredicate}'s equality oracle and {@link facetSqlGlobalColumn}'s
- * masked bucket). Same test the admin export/import path applies.
+ * describes a Durable Object's storage, not this one. Matching it would send reads of a same-named D1
+ * table (say better-auth's `user`) down the schema branch, skipping {@link SENSITIVE_COLUMN} redaction and
+ * the {@link buildEqPredicate} and {@link facetSqlGlobalColumn} guards behind it. The admin export/import
+ * path applies the same test.
  */
 const globalTableDefinition = (schema: SchemaLike, database: string, table: string): SchemaLike["tables"][string] | undefined => {
     const definition = schema.tables[table];
@@ -573,9 +557,7 @@ const listSqlGlobalTables = async (
  *
  * The two table kinds name their columns differently and cannot share a test:
  * {@link resolveColumns} returns DISPLAY names for a `.global()` table (`_id`,
- * whose physical column is `id`) and PHYSICAL names for an external one. Keying
- * off `columns.includes("_id")` therefore ordered an external table that happens
- * to have a literal `_id` column by an `id` it does not have.
+ * whose physical column is `id`) and PHYSICAL names for an external one.
  *
  * External tables are asked for their own primary key instead, which also covers
  * `WITHOUT ROWID` — those have no `rowid` to fall back on.

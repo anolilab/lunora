@@ -147,8 +147,6 @@ describe("createProfileController", () => {
             }
         });
 
-        // The errored read reaches the form engine's error path — it used to be
-        // swallowed into `{ image: "", name: "" }`.
         expect(onError).toHaveBeenCalledTimes(1);
         expect(controller.getState().fields.name.value).toBe("");
     });

@@ -79,19 +79,21 @@ var readString = (entry, keys) => {
   const value = (typeof keys === "string" ? [keys] : keys ?? []).map((key) => entry[key]).find((candidate) => typeof candidate === "string" && candidate !== "");
   return value;
 };
-var bindingNameOf = (entry, keys, field, malformed) => {
+var bindingNameOf = (entry, keys, field, { malformed, unnamed }, unnamedAs = field) => {
   const name = readString(entry, keys);
   if (name !== void 0) {
-    return { name, wrongType: false };
+    return name;
   }
   const wrongType = (typeof keys === "string" ? [keys] : keys ?? []).find((key) => {
     const value = entry[key];
     return value !== void 0 && value !== null && typeof value !== "string";
   });
-  if (wrongType !== void 0) {
+  if (wrongType === void 0) {
+    unnamed.push(unnamedAs);
+  } else {
     malformed.add(`${field}.${wrongType}`);
   }
-  return { wrongType: wrongType !== void 0 };
+  return void 0;
 };
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var entriesOf = (value, key, malformed) => {
@@ -144,12 +146,8 @@ var collectArrayBindings = (config, unnamed, malformed) => {
   const out = [];
   for (const section of ARRAY_SECTIONS) {
     for (const raw of entriesOf(config[section.field], section.field, malformed)) {
-      const { name: binding, wrongType } = bindingNameOf(raw, section.bindingKey, section.field, malformed);
-      if (wrongType) {
-        continue;
-      }
+      const binding = bindingNameOf(raw, section.bindingKey, section.field, { malformed, unnamed });
       if (binding === void 0) {
-        unnamed.push(section.field);
         continue;
       }
       out.push({
@@ -172,12 +170,8 @@ var collectDurableObjectBindings = (config, unnamed, malformed) => {
   const durableObjects = recordOf(config["durable_objects"], "durable_objects", malformed);
   const out = [];
   for (const entry of entriesOf(durableObjects["bindings"], "durable_objects.bindings", malformed)) {
-    const { name: binding, wrongType } = bindingNameOf(entry, "name", "durable_objects.bindings", malformed);
-    if (wrongType) {
-      continue;
-    }
+    const binding = bindingNameOf(entry, "name", "durable_objects.bindings", { malformed, unnamed }, "durable_objects");
     if (binding === void 0) {
-      unnamed.push("durable_objects");
       continue;
     }
     const className = readString(entry, "class_name");
@@ -197,23 +191,15 @@ var collectQueueBindings = (config, unnamed, malformed) => {
   const queues = recordOf(config["queues"], "queues", malformed);
   const out = [];
   for (const entry of entriesOf(queues["producers"], "queues.producers", malformed)) {
-    const { name: binding, wrongType } = bindingNameOf(entry, "binding", "queues.producers", malformed);
-    if (wrongType) {
-      continue;
-    }
+    const binding = bindingNameOf(entry, "binding", "queues.producers", { malformed, unnamed });
     if (binding === void 0) {
-      unnamed.push("queues.producers");
       continue;
     }
     out.push({ binding, resource: readString(entry, "queue"), type: "queue_producer" });
   }
   for (const entry of entriesOf(queues["consumers"], "queues.consumers", malformed)) {
-    const { name: queue, wrongType: queueWrongType } = bindingNameOf(entry, "queue", "queues.consumers", malformed);
-    if (queueWrongType) {
-      continue;
-    }
+    const queue = bindingNameOf(entry, "queue", "queues.consumers", { malformed, unnamed });
     if (queue === void 0) {
-      unnamed.push("queues.consumers");
       continue;
     }
     out.push({ binding: queue, resource: queue, type: "queue_consumer" });
@@ -277,7 +263,7 @@ var buildBindingManifest = (config) => {
 
 // packages/cli/src/util/cloud-client.ts
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join as joinNative, relative } from "node:path";
+import { isAbsolute, join as joinNative, relative, sep } from "node:path";
 
 // node_modules/.pnpm/@visulima+fs@7.0.3_@visulima+yaml@2.0.0_json5@2.2.3_jsonc-parser@3.3.1_smol-toml@1.9.1/node_modules/@visulima/fs/dist/index.js
 import { createRequire as h } from "node:module";
@@ -1644,7 +1630,7 @@ var assetFilesOf = (root) => {
       const path = `${prefix}${entry.name}`;
       const real = realpathSync(full);
       const inside = relative(realRoot, real);
-      if (inside.startsWith("..") || isAbsolute(inside)) {
+      if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
         throw new Error(`asset "/${path}" is a symlink that leads outside the assets directory`);
       }
       if (statSync(real).isDirectory()) {

@@ -60,15 +60,14 @@ describe("isD1Database", () => {
 
 describe("withD1IndexIntrospection", () => {
     it("passes ordinary statements through to the real binding", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
-        const { database, prepared } = fakeD1([]);
+        const { database } = fakeD1([]);
 
         withD1IndexIntrospection(database).prepare("SELECT 1");
 
         // Untouched: the shim must not become a general-purpose query interceptor.
         expect(database.prepare).toHaveBeenCalledWith("SELECT 1");
-        expect(prepared).toEqual(["SELECT 1"]);
     });
 
     it("keeps other methods callable, bound to the real binding", () => {

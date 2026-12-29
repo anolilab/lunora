@@ -61,6 +61,42 @@ const setup = () => {
     };
 };
 
+/** The `support` Workflow binding, recording the runs it terminates and the wakes it delivers. */
+const recordingBinding = (options: { failWakes?: number } = {}) => {
+    const terminated: string[] = [];
+    const woken: { id: string; type: string }[] = [];
+    let failures = options.failWakes ?? 0;
+
+    return {
+        binding: {
+            create: async () => {
+                return { id: "unused" };
+            },
+            get: async (id: string) => {
+                return {
+                    sendEvent: async (event: { payload: unknown; type: string }) => {
+                        if (failures > 0) {
+                            failures -= 1;
+
+                            throw new Error("workflow service unavailable");
+                        }
+
+                        woken.push({ id, type: event.type });
+                    },
+                    status: async () => {
+                        return { status: "running" };
+                    },
+                    terminate: async () => {
+                        terminated.push(id);
+                    },
+                };
+            },
+        },
+        terminated,
+        woken,
+    };
+};
+
 describe("onConcurrentRun: queue", () => {
     it("parks runs behind the one in flight and hands the thread over in FIFO order", async () => {
         expect.assertions(7);
@@ -341,16 +377,7 @@ describe("agent loop — a handoff whose reply was lost", () => {
         expect.assertions(5);
 
         const { run, start, thread } = setup();
-        const woken: { id: string; type: string }[] = [];
-        const binding = {
-            get: async (id: string) => {
-                return {
-                    sendEvent: async (event: { payload: unknown; type: string }) => {
-                        woken.push({ id, type: event.type });
-                    },
-                };
-            },
-        };
+        const { binding, woken } = recordingBinding();
 
         // wf-a is in flight with wf-b parked behind it.
         await start("wf-a");
@@ -400,42 +427,6 @@ describe("agent loop — a handoff whose reply was lost", () => {
         expect(woken).toStrictEqual([{ id: "wf-b", type: "agent-dequeue:thread-1:wf-b" }]);
     });
 });
-
-/** The `support` Workflow binding, recording the runs it terminates and the wakes it delivers. */
-const recordingBinding = (options: { failWakes?: number } = {}) => {
-    const terminated: string[] = [];
-    const woken: { id: string; type: string }[] = [];
-    let failures = options.failWakes ?? 0;
-
-    return {
-        binding: {
-            create: async () => {
-                return { id: "unused" };
-            },
-            get: async (id: string) => {
-                return {
-                    sendEvent: async (event: { payload: unknown; type: string }) => {
-                        if (failures > 0) {
-                            failures -= 1;
-
-                            throw new Error("workflow service unavailable");
-                        }
-
-                        woken.push({ id, type: event.type });
-                    },
-                    status: async () => {
-                        return { status: "running" };
-                    },
-                    terminate: async () => {
-                        terminated.push(id);
-                    },
-                };
-            },
-        },
-        terminated,
-        woken,
-    };
-};
 
 describe("cancel under onConcurrentRun: queue", () => {
     const WAKE_B = { id: "wf-b", type: "agent-dequeue:thread-1:wf-b" };

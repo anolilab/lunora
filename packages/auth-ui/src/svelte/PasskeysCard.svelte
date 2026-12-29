@@ -52,8 +52,10 @@
             novalidate
             onsubmit={(event) => {
                 event.preventDefault();
-                void actions.add(name).then(() => {
-                    name = "";
+                void actions.add(name).then((ok) => {
+                    if (ok) {
+                        name = "";
+                    }
                 });
             }}
         >

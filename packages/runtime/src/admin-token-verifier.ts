@@ -99,12 +99,10 @@ interface AdminTokenGrant {
     until: number;
 }
 
-type CacheEntry = AdminTokenGrant;
-
 const createAdminTokenVerifier = ({ listNames, lookup, now = Date.now }: AdminTokenVerifierOptions): AdminTokenVerifier => {
     // Keyed by name AND digest, so a cached entry for one secret never vouches for another.
-    const verifiedUntil = new Map<string, CacheEntry>();
-    const refusedUntil = new Map<string, CacheEntry>();
+    const verifiedUntil = new Map<string, AdminTokenGrant>();
+    const refusedUntil = new Map<string, AdminTokenGrant>();
     // Bumped by `evict`. A lookup that started under an older epoch raced a revoke
     // (or create), so its answer is stale and is neither cached nor trusted.
     const epochs = new Map<string, number>();
@@ -135,7 +133,7 @@ const createAdminTokenVerifier = ({ listNames, lookup, now = Date.now }: AdminTo
         return true;
     };
 
-    const dropName = (cache: Map<string, CacheEntry>, name: string): void => {
+    const dropName = (cache: Map<string, AdminTokenGrant>, name: string): void => {
         for (const [key, entry] of cache) {
             if (entry.name === name) {
                 cache.delete(key);
@@ -310,4 +308,4 @@ const createAdminTokenVerifier = ({ listNames, lookup, now = Date.now }: AdminTo
 };
 
 export type { AdminTokenGrant, AdminTokenLookup, AdminTokenVerifier };
-export { ADMIN_TOKEN_CACHE_TTL_MS, ADMIN_TOKEN_NAME_REFRESH_MS, ADMIN_TOKEN_REFUSAL_TTL_MS, ADMIN_TOKEN_UNKNOWN_NAME_BURST, createAdminTokenVerifier };
+export { ADMIN_TOKEN_CACHE_TTL_MS, ADMIN_TOKEN_REFUSAL_TTL_MS, ADMIN_TOKEN_UNKNOWN_NAME_BURST, createAdminTokenVerifier };

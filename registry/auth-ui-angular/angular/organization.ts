@@ -18,17 +18,8 @@ import type { OrganizationSettingsField } from "../core/organization-settings";
 import { createOrganizationSettingsController } from "../core/organization-settings";
 import type { AuthOrganization, FormActions, FormState } from "../core/types";
 import { controllerSignal } from "./controller-signal";
-import { AuthCardComponent, AuthFieldComponent, FormBannerComponent, SubmitButtonComponent } from "./primitives";
+import { AuthCardComponent, AuthFieldComponent, FormBannerComponent, nextId, SubmitButtonComponent } from "./primitives";
 import { injectAuthUIContext } from "./provider";
-
-let organizationFieldId = 0;
-
-/** A DOM id per instance. Hoisted out of the template literal so the increment is a statement, not an expression buried in a string. */
-const nextId = (prefix: string): string => {
-    organizationFieldId += 1;
-
-    return `${prefix}${String(organizationFieldId)}`;
-};
 
 @Component({
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -119,7 +110,6 @@ class OrganizationsCardComponent {
     /** Delegates to the shared helper — Angular templates can only call members. */
     protected readonly firstLabel = firstLabel;
 
-    /** Delegates to the shared helper — Angular templates can only call members. */
     protected readonly rowActionLabel = rowActionLabel;
     // Per-instance ids: two cards on one page must not collide.
     protected readonly uid = nextId("lunora-auth-");
@@ -240,10 +230,8 @@ class OrganizationsCardComponent {
     `,
 })
 class MembersCardComponent {
-    /** Delegates to the shared helper — Angular templates can only call members. */
     protected readonly firstLabel = firstLabel;
 
-    /** Delegates to the shared helper — Angular templates can only call members. */
     protected readonly rowActionLabel = rowActionLabel;
     // Per-instance ids: two cards on one page must not collide.
     protected readonly uid = nextId("lunora-auth-");
@@ -258,15 +246,16 @@ class MembersCardComponent {
     protected readonly email = signal("");
     protected readonly role = signal<string>("member");
 
-    protected invite(): void {
+    protected async invite(): Promise<void> {
         const email = this.email().trim();
 
         if (email === "") {
             return;
         }
 
-        void this.actions.invite(email, this.role());
-        this.email.set("");
+        if (await this.actions.invite(email, this.role())) {
+            this.email.set("");
+        }
     }
 }
 

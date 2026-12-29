@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { RunShardWriteArgs, RunShardWriteResult, ShardDOState } from "../src/shard-do";
 import { ShardDO, TTL_SWEEP_INTERVAL_MS } from "../src/shard-do";
 import createSqliteExec from "./_helpers/node-sqlite";
+import makeState from "./_helpers/shard-state";
 
 /**
  * Declarative table-level TTL (`.ttl(field, { after })`). Covers the pure
@@ -42,11 +43,13 @@ class TtlShard extends ShardDO {
         return Promise.reject(new Error("handleRpc must not run"));
     }
 
-    protected override async runShardWrite(args: RunShardWriteArgs): Promise<RunShardWriteResult> {
+    // `headroom` reaches a real metered writer, so a test proves `pollTtlSweeps` threads the value.
+    protected override async runShardWrite(args: RunShardWriteArgs, headroom?: TransactionHeadroomTracker): Promise<RunShardWriteResult> {
         const writer = createShardContextDatabase({
             broadcast: (delta) => {
                 this.recordChangedTable(delta.table);
             },
+            headroom,
             schema: ttlSchema,
             sql: this.sql as never,
         });
@@ -144,13 +147,7 @@ describe("ttl sweep", () => {
             await writer.insert("otps", { _id: "o_past", code: "past", expiresAt: past }, { allowExplicitId: true });
             await writer.insert("otps", { _id: "o_future", code: "future", expiresAt: future }, { allowExplicitId: true });
 
-            const state: ShardDOState = {
-                acceptWebSocket() {},
-                getWebSockets() {
-                    return [];
-                },
-                storage: { sql: harness.sql as unknown as ShardDOState["storage"]["sql"] },
-            };
+            const state = makeState(harness);
             const shard = new TtlShard(state, {});
 
             // Advance the alarm — the shared poll alarm runs the TTL tier.
@@ -313,13 +310,7 @@ describe("ttl sweep", () => {
         const setup = (): { shard: BlockedShard; writer: DatabaseWriterLike } => {
             runShardMigrations(harness.sql, schema);
 
-            const state: ShardDOState = {
-                acceptWebSocket() {},
-                getWebSockets() {
-                    return [];
-                },
-                storage: { sql: harness.sql as unknown as ShardDOState["storage"]["sql"] },
-            };
+            const state = makeState(harness);
 
             return {
                 shard: new BlockedShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN }),
@@ -491,13 +482,7 @@ describe("ttl sweep", () => {
             await writer.insert(table, { _id: "a", lastSeen: stale }, { allowExplicitId: true });
             await writer.insert(table, { _id: "b", lastSeen: stale }, { allowExplicitId: true });
 
-            const state: ShardDOState = {
-                acceptWebSocket() {},
-                getWebSockets() {
-                    return [];
-                },
-                storage: { sql: harness.sql as unknown as ShardDOState["storage"]["sql"] },
-            };
+            const state = makeState(harness);
             const shard = new RaceShard(state, schema, { after: 30_000, field: "lastSeen", softDeleteField, table });
             const sweep = shard.alarm();
 
@@ -519,7 +504,7 @@ describe("ttl sweep", () => {
         });
     });
 
-    describe("alarm-path headroom (plan 207 step 2)", () => {
+    describe("alarm-path headroom", () => {
         const ADMIN_TOKEN = "s3cret-admin";
 
         const adminRequest = (functionPath: string, args: Record<string, unknown>, token?: string): Request => {
@@ -536,37 +521,11 @@ describe("ttl sweep", () => {
             });
         };
 
-        /**
-         * Unlike `TtlShard` above, this variant actually forwards the `headroom`
-         * `pollTtlSweeps` threads through `runShardWrite` into a REAL metered
-         * writer — proving the value-threading, not just the plumbing.
-         * `transactionLimits()` is overridden tiny so a sweep can be driven past
-         * it deterministically.
-         */
-        class MeteredTtlShard extends ShardDO {
-            // eslint-disable-next-line class-methods-use-this -- override stub; RPCs never dispatch in this test
-            public override handleRpc(): Promise<unknown> {
-                return Promise.reject(new Error("handleRpc must not run"));
-            }
-
+        /** `TtlShard` with a ceiling tiny enough that a sweep is driven past it deterministically. */
+        class MeteredTtlShard extends TtlShard {
             /** Test-only: `pollTtlSweeps` is protected; drive it directly rather than through the whole `alarm()` tick. */
             public runPollTtlSweeps(): Promise<number | undefined> {
                 return this.pollTtlSweeps();
-            }
-
-            protected override async runShardWrite(args: RunShardWriteArgs, headroom?: TransactionHeadroomTracker): Promise<RunShardWriteResult> {
-                const writer = createShardContextDatabase({
-                    broadcast: (delta) => {
-                        this.recordChangedTable(delta.table);
-                    },
-                    headroom,
-                    schema: ttlSchema,
-                    sql: this.sql as never,
-                });
-
-                await writer.delete(args.table, args.id ?? "");
-
-                return { id: args.id ?? null, op: args.op };
             }
 
             // eslint-disable-next-line class-methods-use-this -- resolved TTL policies for this schema
@@ -574,7 +533,7 @@ describe("ttl sweep", () => {
                 return [{ field: "expiresAt", table: "sessions" }];
             }
 
-            // eslint-disable-next-line class-methods-use-this -- deliberately tiny so a sweep pass can be driven past the ceiling
+            // eslint-disable-next-line class-methods-use-this -- override stub returning a constant
             protected override transactionLimits(): Partial<TransactionLimits> {
                 return { maxWrittenRows: 3 };
             }
@@ -591,13 +550,7 @@ describe("ttl sweep", () => {
                 await writer.insert("sessions", { _id: `s${String(index)}`, expiresAt: past, token: `t${String(index)}` }, { allowExplicitId: true });
             }
 
-            const state: ShardDOState = {
-                acceptWebSocket() {},
-                getWebSockets() {
-                    return [];
-                },
-                storage: { sql: harness.sql as unknown as ShardDOState["storage"]["sql"] },
-            };
+            const state = makeState(harness);
             const shard = new MeteredTtlShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
             const before = Date.now();
@@ -637,16 +590,7 @@ describe("ttl sweep", () => {
                 await writer.insert("sessions", { _id: `s${String(index)}`, expiresAt: NOW - 1000, token: `t${String(index)}` }, { allowExplicitId: true });
             }
 
-            const shard = new MeteredTtlShard(
-                {
-                    acceptWebSocket() {},
-                    getWebSockets() {
-                        return [];
-                    },
-                    storage: { sql: harness.sql as unknown as ShardDOState["storage"]["sql"] },
-                },
-                { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN },
-            );
+            const shard = new MeteredTtlShard(makeState(harness), { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
             await shard.runPollTtlSweeps();
 

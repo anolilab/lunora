@@ -1,6 +1,3 @@
-import { DatabaseSync } from "node:sqlite";
-
-import type { SqlExec } from "@lunora/shard-engine";
 import { v } from "@lunora/values";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -8,6 +5,7 @@ import type { FacadeEntry, FacadeWriterLike } from "../src/facade";
 import { bindTableFacade } from "../src/facade";
 import { createInProcessRuntime, resolveInProcessIdentity } from "../src/in-process";
 import { defineSchema, defineTable } from "../src/schema";
+import nodeSqlExec from "./_helpers/node-sqlite";
 
 /**
  * Nested relation writes through the table facade, over the real shard engine on `node:sqlite`:
@@ -49,18 +47,6 @@ const schema = defineSchema({
         };
     }),
 });
-
-const nodeSqlExec = (): SqlExec => {
-    const database = new DatabaseSync(":memory:");
-
-    return {
-        exec: <Row>(query: string, ...params: unknown[]) => {
-            const rows = database.prepare(query).all(...(params as never[])) as Row[];
-
-            return { one: () => rows[0] as Row, [Symbol.iterator]: () => rows[Symbol.iterator](), toArray: () => rows };
-        },
-    };
-};
 
 let runtime: ReturnType<typeof createInProcessRuntime>;
 let writer: ReturnType<ReturnType<typeof createInProcessRuntime>["createWriters"]>["database"];

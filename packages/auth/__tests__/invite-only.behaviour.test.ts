@@ -199,13 +199,12 @@ describe("inviteOnly", () => {
         });
 
         it("stores only a hash, and never the token itself", async () => {
-            expect.assertions(3);
+            expect.assertions(2);
 
             const token = await invite("ada@example.com");
             const row = invitationRow("ada@example.com");
             const stored = row?.["tokenHash"];
 
-            expect(typeof stored).toBe("string");
             // 32 CSPRNG bytes as base64url, hashed to a 64-character hex digest.
             expect(stored).toMatch(/^[\da-f]{64}$/);
             expect(JSON.stringify(row)).not.toContain(token);

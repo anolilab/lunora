@@ -65,6 +65,17 @@ const generateUnwired = (workdir: string): CodegenResult["generated"] => {
 const listenerModule = (...lines: string[]): string =>
     ['import { defineListener } from "./_generated/server.js";', 'import events from "./events.js";', "", ...lines, ""].join("\n");
 
+/** A fixture copy outside the workspace, where no `@lunora/server` resolves, plus one listener module. */
+const outsideWorkdir = (file: string, ...lines: string[]): string => {
+    const workdir = mkdtempSync(join(tmpdir(), "lunora-app-events-"));
+
+    workdirs.push(workdir);
+    cpSync(join(fixtureRoot, "lunora"), join(workdir, "lunora"), { filter: (source) => !source.includes("_generated"), recursive: true });
+    writeFileSync(join(workdir, "lunora", file), listenerModule(...lines));
+
+    return workdir;
+};
+
 describe("app-events fixture", () => {
     let generated: CodegenResult["generated"];
 
@@ -616,9 +627,7 @@ describe("app-events fixture", () => {
 
         expect(functions).not.toMatch(/installCompiledValidatorMap\(lunora_welcome_1\.sendWelcome\.args/u);
         // The registry entry the shard's sensitiveArgNames reads: the runtime validator carries no marker.
-        expect(functions).toMatch(
-            /"welcome:sendWelcome": \(lunora_welcome_\d+\.sendWelcome === undefined \? undefined : \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}\)/u,
-        );
+        expect(functions).toMatch(maskedEntry("welcome", "sendWelcome"));
     }, 300_000);
 
     it("drops an eager sensitive listener entry whose export a later save removed", () => {
@@ -661,9 +670,7 @@ describe("app-events fixture", () => {
             listenerModule("export const onToken = defineListener(events.tokenIssued, { handler: () => undefined });"),
         );
 
-        expect(generate(workdir).functions).toMatch(
-            /"tokens:onToken": \(lunora_tokens_\d+\.onToken === undefined \? undefined : \{ \.\.\.lunora_tokens_\d+\.onToken, sensitiveArgs: \["payload"\] \}\)/u,
-        );
+        expect(generate(workdir).functions).toMatch(maskedEntry("tokens", "onToken"));
     }, 300_000);
 
     it("masks the payload under every export name of a listener whose validator a helper returns", () => {
@@ -688,12 +695,8 @@ describe("app-events fixture", () => {
 
         const { functions, shard } = generate(workdir);
 
-        expect(functions).toMatch(
-            /"tokens:onToken": \(lunora_tokens_\d+\.onToken === undefined \? undefined : \{ \.\.\.lunora_tokens_\d+\.onToken, sensitiveArgs: \["payload"\] \}\)/u,
-        );
-        expect(functions).toMatch(
-            /"tokens:onTokenAlias": \(lunora_tokens_\d+\.onTokenAlias === undefined \? undefined : \{ \.\.\.lunora_tokens_\d+\.onTokenAlias, sensitiveArgs: \["payload"\] \}\)/u,
-        );
+        expect(functions).toMatch(maskedEntry("tokens", "onToken"));
+        expect(functions).toMatch(maskedEntry("tokens", "onTokenAlias"));
         expect(shard).toMatch(/"tokenIssued":\["tokens:onToken(?:Alias)?"\]/u);
     }, 300_000);
 
@@ -784,9 +787,7 @@ describe("app-events fixture", () => {
             'sendWelcome: FunctionReference<"action", { payload: {} & { name: string; userId: import("@lunora/values").Id<"users">; } }, void>',
         );
         // The shape is unread, so the payload stays masked.
-        expect(functions).toMatch(
-            /"welcome:sendWelcome": \(lunora_welcome_\d+\.sendWelcome === undefined \? undefined : \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}\)/u,
-        );
+        expect(functions).toMatch(maskedEntry("welcome", "sendWelcome"));
     }, 300_000);
 
     it("wires a listener whose event comes from a const copy of the wired catalog", () => {
@@ -832,9 +833,7 @@ export default catalog;
         const { functions } = generate(workdir);
 
         expect(functions).not.toMatch(/installCompiledValidatorMap\(lunora_welcome_\d+\.sendWelcome\.args/u);
-        expect(functions).toMatch(
-            /"welcome:sendWelcome": \(lunora_welcome_\d+\.sendWelcome === undefined \? undefined : \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}\)/u,
-        );
+        expect(functions).toMatch(maskedEntry("welcome", "sendWelcome"));
     }, 300_000);
 
     it("refuses a listener whose event comes from a catalog outside lunora/events.ts", () => {
@@ -958,9 +957,7 @@ export default catalog;
         const { functions } = generate(workdir);
 
         expect(functions).not.toMatch(/installCompiledValidatorMap\(lunora_welcome_\d+\.sendWelcome\.args/u);
-        expect(functions).toMatch(
-            /"welcome:sendWelcome": \(lunora_welcome_\d+\.sendWelcome === undefined \? undefined : \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}\)/u,
-        );
+        expect(functions).toMatch(maskedEntry("welcome", "sendWelcome"));
     }, 300_000);
 
     it("compiles no parser from a member a spread shape that code writes to may replace", () => {
@@ -1346,9 +1343,7 @@ export default catalog;
         const { functions } = generate(workdir);
 
         expect(functions).not.toMatch(/installCompiledValidatorMap\(lunora_welcome_\d+\.sendWelcome\.args/u);
-        expect(functions).toMatch(
-            /"welcome:sendWelcome": \(lunora_welcome_\d+\.sendWelcome === undefined \? undefined : \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}\)/u,
-        );
+        expect(functions).toMatch(maskedEntry("welcome", "sendWelcome"));
     }, 300_000);
 
     it("compiles the parser of a payload whose object fields a const holds that only the payload reads", () => {
@@ -1413,9 +1408,7 @@ export default catalog;
         const { functions } = generate(workdir);
 
         expect(functions).not.toMatch(/installCompiledValidatorMap\(lunora_welcome_\d+\.sendWelcome\.args/u);
-        expect(functions).toMatch(
-            /"welcome:sendWelcome": \(lunora_welcome_\d+\.sendWelcome === undefined \? undefined : \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}\)/u,
-        );
+        expect(functions).toMatch(maskedEntry("welcome", "sendWelcome"));
     }, 300_000);
 
     it("wires aliased and destructured listeners when the checker cannot type defineListener", () => {
@@ -1423,20 +1416,14 @@ export default catalog;
 
         // Outside the workspace no `@lunora/server` resolves, so defineListener types as `any`
         // and codegen reads the event from the written argument.
-        const workdir = mkdtempSync(join(tmpdir(), "lunora-app-events-"));
-
-        workdirs.push(workdir);
-        cpSync(join(fixtureRoot, "lunora"), join(workdir, "lunora"), { filter: (source) => !source.includes("_generated"), recursive: true });
-        writeFileSync(
-            join(workdir, "lunora", "aliased.ts"),
-            listenerModule(
-                "const signedUp = events.userSignedUp;",
-                "const { userSignedUp: renamed } = events;",
-                "",
-                "export const viaAlias = defineListener(signedUp, { handler: () => undefined });",
-                "export const viaDestructure = defineListener(renamed, { handler: () => undefined });",
-                "export const viaParentheses = defineListener((events).userSignedUp, { handler: () => undefined });",
-            ),
+        const workdir = outsideWorkdir(
+            "aliased.ts",
+            "const signedUp = events.userSignedUp;",
+            "const { userSignedUp: renamed } = events;",
+            "",
+            "export const viaAlias = defineListener(signedUp, { handler: () => undefined });",
+            "export const viaDestructure = defineListener(renamed, { handler: () => undefined });",
+            "export const viaParentheses = defineListener((events).userSignedUp, { handler: () => undefined });",
         );
 
         expect(generate(workdir).shard).toContain(
@@ -1449,15 +1436,6 @@ export default catalog;
 
         // Outside the workspace defineListener types as `any`, so the written member is all codegen
         // has, and `getter.event` names the wrapper's key, not an event.
-        const outsideWorkdir = (file: string, ...lines: string[]): string => {
-            const workdir = mkdtempSync(join(tmpdir(), "lunora-app-events-"));
-
-            workdirs.push(workdir);
-            cpSync(join(fixtureRoot, "lunora"), join(workdir, "lunora"), { filter: (source) => !source.includes("_generated"), recursive: true });
-            writeFileSync(join(workdir, "lunora", file), listenerModule(...lines));
-
-            return workdir;
-        };
         const unresolved = /defineListener needs its event written as `events.<name>`/u;
 
         expect(() =>

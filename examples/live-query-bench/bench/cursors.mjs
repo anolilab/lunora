@@ -17,7 +17,7 @@ import { LunoraClient } from "lunorash/client";
 
 import { api } from "#lunora/_generated/api";
 
-import { environment, parseNumber, percentiles } from "./common.mjs";
+import { createRunStamp, environment, parseNumber, percentiles } from "./common.mjs";
 import { creditFrame } from "./verify.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -49,10 +49,7 @@ const timeoutMs = parseNumber("timeout", values.timeout, { exclusive: true });
 const visitors = parseNumber("visitors", values.visitors, { integer: true, min: 1, max: 64 });
 const url = values.url;
 
-const runStamp = new Date()
-    .toISOString()
-    .replaceAll(":", "-")
-    .replace(/\.\d+Z$/, "Z");
+const runStamp = createRunStamp();
 const roomPrefix = values.room ?? `draw-${runStamp}`;
 const outDir = values.out ?? join(root, "results", `cursors-${runStamp}`);
 const t0 = performance.now();
@@ -75,9 +72,9 @@ const outcomeOf = (record) => {
 /**
  * Where a visitor's pointer is at sample `seq`. A pure function of the two, so the observer can check every frame it
  * receives against the sample it claims to hold.
- * @param {string} visitor the visitor's name
+ * @param {number} visitor the visitor's number
  * @param {number} seq the sample number
- * @returns {{ x: number, y: number }} the pointer position at that sample
+ * @returns {{ x: number, y: number, down: boolean }} the pointer position at that sample
  */
 const positionOf = (visitor, seq) => {
     const t = seq / hz;

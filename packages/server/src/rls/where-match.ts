@@ -15,25 +15,14 @@
  * {@link matchesOperators}. The truth table is pinned in
  * `__tests__/rls-null-semantics.test.ts`, every row of it produced by running
  * the compiled SQL on `node:sqlite` rather than reasoned about.
- *
- * Extracted from `./middleware` verbatim so the two compilers can be read side
- * by side; `matchesWhere` is still re-exported there for the in-process test
- * harness.
  */
 import { LunoraError } from "@lunora/errors";
-// `isPlainObject` comes from the wire codec rather than being re-declared here.
-// The prototype check it carries is load-bearing: a local `typeof === "object"`
-// variant counted a `Date`, a `Uint8Array` or a `Map` as a plain object, so
-// `isOperatorBag` saw zero own enumerable keys, its `every` was vacuously true,
-// and `matchesOperators` returned true having checked nothing — making
-// `where: { createdAt: someDate }` match EVERY row on the write-decision paths
-// and the JS reader instead of comparing by equality. The codec needs the exact
-// same predicate for the same reason (a class instance has no own enumerable
-// keys and would silently encode to `{}`). `Array.isArray` is subsumed: an
-// array's prototype is `Array.prototype`, not `Object.prototype`.
+// The wire codec's prototype check is load-bearing: a `typeof === "object"` test reads a `Date` or `Map`
+// as an empty operator bag, so `where: { createdAt: someDate }` would match EVERY row.
 import { isPlainObject, needsWireEncoding, WIRE_TAG } from "@lunora/wire";
 
 import { toBase64 } from "../../../../shared/base64";
+import { bytesOf } from "../../../../shared/bytes-of";
 import { isFieldPath, rangeOperandType, readFieldPath, rootOfFieldPath } from "../../../../shared/json-field-path";
 import { isRelationPredicate } from "../../../../shared/relation-operators";
 import type { WhereInput } from "./types";
@@ -118,13 +107,11 @@ const describeOperand = (value: unknown): string => {
  * Refuse an `undefined` comparison operand.
  *
  * `{ ownerId: undefined }` — or its long form `{ ownerId: { eq: undefined } }` —
- * is a dropped variable, not a predicate, and the SQL compiler treats it as one:
- * `compileComparator` deliberately does NOT fold `undefined` into `IS NULL` and
- * binds the placeholder instead, so the driver rejects the statement and the
- * mistake surfaces where it was made. The JS evaluator compared with `!==`, so
- * the same mistake quietly matched every row whose column was absent — and on a
- * write gate that is a row admitted by a policy that never really ran. Same
- * failure, made loud in the same place.
+ * is a dropped variable, not a predicate. The SQL compiler does NOT fold it into
+ * `IS NULL`: `compileComparator` binds the placeholder, so the driver rejects the
+ * statement. This is the same loud failure here, where a plain `!==` would match
+ * every row whose column is absent, admitting on a write gate a row the policy
+ * never checked.
  */
 const assertOperandDefined = (field: string, operator: string, value: unknown): void => {
     if (value === undefined) {
@@ -235,15 +222,6 @@ const foldsOrderDifferently = (left: string, right: string): boolean => {
 /** A column range orders a boolean as 0 or 1 in SQL, which this matcher refuses to coerce. */
 const ordersBooleanInSql = (documentValue: unknown, operand: unknown): boolean =>
     !isSqlNull(documentValue) && (typeof operand === "boolean" || typeof documentValue === "boolean");
-
-/** The bytes of a byte value (an `ArrayBuffer` or a view of one), or `undefined` for anything else. */
-const bytesOf = (value: unknown): Uint8Array | undefined => {
-    if (value instanceof ArrayBuffer) {
-        return new Uint8Array(value);
-    }
-
-    return ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : undefined;
-};
 
 /**
  * SQL orders the stored encodings, not JS values: a pair of different types (a number sorts below
@@ -356,13 +334,10 @@ const matchesOrderedOperators = (field: string, documentValue: unknown, operator
 /**
  * Read an `in`/`notIn` operand as a list, refusing anything else.
  *
- * Mirrors the SQL compiler's `compileInList`, which throws for exactly this
- * reason: a scalar there compiled to `1 = 1` and dropped the restriction. The JS
- * evaluator's `notIn` used to do the same silently — a policy written to keep
- * `admin` rows out admitted one on WRITE — while the same predicate on a SQL
- * read raised `BAD_REQUEST`. Refused rather than widened to a one-element list,
- * so a caller never gets a predicate whose meaning depends on a coercion they
- * did not ask for.
+ * Mirrors the SQL compiler's `compileInList`, which throws: a scalar compiled to
+ * `1 = 1` would drop the restriction, and a write policy written to keep rows out
+ * would admit them. Refused rather than widened to a one-element list, so a
+ * predicate's meaning never depends on a coercion the caller did not ask for.
  *
  * An `undefined` MEMBER is refused for the reason {@link assertOperandDefined}
  * gives: it is a dropped variable, and neither engine gives it a defensible
@@ -452,10 +427,8 @@ const sqlConflates = (left: unknown, right: unknown, sqlRead: SqlRead): boolean 
  * whether the unknown member was the match), FALSE otherwise.
  *
  * `notIn` is exactly {@link kleeneNot} of this, which is what `NOT IN` renders.
- * That mirror is what `in` was missing: `[null, "admin"].includes(null)` is
- * `true` in JS, so a NULL cell PASSED a membership check SQL excludes
- * unconditionally — the write admitted a row every read of the same policy then
- * hid.
+ * Hence no bare `includes` here: `[null, "admin"].includes(null)` is `true`, so a
+ * write would admit a row that every read of the same policy hides.
  */
 const matchesInList = (field: string, documentValue: unknown, list: ReadonlyArray<unknown>, sqlRead: SqlRead): Ternary => {
     if (list.length === 0) {
@@ -477,10 +450,6 @@ const matchesInList = (field: string, documentValue: unknown, list: ReadonlyArra
     return list.some((item) => isSqlNull(item) || (sqlRead && undecided(item))) ? UNKNOWN : FALSE;
 };
 
-/**
- * Evaluate the membership + text comparators (`in`/`notIn`/`contains`/`isNull`)
- * of an operator bag.
- */
 const ASCII_UPPER = /[A-Z]/gu;
 
 /** SQLite's `lower()`: only ASCII letters fold, so `Σ` stays as it is. */
@@ -594,21 +563,19 @@ const matchesEqualityOperators = (field: string, documentValue: unknown, operato
  * a caller mistake and has to be loud whatever the other clauses decide.
  *
  * **Parity with `where-sql.ts`, and where it stops.** The operator set, the NULL
- * behaviour of each one and the refusal of malformed operands all match the
- * compiler case by case, verified against SQLite — the pinned truth table lives
- * in `__tests__/rls-null-semantics.test.ts`, the empty-group shapes (`{}`,
- * `{ AND: [] }`, `{ OR: [] }`, an `OR` holding `allowAll()`, `{ NOT: {} }`) in
- * `__tests__/rls-empty-shapes.test.ts`. Two known divergences remain, neither
- * of them about NULL:
+ * behaviour of each one and the refusal of malformed operands (a non-list `AND`
+ * or `OR`, a non-boolean `isNull`: `BAD_REQUEST` in both, so neither reader can
+ * serve what the other denies) match the compiler case by case, verified against
+ * SQLite. The pinned truth table is in `__tests__/rls-null-semantics.test.ts`, the
+ * empty-group shapes (`{}`, `{ AND: [] }`, `{ OR: [] }`, an `OR` holding
+ * `allowAll()`, `{ NOT: {} }`) in `__tests__/rls-empty-shapes.test.ts`. One known
+ * divergence remains, and it is not about NULL:
  *
  * - `contains` is case-SENSITIVE in {@link matchesWhere} and case-insensitive in
  * SQL, which folds both sides (`instr(lower(…), lower(…))`). The forbid checks
  * read through {@link provesWhere}, and the `query()` filter through
  * {@link keepsWhere} under a `NOT`, which leave a case-only match undecided, so
  * no forbidden row survives a stricter comparison.
- *
- * A malformed group (`{ AND: "junk" }`) and a non-boolean `isNull` operand are refused with
- * `BAD_REQUEST` here and in the compiler alike, so neither reader can serve what the other denies.
  */
 const matchesOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>, foldCase: SqlRead = false): Ternary =>
     kleeneAnd(
@@ -706,7 +673,7 @@ const readersDisagree = (where: WhereInput): boolean =>
         }
 
         if (key === "AND" || key === "OR") {
-            return Array.isArray(value) ? [...(value as unknown[])].some((branch) => readersDisagree((branch ?? {}) as WhereInput)) : key === "AND";
+            return Array.isArray(value) ? (value as unknown[]).some((branch) => readersDisagree((branch ?? {}) as WhereInput)) : key === "AND";
         }
 
         if (key !== "NOT") {

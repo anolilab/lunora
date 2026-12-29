@@ -30,6 +30,7 @@
  * first, deletes once every write landed, and a retried commit re-applies them.
  */
 import { toBase64 } from "../../../shared/base64";
+import { toHex } from "../../../shared/hex";
 import type { StorageObject, WorkerOptions } from "./create-worker";
 import { LunoraError } from "./errors";
 import type { SectionRow, StorageRecord } from "./export-sections";
@@ -48,9 +49,9 @@ import {
     undeclaredBucket,
 } from "./export-sections";
 import type { ImportRowError } from "./import-stream";
-import type { ChunkRecord, StagingStore } from "./section-chunks";
+import type { ChunkRecord, StagingStore, Where } from "./section-chunks";
 import { assertWholeChunk, chunkKey, collectChunks, parseChunk, seal, stagedChunks, stagingStore, unseal, uploadMultipart } from "./section-chunks";
-import { STORAGE_UPLOAD_MAX_BODY_BYTES, toHex } from "./storage-admin-routes";
+import { STORAGE_UPLOAD_MAX_BODY_BYTES } from "./storage-admin-routes";
 
 /** The sections a replace can make exact, by the name the header lists them under. */
 type ReplaceSection = "auth" | "kv" | "storage";
@@ -82,8 +83,6 @@ interface SessionRef {
     generation: string;
     session: string;
 }
-
-type Where = { bucket?: string };
 
 /** Where all of one session's chunks live. */
 const sessionStagingPrefix = (ref: SessionRef): string => `${SESSION_STAGING_PREFIX}${ref.session}/${ref.generation}/`;

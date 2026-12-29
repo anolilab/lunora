@@ -10,12 +10,8 @@ import discoverImageDeliveryUrlAccesses from "../../src/discover/image-delivery-
 let workdir: string;
 let project: Project;
 
-const write = (name: string, source: string): string => {
-    const path = join(workdir, "lunora", name);
-
-    writeFileSync(path, source, "utf8");
-
-    return path;
+const write = (name: string, source: string): void => {
+    writeFileSync(join(workdir, "lunora", name), source, "utf8");
 };
 
 describe("discoverImageDeliveryUrlAccesses", () => {
@@ -89,7 +85,7 @@ describe("discoverImageDeliveryUrlAccesses", () => {
         expect(discoverImageDeliveryUrlAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
     });
 
-    it("ignores a shorthand { key } property", () => {
+    it("records a shorthand { key } property", () => {
         expect.assertions(1);
 
         write(
@@ -97,6 +93,6 @@ describe("discoverImageDeliveryUrlAccesses", () => {
             `export const url = query(async ({ ctx, args }) => { const key = args.url; return buildImageDeliveryUrl({ baseUrl: ctx.config.cdn, key }); });`,
         );
 
-        expect(discoverImageDeliveryUrlAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
+        expect(discoverImageDeliveryUrlAccesses(project, join(workdir, "lunora"))).toHaveLength(1);
     });
 });

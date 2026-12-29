@@ -5,8 +5,6 @@ import type { Plan, SubscriptionLike } from "../../src/core";
 import BillingPanel from "../../src/svelte/BillingPanel.svelte";
 import PricingTable from "../../src/svelte/PricingTable.svelte";
 
-/** The same behaviours as the React suite, against the same core. */
-
 const PLANS: ReadonlyArray<Plan> = [
     { blurb: "Get going", currency: "USD", features: ["projects"], id: "free", name: "Free", priceMinor: 0, seats: 1 },
     { blurb: "For a team", currency: "USD", features: ["projects", "export"], id: "pro", name: "Pro", priceId: "price_pro", priceMinor: 2900, seats: 10 },

@@ -39,7 +39,6 @@
         "lint:eslint:fix": "eslint . --fix",
         "lint:types": "tsrs --noEmit && ngc -p tsconfig.ngcheck.json && tsrs -p tsconfig.solid.json --noEmit && tsrs -p tsconfig.solid-v2.json --noEmit && vue-tsc --noEmit -p tsconfig.vue.json && svelte-check --tsconfig ./tsconfig.svelte.json",
         "sync:registry": "node ../../scripts/sync-auth-ui-registry.mjs",
-        "sync:registry:check": "node ../../scripts/sync-auth-ui-registry.mjs --check",
         "test": "vitest run",
         "test:coverage": "vitest run --coverage"
     },

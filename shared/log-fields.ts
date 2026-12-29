@@ -6,9 +6,11 @@
  * `@lunora/config`, and `@lunora/studio` — which sit on different tiers with no
  * acceptable runtime dependency edge between them — share ONE implementation of
  * field rendering/normalization instead of the byte-identical copies they would
- * otherwise hand-mirror. Keep this genuinely zero-dependency (only built-ins) so
- * inlining into each `dist` stays sound.
+ * otherwise hand-mirror. Keep this genuinely zero-dependency (built-in and
+ * relative `shared/` imports only) so inlining into each `dist` stays sound.
  */
+
+import { isPlainObject } from "./is-plain-object";
 
 /** Structured, filterable key/value fields attached to a `ctx.log` line. */
 export type LogFields = Record<string, unknown>;
@@ -19,7 +21,7 @@ export type LogFields = Record<string, unknown>;
  * by calling the Error's own `toString()`: a subclass can override that to include
  * its stack, which must not reach a span or metric attribute.
  */
-export const errorHeadlineOf = (error: Error): string => {
+export const errorHeadlineOf = (error: { message: string; name: string }): string => {
     const name = String(error.name);
     const message = String(error.message);
 
@@ -109,16 +111,6 @@ const MAX_ERROR_SCAN_DEPTH = 8;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
-    if (!isRecord(value)) {
-        return false;
-    }
-
-    const proto: unknown = Object.getPrototypeOf(value);
-
-    return proto === Object.prototype || proto === null;
-};
-
 /**
  * Whether `value` is or holds an `Error` in its plain objects and arrays. Asked
  * before serializing, so a field without one keeps `JSON.stringify`'s fast path.
@@ -141,7 +133,7 @@ const containsError = (value: unknown, depth = 0, visited = new WeakSet<object>(
         return value.some((item) => containsError(item, depth + 1, visited));
     }
 
-    return isPlainRecord(value) && Object.values(value).some((child) => containsError(child, depth + 1, visited));
+    return isPlainObject(value) && Object.values(value).some((child) => containsError(child, depth + 1, visited));
 };
 
 /** A value `JSON.stringify` can write: itself, a bigint's digits, or `undefined` (left out) for one it throws on, such as a cycle. */
@@ -292,7 +284,7 @@ const encodeTree = (value: unknown, encoding: Encoding, depth: number, errorDept
         return encoding.errors === "full" ? loggedErrorAt(value, encoding, errorDepth) : errorHeadlineOf(value);
     }
 
-    if (typeof value !== "object" || value === null || depth >= MAX_ERROR_SCAN_DEPTH || !(Array.isArray(value) || isPlainRecord(value))) {
+    if (typeof value !== "object" || value === null || depth >= MAX_ERROR_SCAN_DEPTH || !(Array.isArray(value) || isPlainObject(value))) {
         return jsonSafe(value);
     }
 
@@ -446,9 +438,6 @@ export const parseLoggedError = (value: unknown): LoggedError | undefined => {
     return error !== undefined && (typeof error.stack === "string" || error.cause !== undefined || Array.isArray(error.errors)) ? error : undefined;
 };
 
-/** `Name: message`, the one-line form of a logged Error. */
-const errorHeadline = (error: LoggedError): string => (error.message === "" ? error.name : `${error.name}: ${error.message}`);
-
 /** A stack's first line that is only an error name: V8's header for an Error with an empty message. */
 const BARE_NAME_HEADER = /^[\w$.]+$/u;
 
@@ -487,7 +476,7 @@ const stackFrames = (error: LoggedError): string[] => {
  */
 const errorChain = (error: LoggedError, indent: string, depth = 0): string[] => {
     const nested = `${indent}  `;
-    const lines = [errorHeadline(error), ...stackFrames(error).map((frame) => `${nested}${frame}`)];
+    const lines = [errorHeadlineOf(error), ...stackFrames(error).map((frame) => `${nested}${frame}`)];
     const member = (label: string, value: unknown): string => {
         const inner = nestedError(value);
 
@@ -495,7 +484,7 @@ const errorChain = (error: LoggedError, indent: string, depth = 0): string[] => 
             return `${indent}${label}: ${stringifyFieldValue(value)}`;
         }
 
-        return `${indent}${label}: ${depth >= MAX_ERROR_DEPTH ? errorHeadline(inner) : errorChain(inner, nested, depth + 1).join("\n")}`;
+        return `${indent}${label}: ${depth >= MAX_ERROR_DEPTH ? errorHeadlineOf(inner) : errorChain(inner, nested, depth + 1).join("\n")}`;
     };
 
     if (Array.isArray(error.errors)) {
@@ -636,7 +625,7 @@ export const readLogFields = (fields: unknown): { errors: [string, LoggedError][
             errors.push(...nested);
         } else {
             errors.push([key, error]);
-            pairs.push(`${key}=${errorHeadline(error)}`);
+            pairs.push(`${key}=${errorHeadlineOf(error)}`);
         }
     }
 

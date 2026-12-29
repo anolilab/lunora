@@ -65,14 +65,10 @@ interface PitrRestoreArgs {
 }
 
 /** Error thrown when the runtime doesn't expose the native PITR API (local dev / non-SQLite DO). */
-const pitrUnavailable = (): Error =>
-    Object.assign(
-        new Error("native PITR is unavailable here (local dev or a non-SQLite Durable Object); use `lunora backup restore` for off-platform recovery"),
-        {
-            code: "PITR_UNAVAILABLE",
-            name: "LunoraError",
-            status: 409,
-        },
+const pitrUnavailable = (): LunoraError =>
+    new LunoraError(
+        "PITR_UNAVAILABLE",
+        "native PITR is unavailable here (local dev or a non-SQLite Durable Object); use `lunora backup restore` for off-platform recovery",
     );
 
 /** Normalise a time arg (epoch-ms number or ISO string) into what `getBookmarkForTime` accepts. */

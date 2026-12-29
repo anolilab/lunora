@@ -3,11 +3,10 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { AuthClient, AuthResponse, AuthUIConfig } from "../../src/core";
+import type { AuthClient, AuthUIConfig } from "../../src/core";
 import { resetAuthConfigDiscovery, resetFlowWarnings } from "../../src/core";
 import { AuthUIProvider, AvatarCard, LinkedAccountsCard, UserButton } from "../../src/react";
-
-const ok = <T,>(data: T = null as T): Promise<AuthResponse<T>> => Promise.resolve({ data, error: null });
+import { ok } from "../fake-client";
 
 const stubClient = (overrides: Partial<Record<string, unknown>> = {}): AuthClient =>
     ({
@@ -145,7 +144,7 @@ describe("avatarCard", () => {
 
         // Without somewhere to put the bytes there is no upload to offer, and
         // <ProfileCard>'s URL field is the honest fallback.
-        expect(screen.queryByRole("button", { name: "Upload photo" })).toBeNull();
+        expect(screen.queryByLabelText("Upload photo")).toBeNull();
     });
 
     it("uploads a picked file and stores the returned URL", async () => {
@@ -156,18 +155,9 @@ describe("avatarCard", () => {
 
         const file = new File(["x"], "a.png", { type: "image/png" });
 
-        // Queried by selector, not by label: the input is deliberately out of
-        // the accessibility tree and the tab order, because the visible button
-        // beside it is the control — a focusable 1px-clipped input would be a
-        // second tab stop with nowhere visible to draw its focus ring.
+        // Queried by selector: the file input has no role.
         fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, { target: { files: [file] } });
 
-        // Both assertions live inside the one `waitFor`: the accept-list check
-        // is async now (it shares `isAcceptedImage` with the organization-logo
-        // controller), so `upload` and the follow-up `updateUser` land a
-        // microtask apart from the `fireEvent.change` that triggered them —
-        // asserting `updateUser` outside `waitFor` raced its own retry count
-        // against `expect.assertions`, which this avoids entirely.
         await waitFor(() => {
             expect(upload).toHaveBeenCalledWith(file);
             expect(client.updateUser).toHaveBeenCalledWith({ image: "https://cdn.example.com/a.png" });

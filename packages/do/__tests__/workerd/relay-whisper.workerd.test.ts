@@ -1,6 +1,8 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+import waitFor from "./wait-for";
+
 /**
  * Plan 075 Phase 2 — the owner↔relay whisper hub over real Durable Objects.
  *
@@ -18,23 +20,6 @@ interface OpenSocket {
     frames: { data?: unknown; topic?: string; type: string }[];
     ws: WebSocket;
 }
-
-const waitFor = async (predicate: () => boolean, attempts = 120, intervalMs = 15): Promise<void> => {
-    for (let index = 0; index < attempts; index += 1) {
-        if (predicate()) {
-            return;
-        }
-
-        // eslint-disable-next-line no-await-in-loop -- polling loop must wait between predicate checks
-        await new Promise((resolve) => {
-            setTimeout(resolve, intervalMs);
-        });
-    }
-
-    if (!predicate()) {
-        throw new Error("waitFor: predicate never became true");
-    }
-};
 
 const open = async (stub: DurableObjectStub, room: string): Promise<OpenSocket> => {
     const upgrade = await stub.fetch(`https://${room}.internal/_ws`, { headers: { Upgrade: "websocket", "x-lunora-shard-binding": BINDING } });
@@ -67,7 +52,7 @@ const dataOf = (socket: OpenSocket): unknown[] => whispersOf(socket).map((frame)
 
 describe("relay whisper hub (workerd e2e)", () => {
     it("fans a whisper across owner + relay DOs without echoing the sender", async () => {
-        expect.assertions(6);
+        expect.assertions(5);
 
         const owner = env.SHARD.get(env.SHARD.idFromName("room-1"));
         const relay = env.SHARD.get(env.SHARD.idFromName("room-1::relay::0"));
@@ -99,13 +84,9 @@ describe("relay whisper hub (workerd e2e)", () => {
 
                 return r1.frames.some((frame) => frame.type === "whisper" && (frame.data as { probe?: number } | undefined)?.probe !== undefined);
             },
-            60,
-            40,
+            { intervalMs: 40, timeoutMs: 2400 },
         );
 
-        const r1Probe = whispersOf(r1).find((frame) => (frame.data as { probe?: number }).probe !== undefined);
-
-        expect(r1Probe).toBeDefined(); // relay socket received an owner-originated whisper
         expect(whispersOf(r2).some((frame) => (frame.data as { probe?: number }).probe !== undefined)).toBe(true); // the relay's other socket too
         expect(whispersOf(o1).some((frame) => (frame.data as { probe?: number }).probe !== undefined)).toBe(false); // owner sender excluded
     });
@@ -137,8 +118,7 @@ describe("relay whisper hub (workerd e2e)", () => {
 
                 return b1.frames.some((frame) => frame.type === "whisper" && (frame.data as { probe?: number } | undefined)?.probe !== undefined);
             },
-            80,
-            40,
+            { intervalMs: 40, timeoutMs: 3200 },
         );
 
         expect(whispersOf(b1).some((frame) => (frame.data as { probe?: number }).probe !== undefined)).toBe(true); // the OTHER relay got it

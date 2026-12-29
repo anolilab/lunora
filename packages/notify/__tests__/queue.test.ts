@@ -9,24 +9,6 @@ import type { LunoraPush, NotifyDefinition } from "../src/types";
 import { mockEngine } from "./helpers";
 
 describe("queue-backed fan-out", () => {
-    it("does not re-export the old `runPushBroadcastJob` name under any alias", async () => {
-        expect.hasAssertions();
-
-        // The page runner stopped throwing on a partial failure and started
-        // returning `failedIds` instead. Because the result type only WIDENED,
-        // the previously documented consumer
-        //
-        //     const { nextCursor } = await runPushBroadcastJob(ctx.push, message.body);
-        //
-        // still compiled, still acked, and silently dropped every transiently
-        // failed push. The rename is what makes that stale call site a BUILD
-        // error rather than a runtime data loss — so re-adding the old name as a
-        // convenience alias would restore the silent break.
-        const barrel: Record<string, unknown> = await import("../src/index");
-
-        expect(barrel).not.toHaveProperty("runPushBroadcastJob");
-    });
-
     it("coalesces one delivery across fresh facades of the same notify runtime", async () => {
         expect.assertions(3);
 

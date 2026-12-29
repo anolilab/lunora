@@ -51,6 +51,20 @@ const schema: SchemaLike = {
 
 let harness: ReturnType<typeof createD1Exec>;
 
+const ledgerSchema: SchemaLike = {
+    tables: {
+        ledger: {
+            indexes: [],
+            shape: { blob: col("bytes"), cents: col("bigint") },
+            shardMode: { kind: "global" } as never,
+        },
+    },
+};
+
+const createLedger = (): void => {
+    harness.ddl(`CREATE TABLE "ledger" ("id" TEXT PRIMARY KEY, "_creationTime" INTEGER NOT NULL, "blob" BLOB, "cents" TEXT)`);
+};
+
 describe("d1 introspect", () => {
     beforeEach(async () => {
         harness = createD1Exec();
@@ -111,26 +125,15 @@ describe("d1 introspect", () => {
         it("wire-encodes bigint / bytes columns so the JSON transport can carry them", async () => {
             expect.assertions(3);
 
-            const wireSchema: SchemaLike = {
-                tables: {
-                    ledger: {
-                        indexes: [],
-                        shape: { blob: col("bytes"), cents: col("bigint") },
-                        shardMode: { kind: "global" } as never,
-                    },
-                },
-            };
-
-            harness.ddl(`CREATE TABLE "ledger" ("id" TEXT PRIMARY KEY, "_creationTime" INTEGER NOT NULL, "blob" BLOB, "cents" TEXT)`);
+            createLedger();
             await harness.exec.run(`INSERT INTO "ledger" VALUES ('l1', 1, X'070809', '9007199254740993')`, []);
 
-            const page = await readGlobalTablePage(harness.exec, wireSchema, { table: "ledger" });
+            const page = await readGlobalTablePage(harness.exec, ledgerSchema, { table: "ledger" });
 
             // `decodeGlobalRow` hands back a real `bigint` and `ArrayBuffer`.
             // Undecorated, the studio's JSON transport THREW on the former and
             // turned the latter into `{}`.
-            const wireJson = JSON.stringify(page.rows);
-            const roundTripped = decodeWire(JSON.parse(wireJson)) as Record<string, unknown>[];
+            const roundTripped = overJson(page.rows) as Record<string, unknown>[];
 
             expect(roundTripped).toHaveLength(1);
             expect(roundTripped[0]?.["cents"]).toBe(9_007_199_254_740_993n);
@@ -327,15 +330,6 @@ describe("d1 introspect", () => {
             expect(page.total).toBe(1);
             expect(page.rows[0]).toMatchObject({ email: "ada@example.com", id: "u1", passwordHash: "•••" });
         });
-
-        it("allows an eq filter on a schema `.global()` table (not redacted, so the guard is bypassed)", async () => {
-            expect.assertions(2);
-
-            const page = await readGlobalTablePage(harness.exec, schema, { filters: [{ column: "name", value: "Acme" }], table: "organizations" });
-
-            expect(page.total).toBe(1);
-            expect(page.rows[0]).toMatchObject({ _id: "o1", name: "Acme" });
-        });
     });
 
     describe("facetGlobalColumn", () => {
@@ -370,20 +364,10 @@ describe("d1 introspect", () => {
         it("a bytes facet survives JSON transport instead of flattening to {}", async () => {
             expect.assertions(1);
 
-            const wireSchema: SchemaLike = {
-                tables: {
-                    ledger: {
-                        indexes: [],
-                        shape: { blob: col("bytes"), cents: col("bigint") },
-                        shardMode: { kind: "global" } as never,
-                    },
-                },
-            };
-
-            harness.ddl(`CREATE TABLE "ledger" ("id" TEXT PRIMARY KEY, "_creationTime" INTEGER NOT NULL, "blob" BLOB, "cents" TEXT)`);
+            createLedger();
             await harness.exec.run(`INSERT INTO "ledger" VALUES ('l1', 1, X'070809', '1')`, []);
 
-            const facet = await facetGlobalColumn(harness.exec, wireSchema, { column: "blob", table: "ledger" });
+            const facet = await facetGlobalColumn(harness.exec, ledgerSchema, { column: "blob", table: "ledger" });
             const overTheWire = overJson(facet) as { values: { count: number; value: unknown }[] };
 
             expect([...new Uint8Array(overTheWire.values[0]?.value as ArrayBuffer)]).toStrictEqual([7, 8, 9]);
@@ -392,20 +376,10 @@ describe("d1 introspect", () => {
         it("a bytes facet value drills back down through the eq filter it came from", async () => {
             expect.assertions(2);
 
-            const wireSchema: SchemaLike = {
-                tables: {
-                    ledger: {
-                        indexes: [],
-                        shape: { blob: col("bytes"), cents: col("bigint") },
-                        shardMode: { kind: "global" } as never,
-                    },
-                },
-            };
-
-            harness.ddl(`CREATE TABLE "ledger" ("id" TEXT PRIMARY KEY, "_creationTime" INTEGER NOT NULL, "blob" BLOB, "cents" TEXT)`);
+            createLedger();
             await harness.exec.run(`INSERT INTO "ledger" VALUES ('l1', 1, X'070809', '1'), ('l2', 2, X'0a', '5')`, []);
 
-            const facet = await facetGlobalColumn(harness.exec, wireSchema, { column: "blob", table: "ledger" });
+            const facet = await facetGlobalColumn(harness.exec, ledgerSchema, { column: "blob", table: "ledger" });
             const clicked = (overJson(facet) as { values: { value: unknown }[] }).values.find(
                 (entry) => [...new Uint8Array(entry.value as ArrayBuffer)].join(",") === "7,8,9",
             );
@@ -413,7 +387,7 @@ describe("d1 introspect", () => {
             // The whole reason the facet's value is the STORED scalar is that a
             // click sends it straight back as a filter. Flattened to `{}` by JSON
             // it bound an empty object and matched nothing.
-            const page = await readGlobalTablePage(harness.exec, wireSchema, { filters: [{ column: "blob", value: clicked?.value }], table: "ledger" });
+            const page = await readGlobalTablePage(harness.exec, ledgerSchema, { filters: [{ column: "blob", value: clicked?.value }], table: "ledger" });
 
             expect(page.total).toBe(1);
             expect(page.rows[0]?.["_id"]).toBe("l1");
@@ -422,26 +396,18 @@ describe("d1 introspect", () => {
         it("decodes a bigint facet and matches a typed number against the stored key", async () => {
             expect.assertions(4);
 
-            const wireSchema: SchemaLike = {
-                tables: {
-                    ledger: {
-                        indexes: [],
-                        shape: { blob: col("bytes"), cents: col("bigint") },
-                        shardMode: { kind: "global" } as never,
-                    },
-                },
-            };
-
-            harness.ddl(`CREATE TABLE "ledger" ("id" TEXT PRIMARY KEY, "_creationTime" INTEGER NOT NULL, "blob" BLOB, "cents" TEXT)`);
+            createLedger();
             await harness.exec.run(`INSERT INTO "ledger" VALUES ('l1', 1, X'01', ?), ('l2', 2, X'02', ?)`, [sqliteEncode(10n), sqliteEncode(200n)]);
 
-            const facet = overJson(await facetGlobalColumn(harness.exec, wireSchema, { column: "cents", table: "ledger" })) as { values: { value: unknown }[] };
+            const facet = overJson(await facetGlobalColumn(harness.exec, ledgerSchema, { column: "cents", table: "ledger" })) as {
+                values: { value: unknown }[];
+            };
 
             expect(facet.values.map((entry) => entry.value).toSorted((a, b) => Number(a) - Number(b))).toStrictEqual([10n, 200n]);
 
             // The operator's typed `200` arrives as a number; the facet click as a bigint.
-            const typed = await readGlobalTablePage(harness.exec, wireSchema, { filters: [{ column: "cents", value: 200 }], table: "ledger" });
-            const clicked = await readGlobalTablePage(harness.exec, wireSchema, { filters: [{ column: "cents", value: 10n }], table: "ledger" });
+            const typed = await readGlobalTablePage(harness.exec, ledgerSchema, { filters: [{ column: "cents", value: 200 }], table: "ledger" });
+            const clicked = await readGlobalTablePage(harness.exec, ledgerSchema, { filters: [{ column: "cents", value: 10n }], table: "ledger" });
 
             expect(typed.total).toBe(1);
             expect(typed.rows[0]?.["_id"]).toBe("l2");

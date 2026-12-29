@@ -44,11 +44,9 @@ describe("policyScaffolder", () => {
         expect.assertions(3);
 
         const fetchMock = vi.fn<(input: string, init: { body: string; method: string }) => Promise<unknown>>().mockResolvedValue({
-            json: async () => {
-                return { diagnostics: [], fileName: "invoices.policies.ts", ok: true };
-            },
             ok: true,
             status: 200,
+            text: async () => JSON.stringify({ diagnostics: [], fileName: "invoices.policies.ts", ok: true }),
         });
 
         vi.stubGlobal("fetch", fetchMock);
@@ -91,6 +89,30 @@ describe("policyScaffolder", () => {
 
         await waitFor(() => {
             expect(screen.getByTestId("policy-scaffolder")).toBeDefined();
+        });
+    });
+
+    it("shows the host's plain-text refusal instead of a JSON parse error", async () => {
+        expect.hasAssertions();
+
+        vi.stubGlobal(
+            "fetch",
+            vi.fn().mockResolvedValue({
+                ok: false,
+                status: 403,
+                text: async () => "forbidden: loopback only",
+            }),
+        );
+
+        render(<PolicyScaffolder />);
+
+        fireEvent.click(screen.getByTestId("policy-scaffolder-new"));
+        fireEvent.change(screen.getByTestId("policy-scaffolder-name"), { target: { value: "invoices" } });
+        fireEvent.change(screen.getByTestId("policy-scaffolder-table"), { target: { value: "invoices" } });
+        fireEvent.click(screen.getByTestId("policy-scaffolder-create"));
+
+        await waitFor(() => {
+            expect(document.body.textContent).toContain("forbidden: loopback only");
         });
     });
 });

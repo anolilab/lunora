@@ -82,19 +82,6 @@ interface ReactorStats {
 }
 
 /**
- * Observability columns and their DDL, in the order they must be added. Kept as
- * data so {@link migrateReactorState} adds exactly what a pragma check says is
- * missing, rather than repeating the same guard five times.
- */
-const OBSERVABILITY_COLUMNS: ReadonlyArray<readonly [string, string]> = [
-    ["runs", "runs INTEGER NOT NULL DEFAULT 0"],
-    ["suppressed", "suppressed INTEGER NOT NULL DEFAULT 0"],
-    ["errors", "errors INTEGER NOT NULL DEFAULT 0"],
-    ["last_ran_at", "last_ran_at INTEGER NOT NULL DEFAULT 0"],
-    ["last_error", "last_error TEXT"],
-];
-
-/**
  * Create the reactor-state table. Keyed by the reactor's registered function
  * path, which is stable across deploys — so a reactor keeps its baseline when
  * unrelated code changes, and correctly loses it (re-firing once) when it is
@@ -114,23 +101,6 @@ const migrateReactorState = (sql: SqlExec): void => {
             last_error TEXT
         )`,
     );
-
-    // The counter columns landed after the baseline ones, so a DO persisted
-    // between the two gets them added here (defaulted). Pragma-checked rather
-    // than blindly ALTERed so a fresh table — created above WITH the columns —
-    // doesn't raise "duplicate column"; same shape as the aggregate companion's
-    // `__count__` backfill in `ctx-db-migrations.ts`.
-    const existing = new Set(
-        runDrizzle<{ name: string }>(sql, dsql`PRAGMA table_info(${dsql.identifier(REACTOR_STATE_TABLE)})`)
-            .toArray()
-            .map((column) => column.name),
-    );
-
-    for (const [column, definition] of OBSERVABILITY_COLUMNS) {
-        if (!existing.has(column)) {
-            runDrizzle(sql, dsql`ALTER TABLE ${dsql.identifier(REACTOR_STATE_TABLE)} ADD COLUMN ${dsql.raw(definition)}`);
-        }
-    }
 };
 
 /**

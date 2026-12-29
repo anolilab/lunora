@@ -180,7 +180,7 @@ const createRawSqlStore = (options: SqlStoreOptions): RateLimitStore => {
     const table = options.table ?? "_lunora_rate_limits";
 
     runSql(sql, `CREATE TABLE IF NOT EXISTS "${table}" (k TEXT PRIMARY KEY, value REAL NOT NULL, ts INTEGER NOT NULL, prev REAL)`);
-    // Table shape change: the sweep's range scan on `ts`. Partial on `value >= 0` so a debt row is never indexed.
+    // The sweep's range scan on `ts`. Partial on `value >= 0` so a debt row is never indexed.
     runSql(sql, `CREATE INDEX IF NOT EXISTS "${table}_ts" ON "${table}" (ts) WHERE value >= 0`);
 
     return {
@@ -234,20 +234,8 @@ const createRawSqlStore = (options: SqlStoreOptions): RateLimitStore => {
 const createSqlStore = (options: SqlStoreOptions): RateLimitStore => withLosslessKeys(createRawSqlStore(options));
 
 /**
- * The READ slice — everything the store needs to answer `RateLimiter.getValue`
- * and `check`, which the docs describe as projecting the stored value forward to
- * the current clock. A `QueryCtx`'s `ctx.db` is a reader and satisfies this.
- *
- * Split out because requiring the writer for a pure read meant "how many
- * requests does this user have left" could not be answered from a query context
- * at all — every remaining-quota display had to cast, and a cast that appears
- * often enough stops carrying information. The distinction was already in the
- * methods: `getValue`/`check` read, `limit`/`reset` write.
- *
- * `findFirst` rather than `query(table).withIndex(...)`: a `.global()` table's
- * reader has no `withIndex`, so the indexed builder failed every read there.
- * `findFirst` routes to whichever backend owns the table, and an equality on the
- * key column still uses its index.
+ * The read slice `getValue`/`check` need, satisfied by a `QueryCtx`'s `ctx.db`. It uses `findFirst`, not
+ * `query(table).withIndex(...)`, because a `.global()` table's reader has no `withIndex`.
  */
 interface RateLimitDatabaseReader {
     findFirst: (table: string, args?: { where?: Record<string, unknown> }) => Promise<Record<string, unknown> | null>;
@@ -338,10 +326,9 @@ const isConflict = (error: unknown): boolean => (error as { code?: unknown } | n
  *     .index("by_ts", ["ts"])
  * ```
  *
- * **Table shape change:** `by_ts` is new. The sweep finds expired rows through it.
- * A table declared without it still works, but each sweep scans every row. Apps
- * that already declared the table add the index. The sweep deletes at most 32
- * expired rows per sweep; a reserved debt (negative `value`) is never deleted.
+ * The sweep needs the `by_ts` index to find expired rows: a table declared without
+ * it still works, but each sweep scans every row. The sweep deletes at most 32
+ * expired rows; a reserved debt (negative `value`) is never deleted.
  * The ORM index cannot be partial, so debts stay in it: many old debts make each
  * sweep read past them. Reserves are rare, so this is accepted.
  *
@@ -542,17 +529,8 @@ const createRawDatabaseStore = (options: DatabaseStoreOptions): RateLimitStore =
 const createDatabaseStore = (options: DatabaseStoreOptions): RateLimitStore => withLosslessKeys(createRawDatabaseStore(options));
 
 /**
- * Read-only counterpart to {@link createDatabaseStore}, for a query context.
- *
- * `get` behaves identically — same table, index and key column — so
- * `RateLimiter.getValue` / `check` report exactly what the writing store would.
- * `set` and `delete` are the only difference: they throw rather than silently
- * doing nothing, because a limiter that appears to consume budget and does not
- * is worse than one that refuses.
- *
- * This mirrors the split Lunora already makes for `ctx.storage`, which is a
- * `ReadOnlyStorage` in a query and a full `Storage` in an action — the
- * capability difference is visible in the type instead of discovered at runtime.
+ * Read-only counterpart to {@link createDatabaseStore}, for a query context. `set` and `delete` throw: a limiter that
+ * appears to consume budget and does not is worse than one that refuses.
  */
 const createReadOnlyDatabaseStore = (options: ReadOnlyDatabaseStoreOptions): RateLimitStore => {
     const reject = (operation: string): never => {

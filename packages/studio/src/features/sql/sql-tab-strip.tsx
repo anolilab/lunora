@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 
+import { Icon } from "../../components/ui/icon";
 import { useT } from "../../i18n/i18n-context";
 import type { SqlTabStripModel } from "./hooks/use-sql-editor-tabs";
 import TabButton from "./sql-tab-button";
@@ -10,13 +11,9 @@ import { MAX_TABS } from "./sql-tabs";
  * bulk close-others / close-to-right / close-all operations with their unsaved-work
  * discard confirm.
  *
- * Takes the sixteen model fields it renders as one `Pick`, rather than sixteen
- * loose props that would restate the hook's shape without decoupling anything. The
- * `Pick` is the point: handing over the whole `SqlEditorTabsModel` would also hand
- * the strip the panel's write path into tab state (`patchActiveTab`,
- * `patchActiveOutput`, `unlinkQuery`) and the active tab's run output, none of which
- * it renders. `onSelect` stays separate because switching tabs also closes the
- * editor's completion popover, which is the panel's concern, not the strip's.
+ * Takes a `Pick` of the model so the panel's write path into tab state and the run
+ * output stay out of the strip. `onSelect` is separate because switching tabs also
+ * closes the editor's completion popover, which is the panel's concern.
  */
 const SqlTabStrip = ({ model, onSelect }: { readonly model: SqlTabStripModel; readonly onSelect: (id: string) => void }): ReactElement => {
     const t = useT();
@@ -64,18 +61,7 @@ const SqlTabStrip = ({ model, onSelect }: { readonly model: SqlTabStripModel; re
                     title={t("New tab")}
                     type="button"
                 >
-                    <svg
-                        aria-hidden="true"
-                        className="size-4"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={1.7}
-                        viewBox="0 0 24 24"
-                    >
-                        <path d="M12 5v14M5 12h14" />
-                    </svg>
+                    <Icon className="size-4" d="M12 5v14M5 12h14" strokeWidth={1.7} />
                 </button>
             </div>
 

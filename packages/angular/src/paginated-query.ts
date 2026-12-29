@@ -2,13 +2,20 @@ import type { Injector, Signal } from "@angular/core";
 import { computed, DestroyRef, inject, signal } from "@angular/core";
 import type { FunctionReference, LunoraClient, SubscriptionError, SubscriptionErrorCallback, Unsubscribe } from "@lunora/client";
 import type { Page, PaginationResult, PaginationStatus } from "@lunora/client/pagination";
-import { applyLoadMore, classifyPageFailure, derivePaginationStatus, headPage, initialPages, isHeadPage, rebalance } from "@lunora/client/pagination";
-import { stableWireKey } from "@lunora/wire";
+import {
+    applyLoadMore,
+    buildPageArgs,
+    buildPageKey,
+    classifyPageFailure,
+    derivePaginationStatus,
+    headPage,
+    initialPages,
+    isHeadPage,
+    rebalance,
+} from "@lunora/client/pagination";
 
 import { resolveLunoraClient } from "./client";
 import { attachReactiveArgs, shouldOpenSubscription } from "./platform";
-
-// ── Shared types ────────────────────────────────────────────────────────────
 
 /** The args a paginated query exposes minus the framework-supplied page cursor. */
 type PaginatedArgs<F extends FunctionReference> = Omit<ArgsOfRaw<F>, "paginationOpts">;
@@ -19,24 +26,6 @@ type PageItemOf<F extends FunctionReference> = ReturnTypeOf<F> extends { page: (
 // Simplified helper types that don't pull in the full Lunora client type machinery.
 type ArgsOfRaw<F extends FunctionReference> = F extends FunctionReference<"query", infer A> ? A : never;
 type ReturnTypeOf<F extends FunctionReference> = F extends FunctionReference<"query", unknown, infer R> ? R : never;
-
-// ── Page key helpers ────────────────────────────────────────────────────────
-
-// Key pages with the repo's canonical `stableWireKey` (keys sorted at every
-// depth, wire-typed args tokenized) rather than raw `JSON.stringify`, so two
-// structurally-equal arg records built with a different key order collapse to
-// one key instead of opening a duplicate subscription — matching the client's
-// own `SubscriptionRegistry.key`.
-const buildPageKey = (functionPath: string, pageArgs: Record<string, unknown>): string => `${functionPath}::${stableWireKey(pageArgs)}`;
-
-const buildPageArgs = (page: Page, baseArgs: Record<string, unknown>): Record<string, unknown> => {
-    return {
-        ...baseArgs,
-        paginationOpts: { cursor: page.lower, endCursor: page.upper, numItems: page.numItems },
-    };
-};
-
-// ── Core pagination engine ──────────────────────────────────────────────────
 
 /** The signal-backed handle {@link usePaginatedCore} returns. */
 interface PaginatedCore<F extends FunctionReference> {
@@ -81,18 +70,8 @@ const usePaginatedCore = <F extends FunctionReference>(
     /** Set by a silent `INVALID_CURSOR` restart, cleared by the next frame for a page past the head. */
     let restartedSinceLoad = false;
 
-    /**
-     * Each active subscription entry, keyed in `activeSubs` by the page key it
-     * was opened under. `loadMore` re-keys a pinned page by closing the old
-     * subscription and opening a fresh one (see below), so `currentKey` is set
-     * once at creation and only read thereafter — never reassigned in place.
-     */
-    interface SubEntry {
-        currentKey: string;
-        unsub: Unsubscribe;
-    }
-
-    const activeSubs = new Map<string, SubEntry>();
+    /** Each open page subscription's unsubscribe, keyed by page key. */
+    const activeSubs = new Map<string, Unsubscribe>();
     const resultsByKey = new Map<string, PaginationResult<PageItemOf<F>>>();
     const pendingPageKeys = new Set<string>();
 
@@ -160,18 +139,18 @@ const usePaginatedCore = <F extends FunctionReference>(
         }
 
         // Close stale subscriptions.
-        for (const [originalKey, entry] of activeSubs) {
-            if (!wantedKeys.has(entry.currentKey)) {
-                entry.unsub();
-                activeSubs.delete(originalKey);
-                resultsByKey.delete(entry.currentKey);
+        for (const [key, unsubscribe] of activeSubs) {
+            if (!wantedKeys.has(key)) {
+                unsubscribe();
+                activeSubs.delete(key);
+                resultsByKey.delete(key);
                 // A page closed before its first result would hold the split/join gate shut until the args change.
-                pendingPageKeys.delete(entry.currentKey);
+                pendingPageKeys.delete(key);
             }
         }
 
         // Open new subscriptions for pages that have no active sub.
-        const coveredKeys = new Set([...activeSubs.values()].map((subEntry) => subEntry.currentKey));
+        const coveredKeys = new Set(activeSubs.keys());
 
         for (const page of currentPages) {
             const pageArgs = buildPageArgs(page, narrowedArgs);
@@ -181,24 +160,19 @@ const usePaginatedCore = <F extends FunctionReference>(
                 continue;
             }
 
-            const entry: SubEntry = {
-                currentKey: key,
-                unsub: undefined as unknown as Unsubscribe,
-            };
-
             pendingPageKeys.add(key);
 
             const unsub = client.subscribe(
                 reference,
                 pageArgs as never,
                 (value) => {
-                    resultsByKey.set(entry.currentKey, value as PaginationResult<PageItemOf<F>>);
+                    resultsByKey.set(key, value as PaginationResult<PageItemOf<F>>);
 
-                    if (restartedSinceLoad && pages().some((candidate) => !isHeadPage(candidate) && pageKeyOf(candidate) === entry.currentKey)) {
+                    if (restartedSinceLoad && pages().some((candidate) => !isHeadPage(candidate) && pageKeyOf(candidate) === key)) {
                         restartedSinceLoad = false;
                     }
 
-                    pendingPageKeys.delete(entry.currentKey);
+                    pendingPageKeys.delete(key);
                     error.set(undefined);
 
                     doRebuildPageResults();
@@ -258,15 +232,14 @@ const usePaginatedCore = <F extends FunctionReference>(
                 },
             );
 
-            entry.unsub = unsub;
-            activeSubs.set(key, entry);
+            activeSubs.set(key, unsub);
             coveredKeys.add(key);
         }
     };
 
     // `client.subscribe` replays a cached value to the new subscriber
     // SYNCHRONOUSLY — the callback fires before `subscribe` returns, i.e. before
-    // the entry's `unsub` handle and `activeSubs` slot above are set. If that
+    // the handle is recorded in `activeSubs` above. If that
     // replay empties `pendingPageKeys` and `rebalance` returns a new layout, the
     // callback re-enters `syncSubscriptions` against half-populated bookkeeping.
     // Re-entering the open loop there would duplicate still-wanted subs and orphan
@@ -310,8 +283,8 @@ const usePaginatedCore = <F extends FunctionReference>(
     doRebuildPageResults();
 
     const teardown = (): void => {
-        for (const entry of activeSubs.values()) {
-            entry.unsub();
+        for (const unsubscribe of activeSubs.values()) {
+            unsubscribe();
         }
 
         activeSubs.clear();
@@ -364,16 +337,16 @@ const usePaginatedCore = <F extends FunctionReference>(
         if (oldTail && newPinnedPage) {
             const oldKey = pageKeyOf(oldTail);
             const newKey = pageKeyOf(newPinnedPage);
-            const entry = activeSubs.get(oldKey);
+            const unsubscribe = activeSubs.get(oldKey);
 
-            if (entry && oldKey !== newKey) {
+            if (unsubscribe && oldKey !== newKey) {
                 const carried = resultsByKey.get(oldKey);
 
                 if (carried) {
                     resultsByKey.set(newKey, carried);
                 }
 
-                entry.unsub();
+                unsubscribe();
                 activeSubs.delete(oldKey);
                 resultsByKey.delete(oldKey);
                 pendingPageKeys.delete(oldKey);
@@ -445,17 +418,11 @@ const useReactivePaginatedCore = <F extends FunctionReference>(
             active()?.loadMore(numberItems);
         },
         pageResults: computed(() => active()?.pageResults() ?? []),
-        // No core exists during SSR, where the platform gate above refuses to attach. Falling back to `false` there while `status` falls back to
-        // `"LoadingFirstPage"` made both public pagination APIs report
-        // `isLoading === true` for a getter that resolves to `"skip"` — the exact
-        // spinner-forever this branch fixes for the attached case. Read the getter
-        // instead; it is the same source `attachReactiveArgs` would have used.
+        // With no core (SSR), read the getter so a `"skip"` getter still reports skipped.
         skipped: computed(() => active()?.skipped() ?? baseArgs() === "skip"),
         status: computed(() => active()?.status() ?? "LoadingFirstPage"),
     };
 };
-
-// ── Paginated query options & result ────────────────────────────────────────
 
 /**
  * Options for the paginated query — part of the experimental `@lunora/angular` API and may change without a major version bump.
@@ -538,8 +505,6 @@ export interface InfiniteQueryResult<T> {
     /** The pagination status. */
     status: Signal<PaginationStatus>;
 }
-
-// ── Public API ──────────────────────────────────────────────────────────────
 
 /**
  * Subscribe to a reactively-paginated query and grow the feed page by page.

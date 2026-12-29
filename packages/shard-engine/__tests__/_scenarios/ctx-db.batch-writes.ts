@@ -141,7 +141,7 @@ const runBatchWriteScenarios = (factory: () => SqlHarness): void => {
             });
 
             it("skipDuplicates turns unique breaches into null results without failing the batch", async () => {
-                expect.assertions(4);
+                expect.assertions(3);
 
                 const { writer } = setupWriter();
 
@@ -158,7 +158,6 @@ const runBatchWriteScenarios = (factory: () => SqlHarness): void => {
                 );
 
                 expect(second).toStrictEqual([null, expect.any(String)]);
-                expect(second[1]).not.toBeNull();
 
                 const page = await writer.findMany("messages", {});
 
@@ -456,10 +455,8 @@ const runBatchWriteScenarios = (factory: () => SqlHarness): void => {
             it("forwards allowExplicitId across the .global() boundary (preserves _id on imports)", async () => {
                 expect.assertions(2);
 
-                // Regression for the thermos HIGH: the global branch must forward
-                // `allowExplicitId` to the D1 writer, else a trusted import into a
-                // `.global()` table is silently re-keyed. The mock honors the id only
-                // when the option is forwarded, so a dropped option yields "minted".
+                // The global branch must forward `allowExplicitId`, else a trusted import into a `.global()` table is
+                // re-keyed. The mock honors the id only when the option is forwarded.
                 const calls: { options: unknown }[] = [];
                 const globalDb = {
                     insert: async (_table: string, document: Record<string, unknown>, options?: { allowExplicitId?: boolean }) => {

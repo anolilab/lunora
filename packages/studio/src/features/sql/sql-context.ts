@@ -3,16 +3,8 @@
  * are, which tables the statement selects from, and what each qualifier
  * (`m.`, `messages.`) resolves to.
  *
- * Extracted because the editor grew two incompatible answers to the same
- * question. `sql-autocomplete.ts` resolved a `tbl.` qualifier by reading the
- * word behind the caret, which cannot see aliases at all — typing
- * `SELECT m.| FROM messages m` completed nothing. `sql-diagnostics.ts` then
- * needed real alias resolution to check qualified columns and built a second,
- * better one. Two modules in one directory disagreeing about what `m.` means is
- * the kind of split that produces "the linter says the column is wrong but
- * autocomplete won't offer the right one". Now both read from here, so the
- * autocomplete gains alias awareness for free and there is one place to fix when
- * someone writes `FROM a, b`.
+ * `sql-autocomplete.ts` and `sql-diagnostics.ts` share this resolver so they
+ * agree on what `m.` means.
  *
  * Deliberately NOT a parser: everything works off a literal/comment-masked copy
  * of the text, so offsets map back to the operator's draft exactly. See
@@ -169,4 +161,3 @@ const sqlContextOf = (draft: string, tables: ReadonlyArray<string>): SqlContext 
 };
 
 export { maskNonCode, sqlContextOf };
-export type { SqlContext };

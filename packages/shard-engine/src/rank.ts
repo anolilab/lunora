@@ -35,35 +35,13 @@
  * `backfillRankIndexes`.
  */
 
+import { encodeWire } from "@lunora/wire";
+
 import { matchesStaticWhere } from "./aggregate-sql";
 import { compareStrings } from "./aggregate-tally";
+import { NOT_EQ, resolveEqValue } from "./aggregates";
 import type { RankIndexDefinitionLike } from "./schema-types";
 import { serializeSqlValue } from "./serialize-sql";
-
-/** Sentinel returned by {@link resolvePartitionValue} when a field can't pin a single partition. */
-const NOT_RESOLVABLE = Symbol("not-resolvable");
-
-/**
- * Resolve a single partition field from the requested `where` value. Returns
- * the literal partition value, or the `NOT_RESOLVABLE` sentinel when a
- * non-equality operator means the index can't isolate one partition (caller
- * falls back to scanning).
- */
-const resolvePartitionValue = (value: unknown): unknown => {
-    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
-        const operatorKeys = Object.keys(value);
-
-        if (operatorKeys.length === 1 && operatorKeys[0] === "eq") {
-            return (value as { eq: unknown }).eq;
-        }
-
-        // Non-equality operators on a partition key — the index can't
-        // resolve a single partition; fall back to scan.
-        return NOT_RESOLVABLE;
-    }
-
-    return value;
-};
 
 /**
  * Canonical-JSON encoding of the partition tuple, matching the aggregate
@@ -82,7 +60,9 @@ const encodePartitionKey = (partitionBy: ReadonlyArray<string>, source: Record<s
         ordered[field] = source[field] ?? null;
     }
 
-    return JSON.stringify(ordered);
+    // Only bigint takes the wire form: JSON refuses it, so no stored key has one. A Date stays its ISO string,
+    // which is how the `__partition__` rows already written file it.
+    return JSON.stringify(ordered, (_key, value: unknown) => (typeof value === "bigint" ? encodeWire(value) : value));
 };
 
 /**
@@ -124,9 +104,9 @@ const resolveRankPartition = (index: RankIndexDefinitionLike, where: Record<stri
 
     for (const field of partitionBy) {
         if (field in requested) {
-            const value = resolvePartitionValue(requested[field]);
+            const value = resolveEqValue(requested[field]);
 
-            if (value === NOT_RESOLVABLE) {
+            if (value === NOT_EQ) {
                 return undefined;
             }
 
@@ -171,12 +151,6 @@ const rankKeyFromDocument = (
     return {
         partitionKey: encodePartitionKey(index.partitionBy ?? [], document_),
         rowId: document_["_id"] as string,
-        // Serialize each sort value the same way `syncRankIndexEntry` writes the
-        // stored `__sort_k<i>__` column, so a peer shard's comparison matches
-        // byte-for-byte. This also makes the values JSON-safe for the
-        // cross-shard RPC wire — `serializeSqlValue` turns bigint/Date/object
-        // into a string|number|null, where raw bigint would crash JSON.stringify
-        // and a raw Date would serialize to a different shape than the store.
         // eslint-disable-next-line unicorn/no-null -- mirrors syncRankIndexEntry: a missing field serializes via `?? null` so the stored and wire bytes agree
         sortValues: index.sortBy.map((key) => serializeSqlValue(document_[key.field] ?? null)),
     };

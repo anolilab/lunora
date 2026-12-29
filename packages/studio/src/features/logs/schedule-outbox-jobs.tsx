@@ -8,6 +8,7 @@ import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
 import { EmptyState } from "../../components/ui/empty-state";
+import { Icon } from "../../components/ui/icon";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import useShardQueue from "../../hooks/use-shard-queue";
 import { useT } from "../../i18n/i18n-context";
@@ -29,11 +30,7 @@ const OutboxEmptyState = (): ReactElement => {
     return (
         <EmptyState
             description={t("Jobs whose mutation committed but that the scheduler has not accepted yet wait here.")}
-            icon={
-                <svg aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.6} viewBox="0 0 24 24">
-                    <path d="M4 4h16v12H4zM4 16l4 4h8l4-4" />
-                </svg>
-            }
+            icon={<Icon d="M4 4h16v12H4zM4 16l4 4h8l4-4" />}
             testId="outbox-empty"
             title={t("Nothing is waiting for the scheduler.")}
         />

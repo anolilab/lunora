@@ -53,7 +53,6 @@ export {
     renderDropIndex,
     renderDropTable,
     renderMigrationFile,
-    validatorKindToSqlType,
 } from "./util/migration-diff";
 export { default as schemaIrToSnapshot } from "./util/schema-snapshot";
 export type { RecordedSpawn, SpawnDescriptor, Spawner, SpawnResult } from "./util/spawn";

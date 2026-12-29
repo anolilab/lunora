@@ -117,21 +117,9 @@ interface CodegenSafelyResult {
 }
 
 /**
- * Report a missing `schema.ts`, and — only on a watch-triggered run — escalate
- * it to the overlay. Extracted to keep {@link runCodegenSafely}'s cognitive
- * complexity within the repo's lint budget — no other behavior change from
- * inlining it.
- *
- * `overlay` is only ever passed on a watch-triggered run (the debounced
- * `onChange` callback in `configureServer`) — `buildStart` always calls
- * {@link runCodegenSafely} with `overlay` omitted, for both `vite build` and
- * `vite dev`. So its presence here IS the "just lost one" signal: at
- * `buildStart` a missing schema.ts is the normal state of an uninitialised
- * project (no `lunora init` yet, or a non-Lunora project) and must stay
- * silent beyond the warning. During a watch session it means schema.ts
- * disappeared out from under previously-generated output — `_generated/*`
- * now references a file that no longer exists — so surface it the same way
- * every other codegen failure in this function reaches the overlay.
+ * Report a missing `schema.ts`. `overlay` is passed only on watch runs: at `buildStart` a missing
+ * schema is normal (uninitialised or non-Lunora project) and only warns, while during a watch it
+ * means `_generated/*` is stale, so it reaches the error overlay too.
  */
 const reportMissingSchema = (schemaPath: string, logger: { warn: (message: string) => void }, overlay: OverlayCallbacks | undefined): void => {
     logger.warn(`${LUNORA_TAG} schema.ts not found at ${schemaPath} — codegen skipped`);
@@ -219,17 +207,7 @@ const runCodegenSafely = (
         // Shared with `@lunora/rspack` so the two agree on the presentation.
         reportCodegenFindings(result, logger);
 
-        // Codegen succeeded. The browser error overlay (if any was shown) is
-        // cleared by the single `full-reload` the change handler sends after a
-        // successful run — so there is nothing to do here. (Build mode passes no
-        // overlay at all.)
-
-        // Every level above is already logged; this only decides whether the
-        // caller escalates. `vite build` gates on it (same reason `lunora
-        // deploy` does: an ERROR advisory says a call throws at runtime, and a
-        // platform diagnostic says the emitted surface doesn't match the
-        // target) — `vite dev` never does, matching `lunora codegen`'s own
-        // advisory-outside-CI default.
+        // Everything above is already logged; only `vite build` escalates what is returned (see `buildStart`).
         return {
             blockingMessage: blockingFindingsMessage(result, { strictAdvisories: process.env[STRICT_ADVISORIES_ENV] !== "0" }),
             markerFailure,
@@ -279,18 +257,15 @@ const fingerprintGeneratedOutput = (directory: string): string => {
 };
 
 /**
- * Notify the dev environments after a successful codegen run — replacing the old
- * single, blanket browser `full-reload` that dropped every open WebSocket
- * subscription, optimistic-mutation layer, offline-queue entry, and form field
- * on every schema save (the worst default for a real-time framework).
+ * Notify the dev environments after a successful codegen run. There is no blanket
+ * browser `full-reload`: it would drop every open WebSocket subscription,
+ * optimistic-mutation layer, offline-queue entry and form field on each save.
  *
  * Non-runnable worker environments (workerd, run by `@cloudflare/vite-plugin`,
  * for which {@link isRunnableDevEnvironment} returns `false`) still get a scoped
  * `full-reload` on their own hot channel: the build-side `invalidateModule` loop
  * alone does not evict the remote runner's evaluated-module cache, so the worker
- * would keep serving the previous `_generated/*`. The scoped reload makes the
- * runner drop its cache and re-evaluate the fresh generated code. Astro uses the
- * same idiom for Cloudflare's workerd.
+ * would keep serving the previous `_generated/*`.
  *
  * The client/browser environment (always named `client`) is NOT reloaded. Vite's
  * granular module HMR already re-imports the changed `_generated/*` in place, and
@@ -301,19 +276,10 @@ const fingerprintGeneratedOutput = (directory: string): string => {
  * from a codegen error overlay, the client is reloaded once so the overlay is
  * cleared — a rare broken-to-fixed transition where a reload is expected, not a
  * per-keystroke one.
- *
- * Falls back to a browser `full-reload` only when there is genuinely no client
- * environment.
  */
 const notifyEnvironmentsAfterCodegen = (server: ViteDevServer, changedFile: string, clearErrorOverlay: boolean): void => {
-    // The value type of the `environments` record — captured so the client env
-    // can be tracked as possibly-absent (defensive; Vite always registers one).
-    let clientEnvironment: (typeof server.environments)[string] | undefined;
-
     for (const [name, environment] of Object.entries(server.environments)) {
         if (name === "client") {
-            clientEnvironment = environment;
-
             continue;
         }
 
@@ -327,12 +293,7 @@ const notifyEnvironmentsAfterCodegen = (server: ViteDevServer, changedFile: stri
         environment.hot.send({ path: "*", triggeredBy: changedFile, type: "full-reload" });
     }
 
-    if (clientEnvironment === undefined) {
-        // No client environment at all — fall back to a browser reload.
-        server.hot.send({ type: "full-reload" });
-
-        return;
-    }
+    const clientEnvironment = server.environments.client;
 
     if (clearErrorOverlay) {
         clientEnvironment.hot.send({ type: "full-reload" });
@@ -1146,17 +1107,9 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
                 }
             };
 
-            // A tsconfig DELETION can't be caught by the `normalized === findTsconfig(...)`
-            // check inside `onChange` above: `findTsconfig` re-walks the tree at
-            // call time, and by the time this fires the file is already gone, so
-            // the live walk resolves to a DIFFERENT config (a parent's) or
-            // `undefined` — never the deleted path, so that equality never
-            // matches and a cached Project built against the now-missing
-            // tsconfig would survive stale. Basename alone is enough here
-            // (no `findTsconfig` re-walk needed): over-invalidating on an
-            // unrelated tsconfig.json's removal costs a wasted rebuild, never
-            // a wrong one — the same "degrade only toward extra work" contract
-            // `readShapeMemoCursor`-style fallbacks in this repo already lean on.
+            // A deleted tsconfig cannot match `findTsconfig(...)` in `onChange`: the walk runs after the
+            // file is gone and finds a parent's config or `undefined`. Match on the basename instead;
+            // over-invalidating only costs a rebuild, while a surviving Project would be stale.
             const onConfigFileRemoved = (file: string): void => {
                 const normalized = resolve(file);
 

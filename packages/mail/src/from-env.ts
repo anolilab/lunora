@@ -15,7 +15,7 @@
  */
 import { LunoraError } from "@lunora/errors";
 
-import { isDevelopmentEnvironment } from "../../../shared/dev-environment";
+import { resolveCaptureFlag } from "../../../shared/dev-environment";
 import type { MailboxSink } from "./capture-transport";
 import { createCaptureTransport } from "./capture-transport";
 import type { CloudflareSend } from "./cloudflare-transport";
@@ -74,34 +74,7 @@ const requireStringEnv = (env: MailEnv, name: string): string => {
  * NOT fall back to "no SEND_EMAIL binding ⇒ capture" — a production deploy that
  * forgot the binding must fail loudly on send, not silently swallow mail.
  */
-const shouldCaptureMail = (env: MailEnv): boolean => {
-    const flag = env["LUNORA_MAIL_CAPTURE"];
-
-    if (typeof flag === "string") {
-        const normalized = flag.toLowerCase();
-
-        if (normalized === "1" || normalized === "true") {
-            return true;
-        }
-
-        if (normalized === "0" || normalized === "false") {
-            return false;
-        }
-
-        // Any other value (e.g. "yes", "on", a typo) is NOT an explicit override —
-        // fall through to environment detection rather than silently forcing
-        // capture off (which would send real provider mail from a dev box).
-        // eslint-disable-next-line no-console -- surface a likely-misconfigured flag rather than swallowing it
-        console.warn(
-            `@lunora/mail: unrecognized LUNORA_MAIL_CAPTURE value "${flag}" — expected "1"/"true" or "0"/"false"; falling back to environment detection.`,
-        );
-    }
-
-    // Every environment var that is set must look like dev. `some` captured a
-    // production deploy that also carried a leftover dev `NODE_ENV`,
-    // swallowing its password resets and OTPs; a non-dev value vetoes capture.
-    return isDevelopmentEnvironment(env);
-};
+const shouldCaptureMail = (env: MailEnv): boolean => resolveCaptureFlag(env, "LUNORA_MAIL_CAPTURE", "@lunora/mail");
 
 /**
  * Whether the "capture has nowhere to record" warning has already been emitted in
@@ -130,8 +103,6 @@ const createCaptureSink = (env: MailEnv, rootShard: string = DEFAULT_ROOT_SHARD,
                 // `NODE_ENV=test` or `ENVIRONMENT=local`, or a dev box missing the
                 // admin token, swallows every message — verification links, password
                 // resets and OTPs included — while returning a success-shaped id.
-                // The sibling RPC-failure branch below has always logged; this one
-                // returned the same sentinel with nothing in the tail to explain it.
                 if (!warnedNoCaptureTarget) {
                     warnedNoCaptureTarget = true;
                     // eslint-disable-next-line no-console -- one-time misconfiguration warning, mirrors the RPC-failure branch below

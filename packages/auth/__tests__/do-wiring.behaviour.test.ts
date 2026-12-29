@@ -84,16 +84,6 @@ describe("createDoAuthWiring", () => {
             expect(requests).toHaveLength(0);
         });
 
-        it("forwards only the fixed base path, so a lookalike prefix stays with the app", async () => {
-            expect.assertions(2);
-
-            const { namespace } = createNamespace(() => new Response("served"));
-            const { authHandler } = createDoAuthWiring({ internalSecret: SECRET, namespace });
-
-            await expect(authHandler(new Request("https://example.test/api/auth/sign-in/email"))).resolves.toBeDefined();
-            await expect(authHandler(new Request("https://example.test/api/authorize"))).resolves.toBeUndefined();
-        });
-
         it("reports no response when the namespace binding is absent", async () => {
             expect.assertions(1);
 

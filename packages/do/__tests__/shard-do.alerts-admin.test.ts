@@ -9,6 +9,7 @@ import { ALERTS_TICK_INTERVAL_MS } from "../src/alerts-runner";
 import type { ShardDOState } from "../src/shard-do";
 import DeclaredAlertsShard from "./_helpers/declared-alerts-shard";
 import createSqliteExec from "./_helpers/node-sqlite";
+import { sqliteTransaction } from "./_helpers/sqlite-transaction";
 
 /**
  * `__lunora_admin__:getAlerts` and `setAlertState`, driven through `fetch` so the real admin gate (the
@@ -118,22 +119,8 @@ describe("alert admin RPCs", () => {
                     return Promise.resolve();
                 },
                 sql: sql as unknown as ShardDOState["storage"]["sql"],
-                // The platform's atomic boundary, which the in-memory handle has no equivalent of: roll back when the closure throws.
-                transaction: async <T>(run: () => Promise<T>): Promise<T> => {
-                    harness.raw("BEGIN");
-
-                    try {
-                        const result = await run();
-
-                        harness.raw("COMMIT");
-
-                        return result;
-                    } catch (error) {
-                        harness.raw("ROLLBACK");
-
-                        throw error;
-                    }
-                },
+                // The platform's atomic boundary, which the in-memory handle has no equivalent of.
+                transaction: sqliteTransaction(harness),
             } as unknown as ShardDOState["storage"],
         };
     };
@@ -257,6 +244,29 @@ describe("alert admin RPCs", () => {
 
         expect(shard.changed).toContain(ALERT_STATE_TABLE);
         expect(shard.changed).toContain(ISSUE_STATE_TABLE);
+    });
+
+    it("still answers setAlertState when the audit write fails after the state was written", async () => {
+        expect.assertions(2);
+
+        const { hash, shard } = await notifiedShard();
+
+        vi.spyOn(shard as unknown as { recordAudit: () => void }, "recordAudit").mockImplementation(() => {
+            throw new Error("sqlite is full");
+        });
+
+        const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+        try {
+            const response = await shard.fetch(
+                adminRequest(ADMIN_FUNCTIONS.setAlertState, { rule: "new-errors", status: "resolved", subject: hash }, ADMIN_TOKEN),
+            );
+
+            expect(response.status).toBe(200);
+            expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("setAlertState audit write failed"), expect.any(Error));
+        } finally {
+            consoleError.mockRestore();
+        }
     });
 
     it("creates no alert table for a shard that declares no rules", async () => {

@@ -11,6 +11,7 @@
 import { LunoraError } from "@lunora/errors";
 import { decodeWire, encodeWire } from "@lunora/wire";
 
+import { abortDeadline } from "../../../shared/abort-deadline";
 import { parseRelayName } from "../../../shared/relay-name";
 import {
     REMOTE_DATA_ENVIRONMENT_VAR,
@@ -45,13 +46,6 @@ const stringVariable = (env: unknown, name: string): string | undefined => {
 };
 
 /**
- * How many times an `--allow-remote-writes` mutation runs again after a write conflict, read from the local worker
- * env: each conflict pulls the deployed change it collided with, so one retry usually succeeds, and running out
- * means the table is written faster than a round trip from the developer's machine.
- */
-const remoteWriteRetries = (env: unknown): number => envPositiveInt(env, "LUNORA_REMOTE_WRITE_RETRIES", 3);
-
-/**
  * The session's remote-data settings, or `undefined` when the worker was not started with `--remote-data`.
  * @throws LunoraError `REMOTE_DATA_UNAVAILABLE` when the proxy variable is set but the rest is missing or the URL is
  * not loopback: the key must never leave the machine, and a half-configured shard must not quietly serve local rows
@@ -78,7 +72,11 @@ const readRemoteDataConfig = (env: unknown): RemoteDataConfig | undefined => {
         throw new LunoraError("REMOTE_DATA_UNAVAILABLE", `${REMOTE_DATA_PROXY_VAR} must be an http:// loopback URL`);
     }
 
-    return { environment, key, proxyUrl, retries: remoteWriteRetries(env), writes: stringVariable(env, REMOTE_DATA_WRITES_VAR) === "1" };
+    // Each conflict pulls the deployed change it collided with, so one retry usually succeeds; running out means the
+    // table is written faster than a round trip from the developer's machine.
+    const retries = envPositiveInt(env, "LUNORA_REMOTE_WRITE_RETRIES", 3);
+
+    return { environment, key, proxyUrl, retries, writes: stringVariable(env, REMOTE_DATA_WRITES_VAR) === "1" };
 };
 
 /**
@@ -122,24 +120,13 @@ const refusedCommit = (
  */
 const REMOTE_DATA_FRAME_TIMEOUT_MS = 30_000;
 
-/** Aborts one frame after {@link REMOTE_DATA_FRAME_TIMEOUT_MS}: a timer rather than `AbortSignal.timeout`, whose clock a test cannot drive. */
-const frameDeadline = (): { clear: () => void; signal: AbortSignal } => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-        controller.abort(new Error(`no answer within ${String(REMOTE_DATA_FRAME_TIMEOUT_MS / 1000)}s`));
-    }, REMOTE_DATA_FRAME_TIMEOUT_MS);
-
-    return {
-        clear: () => {
-            clearTimeout(timer);
-        },
-        signal: controller.signal,
-    };
-};
+/** Aborts one frame: a timer rather than `AbortSignal.timeout`, whose clock a test cannot drive. */
+const frameDeadline = () =>
+    abortDeadline(undefined, REMOTE_DATA_FRAME_TIMEOUT_MS, () => new Error(`no answer within ${String(REMOTE_DATA_FRAME_TIMEOUT_MS / 1000)}s`));
 
 /** Why the proxy could not be reached: the deadline's own reason when it fired. */
-const proxyUnreachable = (environment: string, signal: AbortSignal, error: unknown): string => {
-    const reason = signal.aborted && signal.reason instanceof Error ? signal.reason : error;
+const proxyUnreachable = (environment: string, signal: AbortSignal | undefined, error: unknown): string => {
+    const reason = signal?.reason instanceof Error ? signal.reason : error;
 
     return `the lunora dev proxy for ${environment} could not be reached: ${reason instanceof Error ? reason.message : String(reason)}`;
 };
@@ -182,7 +169,7 @@ const createRemoteDataTransport = (config: RemoteDataConfig, shardKey: string, f
 
             return undefined;
         } finally {
-            deadline.clear();
+            deadline.dispose();
         }
     };
 
@@ -242,7 +229,7 @@ const createRemoteDataTransport = (config: RemoteDataConfig, shardKey: string, f
         } catch (error) {
             return { error: new LunoraError("REMOTE_DATA_UNAVAILABLE", proxyUnreachable(config.environment, deadline.signal, error)) };
         } finally {
-            deadline.clear();
+            deadline.dispose();
         }
     };
 
@@ -446,5 +433,4 @@ export {
     remoteDataUnavailableError,
     remoteDataVerdict,
     remoteWriteRefusedError,
-    remoteWriteRetries,
 };

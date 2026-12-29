@@ -1,3 +1,5 @@
+import { vi } from "vitest";
+
 import { SchedulerDO } from "../src/scheduler-do";
 import type { ScheduleRecord } from "../src/types";
 
@@ -91,6 +93,15 @@ export const settle = async (): Promise<void> => {
     await new Promise((resolve) => {
         setTimeout(resolve, 0);
     });
+};
+
+/** Pin `Date.now()` only; timers and promises run for real, so `settle()` still works. */
+export const pinClock = (at: number): ((to: number) => void) => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(at);
+
+    return (to: number) => {
+        now.mockReturnValue(to);
+    };
 };
 
 export const post = (path: string, body: unknown): Request =>

@@ -31,8 +31,11 @@ const invite = (): void => {
         return;
     }
 
-    void actions.invite(email.value.trim(), role.value);
-    email.value = "";
+    void actions.invite(email.value.trim(), role.value).then((ok) => {
+        if (ok) {
+            email.value = "";
+        }
+    });
 };
 
 // Takes the optional id straight from the row: the template can't narrow,

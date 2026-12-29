@@ -24,6 +24,15 @@ const routes = [
     { document: { methods: [{ name: "messages:list" }], openrpc: "1.3.2" }, option: "openRpcSpec", path: "/_lunora/admin/openrpc" },
 ] as const;
 
+const unusedShard: ShardNamespaceLike = {
+    get: () => {
+        return { fetch: async () => new Response("not used") };
+    },
+    idFromName: (name) => {
+        return { __name: name };
+    },
+};
+
 const adminGet = (path: string, authorized = true): Request =>
     new Request(`https://app.example${path}`, { headers: authorized ? { authorization: `Bearer ${ADMIN_TOKEN}` } : {}, method: "GET" });
 
@@ -71,14 +80,7 @@ describe("createWorker — Studio documents load on their route only", () => {
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
             [option]: load,
-            shardDO: {
-                get: () => {
-                    return { fetch: async () => new Response("not used") };
-                },
-                idFromName: (name) => {
-                    return { __name: name };
-                },
-            },
+            shardDO: unusedShard,
         });
 
         const [first, second] = await Promise.all([worker.fetch(adminGet(path), {}, fakeContext), worker.fetch(adminGet(path), {}, fakeContext)]);
@@ -99,14 +101,7 @@ describe("createWorker — Studio documents load on their route only", () => {
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
             [option]: load,
-            shardDO: {
-                get: () => {
-                    return { fetch: async () => new Response("not used") };
-                },
-                idFromName: (name) => {
-                    return { __name: name };
-                },
-            },
+            shardDO: unusedShard,
         });
 
         const failed = await worker.fetch(adminGet(path), {}, fakeContext);
@@ -125,14 +120,7 @@ describe("createWorker — Studio documents load on their route only", () => {
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
             [option]: load,
-            shardDO: {
-                get: () => {
-                    return { fetch: async () => new Response("not used") };
-                },
-                idFromName: (name) => {
-                    return { __name: name };
-                },
-            },
+            shardDO: unusedShard,
         });
 
         await worker.fetch(adminGet(path), {}, fakeContext);

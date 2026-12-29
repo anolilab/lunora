@@ -18,23 +18,16 @@
  * |        |                         | the entry count or payload budget    |
  */
 
+import { stableStringify } from "@lunora/wire";
+
+import { jsonResponse } from "../../../shared/json-response";
 import { RELAY_SIGNATURE_HEADER, siblingSecretOf, verifySiblingBody } from "../../../shared/relay-signature";
 import type { EventLogEntry } from "./event-log";
 import { eventLogFrame } from "./event-log-frame";
 
-// ── Idempotency fingerprint ─────────────────────────────────────────────
-
 /**
- * Marks an `Error` as an idempotency conflict: a retried `/append` reused a
- * `batchId` whose persisted fingerprint doesn't match the incoming request —
- * i.e. the caller reused an idempotency key for a DIFFERENT event batch.
- * Caught in `#handleAppend` and surfaced as an HTTP 409, instead of silently
- * dropping the new events and returning the unrelated originally-persisted
- * entries.
- *
- * A tagged plain `Error` (not a subclass) — `EventLogDO` is the file's only
- * class; a second `class IdempotencyConflictError` would trip
- * `max-classes-per-file`.
+ * Tags an idempotency conflict (a `batchId` reused for different events, answered 409). A tagged
+ * `Error` rather than a subclass, which would trip `max-classes-per-file`.
  */
 const IDEMPOTENCY_CONFLICT: unique symbol = Symbol("lunora.replica.event-log-do.idempotency-conflict");
 
@@ -49,54 +42,16 @@ const createIdempotencyConflictError = (message: string): Error => {
 const isIdempotencyConflictError = (error: unknown): error is Error => error instanceof Error && IDEMPOTENCY_CONFLICT in error;
 
 /**
- * Recursively canonicalize a JSON-serialisable value so structurally
- * identical data always encodes identically regardless of object-key
- * insertion order at ANY nesting depth. Arrays keep their order — only
- * object keys are sorted.
- *
- * Keys sort by UTF-16 code unit, NOT `localeCompare`, for the same reason the
- * derived-id encoding in `apply-diff.ts` does (REPLICA-05): `localeCompare`
- * resolves against the runtime's default locale and ICU version, so it is not a
- * stable ordering across machines. Here that is an idempotency hazard rather
- * than a replication one — this feeds {@link fingerprintBatch}, which binds a
- * `batchId` to its contents, so two DO instances on different ICU builds (or one
- * Node upgrade shifting collation) would fingerprint the SAME batch differently
- * and report a legitimate retry as an idempotency conflict.
- */
-const canonicalizeForFingerprint = (value: unknown): unknown => {
-    if (Array.isArray(value)) {
-        return value.map((item) => canonicalizeForFingerprint(item));
-    }
-
-    if (value !== null && typeof value === "object") {
-        const record = value as Record<string, unknown>;
-        const sortedKeys = Object.keys(record);
-
-        // eslint-disable-next-line sonarjs/no-alphabetical-sort -- code-unit order is required for cross-machine determinism; a localeCompare comparator is the bug, not the fix
-        sortedKeys.sort();
-
-        // `fromEntries` defines each key as an own property. Assigning into `{}` would make an own `__proto__` key set the prototype and vanish.
-        return Object.fromEntries(sortedKeys.map((key) => [key, canonicalizeForFingerprint(record[key])]));
-    }
-
-    return value;
-};
-
-/**
- * Deterministic SHA-256 fingerprint (hex) of a batch's ORIGINAL request
- * contents — binds an idempotency key to what was actually sent, so
- * reusing `batchId` with a different event batch is detected instead of
- * silently returning unrelated, previously-persisted entries.
+ * SHA-256 (hex) binding a `batchId` to the events sent under it. `stableStringify` sorts keys by
+ * code unit, not locale, so equal batches fingerprint equally on every machine.
  */
 const fingerprintBatch = async (events: AppendRequestEvent[]): Promise<string> => {
-    const canonical = JSON.stringify(canonicalizeForFingerprint(events));
+    const canonical = stableStringify(events);
     const bytes = new TextEncoder().encode(canonical);
     const digest = await crypto.subtle.digest("SHA-256", bytes);
 
     return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 };
-
-// ── Types ──────────────────────────────────────────────────────────────
 
 interface EventLogDOState {
     /** The object's own id; the relay signature is verified against it, never against the request. */
@@ -151,20 +106,12 @@ const DEFAULT_PAGE_SIZE = 500;
 const MAX_PAGE_SIZE = 1000;
 
 /**
- * Largest serialized payload one `/append` event may carry, measured in UTF-16
- * code units of the JSON string that is stored in the `payload` column — the
- * same units the read budget below is spent in, so the two can never disagree
- * about the size of the same event.
+ * Largest serialized payload one `/append` event may carry, in UTF-16 code units of the stored
+ * `payload` string, the same units the read budget below is spent in.
  *
- * An entry COUNT does not bound a response body: the count limits above were
- * satisfied by a log of a few enormous events that still serialised to far more
- * than a 128 MB isolate can hold. Neither read route could return such a log,
- * and nothing stopped it being written.
- *
- * The value is what makes the reads safe, not just correct. A read decides
- * against at most `MAX_PAGE_SIZE + 1` raw rows, so this cap times that count is
- * the largest string volume either handler can pull before refusing — ~32 MB
- * here, well inside an isolate. Raising it raises that product.
+ * A read pulls at most `MAX_PAGE_SIZE + 1` raw rows before refusing, so this cap times that count
+ * is the largest string volume it loads (~32 MB, well inside a 128 MB isolate). Raising the cap
+ * raises that product.
  */
 const MAX_EVENT_PAYLOAD_CHARS = 32_768;
 
@@ -204,29 +151,12 @@ interface SqlRow {
 }
 
 interface SqlCursor {
-    [Symbol.iterator]?: () => Iterator<SqlRow>;
-    toArray?: () => SqlRow[];
+    toArray: () => SqlRow[];
 }
 
 type SqlExec = EventLogDOState["storage"]["sql"];
 
-// ── Response helpers ───────────────────────────────────────────────────
-
-const json = (body: unknown, status = 200): Response => Response.json(body, { status, headers: { "content-type": "application/json" } });
-
-const errorResponse = (status: number, code: string, message: string): Response => json({ error: { code, message } }, status);
-
-// ── Cursor helpers ─────────────────────────────────────────────────────
-
-const toArray = (cursor: SqlCursor): SqlRow[] => {
-    if (typeof cursor.toArray === "function") {
-        return cursor.toArray();
-    }
-    if (typeof cursor[Symbol.iterator] === "function") {
-        return [...(cursor as Iterable<SqlRow>)];
-    }
-    return [];
-};
+const errorResponse = (status: number, code: string, message: string): Response => jsonResponse({ error: { code, message } }, status);
 
 /**
  * Map one raw SQL row into the public EventLogEntry shape.
@@ -248,7 +178,7 @@ const rowToEntry = (row: SqlRow): EventLogEntry => {
 };
 
 /** Map raw SQL cursor rows into the public EventLogEntry shape. */
-const rowsToEntries = (cursor: SqlCursor): EventLogEntry[] => toArray(cursor).map((row) => rowToEntry(row));
+const rowsToEntries = (cursor: SqlCursor): EventLogEntry[] => cursor.toArray().map((row) => rowToEntry(row));
 
 /** Total stored-payload size of `rows`, in {@link MAX_RESPONSE_PAYLOAD_CHARS}'s units. */
 const payloadChars = (rows: ReadonlyArray<SqlRow>): number => rows.reduce((total, row) => total + row.payload.length, 0);
@@ -278,8 +208,6 @@ const rowsWithinBudget = (rows: ReadonlyArray<SqlRow>, limit: number): number =>
     return ceiling;
 };
 
-// ── DO Class ───────────────────────────────────────────────────────────
-
 /**
  * `EventLogDO` is part of the experimental `@lunora/replica` API and may change without a major version bump.
  * @experimental
@@ -294,8 +222,6 @@ export class EventLogDO {
         this.state = state;
         this.env = env;
     }
-
-    // ── Fetch (RPC dispatch) ──────────────────────────────────────────
 
     public async fetch(request: Request): Promise<Response> {
         // Fail closed: without the relay secret no route answers, GET included, so the log is never readable unauthenticated.
@@ -345,8 +271,6 @@ export class EventLogDO {
         return errorResponse(404, "NOT_FOUND", "unknown route");
     }
 
-    // ── Handlers ──────────────────────────────────────────────────────
-
     /** POST /append — insert events, return entries with assigned seqs. */
     async #handleAppend(raw: string): Promise<Response> {
         let body: AppendRequest;
@@ -389,21 +313,13 @@ export class EventLogDO {
         }
 
         const response: AppendResponse = { entries };
-        return json(response);
+        return jsonResponse(response);
     }
 
     /**
-     * Execute one `/append` batch: idempotent lookup (fingerprint-checked) or
-     * insert + record. Extracted out of `#handleAppend` (which only wires up
-     * the HTTP request/response and the transaction wrapper) to keep that
-     * method's cognitive complexity within budget.
-     *
-     * Idempotent replay: a batch already persisted under `batchId` returns
-     * the originally-persisted entries instead of inserting a duplicate copy
-     * — but ONLY when the incoming request's fingerprint matches what was
-     * persisted under that key. A `batchId` reused for a genuinely different
-     * event batch throws an idempotency-conflict error instead of silently
-     * dropping the new events and returning unrelated entries.
+     * Execute one `/append` batch. A replayed `batchId` returns the persisted entries instead of
+     * inserting again, but only when the fingerprint matches; different events under a used key
+     * throw an idempotency conflict.
      */
     static async #runAppendBatch(sql: SqlExec, body: AppendRequest, batchId: string): Promise<EventLogEntry[]> {
         const fingerprint = await fingerprintBatch(body.events);
@@ -455,7 +371,7 @@ export class EventLogDO {
      */
     static #validateAppendRequest(body: AppendRequest): string | undefined {
         if (!Array.isArray(body.events) || body.events.length === 0) {
-            return "events[] with a non-empty string `type` required";
+            return "events[] must be a non-empty array";
         }
 
         // Required, not optional: a signature proves who sent a frame, not that it is new, so a
@@ -476,9 +392,7 @@ export class EventLogDO {
     }
 
     /**
-     * Validate a single `/append` event record — split out of
-     * {@link EventLogDO.#validateAppendRequest} to keep each function's
-     * cognitive complexity down.
+     * Validate a single `/append` event record.
      * @returns An error message, or `undefined` when the record is valid.
      */
     static #validateEventRecord(eventRecord: AppendRequestEvent): string | undefined {
@@ -556,7 +470,7 @@ export class EventLogDO {
             limit + 1, // One extra row: its presence is what `truncated` reports.
         ) as SqlCursor;
 
-        const rows = toArray(cursor);
+        const rows = cursor.toArray();
         // Two bounds, whichever comes first: the caller's `limit` and the body
         // budget. `/state`'s 413 names this route, so it must not carry the same
         // unbounded body — a short page is what `truncated`/`cursor` are for.
@@ -567,7 +481,7 @@ export class EventLogDO {
 
         const response: SinceResponse = truncated && last !== undefined ? { entries, truncated: true, cursor: last.seq + 1 } : { entries, truncated: false };
 
-        return json(response);
+        return jsonResponse(response);
     }
 
     /** GET /size — return the number of stored events. */
@@ -575,29 +489,17 @@ export class EventLogDO {
         const { sql } = this.state.storage;
         const cursor = sql.exec("SELECT COUNT(*) AS count FROM events") as SqlCursor;
 
-        const rows = toArray(cursor);
+        const rows = cursor.toArray();
         const count = (rows[0] as { count: number } | undefined)?.count ?? 0;
 
-        return json({ count });
+        return jsonResponse({ count });
     }
 
     /**
-     * GET /state — the whole event log in one body, for a caller that wants it
-     * as a single atom.
-     *
-     * Refuses past {@link MAX_PAGE_SIZE} entries or {@link MAX_RESPONSE_PAYLOAD_CHARS}
-     * of stored payload rather than building the body. The read is unpaged by
-     * definition, so it hits exactly what `#handleSince` was bounded to stop —
-     * every row materialised and `Response.json` serialising all of them inside
-     * a 128 MB isolate — and growth alone eventually reaches it on a route the
-     * class docblock lists "for recovery".
-     *
-     * BOTH bounds are needed and both are decided on the RAW rows, before a
-     * single payload is parsed: the count refuses a long log, the byte budget
-     * refuses a short one carrying big events (exactly 1000 valid entries passed
-     * the count check and built the body anyway). One extra row is read so the
-     * count refusal costs nothing extra. The error names `/since`, which answers
-     * the same question in bounded pages.
+     * GET /state — the whole log in one body; 413 past {@link MAX_PAGE_SIZE} entries or
+     * {@link MAX_RESPONSE_PAYLOAD_CHARS} of payload. Both bounds are decided on the RAW rows, before
+     * any payload is parsed; one extra row is read to detect the overflow. The error names
+     * `/since`, which answers in bounded pages.
      */
     #handleState(): Response {
         const { sql } = this.state.storage;
@@ -607,7 +509,7 @@ export class EventLogDO {
             MAX_PAGE_SIZE + 1,
         ) as SqlCursor;
 
-        const rows = toArray(cursor);
+        const rows = cursor.toArray();
         const tooLarge = rows.length > MAX_PAGE_SIZE || payloadChars(rows) > MAX_RESPONSE_PAYLOAD_CHARS;
 
         if (tooLarge) {
@@ -622,10 +524,8 @@ export class EventLogDO {
         const entries = rows.map((row) => rowToEntry(row));
         const nextSeq = (entries.at(-1)?.seq ?? -1) + 1;
 
-        return json({ entries, nextSeq });
+        return jsonResponse({ entries, nextSeq });
     }
-
-    // ── Internal ──────────────────────────────────────────────────────
 
     #ensureTable(): void {
         if (this.#initialized) {
@@ -643,13 +543,7 @@ export class EventLogDO {
                 "parent_seq INTEGER" +
                 ")",
         );
-        // Idempotency ledger for `/append`'s required `batchId`: one row per
-        // batch, `batch_id` UNIQUE so a concurrent double-insert of the same
-        // batch (belt-and-suspenders alongside the `#findBatch` pre-check
-        // inside the same transaction) fails loudly instead of duplicating.
-        // `fingerprint` binds the key to the ORIGINAL request contents so a
-        // reused `batchId` with different events is detected as a conflict
-        // instead of silently returning the earlier, unrelated batch.
+        // Idempotency ledger, one row per batch: the primary key makes a double insert fail; `fingerprint` detects key reuse.
         sql.exec(
             "CREATE TABLE IF NOT EXISTS event_batches (" +
                 "batch_id TEXT PRIMARY KEY, " +
@@ -664,7 +558,7 @@ export class EventLogDO {
     /** Look up a previously-persisted batch by its idempotency key. */
     static #findBatch(sql: SqlExec, batchId: string): { entries: EventLogEntry[]; fingerprint: string } | undefined {
         const batchCursor = sql.exec("SELECT first_seq, last_seq, fingerprint FROM event_batches WHERE batch_id = ?", batchId) as SqlCursor;
-        const batchRows = toArray(batchCursor);
+        const batchRows = batchCursor.toArray();
         const batchRow = batchRows[0] as { fingerprint: string; first_seq: number; last_seq: number } | undefined;
 
         if (!batchRow) {
@@ -689,7 +583,7 @@ export class EventLogDO {
     static #nextSeq(sql: SqlExec): number {
         const cursor = sql.exec("SELECT COALESCE(MAX(seq), -1) + 1 AS next_seq FROM events") as SqlCursor;
 
-        const rows = toArray(cursor);
+        const rows = cursor.toArray();
         return (rows[0] as { next_seq: number } | undefined)?.next_seq ?? 0;
     }
 

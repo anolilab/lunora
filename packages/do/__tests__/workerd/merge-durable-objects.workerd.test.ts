@@ -76,7 +76,7 @@ describe("mergeDurableObjects (workerd)", () => {
         await stub.fetch("https://do.internal/arm").then(text);
         await evictAllDurableObjects();
 
-        const fired = await pollFired(async () => (await stub.fetch("https://do.internal/fired").then(text)) ?? "pending", 50);
+        const fired = await pollFired(async () => await stub.fetch("https://do.internal/fired").then(text), 50);
 
         expect(fired).toBe("scheduler:__lunora_do__:scheduler:nightly");
     });

@@ -1,7 +1,6 @@
 /**
- * The `/_lunora/admin/storage*` route cluster, extracted from `create-worker.ts`
- * (mirrors `./auth-admin-routes`). One driver per pathname backing the studio's
- * file browser: list / delete / upload (sharing `/_lunora/admin/storage` by
+ * The `/_lunora/admin/storage*` route cluster. One driver per pathname backing
+ * the studio's file browser: list / delete / upload (sharing `/_lunora/admin/storage` by
  * method), a signed-URL minter, and the bucket-name list for the bucket picker.
  *
  * Every handler is closure-free of the worker's internals — it reaches the
@@ -9,6 +8,7 @@
  * injected {@link StorageAdminRouteDeps}, so this module never imports runtime
  * values from `create-worker` (only its types, erased at build).
  */
+import { toHex } from "../../../shared/hex";
 import type {
     StorageDeleteFn as StorageDeleteFunction,
     StorageDownloadFn as StorageDownloadFunction,
@@ -40,21 +40,6 @@ const STORAGE_UPLOAD_MAX_BODY_BYTES: number = 32 * 1_048_576;
 
 /** Methods `/_lunora/admin/storage/url` will sign. Anything else is a 400, not a signed `DELETE`. */
 const SIGNABLE_METHODS = new Set(["GET", "PUT"]);
-
-/**
- * Lowercase hex-encode an `ArrayBuffer` — WebCrypto digest output (base16) as
- * the storage importer's `sha256` surface expects it.
- */
-const toHex = (buffer: ArrayBuffer | Uint8Array): string => {
-    const bytes = new Uint8Array(buffer);
-    let out = "";
-
-    for (const byte of bytes) {
-        out += byte.toString(16).padStart(2, "0");
-    }
-
-    return out;
-};
 
 /** The worker internals the storage routes reach through injection rather than closure. */
 interface StorageAdminRouteDeps {
@@ -105,23 +90,12 @@ const buildStorageAdminRoutes = (deps: StorageAdminRouteDeps): Record<string, (r
     };
 
     /**
-     * Read the optional `bucket` off the request URL, refusing a name the worker
-     * does not declare — the storage mirror of `kv-admin-routes`'
-     * `requireKnownNamespace`.
-     *
-     * Without this, an unresolvable name was indistinguishable from no name at
-     * all: the generated bucket picker falls back to the DEFAULT bucket for
-     * anything it cannot resolve, so a typo, a case difference, and a bucket the
-     * app declares but this environment never bound all silently retargeted the
-     * request — a `delete` included, and `lunora import --with-storage --bucket`
-     * forwards the operator's name verbatim.
-     *
-     * `storageBuckets` is the same set the picker is built from (codegen emits
-     * `Object.keys(buckets)` alongside the drivers), so this is the picker's own
-     * knowledge enforced one layer earlier, where it can still answer 404. When
-     * a worker declares no list there is nothing to call a name unknown against
-     * and the name rides through — the same posture `requireKnownNamespace`
-     * takes for an introspector that reports no namespaces.
+     * Read the optional `bucket` off the request URL, answering 404 for a name
+     * not in `storageBuckets`. The generated bucket picker resolves an unknown
+     * name to the DEFAULT bucket, so a typo, a case difference or an unbound
+     * bucket would silently retarget the request, a `delete` or
+     * `lunora import --with-storage --bucket` included. With no declared list
+     * the name is forwarded as is.
      */
     const requireKnownBucket = (url: URL): string | undefined => {
         const bucket = queryParameter(url, "bucket");
@@ -151,7 +125,7 @@ const buildStorageAdminRoutes = (deps: StorageAdminRouteDeps): Record<string, (r
             ...parsePaging(request),
         });
 
-        return Response.json(result, { headers: { "content-type": "application/json" }, status: 200 });
+        return Response.json(result);
     };
 
     const handleStorageBuckets = (request: Request): Response => {
@@ -161,7 +135,7 @@ const buildStorageAdminRoutes = (deps: StorageAdminRouteDeps): Record<string, (r
 
         // Always 200 (even with no buckets configured) so the studio simply hides
         // the picker rather than treating absence as an error.
-        return Response.json({ buckets: storage.storageBuckets ?? [] }, { headers: { "content-type": "application/json" }, status: 200 });
+        return Response.json({ buckets: storage.storageBuckets ?? [] });
     };
 
     const handleStorageDelete = async (request: Request): Promise<Response> => {
@@ -175,7 +149,7 @@ const buildStorageAdminRoutes = (deps: StorageAdminRouteDeps): Record<string, (r
 
         await storageDelete(key, { bucket: requireKnownBucket(url) });
 
-        return Response.json({ deleted: true, key }, { headers: { "content-type": "application/json" }, status: 200 });
+        return Response.json({ deleted: true, key });
     };
 
     const handleStorageUpload = async (request: Request): Promise<Response> => {
@@ -198,12 +172,8 @@ const buildStorageAdminRoutes = (deps: StorageAdminRouteDeps): Record<string, (r
         const headerContentType = request.headers.get("content-type");
         const contentType = headerContentType === null || headerContentType === "" ? undefined : headerContentType;
 
-        // Optional upload verification: the caller declares the exact byte size
-        // and/or SHA-256 (base16) of what it is sending. When either is present
-        // the worker hashes the body and rejects with `STORAGE_CHECKSUM_MISMATCH`
-        // BEFORE anything is written, so a corrupt or truncated transfer fails
-        // closed instead of persisting unverified bytes. Absent both, the
-        // endpoint behaves exactly as before (legacy uploads).
+        // Optional size/SHA-256 (base16) verification runs BEFORE any write, so a
+        // corrupt or truncated transfer fails closed.
         const expectedSha256 = queryParameter(url, "expectedSha256");
         const expectedSize = queryParameter(url, "expectedSize");
         let sha256: string | undefined;
@@ -230,7 +200,7 @@ const buildStorageAdminRoutes = (deps: StorageAdminRouteDeps): Record<string, (r
 
         // Echo the computed hash only when verification was requested — the
         // importer uses it to confirm the blob landed byte-identical.
-        return Response.json(sha256 === undefined ? result : { ...result, sha256 }, { headers: { "content-type": "application/json" }, status: 200 });
+        return Response.json(sha256 === undefined ? result : { ...result, sha256 });
     };
 
     /**
@@ -328,7 +298,7 @@ const buildStorageAdminRoutes = (deps: StorageAdminRouteDeps): Record<string, (r
         // the signed-URL route then verifies.
         const signedUrl = await storageSignedUrl(key, { bucket: requireKnownBucket(url), contentType, expiresInSeconds, method, origin: url.origin });
 
-        return Response.json({ key, url: signedUrl }, { headers: { "content-type": "application/json" }, status: 200 });
+        return Response.json({ key, url: signedUrl });
     };
 
     return {
@@ -340,4 +310,4 @@ const buildStorageAdminRoutes = (deps: StorageAdminRouteDeps): Record<string, (r
 };
 
 export type { StorageAdminRouteDeps };
-export { buildStorageAdminRoutes, STORAGE_BUCKETS_PATH, STORAGE_PATH, STORAGE_UPLOAD_MAX_BODY_BYTES, STORAGE_URL_PATH, toHex };
+export { buildStorageAdminRoutes, STORAGE_BUCKETS_PATH, STORAGE_PATH, STORAGE_UPLOAD_MAX_BODY_BYTES, STORAGE_URL_PATH };

@@ -193,15 +193,6 @@ interface ResumeState {
     status: MigrationStatus;
 }
 
-interface StateRow {
-    changed: number;
-    cursor: null | string;
-    direction: string;
-    processed: number;
-    started_at: null | number;
-    status: string;
-}
-
 const ensureStateTable = (sql: SqlExec): void => {
     runSql(
         sql,
@@ -221,7 +212,7 @@ const ensureStateTable = (sql: SqlExec): void => {
 
 /** Decode the run-state columns shared by {@link readState} and {@link readMigrationStatus}. */
 const decodeStateRow = (
-    row: StateRow,
+    row: FullStateRow,
 ): { changed: number; cursor: null | string; direction: MigrationDirection; processed: number; status: MigrationStatus } => {
     return {
         changed: row.changed,
@@ -237,7 +228,7 @@ const decodeStateRow = (
  * @returns the persisted migration state for the given id, or `undefined` when no state row exists yet
  */
 const readState = (sql: SqlExec, id: string): ResumeState | undefined => {
-    const rows = runSql<StateRow>(sql, `SELECT * FROM "${DATA_MIGRATION_STATE_TABLE}" WHERE id = ?`, id).toArray();
+    const rows = runSql<FullStateRow>(sql, `SELECT * FROM "${DATA_MIGRATION_STATE_TABLE}" WHERE id = ?`, id).toArray();
     const row = rows[0];
 
     if (!row) {
@@ -325,11 +316,8 @@ const persistState = (sql: SqlExec, state: PersistedState): void => {
  * before claiming. The `WHERE` therefore rejects exactly one thing: a *fresh*
  * `in_progress` peer.
  *
- * Direction is deliberately NOT part of that test. It used to be — any
- * opposite-direction row counted as claimable, fresh or stale — which made a
- * `down` steal the claim from an `up` that was mid-batch (and vice versa), the
- * one case {@link CLAIM_HEARTBEAT_INTERVAL_MS} exists to make impossible. A live
- * claim is a live claim whichever way it is running.
+ * A live claim blocks the claim whichever direction it runs: testing the direction would let a `down` steal
+ * it from a mid-batch `up`, which {@link CLAIM_HEARTBEAT_INTERVAL_MS} exists to prevent.
  */
 const claimMigration = (sql: SqlExec, id: string, direction: MigrationDirection, now: number): boolean => {
     runSql(
@@ -554,15 +542,9 @@ const MAX_ROW_ATTEMPTS = 3;
  * Apply `transform` to one row and rewrite it, re-reading the row between the
  * transform and the write.
  *
- * The rewrite used to run straight off the page document, and that is a lost
- * update: the page was read once, up to `batchSize` `await`s ago, while
- * `writer.replace` compare-and-swaps only on the snapshot it reads at the top of
- * its OWN call. A user mutation landing in that gap was overwritten with the
- * pre-mutation value — no conflict, no error. (The claim machinery around this
- * runner is about two MIGRATION runners interleaving; it says nothing about a
- * migration interleaving with live traffic, which is the normal case.)
- *
- * So the row is re-read after the transform and immediately before the write.
+ * The page is up to `batchSize` `await`s old and `writer.replace` compare-and-swaps only on the snapshot it
+ * reads itself, so the row is re-read after the transform and immediately before the write. The claim
+ * machinery only covers two migration runners, not live traffic.
  * Nothing can interleave between them: the continuation that resumes after
  * `get` resolves runs synchronously into `replace`, whose row probe is likewise
  * synchronous. A row that moved is re-transformed against what is actually on
@@ -761,15 +743,9 @@ const runDataMigration = async (options: RunDataMigrationOptions): Promise<Migra
             const batch = await writer.findMany(migration.table, { cursor, includeDeleted: true, limit: Math.min(batchSize, maxRows - visited) });
 
             for (const document of batch.page) {
-                // Counted and cursor-advanced only once the row is fully handled,
-                // and from INSIDE the call rather than after it. Both used to move
-                // BEFORE the transform / at the end of the batch, so a mid-batch
-                // throw persisted the page-START cursor with the failed row
-                // already counted; moving them here but after the `await` then
-                // left the cursor behind a row whose write had COMMITTED and only
-                // whose after-update trigger threw. Either way the resume
-                // re-walked rows it had already rewritten, bumping a
-                // `version + 1` transform twice.
+                // Count and advance the cursor inside `onSettled`, so a committed write (even one whose
+                // after-update trigger then throws) is never re-applied on resume: a `version + 1` transform
+                // would bump twice.
                 // eslint-disable-next-line no-await-in-loop -- rows share one SQLite handle; a transform's cross-table read must complete before the next row's rewrite
                 await applyTransformToRow({
                     context: migrationContext,

@@ -126,17 +126,28 @@ describe("sdk stamp", () => {
 
             expect(readStamp(outputDirectory)).toBeUndefined();
         });
-
-        it("reads a format-2 stamp's lists with no hashes, so none of its entries can be verified", () => {
-            expect.assertions(1);
-
-            writeRawStamp({ format: 2, generatedFiles: ["a.py"], transportFiles: ["lunora/client.py"] });
-
-            expect(readStamp(outputDirectory)).toStrictEqual({ generatedFiles: ["a.py"], hashes: new Map(), transportFiles: ["lunora/client.py"] });
-        });
     });
 
     describe("writeStamp — format 3", () => {
+        it("orders the lists by code unit, not by locale", () => {
+            expect.assertions(1);
+
+            writeStamp({
+                generatedFiles: ["bar.py", "Foo.py"],
+                language: "python",
+                outputDirectory,
+                result: { ref: "local", source: "/x", transportFiles: ["bar.py", "Foo.py"], versionMatched: false },
+                writeRoot: outputDirectory,
+            });
+
+            const stamp = JSON.parse(readFileSync(join(outputDirectory, STAMP_FILE), "utf8")) as Record<string, unknown>;
+
+            expect([stamp.generatedFiles, stamp.transportFiles]).toStrictEqual([
+                ["Foo.py", "bar.py"],
+                ["Foo.py", "bar.py"],
+            ]);
+        });
+
         it("writes sorted lists, a hash per file on disk, and no `files` key", () => {
             expect.assertions(2);
 

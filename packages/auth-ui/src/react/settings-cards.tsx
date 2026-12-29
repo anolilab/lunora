@@ -225,8 +225,9 @@ const PasskeysCard = (): ReactElement | null => {
                 className="lunora-auth-form"
                 noValidate
                 onSubmit={onSubmit(async () => {
-                    await actions.add(name);
-                    setName("");
+                    if (await actions.add(name)) {
+                        setName("");
+                    }
                 })}
             >
                 <Field field={{ touched: false, value: name }} label={t.passkeyName} name="passkeyName" onBlur={() => undefined} onChange={setName} />

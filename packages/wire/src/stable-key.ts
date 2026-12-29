@@ -100,7 +100,6 @@ const numberToken = (value: number): string | undefined => {
 
 /** Encode an object that is not an array: plain objects only, sorted by UTF-16 code unit. */
 const stringifyRecord = (value: Record<string, unknown>, encode: (item: unknown) => string): string => {
-    const record = value;
     // No comparator, not `toSorted(compareKeys)`. The default comparator sorts
     // strings by UTF-16 code unit — byte-identical to the `a < b` comparator it
     // replaces (verified by fuzzing both over random key sets), and it is NOT
@@ -109,12 +108,12 @@ const stringifyRecord = (value: Record<string, unknown>, encode: (item: unknown)
     // `sort`, not `toSorted`: `Object.keys` already returns a fresh array and the client bundle must
     // not require `Array.prototype.toSorted`.
     // eslint-disable-next-line sonarjs/no-alphabetical-sort, unicorn/no-array-sort -- code-unit order (the default comparator) is the key-order contract, and `toSorted` is not available in every client runtime
-    const keys = Object.keys(record).sort();
+    const keys = Object.keys(value).sort();
     let out = "{";
     let first = true;
 
     for (const key of keys) {
-        const raw = record[key];
+        const raw = value[key];
 
         if (raw === undefined) {
             continue;
@@ -156,29 +155,19 @@ const stableStringify = (value: unknown): string => {
         return "null";
     }
 
-    // Fail loud on a `bigint`: `JSON.stringify(1n)` throws a cryptic native error,
-    // so surface a clear, actionable one instead. A bigint isn't supported in a
-    // stable JSON key — pass it as a string, or key on the wire form (`stableWireKey`).
+    // Fail-loud contract (file header), with a clearer error than `JSON.stringify(1n)` gives.
     if (typeof value === "bigint") {
         throw new TypeError("stableStringify: cannot use a bigint in a stable JSON cache key — pass it as a string, or use stableWireKey");
     }
 
-    // Fail loud on a function or symbol too: `JSON.stringify` returns `undefined` for
-    // both (not a string), so a key built from one would be the text "undefined"
-    // inside an object and collide with every other such value.
+    // Fail-loud contract (file header): these would otherwise collide as "undefined".
     if (typeof value === "function" || typeof value === "symbol") {
         throw new TypeError(
             `stableStringify: cannot use a ${typeof value} in a stable JSON cache key — only plain objects, arrays, and JSON primitives are supported`,
         );
     }
 
-    // Tag non-finite numbers (and `-0`) as distinct, unquoted tokens instead of
-    // letting the generic `JSON.stringify` fallback below collapse `NaN`/
-    // `Infinity`/`-Infinity` all into the literal string `"null"` — colliding with
-    // real `null` and with each other. A bare unquoted token can never collide
-    // with any `JSON.stringify` output: every JSON string is quoted, and none of
-    // these tokens match `null`/`true`/`false`. Tokens match wire-codec.ts's
-    // `encodeWire` vocabulary for the same three non-finite cases.
+    // Non-finite numbers and `-0` are tagged with bare tokens (file header).
     if (typeof value === "number") {
         const token = numberToken(value);
 

@@ -3,32 +3,11 @@
 import type { FunctionReference } from "@lunora/client";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import type { CreateMicrophone, CreateSpeaker, VoiceAudioFormat, VoiceMicrophone, VoiceSpeaker } from "../../../shared/voice-audio";
+import { createBrowserMicrophone, createBrowserSpeaker } from "../../../shared/voice-audio";
+import type { VoiceClientFrame, VoiceServerFrame } from "../../../shared/voice-socket";
 import { agentNameFromReference, voiceCloseError, voiceSocketUrl, watchVoiceIdentity } from "../../../shared/voice-socket";
 import { useLunora } from "./lunora-provider";
-import type { CreateMicrophone, CreateSpeaker, VoiceAudioFormat, VoiceMicrophone, VoiceSpeaker } from "./voice-audio";
-import { createBrowserMicrophone, createBrowserSpeaker } from "./voice-audio";
-
-/**
- * A server-to-client control frame (JSON). Client-safe mirror of
- * `@lunora/agent`'s `VoiceServerFrame`. Audio never rides these frames — it
- * arrives as separate binary WebSocket messages.
- */
-type VoiceServerFrame =
-    | { audioFormat: VoiceAudioFormat; type: "ready" }
-    | { message: string; type: "error" }
-    | { text: string; type: "assistant_delta" }
-    | { text: string; type: "assistant_done" }
-    | { text: string; type: "user_transcript" }
-    | { type: "assistant_discarded" }
-    | { type: "interrupted" };
-
-/**
- * A client-to-server control frame (JSON). Client-safe mirror of
- * `@lunora/agent`'s `VoiceClientFrame`. `text` submits a typed turn (no audio);
- * `commit` closes the current spoken utterance; `interrupt` barges in on an
- * in-flight assistant turn.
- */
-type VoiceClientFrame = { text: string; type: "text" } | { type: "commit" } | { type: "interrupt" };
 
 /**
  * The `agents.<name>Voice` reference codegen emits for a voice-enabled agent — a
@@ -403,8 +382,6 @@ const useVoiceAgent = (options: UseVoiceAgentOptions): UseVoiceAgentResult => {
                 teardown();
             });
 
-            // The injectable `VoiceSocket` exposes only `on*` handler slots (not a
-            // real EventTarget), so assign them directly.
             /* eslint-disable unicorn/prefer-add-event-listener -- the injectable `VoiceSocket` exposes only `on*` handler slots, not an EventTarget */
             socket.onmessage = (event): void => {
                 if (typeof event.data === "string") {
@@ -554,5 +531,5 @@ const useVoiceAgent = (options: UseVoiceAgentOptions): UseVoiceAgentResult => {
 };
 
 export type { UseVoiceAgentOptions, UseVoiceAgentResult, VoiceReference, VoiceStatus };
-export type { VoiceAudioFormat } from "./voice-audio";
+export type { VoiceAudioFormat } from "../../../shared/voice-audio";
 export { useVoiceAgent };

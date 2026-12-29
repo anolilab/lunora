@@ -159,15 +159,7 @@ const documentObjectLiterals = (documentArgument: TsNode, method: string): Objec
         return [];
     }
 
-    const objectLiterals: ObjectLiteralExpression[] = [];
-
-    for (const element of documentArgument.getElements()) {
-        if (Node.isObjectLiteralExpression(element)) {
-            objectLiterals.push(element);
-        }
-    }
-
-    return objectLiterals;
+    return documentArgument.getElements().filter((element) => Node.isObjectLiteralExpression(element));
 };
 
 /** The object `node` reads `field` from (`<object>.<field>`, `<object>?.<field>`, `<object>["<field>"]`), unwrapped; else `undefined`. */
@@ -230,7 +222,7 @@ const resolvesToOwnerArgument = (value: TsNode, parameter: ParameterDeclaration,
  * one the caller names — so taint is judged per branch, not on the test.
  */
 const writtenValues = (value: TsNode): TsNode[] => {
-    const unwrapped = unwrapExpression(value) ?? value;
+    const unwrapped = unwrapExpression(value);
 
     return Node.isConditionalExpression(unwrapped) ? [...writtenValues(unwrapped.getWhenTrue()), ...writtenValues(unwrapped.getWhenFalse())] : [unwrapped];
 };
@@ -382,9 +374,6 @@ const discoverOwnerFieldWrites = (
         ownerFieldWritesInCall(call, relativePath, (exportName) => ownerByKey.get(`${relativePath}:${exportName}`)),
     );
 
-    // A write is admin-only when every procedure that reaches it carries platformAdmin.
-    const adminByKey = new Map(functions.map((entry) => [`${entry.filePath}:${entry.exportName}`, entry.adminOnly === true]));
-
     // A channel or socket-facing lifecycle hook is `internal` in the registry, but a connected client triggers it with its own
     // payload. Only `internal*` procedures and the server-dispatched reactor and init hooks, which receive no client payload,
     // earn the trust that drops the finding.
@@ -397,7 +386,7 @@ const discoverOwnerFieldWrites = (
     return withCallerVisibility(writes, functions).map((row) => {
         // Admin-only only when every named caller is a platform-admin procedure AND no untracked code reaches it.
         const callers = completeCallersOf(row.scope);
-        const adminOnly = callers?.every((exportName) => adminByKey.get(`${row.file}:${exportName}`) === true) === true;
+        const adminOnly = callers?.every((exportName) => functionByKey.get(`${row.file}:${exportName}`)?.adminOnly === true) === true;
         const trustedInternal =
             row.visibility === "internal" &&
             callers?.every((exportName) => isServerDispatchedInternal(functionByKey.get(`${row.file}:${exportName}`))) === true;

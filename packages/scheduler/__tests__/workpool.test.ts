@@ -20,18 +20,54 @@ const post = (path: string, body: unknown): Request =>
 
 const get = (path: string): Request => new Request(`https://scheduler.internal${path}`, { method: "GET" });
 
-/** A scheduler that records dispatches and always succeeds the kick (slot held until /complete). */
-class TestScheduler extends SchedulerDO {
+/**
+ * Each kick takes the next scripted outcome (a kick that goes through when none is left). A `"hold"`
+ * kick stays open until {@link ScriptedScheduler.settleHeld}.
+ */
+class ScriptedScheduler extends SchedulerDO {
     /** The pool-slot attempt token each dispatch carried, in dispatch order. */
     public attempts: (string | undefined)[] = [];
 
     public dispatched: ScheduleRecord[] = [];
 
-    protected override async dispatch(record: ScheduleRecord, attempt?: string): Promise<boolean> {
+    public outcomes: (boolean | "hold" | "in-progress")[] = [];
+
+    /** Runs once a kick has gone out, before its outcome is seen. */
+    public onKick: (() => void) | undefined;
+
+    public settleHeld: ((ok: boolean) => void) | undefined;
+
+    /** Start a drain whose kick stays open; resolves once the kick has gone out. */
+    public async holdNextKick(): Promise<{ drain: Promise<void> }> {
+        this.outcomes = ["hold"];
+
+        const kicked = new Promise<void>((resolve) => {
+            this.onKick = resolve;
+        });
+        // Wrapped in an object: awaiting a bare drain would wait on the held kick.
+        const drain = this.alarm();
+
+        await kicked;
+        this.onKick = undefined;
+
+        return { drain };
+    }
+
+    protected override async dispatch(record: ScheduleRecord, attempt?: string): Promise<boolean | "in-progress"> {
         this.dispatched.push(record);
         this.attempts.push(attempt);
 
-        return true;
+        const outcome = this.outcomes.shift() ?? true;
+
+        this.onKick?.();
+
+        if (outcome === "hold") {
+            return new Promise<boolean>((resolve) => {
+                this.settleHeld = resolve;
+            });
+        }
+
+        return outcome;
     }
 }
 
@@ -141,12 +177,46 @@ const holding = (state: ReturnType<typeof createFakeState>, maxConcurrency: numb
     };
 };
 
+/** Drive the alarm `fires` times, forcing the (re-armed) job due each time. */
+const drive = async (scheduler: SchedulerDO, state: ReturnType<typeof createFakeState>, fires: number): Promise<void> => {
+    for (let index = 0; index < fires; index += 1) {
+        for (const key of [...state.storageMap.keys()].filter((k) => k.startsWith("t:"))) {
+            const recordId = state.storageMap.get(key);
+
+            state.storageMap.delete(key);
+            state.storageMap.set(`t:${"0".padStart(15, "0")}:${String(recordId)}`, recordId);
+        }
+
+        // eslint-disable-next-line no-await-in-loop -- sequential alarm fires
+        await scheduler.alarm();
+    }
+};
+
+/** Refuse every write that marks a slot of pool `p` kicked, counting the refusals. */
+const refuseKickMarker = (state: ReturnType<typeof createFakeState>): { count: number } => {
+    const refused = { count: 0 };
+    const { storage } = state;
+    const { put } = storage;
+
+    storage.put = async (keyOrEntries: string | Record<string, unknown>, value?: unknown) => {
+        if (keyOrEntries === "pool:p" && (value as { slots?: { kicked?: true }[] } | undefined)?.slots?.some((slot) => slot.kicked === true) === true) {
+            refused.count += 1;
+
+            throw new Error("storage unavailable");
+        }
+
+        return put(keyOrEntries as string, value);
+    };
+
+    return refused;
+};
+
 describe("schedulerDO — workpool concurrency", () => {
     it("dispatches at most maxConcurrency jobs at once and queues the rest", async () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new ScriptedScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         await enqueuePool(scheduler, "p", 2, 5);
         await scheduler.alarm();
@@ -165,7 +235,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new ScriptedScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         await enqueuePool(scheduler, "p", 1, 3);
         await scheduler.alarm();
@@ -176,14 +246,7 @@ describe("schedulerDO — workpool concurrency", () => {
         await scheduler.fetch(post("/complete", { id: scheduler.dispatched[0]?.id, pool: "p" }));
 
         // Force the queued jobs due again (requeue pushed them ~1s out) and re-fire.
-        for (const key of [...state.storageMap.keys()].filter((k) => k.startsWith("t:"))) {
-            const recordId = state.storageMap.get(key);
-
-            state.storageMap.delete(key);
-            state.storageMap.set(`t:${"0".padStart(15, "0")}:${String(recordId)}`, recordId);
-        }
-
-        await scheduler.alarm();
+        await drive(scheduler, state, 1);
 
         // A second job drained (one slot, one at a time).
         expect(scheduler.dispatched).toHaveLength(2);
@@ -197,7 +260,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(1);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new ScriptedScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const dueAt = Date.now() - 1000;
 
         await scheduler.fetch(post("/schedule", { args: {}, functionPath: "job", maxConcurrency: 1, pool: "p", scheduledFor: dueAt }));
@@ -206,14 +269,7 @@ describe("schedulerDO — workpool concurrency", () => {
         await scheduler.alarm();
         await scheduler.fetch(post("/complete", { id: scheduler.dispatched[0]?.id, pool: "p" }));
 
-        for (const key of [...state.storageMap.keys()].filter((k) => k.startsWith("t:"))) {
-            const recordId = state.storageMap.get(key);
-
-            state.storageMap.delete(key);
-            state.storageMap.set(`t:${"0".padStart(15, "0")}:${String(recordId)}`, recordId);
-        }
-
-        await scheduler.alarm();
+        await drive(scheduler, state, 1);
 
         // The job the full pool turned away carries its original due time; the first never waited.
         expect(scheduler.dispatched.map((record) => record.firstDueAt)).toStrictEqual([undefined, dueAt]);
@@ -239,7 +295,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new ScriptedScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         // Two slots; dispatch two jobs so both hold a slot, queue one more.
         await enqueuePool(scheduler, "p", 2, 3);
@@ -302,7 +358,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(2);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new ScriptedScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         // 1 slot, 2 jobs: one dispatched (holds the slot), one stays queued.
         const ids = await enqueuePool(scheduler, "p", 1, 2);
@@ -324,7 +380,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new ScriptedScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         await enqueuePool(scheduler, "p", 2, 4);
         await scheduler.alarm();
@@ -342,7 +398,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(1);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new ScriptedScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const lone = "\uD800";
 
         await enqueuePool(scheduler, lone, 1, 2);
@@ -357,7 +413,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(5);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new ScriptedScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         // Pool "a": cap 2, 4 jobs -> 2 kicked (inFlight 2), 2 queued.
         await enqueuePool(scheduler, "a", 2, 4);
@@ -399,7 +455,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new ScriptedScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const queuedIn = async (pool: string): Promise<number> => queuedInPool(scheduler, pool);
 
         // `a:b` shares a textual prefix with `a`; a non-pooled job sits alongside both.
@@ -456,7 +512,7 @@ describe("schedulerDO — workpool concurrency", () => {
         state.storageMap.set(`t:${String(legacy.scheduledFor).padStart(15, "0")}:legacy1`, "legacy1");
         state.storageMap.set("pool:p", { inFlight: 0, maxConcurrency: 1, slots: [] });
 
-        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new ScriptedScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         await expect(queuedInPool(scheduler, "p")).resolves.toBe(1);
     });
@@ -465,7 +521,7 @@ describe("schedulerDO — workpool concurrency", () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new ScriptedScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         const statusResponse = await scheduler.fetch(get("/status"));
         const status = await statusResponse.json<{ backlog: number; inFlight: number; pools: unknown[] }>();
@@ -477,40 +533,6 @@ describe("schedulerDO — workpool concurrency", () => {
 });
 
 describe("schedulerDO — configurable retry policy", () => {
-    /** Fails the first N kicks, then succeeds — to count attempts before success. */
-    class CountingScheduler extends SchedulerDO {
-        public attempts = 0;
-
-        public constructor(
-            state: ConstructorParameters<typeof SchedulerDO>[0],
-            env: ConstructorParameters<typeof SchedulerDO>[1],
-            private readonly failuresBeforeSuccess: number,
-        ) {
-            super(state, env);
-        }
-
-        protected override async dispatch(): Promise<boolean> {
-            this.attempts += 1;
-
-            return this.attempts > this.failuresBeforeSuccess;
-        }
-    }
-
-    /** Drive the alarm `fires` times, forcing the (re-armed) job due each time. */
-    const drive = async (scheduler: SchedulerDO, state: ReturnType<typeof createFakeState>, fires: number): Promise<void> => {
-        for (let index = 0; index < fires; index += 1) {
-            for (const key of [...state.storageMap.keys()].filter((k) => k.startsWith("t:"))) {
-                const recordId = state.storageMap.get(key);
-
-                state.storageMap.delete(key);
-                state.storageMap.set(`t:${"0".padStart(15, "0")}:${String(recordId)}`, recordId);
-            }
-
-            // eslint-disable-next-line no-await-in-loop -- sequential alarm fires
-            await scheduler.alarm();
-        }
-    };
-
     it("dead-letters after a custom maxAttempts (lower than the default 5)", async () => {
         expect.assertions(2);
 
@@ -581,7 +603,7 @@ describe("schedulerDO — configurable retry policy", () => {
         expect.assertions(1);
 
         const state = createFakeState();
-        const scheduler = new CountingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
+        const scheduler = new FailingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const id = await scheduledId(await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", scheduledFor: Date.now() - 1000 })));
 
         // Exhaust the default budget.
@@ -719,7 +741,7 @@ describe("schedulerDO — a slot held by a still-running attempt", () => {
         expect.assertions(2);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new ScriptedScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const [id] = await enqueuePool(scheduler, "p", 1, 1);
 
         // Its earlier attempt still holds the only slot (declined, first attempt's receiver gone).
@@ -736,7 +758,7 @@ describe("schedulerDO — a slot held by a still-running attempt", () => {
         expect.assertions(4);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new ScriptedScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const schedule = async (): Promise<Response> =>
             scheduler.fetch(post("/schedule", { args: {}, functionPath: "job", id: "reused", maxConcurrency: 1, pool: "p", scheduledFor: Date.now() - 1000 }));
 
@@ -762,7 +784,7 @@ describe("schedulerDO — a slot held by a still-running attempt", () => {
         expect.assertions(2);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new ScriptedScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const held = await scheduledId(
             await scheduler.fetch(post("/schedule", { args: {}, functionPath: "job", maxConcurrency: 2, pool: "p", scheduledFor: Date.now() + 60_000 })),
         );
@@ -869,41 +891,6 @@ describe("schedulerDO — a failed re-fire through a slot it already holds", () 
         expect(poolIds(state, "p")).toStrictEqual([id]);
     });
 });
-
-/**
- * Each kick takes the next scripted outcome (a kick that goes through when none is left). A `"hold"`
- * kick stays open until {@link ScriptedScheduler.settleHeld}.
- */
-class ScriptedScheduler extends SchedulerDO {
-    /** The pool-slot attempt token each dispatch carried, in dispatch order. */
-    public attempts: (string | undefined)[] = [];
-
-    public dispatched: ScheduleRecord[] = [];
-
-    public outcomes: (boolean | "hold" | "in-progress")[] = [];
-
-    /** Runs once a kick has gone out, before its outcome is seen. */
-    public onKick: (() => void) | undefined;
-
-    public settleHeld: ((ok: boolean) => void) | undefined;
-
-    protected override async dispatch(record: ScheduleRecord, attempt?: string): Promise<boolean | "in-progress"> {
-        this.dispatched.push(record);
-        this.attempts.push(attempt);
-
-        const outcome = this.outcomes.shift() ?? true;
-
-        this.onKick?.();
-
-        if (outcome === "hold") {
-            return new Promise<boolean>((resolve) => {
-                this.settleHeld = resolve;
-            });
-        }
-
-        return outcome;
-    }
-}
 
 describe("schedulerDO — a pool slot belongs to one scheduling, not to its id", () => {
     const origin = { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" };
@@ -1013,15 +1000,8 @@ describe("schedulerDO — a pool slot belongs to one scheduling, not to its id",
         const state = createFakeState();
         const scheduler = new ScriptedScheduler(state, origin);
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-        const { put } = state.storage;
 
-        state.storage.put = async (keyOrEntries: string | Record<string, unknown>, value?: unknown) => {
-            if (keyOrEntries === "pool:p" && (value as { slots?: { kicked?: true }[] } | undefined)?.slots?.some((slot) => slot.kicked === true) === true) {
-                throw new Error("storage unavailable");
-            }
-
-            return put(keyOrEntries as string, value);
-        };
+        refuseKickMarker(state);
 
         const id = await schedule(scheduler, 1);
 
@@ -1037,26 +1017,15 @@ describe("schedulerDO — a pool slot belongs to one scheduling, not to its id",
 
         const state = createFakeState();
         const scheduler = new ScriptedScheduler(state, origin);
-        const { put } = state.storage;
-        let refused = 0;
-
         // Every write that marks a slot kicked fails, however often it is retried.
-        state.storage.put = async (keyOrEntries: string | Record<string, unknown>, value?: unknown) => {
-            if (keyOrEntries === "pool:p" && (value as { slots?: { kicked?: true }[] } | undefined)?.slots?.some((slot) => slot.kicked === true) === true) {
-                refused += 1;
-
-                throw new Error("storage unavailable");
-            }
-
-            return put(keyOrEntries as string, value);
-        };
+        const refused = refuseKickMarker(state);
 
         await schedule(scheduler, 1, "reused");
         await scheduler.alarm();
         afterBackpressure();
         await scheduler.alarm();
 
-        expect(refused).toBeGreaterThan(0);
+        expect(refused.count).toBeGreaterThan(0);
         expect(scheduler.dispatched).toHaveLength(1);
 
         // A new job under the id still queues behind the unmarked slot.
@@ -1105,14 +1074,7 @@ describe("schedulerDO — a pool slot belongs to one scheduling, not to its id",
         const evicted = new ScriptedScheduler(state, origin);
 
         await schedule(evicted, 1, "reused");
-        evicted.outcomes = ["hold"];
-
-        const kicked = new Promise<void>((resolve) => {
-            evicted.onKick = resolve;
-        });
-        const firstDrain = evicted.alarm();
-
-        await kicked;
+        const { drain: firstDrain } = await evicted.holdNextKick();
         await evicted.fetch(post("/cancel", { id: "reused" }));
 
         // The instance is replaced while the cancelled job's kick is still open.
@@ -1297,15 +1259,7 @@ describe("schedulerDO — a slot whose attempt may still be running", () => {
         const owner = (state.storageMap.get(`id:${refired}`) as ScheduleRecord).dedupKey;
 
         heldByEarlierAttempt(state, refired);
-        scheduler.outcomes = ["hold"];
-
-        const kicked = new Promise<void>((resolve) => {
-            scheduler.onKick = resolve;
-        });
-        const drain = scheduler.alarm();
-
-        await kicked;
-        scheduler.onKick = undefined;
+        const { drain } = await scheduler.holdNextKick();
         // The earlier attempt settles while the re-fire runs a handler of its own.
         await scheduler.fetch(post("/complete", { attempt: "earlier", dedupKey: owner, id: refired, pool: "p" }));
 
@@ -1340,15 +1294,7 @@ describe("schedulerDO — a slot whose attempt may still be running", () => {
 
         // Past the shard's claim ceiling a re-delivery runs beside a handler that may still be going.
         heldByEarlierAttempt(state, refired);
-        scheduler.outcomes = ["hold"];
-
-        const kicked = new Promise<void>((resolve) => {
-            scheduler.onKick = resolve;
-        });
-        const drain = scheduler.alarm();
-
-        await kicked;
-        scheduler.onKick = undefined;
+        const { drain } = await scheduler.holdNextKick();
         // The receiver reports the re-fire's completion before it answers the dispatch.
         await scheduler.fetch(post("/complete", { attempt: scheduler.attempts[0], dedupKey: owner, id: refired, pool: "p" }));
         scheduler.settleHeld?.(true);
@@ -1381,15 +1327,7 @@ describe("schedulerDO — a slot whose attempt may still be running", () => {
             maxConcurrency: 1,
             slots: [{ attempts: [{ at: Date.now(), token: "earlier" }], id: refired, kicked: true, owner }],
         });
-        scheduler.outcomes = ["hold"];
-
-        const kicked = new Promise<void>((resolve) => {
-            scheduler.onKick = resolve;
-        });
-        const drain = scheduler.alarm();
-
-        await kicked;
-        scheduler.onKick = undefined;
+        const { drain } = await scheduler.holdNextKick();
         // `POST /pool/release { pool, id }` while the re-fire's dispatch is still settling.
         await scheduler.fetch(post("/complete", { id: refired, pool: "p" }));
 
@@ -1452,15 +1390,7 @@ describe("schedulerDO — a slot whose attempt may still be running", () => {
         const owner = (state.storageMap.get(`id:${refired}`) as ScheduleRecord).dedupKey;
 
         heldByEarlierAttempt(state, refired);
-        scheduler.outcomes = ["hold"];
-
-        const kicked = new Promise<void>((resolve) => {
-            scheduler.onKick = resolve;
-        });
-        const drain = scheduler.alarm();
-
-        await kicked;
-        scheduler.onKick = undefined;
+        const { drain } = await scheduler.holdNextKick();
         await scheduler.fetch(post("/complete", { dedupKey: owner, id: refired, pool: "p" }));
 
         const waiting = await schedule(scheduler);
@@ -1553,15 +1483,7 @@ describe("schedulerDO — a slot whose attempt may still be running", () => {
 
         heldByEarlierAttempt(state, refired);
         advance(600_000);
-        scheduler.outcomes = ["hold"];
-
-        const kicked = new Promise<void>((resolve) => {
-            scheduler.onKick = resolve;
-        });
-        const drain = scheduler.alarm();
-
-        await kicked;
-        scheduler.onKick = undefined;
+        const { drain } = await scheduler.holdNextKick();
         advance(60_000);
         // The attempt the slot was held for is still running, and says so.
         await scheduler.fetch(post("/pool/renew", { attempt: "earlier", dedupKey: owner, id: refired, pool: "p" }));
@@ -1613,15 +1535,8 @@ describe("schedulerDO — a slot whose attempt may still be running", () => {
 
         const state = createFakeState();
         const scheduler = new ScriptedScheduler(state, origin);
-        const { put } = state.storage;
 
-        state.storage.put = async (keyOrEntries: string | Record<string, unknown>, value?: unknown) => {
-            if (keyOrEntries === "pool:p" && (value as { slots?: { kicked?: true }[] } | undefined)?.slots?.some((slot) => slot.kicked === true) === true) {
-                throw new Error("storage unavailable");
-            }
-
-            return put(keyOrEntries as string, value);
-        };
+        refuseKickMarker(state);
 
         await schedule(scheduler, { id: "reused" });
         scheduler.outcomes = ["in-progress"];
@@ -1726,14 +1641,7 @@ describe("schedulerDO — a slot whose attempt may still be running", () => {
 
         await cancelPaused;
 
-        scheduler.outcomes = ["hold"];
-
-        const kicked = new Promise<void>((resolve) => {
-            scheduler.onKick = resolve;
-        });
-        const drain = scheduler.alarm();
-
-        await kicked;
+        const { drain } = await scheduler.holdNextKick();
         resumeCancel();
         await cancelling;
 
@@ -1758,14 +1666,7 @@ describe("schedulerDO — a slot whose attempt may still be running", () => {
         const scheduler = new ScriptedScheduler(state, origin);
 
         await schedule(scheduler, { id: "reused" });
-        scheduler.outcomes = ["hold"];
-
-        let kicked = new Promise<void>((resolve) => {
-            scheduler.onKick = resolve;
-        });
-        const firstDrain = scheduler.alarm();
-
-        await kicked;
+        const { drain: firstDrain } = await scheduler.holdNextKick();
 
         const cancelled = scheduler.dispatched[0];
 
@@ -1782,15 +1683,9 @@ describe("schedulerDO — a slot whose attempt may still be running", () => {
         scheduler.settleHeld?.(false);
         await firstDrain;
 
-        scheduler.outcomes = ["hold"];
-        kicked = new Promise<void>((resolve) => {
-            scheduler.onKick = resolve;
-        });
         afterBackpressure();
 
-        const replacementDrain = scheduler.alarm();
-
-        await kicked;
+        const { drain: replacementDrain } = await scheduler.holdNextKick();
 
         expect(scheduler.dispatched.at(-1)?.dedupKey).not.toBe(cancelled?.dedupKey);
 
@@ -1817,15 +1712,7 @@ describe("schedulerDO — a slot whose attempt may still be running", () => {
         };
 
         await unpooled();
-        scheduler.outcomes = ["hold"];
-
-        const kicked = new Promise<void>((resolve) => {
-            scheduler.onKick = resolve;
-        });
-        const cancelledDrain = scheduler.alarm();
-
-        await kicked;
-        scheduler.onKick = undefined;
+        const { drain: cancelledDrain } = await scheduler.holdNextKick();
 
         const cancelled = scheduler.dispatched[0];
 
@@ -1849,14 +1736,7 @@ describe("schedulerDO — a slot whose attempt may still be running", () => {
         const scheduler = new ScriptedScheduler(createFakeState(), origin);
 
         await schedule(scheduler, { id: "reused" });
-        scheduler.outcomes = ["hold"];
-
-        let kicked = new Promise<void>((resolve) => {
-            scheduler.onKick = resolve;
-        });
-        const firstDrain = scheduler.alarm();
-
-        await kicked;
+        const { drain: firstDrain } = await scheduler.holdNextKick();
         await scheduler.fetch(post("/cancel", { id: "reused" }));
         await schedule(scheduler, { id: "reused" });
 
@@ -1864,15 +1744,9 @@ describe("schedulerDO — a slot whose attempt may still be running", () => {
         scheduler.settleHeld?.(false);
         await firstDrain;
 
-        scheduler.outcomes = ["hold"];
-        kicked = new Promise<void>((resolve) => {
-            scheduler.onKick = resolve;
-        });
         afterBackpressure();
 
-        const replacementDrain = scheduler.alarm();
-
-        await kicked;
+        const { drain: replacementDrain } = await scheduler.holdNextKick();
 
         expect(dispatchedIds(scheduler)).toStrictEqual(["reused", "reused"]);
 

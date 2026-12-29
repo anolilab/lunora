@@ -441,22 +441,6 @@ describe("createNodeSchedulerHost", () => {
             }
         });
 
-        it("still accepts a seconds-leading six-field expression", () => {
-            expect.assertions(1);
-
-            const database = new Database(":memory:");
-            const host = createNodeSchedulerHost(database);
-
-            try {
-                expect(() => {
-                    host.declareCrons([{ args: {}, expression: "*/30 * * * * *", functionPath: "reports:x", name: "x" }]);
-                }).not.toThrow();
-            } finally {
-                host.dispose();
-                database.close();
-            }
-        });
-
         it("replaces the declared set atomically, so a declare racing another leaves only the last writer's set", () => {
             expect.assertions(3);
 

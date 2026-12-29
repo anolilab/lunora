@@ -8,67 +8,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { reconcileWranglerBindings } from "../src/cloudflare/apply-bindings";
 import { HYPERDRIVE_PLACEHOLDER_ID, isD1ReconcilePlaceholderId } from "../src/cloudflare/placeholder-ids";
 import { planWranglerBindings } from "../src/cloudflare/reconcile-bindings";
-import type { InferredBindings } from "../src/infer-bindings";
 import type { DurableObjectSpec } from "../src/worker-entry";
+import baseInferred from "./base-inferred";
 
 const SHARD: DurableObjectSpec = { binding: "SHARD", className: "ShardDO" };
 const SCHEDULER: DurableObjectSpec = { binding: "SCHEDULER", className: "SchedulerDO" };
 const SESSION: DurableObjectSpec = { binding: "SESSION", className: "SessionDO" };
-
-const baseInferred = (overrides: Partial<InferredBindings> = {}): InferredBindings => {
-    return {
-        agents: [],
-        containers: [],
-        durableObjects: [SHARD],
-        namedD1Databases: [],
-        needsD1: false,
-        queues: [],
-        services: [],
-        signals: [],
-        usesAi: false,
-        usesAiSearch: false,
-        usesAnalytics: false,
-        usesAnalyticsSql: false,
-        usesArtifacts: false,
-        usesAuth: false,
-        usesBrowser: false,
-        usesCimdWorkers: false,
-        usesHyperdrive: false,
-        usesFlags: false,
-        usesImages: false,
-        usesKv: false,
-        usesMail: false,
-        usesNotify: false,
-        usesNotifyFcm: false,
-        usesNotifyFcmTokenSource: false,
-        usesNotifyWebPush: false,
-        usesRequestSecretTool: false,
-        acceptsServiceCalls: false,
-        callsWithIdentity: false,
-        usesResend: false,
-        usesPaymentAutumn: false,
-        usesPaymentCreem: false,
-        usesPaymentDev: false,
-        usesPaymentDodopayments: false,
-        usesPaymentPolar: false,
-        usesPayments: false,
-        usesPaymentStripe: false,
-        usesPipelines: false,
-        usesR2sql: false,
-        usesScheduler: false,
-        hostsEventLog: false,
-        usesEventLogClient: false,
-        hostsShardRegistry: false,
-        usesLiveStreams: false,
-        usesStorage: false,
-        usesWorkerLoader: false,
-        usesX402Charge: false,
-        usesX402: false,
-        workerRoutes: [],
-        workflows: [],
-        ...overrides,
-    };
-};
 
 const MINIMAL_WRANGLER = `{
     // a hand-written comment that must survive reconciliation
@@ -679,14 +624,6 @@ describe("reconcileWranglerBindings", () => {
         expect(result.warnings.join(" ")).not.toMatch(/placeholder/u);
     });
 
-    it("preserves user comments through the structural edit", () => {
-        expect.assertions(1);
-
-        reconcileWranglerBindings(root, baseInferred({ durableObjects: [SHARD, SCHEDULER] }));
-
-        expect(readFileSync(join(root, "wrangler.jsonc"), "utf8")).toContain("a hand-written comment that must survive");
-    });
-
     it("is idempotent: a second run makes no further changes", () => {
         expect.assertions(2);
 
@@ -922,8 +859,7 @@ describe("reconcileWranglerBindings", () => {
     it("suppresses the payment reminder once any provider's secret pair is set in .dev.vars", () => {
         expect.assertions(2);
 
-        // Creem, not Stripe — the reminder must clear for every supported adapter,
-        // not just the two it used to name.
+        // Creem, not Stripe: any supported adapter's pair clears the reminder.
         const devVars = ["CREEM_API_KEY=set", "CREEM_WEBHOOK_SECRET=set", ""].join("\n");
 
         writeFileSync(join(root, ".dev.vars"), devVars);

@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 import { recordCheckoutToken } from "../../src/attribution";
 import { LunoraPaymentError } from "../../src/errors";
 import { money } from "../../src/money";
-import type { StripeClientLike } from "../../src/providers/stripe";
 import { createStripeAdapter } from "../../src/providers/stripe";
 import { MemoryPaymentStore } from "../../src/store";
 import applyWebhookAction from "../../src/sync";
@@ -548,36 +547,25 @@ describe("stripe adapter", () => {
         expect(action.sessionId).toBe("pi_1");
     });
 
-    it("does not record a setup-mode checkout session as a captured payment (regression)", async () => {
-        expect.assertions(1);
+    // `async_payment_succeeded` is routed separately from `completed`, so both need the setup-mode guard.
+    it.each(["checkout.session.completed", "checkout.session.async_payment_succeeded"])(
+        "does not record a setup-mode %s as a captured payment (regression)",
+        async (type) => {
+            expect.assertions(1);
 
-        const adapter = createStripeAdapter({ client: () => makeClient([]), webhookSecret: "whsec" });
+            const adapter = createStripeAdapter({ client: () => makeClient([]), webhookSecret: "whsec" });
 
-        // A setup session saves a card: no PaymentIntent, `no_payment_required`, and no money moves.
-        const event = {
-            data: { object: { customer: "cus_1", id: "cs_setup", mode: "setup", payment_status: "no_payment_required", setup_intent: "seti_1" } },
-            id: "evt_cs_setup",
-            type: "checkout.session.completed",
-        };
-        const action = await adapter.parseWebhook({ headers: webhookHeaders, payload: JSON.stringify(event) });
+            // A setup session saves a card: no PaymentIntent, `no_payment_required`, and no money moves.
+            const event = {
+                data: { object: { customer: "cus_1", id: "cs_setup", mode: "setup", payment_status: "no_payment_required", setup_intent: "seti_1" } },
+                id: "evt_cs_setup",
+                type,
+            };
+            const action = await adapter.parseWebhook({ headers: webhookHeaders, payload: JSON.stringify(event) });
 
-        expect(action.type).toBe("unhandled");
-    });
-
-    it("does not record an async-settled setup-mode checkout session as a captured payment (regression)", async () => {
-        expect.assertions(1);
-
-        const adapter = createStripeAdapter({ client: () => makeClient([]), webhookSecret: "whsec" });
-
-        const event = {
-            data: { object: { customer: "cus_1", id: "cs_setup", mode: "setup", payment_status: "no_payment_required", setup_intent: "seti_1" } },
-            id: "evt_cs_setup_async",
-            type: "checkout.session.async_payment_succeeded",
-        };
-        const action = await adapter.parseWebhook({ headers: webhookHeaders, payload: JSON.stringify(event) });
-
-        expect(action.type).toBe("unhandled");
-    });
+            expect(action.type).toBe("unhandled");
+        },
+    );
 
     it("still captures a fully discounted session, which never gets a payment intent (regression)", async () => {
         expect.assertions(3);
@@ -1061,45 +1049,6 @@ describe("stripe adapter", () => {
         expect(items?.[0]?.id).toBe("si_1");
         expect(items?.[0]?.price).toBe("price_new");
         expect(items?.[0]?.quantity).toBe(3);
-    });
-
-    it("sends an undefined item id (does not throw) when items.data is empty (degenerate case)", async () => {
-        expect.assertions(2);
-
-        const calls: RecordedCall[] = [];
-        // A minimal structural client (only the two methods updateSubscription actually calls) —
-        // avoids spreading the full `Stripe` class instance just to override one method.
-        const client: StripeClientLike = {
-            billing: undefined,
-            billingPortal: undefined,
-            checkout: undefined,
-            customers: undefined,
-            paymentIntents: undefined,
-            refunds: undefined,
-            subscriptionItems: undefined,
-            subscriptions: {
-                retrieve: async (id: string) => {
-                    return { id, items: { data: [] }, metadata: { referenceId: "user_1" }, status: "active" };
-                },
-                update: async (id: string, parameters?: unknown, options?: unknown) => {
-                    calls.push({ args: [id, parameters, options], name: "sub.update" });
-
-                    return { id, items: { data: [] }, metadata: { referenceId: "user_1" }, status: "active" };
-                },
-            },
-            webhooks: undefined,
-        };
-        const adapter = createStripeAdapter({ client: () => client, webhookSecret: "whsec" });
-
-        // Pinning today's actual behaviour (see plan §8): an empty items.data does not throw — it
-        // silently sends `id: undefined`, which Stripe would treat as creating a NEW subscription item
-        // rather than updating one. This is not fixed here; see the executor's notes.
-        await expect(adapter.updateSubscription("sub_1", { priceId: "price_new" })).resolves.toBeDefined();
-
-        const call = calls.find((entry) => entry.name === "sub.update");
-        const { items } = call?.args[1] as { items?: { id?: string }[] };
-
-        expect(items?.[0]?.id).toBeUndefined();
     });
 
     it("refunds the full captured amount (no amount given) as state=refunded", async () => {

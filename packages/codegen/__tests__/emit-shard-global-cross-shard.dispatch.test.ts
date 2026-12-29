@@ -10,18 +10,12 @@ import { createD1CtxDb } from "@lunora/d1";
 import { initLunora, v } from "@lunora/server";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import type { FakeSocket } from "./_helpers/fake-socket";
+import { lastData } from "./_helpers/fake-socket";
+import { sqliteExec, sqliteTransaction } from "./_helpers/sqlite-host";
 import { LUNORA_FUNCTIONS } from "./fixtures/delta-sync/lunora/_generated/functions";
 import { createShardDO } from "./fixtures/delta-sync/lunora/_generated/shard";
 import schema from "./fixtures/delta-sync/lunora/schema";
-
-interface FakeSocket {
-    attachment: unknown;
-    close: () => void;
-    deserializeAttachment: () => unknown;
-    send: (data: string) => void;
-    sent: string[];
-    serializeAttachment: (value: unknown) => void;
-}
 
 interface Shard {
     alarm: () => Promise<void>;
@@ -41,11 +35,7 @@ const OWNER = "owner-1";
 /** A Durable Object's own storage: one `node:sqlite` database per instance. No `waitUntil`, so a refresh has run when the call that scheduled it resolves. */
 const createState = (sockets: FakeSocket[], name: string): unknown => {
     const database = new DatabaseSync(":memory:");
-    const run = (query: string, ...parameters: unknown[]): unknown => {
-        const rows = database.prepare(query).all(...(parameters as never[])) as unknown[];
-
-        return { one: () => rows[0], toArray: () => rows, [Symbol.iterator]: () => rows[Symbol.iterator]() };
-    };
+    const run = sqliteExec(database);
 
     return {
         acceptWebSocket: (ws: FakeSocket) => {
@@ -56,21 +46,7 @@ const createState = (sockets: FakeSocket[], name: string): unknown => {
         storage: {
             setAlarm: () => Promise.resolve(),
             sql: { exec: run },
-            transaction: async <R>(closure: () => Promise<R>): Promise<R> => {
-                run("BEGIN");
-
-                try {
-                    const result = await closure();
-
-                    run("COMMIT");
-
-                    return result;
-                } catch (error) {
-                    run("ROLLBACK");
-
-                    throw error;
-                }
-            },
+            transaction: sqliteTransaction(run),
         },
     };
 };
@@ -180,10 +156,6 @@ const call = async (shard: Shard, functionPath: string, args: Record<string, unk
     return ((await response.json()) as { result?: unknown }).result;
 };
 
-/** The board names in the last `{type:"data"}` frame the socket received. */
-const lastNames = (ws: FakeSocket): unknown =>
-    ws.sent.map((line) => JSON.parse(line) as { data?: unknown; type: string }).findLast((frame) => frame.type === "data")?.data;
-
 describe("emitted shard — a .global() write refreshes live queries on another shard", () => {
     beforeAll(() => {
         const lunora = initLunora.dataModel<Record<string, never>>().create() as unknown as {
@@ -241,12 +213,12 @@ describe("emitted shard — a .global() write refreshes live queries on another 
 
         const { a, b, watcher } = await watch();
 
-        expect(lastNames(watcher)).toStrictEqual(["first"]);
+        expect(lastData(watcher)).toStrictEqual(["first"]);
 
         await call(a, "cross:insert", { name: "second" });
         await b.alarm();
 
-        expect(lastNames(watcher)).toStrictEqual(["first", "second"]);
+        expect(lastData(watcher)).toStrictEqual(["first", "second"]);
     });
 
     it.each([
@@ -261,7 +233,7 @@ describe("emitted shard — a .global() write refreshes live queries on another 
         await call(a, functionPath, { id, name: "renamed" });
         await b.alarm();
 
-        expect(lastNames(watcher)).toStrictEqual(["renamed"]);
+        expect(lastData(watcher)).toStrictEqual(["renamed"]);
     });
 
     it("a delete", async () => {
@@ -272,7 +244,7 @@ describe("emitted shard — a .global() write refreshes live queries on another 
         await call(a, "cross:remove", { id });
         await b.alarm();
 
-        expect(lastNames(watcher)).toStrictEqual([]);
+        expect(lastData(watcher)).toStrictEqual([]);
     });
 
     it("refreshes the writing shard's live query at one bookmark, the write's last, with the changelog on", async () => {
@@ -287,7 +259,7 @@ describe("emitted shard — a .global() write refreshes live queries on another 
         const writer = log.reports.find((report) => report.query.startsWith('INSERT INTO "boards"'))?.request;
         const lastOfWrite = log.reports.findLast((report) => report.request === writer)?.bookmark;
 
-        expect(lastNames(watcher)).toStrictEqual(["first"]);
+        expect(lastData(watcher)).toStrictEqual(["first"]);
         expect(log.reads.at(-1)?.bookmark).toBe(lastOfWrite);
     });
 
@@ -302,7 +274,7 @@ describe("emitted shard — a .global() write refreshes live queries on another 
         log.failChangelog = true;
         await b.alarm();
 
-        expect(lastNames(watcher)).toStrictEqual(["while-blind"]);
+        expect(lastData(watcher)).toStrictEqual(["while-blind"]);
         expect(log.reads.at(-1)?.bookmark).toBe("first-primary");
     });
 });

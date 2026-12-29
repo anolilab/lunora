@@ -67,7 +67,7 @@ const safeLines = (text: string): string =>
         .map((line) => displaySafe(line))
         .join("\n");
 
-/** Render one captured line's timestamp as a local wall-clock time. */
+/** Render one captured line's timestamp as a UTC time of day, so lines compare with the deployed worker's own logs. */
 const formatTime = (tsMs: number): string => new Date(tsMs).toISOString().slice(11, 23);
 
 /**

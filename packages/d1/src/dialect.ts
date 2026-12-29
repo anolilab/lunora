@@ -6,8 +6,6 @@
  * auto-provisions tables) and the `lunora migrate generate` SQL emitter
  * (`@lunora/cli`'s `migration-diff.ts`) derive their DDL from these helpers, so
  * the table a migration writes is byte-identical to the one the runtime creates.
- * Previously each encoded the dialect independently and a comment begged them to
- * stay "in lockstep"; this module makes the lockstep structural.
  *
  * Exposed as the `@lunora/d1/dialect` subpath. Pure — no runtime dependencies —
  * so the CLI can import it without pulling the D1 runtime.
@@ -71,15 +69,11 @@ export const frameworkColumnDdl = (): ReadonlyArray<string> => [
 
 /**
  * Resolve a schema field to its physical D1 column: `_id`/`id` both map to the
- * physical `id` column, `_creationTime` to its own, every other field to itself.
+ * physical `id` column, every other field (`_creationTime` included) to itself.
  */
 export const columnRef = (field: string): string => {
     if (field === "_id" || field === "id") {
         return quoteIdentifier("id");
-    }
-
-    if (field === "_creationTime") {
-        return quoteIdentifier("_creationTime");
     }
 
     return quoteIdentifier(field);

@@ -108,7 +108,7 @@ const uniqueOnlyOnPair = (join: TableDefinitionLike | undefined, from: string, t
     !Object.values(join.shape).some((validator) => validator._meta?.column?.unique === true);
 
 /** Derive {@link RelationWriteMap} from the schema's `.relations(...)` declarations. */
-const describeRelationWrites = (schema: SchemaLike, inTransaction?: () => boolean): RelationWriteMap => {
+const describeRelationWrites = (schema: SchemaLike): RelationWriteMap => {
     const described: Record<string, Record<string, RelationWriteInfo>> = {};
 
     for (const [tableName, definition] of Object.entries(schema.tables)) {
@@ -127,7 +127,7 @@ const describeRelationWrites = (schema: SchemaLike, inTransaction?: () => boolea
                     colocated: target !== undefined && join !== undefined && sameTier(definition, target) && sameTier(definition, join),
                     kind: "many",
                     pairIsOnlyUnique: uniqueOnlyOnPair(join, from, to),
-                    refusalNow: () => (inTransaction?.() === true ? undefined : NOT_IN_TRANSACTION),
+                    refusalNow: () => NOT_IN_TRANSACTION,
                     table: relation.table,
                     through: { from, table: joinName, to },
                     ...(required.length === 0

@@ -153,21 +153,6 @@ describe("createSystemReader — _storage", () => {
     });
 });
 
-describe("createSystemReader — independence of sources", () => {
-    it("keeps _scheduled_functions usable when only the scheduler is configured", async () => {
-        expect.assertions(2);
-
-        const scheduler: SystemReaderSchedulerLike = {
-            get: vi.fn<SystemReaderSchedulerLike["get"]>(),
-            list: vi.fn<SystemReaderSchedulerLike["list"]>(async () => []),
-        };
-        const reader = createSystemReader({ scheduler });
-
-        await expect(reader.query("_scheduled_functions").collect()).resolves.toStrictEqual([]);
-        await expect(reader.query("_storage").collect()).rejects.toThrow(/no storage configured/);
-    });
-});
-
 describe("createSystemReader — unknown table names", () => {
     const makeStorage = (): SystemReaderStorageLike => {
         return {

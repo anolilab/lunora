@@ -24,12 +24,6 @@ describe("discover/queues", () => {
         rmSync(workdir, { force: true, recursive: true });
     });
 
-    it("returns [] when lunora/queues.ts does not exist", () => {
-        expect.assertions(1);
-
-        expect(discoverQueues(newProject(), workdir)).toEqual([]);
-    });
-
     it("derives the binding + default queue name from the export name", () => {
         expect.assertions(1);
 

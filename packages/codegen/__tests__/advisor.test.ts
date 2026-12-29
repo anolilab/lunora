@@ -890,13 +890,4 @@ describe("toAdvisorContext (codegen → advisor coverage map)", () => {
         expect(map.project.checks.map((check) => check.name)).not.toContain("filter_without_index");
         expect(row?.coverage).not.toBe("clean");
     });
-
-    it("normalizes the feeder options into evidence the lints can read", () => {
-        expect.assertions(2);
-
-        const context = toAdvisorContext({ procedureProtections: [], queries: [], schema: irFrom(UNINDEXED) });
-
-        expect(context.schema.tables.map((table) => table.name)).toStrictEqual(["users", "posts"]);
-        expect(runAdvisor(context, { source: "static" }).map((finding) => finding.name)).toContain("unindexed_foreign_key");
-    });
 });

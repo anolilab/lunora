@@ -33,6 +33,7 @@ import { v } from "@lunora/values";
 import type { ComponentWithExtension, SchemaExtension } from "./plugin";
 import { defineComponent, defineInternalSchemaExtension } from "./plugin";
 import { defineTable } from "./schema";
+import type { IndexRangeBuilder } from "./types";
 
 /**
  * Default lease lifetime: one minute. Long enough for an ordinary external
@@ -47,20 +48,11 @@ const LOCK_BARE_TABLE = "leases";
 /** The merged table name. The helpers read and write it directly so they always agree with the merged schema. */
 const LOCK_TABLE: "lock_leases" = `${LOCK_KEY}_${LOCK_BARE_TABLE}`;
 
-/** The index-range builder, in full: `withIndex`'s callback parameter is contravariant, so a narrower slice would reject the real `ctx.db`. */
-interface LockIndexRange {
-    eq: (field: string, value: unknown) => LockIndexRange;
-    gt: (field: string, value: unknown) => LockIndexRange;
-    gte: (field: string, value: unknown) => LockIndexRange;
-    lt: (field: string, value: unknown) => LockIndexRange;
-    lte: (field: string, value: unknown) => LockIndexRange;
-}
-
 /** The slice of a `ctx.db` table query the lock uses. */
 interface LockQuery {
     first: () => Promise<Record<string, unknown> | null>;
     take: (limit: number) => Promise<Record<string, unknown>[]>;
-    withIndex: (indexName: string, range?: (q: LockIndexRange) => LockIndexRange) => LockQuery;
+    withIndex: (indexName: string, range?: (q: IndexRangeBuilder) => IndexRangeBuilder) => LockQuery;
 }
 
 /** The slice of the writer the lock needs. Pass the action's `ctx.db` directly. */

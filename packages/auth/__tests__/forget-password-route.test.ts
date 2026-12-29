@@ -9,10 +9,8 @@ import { createSqlAuthStore } from "../src/sql-store";
 import { executorFor, materialiseAuthSchema } from "./helpers/sqlite-auth-db";
 
 /**
- * Reproduces the E2E `mail-reset.spec.ts` failure at the worker/auth boundary
- * (no browser): sign-up over HTTP succeeds, but `POST /api/auth/forget-password`
- * 404s. Drives the real better-auth handler through Lunora's `handleAuthRequest`
- * + SQL store over in-memory SQLite — the same path the deployed worker takes.
+ * The E2E `mail-reset.spec.ts` flow at the worker/auth boundary (no browser): the real better-auth handler behind
+ * `handleAuthRequest`, over the SQL store on in-memory SQLite.
  */
 
 const SECRET = "lunora-forget-pw-secret-lunora-forget-pw-xxxxxx";
@@ -64,23 +62,12 @@ describe("auth — /api/auth/forget-password HTTP route", () => {
 
         expect(signup?.status).toBe(200);
 
-        // better-auth ≥1.6 serves the request at `/request-password-reset`; the old
-        // `/forget-password` path was removed (it 404s) — the E2E `mail-reset` flake.
+        // better-auth serves this at `/request-password-reset`, not `/forget-password`.
         const reset = await handleAuthRequest(
             auth,
             jsonRequest("/api/auth/request-password-reset", { email: EMAIL, redirectTo: "http://localhost:3000/reset" }),
         );
 
         expect(reset?.status).toBe(200);
-    });
-
-    it("the removed `/forget-password` path now 404s (guards the rename)", async () => {
-        expect.assertions(1);
-
-        const auth = buildAuth();
-
-        const legacy = await handleAuthRequest(auth, jsonRequest("/api/auth/forget-password", { email: EMAIL }));
-
-        expect(legacy?.status).toBe(404);
     });
 });

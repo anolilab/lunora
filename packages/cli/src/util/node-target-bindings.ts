@@ -242,14 +242,10 @@ const declaredVariables = (value: unknown, configName: string, names: "binding" 
 };
 
 /**
- * The `secrets.required` names, or a throw naming the field when it is not a list of names. Dropping a malformed value would
- * deploy a server that starts without the secrets the app needs, the failure this check exists to prevent.
- */
-
-/**
  * The `secrets.required` names. Like vars, they follow one of two rules: the container (`"environment"`) reads each from its
  * environment, so it must be a name a container runtime can set; the dev host (`"binding"`) reads them from `.dev.vars` and the
  * shell as wrangler dev does, so any non-empty name but `__proto__` works there (`API-KEY`, `stripe.key`).
+ * A malformed value throws: dropping it would deploy a server that starts without the secrets the app needs.
  */
 const requiredSecretNames = (secrets: unknown, configName: string, names: "binding" | "environment"): string[] => {
     if (secrets === undefined || secrets === null) {
@@ -450,12 +446,12 @@ const refuseWorkerEnvOverride = (
 };
 
 export {
-    BINDING_NAME,
     bindingNames,
     declaredVariables,
     durableObjectEntries,
     hyperdriveBindingNames,
     isDeclared,
+    isRecord,
     MAIL_QUEUE_NAME,
     mailQueueBindings,
     queueEntries,

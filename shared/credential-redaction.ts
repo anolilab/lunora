@@ -682,5 +682,5 @@ const walk = (value: unknown, seen: WeakSet<object>, depth: number, maskStrings:
  */
 const maskCredentials = (value: unknown): unknown => walk(value, new WeakSet(), 0, false, { remaining: MAX_REDACTED_TOTAL_LENGTH });
 
-export { classifyKey, maskCredentials, MAX_REDACTED_STRING_LENGTH, MAX_REDACTED_TOTAL_LENGTH, MAY_HOLD_SECRET_VALUE, SECRET_VALUE_RULES };
+export { classifyKey, maskCredentials, MAX_REDACTED_STRING_LENGTH, MAY_HOLD_SECRET_VALUE, SECRET_VALUE_RULES };
 export type { SecretValueRule };

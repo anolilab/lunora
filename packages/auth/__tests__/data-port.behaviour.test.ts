@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { AUTH_AUDIT_TABLE } from "../src/audit";
 import { LunoraAuthDO } from "../src/auth-do";
+import type { LunoraAuthOptions } from "../src/create-auth";
 import { resolveAuthOptions } from "../src/create-auth";
 import type { AuthDataPortLike } from "../src/data-port";
 import { authCredentialColumns, authCredentialTableNames, authTableNames, createDoAuthDataPort, createSqlAuthDataPort } from "../src/data-port";
@@ -66,6 +67,33 @@ const collect = async (port: AuthDataPortLike): Promise<{ doc: Record<string, un
     }
 
     return rows;
+};
+
+/** A DO-backed auth object over a fresh database, and the data port its wiring exposes. */
+const portFor = (options: Partial<LunoraAuthOptions> = {}) => {
+    const database = new DatabaseSync(":memory:");
+    const object = new LunoraAuthDO(
+        { storage: createDoStorage(database) },
+        () => {
+            return { secret: SECRET, ...options };
+        },
+        { internalSecret: INTERNAL_SECRET },
+    );
+    const { dataPort } = createDoAuthWiring({
+        internalSecret: INTERNAL_SECRET,
+        namespace: {
+            get: () => {
+                return { fetch: async (request: Request) => object.fetch(request) };
+            },
+            idFromName: (name) => name,
+        },
+    });
+
+    if (dataPort === undefined) {
+        throw new Error("a wiring with a secret must expose dataPort");
+    }
+
+    return { database, dataPort, object };
 };
 
 describe("auth data port", () => {
@@ -217,49 +245,23 @@ describe("auth data port", () => {
     it("round-trips the DO-backed auth object through its move route", async () => {
         expect.hasAssertions();
 
-        const portFor = (): { database: DatabaseSync; port: AuthDataPortLike } => {
-            const database = new DatabaseSync(":memory:");
-            const object = new LunoraAuthDO(
-                { storage: createDoStorage(database) },
-                () => {
-                    return { secret: SECRET };
-                },
-                { internalSecret: INTERNAL_SECRET },
-            );
-            const { dataPort } = createDoAuthWiring({
-                internalSecret: INTERNAL_SECRET,
-                namespace: {
-                    get: () => {
-                        return { fetch: async (request: Request) => object.fetch(request) };
-                    },
-                    idFromName: (name) => name,
-                },
-            });
-
-            if (dataPort === undefined) {
-                throw new Error("a wiring with a secret must expose dataPort");
-            }
-
-            return { database, port: dataPort };
-        };
-
         const source = portFor();
         const target = portFor();
 
         // The first read materialises the object's schema.
-        await expect(collect(source.port)).resolves.toStrictEqual([]);
+        await expect(collect(source.dataPort)).resolves.toStrictEqual([]);
 
         source.database
             .prepare(`INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES ('u1', 'Ada', 'ada@example.test', 1, 1, 1)`)
             .run();
 
         // eslint-disable-next-line unicorn/prefer-structured-clone -- the JSON round trip is the point
-        const rows = JSON.parse(JSON.stringify(await collect(source.port))) as Awaited<ReturnType<typeof collect>>;
+        const rows = JSON.parse(JSON.stringify(await collect(source.dataPort))) as Awaited<ReturnType<typeof collect>>;
 
         expect(rows.map((row) => row.table)).toStrictEqual(["user"]);
-        await expect(target.port.importRows(rows)).resolves.toStrictEqual({ conflicts: 0, errors: [], inserted: 1 });
+        await expect(target.dataPort.importRows(rows)).resolves.toStrictEqual({ conflicts: 0, errors: [], inserted: 1 });
         expect(target.database.prepare(`SELECT "email" FROM "user"`).all()).toEqual([{ email: "ada@example.test" }]);
-        await expect(target.port.importRows(rows)).resolves.toStrictEqual({ conflicts: 1, errors: [], inserted: 0 });
+        await expect(target.dataPort.importRows(rows)).resolves.toStrictEqual({ conflicts: 1, errors: [], inserted: 0 });
     });
 
     it("treats OAuth tokens and device codes as live credentials: never exported, emptied by a replace", async () => {
@@ -333,25 +335,9 @@ describe("auth data port", () => {
     it("nulls the provider tokens in the DO-backed auth object's export, while the move's own page still copies them", async () => {
         expect.hasAssertions();
 
-        const database = new DatabaseSync(":memory:");
-        const object = new LunoraAuthDO(
-            { storage: createDoStorage(database) },
-            () => {
-                return { secret: SECRET };
-            },
-            { internalSecret: INTERNAL_SECRET },
-        );
-        const { dataPort } = createDoAuthWiring({
-            internalSecret: INTERNAL_SECRET,
-            namespace: {
-                get: () => {
-                    return { fetch: async (request: Request) => object.fetch(request) };
-                },
-                idFromName: (name) => name,
-            },
-        });
+        const { database, dataPort, object } = portFor();
 
-        await collect(dataPort!);
+        await collect(dataPort);
         database
             .prepare(`INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES ('u1', 'Ada', 'ada@example.test', 1, 1, 1)`)
             .run();
@@ -361,14 +347,14 @@ describe("auth data port", () => {
             )
             .run();
 
-        const exported = await collect(dataPort!);
+        const exported = await collect(dataPort);
         const account = exported.find((row) => row.table === "account")?.doc;
 
         expect(account).toMatchObject({ accessToken: null, accountId: "gh-1", idToken: null, refreshToken: null });
 
         const planted = { ...account, accessToken: "planted", id: "a2", refreshToken: "planted" };
 
-        await expect(dataPort!.importRows([{ doc: planted, table: "account" }])).resolves.toMatchObject({ errors: [], inserted: 1 });
+        await expect(dataPort.importRows([{ doc: planted, table: "account" }])).resolves.toMatchObject({ errors: [], inserted: 1 });
         expect(database.prepare(`SELECT "accessToken", "refreshToken" FROM "account" WHERE "id" = 'a2'`).get()).toEqual({
             accessToken: null,
             refreshToken: null,
@@ -391,25 +377,9 @@ describe("auth data port", () => {
     it("never exports the backfill's position, so a DO-backed snapshot restores into a D1 auth store", async () => {
         expect.hasAssertions();
 
-        const database = new DatabaseSync(":memory:");
-        const object = new LunoraAuthDO(
-            { storage: createDoStorage(database) },
-            () => {
-                return { plugins: [inviteOnly()], secret: SECRET };
-            },
-            { internalSecret: INTERNAL_SECRET },
-        );
-        const { dataPort } = createDoAuthWiring({
-            internalSecret: INTERNAL_SECRET,
-            namespace: {
-                get: () => {
-                    return { fetch: async (request: Request) => object.fetch(request) };
-                },
-                idFromName: (name) => name,
-            },
-        });
+        const { database, dataPort } = portFor({ plugins: [inviteOnly()] });
 
-        await collect(dataPort!);
+        await collect(dataPort);
         database
             .prepare(`INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES ('u1', 'Ada', 'ada@example.test', 1, 1, 1)`)
             .run();
@@ -417,7 +387,7 @@ describe("auth data port", () => {
         // A backfill cut short leaves its position behind.
         database.prepare(`INSERT INTO "__lunora_auth_backfill__" ("name", "cursor") VALUES ('user.emailCanonical', '1')`).run();
 
-        const exported = await collect(dataPort!);
+        const exported = await collect(dataPort);
 
         expect(exported.map((row) => row.table)).toStrictEqual(["user"]);
 
@@ -527,27 +497,11 @@ describe("auth data port", () => {
     it("refuses the same row on the DO-backed auth object's dry run", async () => {
         expect.hasAssertions();
 
-        const database = new DatabaseSync(":memory:");
-        const object = new LunoraAuthDO(
-            { storage: createDoStorage(database) },
-            () => {
-                return { secret: SECRET };
-            },
-            { internalSecret: INTERNAL_SECRET },
-        );
-        const { dataPort } = createDoAuthWiring({
-            internalSecret: INTERNAL_SECRET,
-            namespace: {
-                get: () => {
-                    return { fetch: async (request: Request) => object.fetch(request) };
-                },
-                idFromName: (name) => name,
-            },
-        });
+        const { dataPort } = portFor();
 
-        await collect(dataPort!);
+        await collect(dataPort);
 
-        const result = await dataPort!.replaceRows!([{ doc: { removedPluginColumn: "x" }, table: "user" }], { dryRun: true });
+        const result = await dataPort.replaceRows!([{ doc: { removedPluginColumn: "x" }, table: "user" }], { dryRun: true });
 
         expect(result.errors).toStrictEqual([{ index: 0, message: `no column of the row exists on "user"`, table: "user" }]);
     });
@@ -555,33 +509,17 @@ describe("auth data port", () => {
     it("replaces the DO-backed auth object's tables in one storage transaction", async () => {
         expect.hasAssertions();
 
-        const database = new DatabaseSync(":memory:");
-        const object = new LunoraAuthDO(
-            { storage: createDoStorage(database) },
-            () => {
-                return { secret: SECRET };
-            },
-            { internalSecret: INTERNAL_SECRET },
-        );
-        const { dataPort } = createDoAuthWiring({
-            internalSecret: INTERNAL_SECRET,
-            namespace: {
-                get: () => {
-                    return { fetch: async (request: Request) => object.fetch(request) };
-                },
-                idFromName: (name) => name,
-            },
-        });
+        const { database, dataPort } = portFor();
 
         // The first read materialises the object's schema.
-        await collect(dataPort!);
+        await collect(dataPort);
         database
             .prepare(
                 `INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES ('created-since', 'New', 'new@example.test', 1, 1, 1)`,
             )
             .run();
 
-        const result = await dataPort!.replaceRows!([
+        const result = await dataPort.replaceRows!([
             { doc: { createdAt: 1, email: "ada@example.test", emailVerified: 1, id: "u1", name: "Ada", updatedAt: 1 }, table: "user" },
         ]);
 
@@ -592,26 +530,10 @@ describe("auth data port", () => {
     it("treats a renamed session table on the DO-backed auth object as a live credential", async () => {
         expect.hasAssertions();
 
-        const database = new DatabaseSync(":memory:");
-        const object = new LunoraAuthDO(
-            { storage: createDoStorage(database) },
-            () => {
-                return { secret: SECRET, session: { modelName: "sessions" } };
-            },
-            { internalSecret: INTERNAL_SECRET },
-        );
-        const { dataPort } = createDoAuthWiring({
-            internalSecret: INTERNAL_SECRET,
-            namespace: {
-                get: () => {
-                    return { fetch: async (request: Request) => object.fetch(request) };
-                },
-                idFromName: (name) => name,
-            },
-        });
+        const { database, dataPort } = portFor({ session: { modelName: "sessions" } });
 
         // The first read materialises the object's schema, `sessions` included.
-        await collect(dataPort!);
+        await collect(dataPort);
         database
             .prepare(`INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES ('u1', 'Ada', 'ada@example.test', 1, 1, 1)`)
             .run();
@@ -619,16 +541,16 @@ describe("auth data port", () => {
             .prepare(`INSERT INTO "sessions" ("id", "token", "userId", "expiresAt", "createdAt", "updatedAt") VALUES ('s1', 'live-token', 'u1', 9, 1, 1)`)
             .run();
 
-        const exported = await collect(dataPort!);
+        const exported = await collect(dataPort);
 
         expect(exported.map((row) => row.table)).toStrictEqual(["user"]);
 
         const forged = { doc: { createdAt: 1, expiresAt: 9, id: "s2", token: "forged", updatedAt: 1, userId: "u1" }, table: "sessions" };
 
-        await expect(dataPort!.importRows([forged])).resolves.toMatchObject({ inserted: 0 });
-        await expect(dataPort!.replaceRows!([forged])).resolves.toMatchObject({ inserted: 0 });
+        await expect(dataPort.importRows([forged])).resolves.toMatchObject({ inserted: 0 });
+        await expect(dataPort.replaceRows!([forged])).resolves.toMatchObject({ inserted: 0 });
 
-        const replaced = await dataPort!.replaceRows!([
+        const replaced = await dataPort.replaceRows!([
             { doc: { createdAt: 1, email: "ada@example.test", emailVerified: 1, id: "u1", name: "Ada", updatedAt: 1 }, table: "user" },
         ]);
 

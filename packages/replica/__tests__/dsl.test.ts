@@ -3,8 +3,6 @@ import { describe, expect, it } from "vitest";
 
 import { defineEvents, defineMaterializer, EventLog, InMemorySnapshotStore, MaterializerRuntime, UNHANDLED } from "../src/index";
 
-// ─── defineEvents ─────────────────────────────────────────────────────
-
 describe(defineEvents, () => {
     it("runs a validator payload schema and throws, naming the event and field, on a mismatch", () => {
         expect.assertions(3);
@@ -100,7 +98,7 @@ describe(defineEvents, () => {
     });
 
     it("creates factory functions with qualified type names", () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         const events = defineEvents({
             chat: {
@@ -117,17 +115,6 @@ describe(defineEvents, () => {
         expect(event.type).toBe("chat.messageSent");
         expect(event.payload).toEqual({ channelId: "c1", text: "hello" });
         expect(event.timestamp).toBeTypeOf("number");
-    });
-
-    it("each factory has a static type property", () => {
-        expect.assertions(1);
-
-        const events = defineEvents({
-            chat: {
-                messageSent: {} as { text: string },
-            },
-        });
-
         expect(events.chat.messageSent.type).toBe("chat.messageSent");
     });
 
@@ -148,45 +135,6 @@ describe(defineEvents, () => {
         expect(events.admin.created({ id: "2" }).type).toBe("admin.created");
     });
 
-    it("works with EventLog append", () => {
-        expect.assertions(3);
-
-        const log = new EventLog();
-        const events = defineEvents({
-            counter: {
-                incremented: {} as { by: number },
-            },
-        });
-
-        const entry = events.counter.incremented({ by: 1 });
-        log.append(entry.type, entry.payload);
-
-        expect(log.size).toBe(1);
-
-        const all = log.getSince(0);
-
-        expect(all[0]!.type).toBe("counter.incremented");
-        expect(all[0]!.payload).toEqual({ by: 1 });
-    });
-
-    it("produces unique timestamps per call", async () => {
-        expect.assertions(1);
-
-        const events = defineEvents({
-            test: {
-                tick: {} as { n: number },
-            },
-        });
-
-        const a = events.test.tick({ n: 1 });
-        await new Promise((r) => setTimeout(r, 1));
-        const b = events.test.tick({ n: 2 });
-
-        // Use >= because setTimeout(1) can fire within the same ms tick
-        // on fast runtimes, making both timestamps identical.
-        expect(b.timestamp).toBeGreaterThanOrEqual(a.timestamp);
-    });
-
     it("accepts version prefix option", () => {
         expect.assertions(2);
 
@@ -205,8 +153,6 @@ describe(defineEvents, () => {
         expect(events.chat.messageSent.type).toBe("v1.chat.messageSent");
     });
 });
-
-// ─── defineMaterializer ────────────────────────────────────────────────
 
 describe(defineMaterializer, () => {
     it("starts with initial state", () => {
@@ -321,31 +267,7 @@ describe(defineMaterializer, () => {
 
         expect(Object.isFrozen(m.state)).toBe(true);
     });
-
-    it("works as an EventReducer-compatible function", () => {
-        expect.assertions(1);
-
-        const m = defineMaterializer({
-            name: "compat",
-            initial: () => 0,
-            handle: (state, entry) => (entry.type === "add" ? state + (entry.payload as number) : state),
-        });
-
-        // It can be used just by calling apply repeatedly
-        const entries = [
-            { seq: 0, type: "add", payload: 10, timestamp: 1 },
-            { seq: 1, type: "add", payload: 20, timestamp: 2 },
-        ];
-
-        for (const e of entries) {
-            m.apply(e);
-        }
-
-        expect(m.state).toBe(30);
-    });
 });
-
-// ─── MaterializerRuntime ───────────────────────────────────────────────
 
 describe(MaterializerRuntime, () => {
     it("applies entries to all materializers", () => {
@@ -428,7 +350,7 @@ describe(MaterializerRuntime, () => {
     });
 
     it("recoverFromSnapshots restores state and watermark", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const store = new InMemorySnapshotStore();
 
@@ -446,15 +368,14 @@ describe(MaterializerRuntime, () => {
 
         const runtime = new MaterializerRuntime([counts], { snapshotStore: store });
 
-        const recoveredSeq = await runtime.recoverFromSnapshots();
+        await runtime.recoverFromSnapshots();
 
-        expect(recoveredSeq).toBe(5);
         expect(counts.state).toBe(42);
         expect(runtime.appliedSeq).toBe(5);
     });
 
-    it("recoverFromSnapshots returns 0 when no snapshots exist", async () => {
-        expect.assertions(2);
+    it("recoverFromSnapshots keeps the initial state when no snapshots exist", async () => {
+        expect.assertions(1);
 
         const store = new InMemorySnapshotStore();
         const counts = defineMaterializer({
@@ -465,9 +386,8 @@ describe(MaterializerRuntime, () => {
 
         const runtime = new MaterializerRuntime([counts], { snapshotStore: store });
 
-        const recoveredSeq = await runtime.recoverFromSnapshots();
+        await runtime.recoverFromSnapshots();
 
-        expect(recoveredSeq).toBe(0);
         expect(counts.state).toBe(0);
     });
 
@@ -598,7 +518,7 @@ describe(MaterializerRuntime, () => {
     });
 
     it("ignores a malformed snapshot with a watermark but no state — replays from 0 rather than skipping events", async () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
         const store = new InMemorySnapshotStore();
 
@@ -615,9 +535,8 @@ describe(MaterializerRuntime, () => {
 
         const runtime = new MaterializerRuntime([counts], { snapshotStore: store });
 
-        const recoveredSeq = await runtime.recoverFromSnapshots();
+        await runtime.recoverFromSnapshots();
 
-        expect(recoveredSeq).toBe(0);
         expect(runtime.appliedSeq).toBe(0);
 
         // The runtime replays from the very start — no event is skipped.
@@ -650,9 +569,8 @@ describe(MaterializerRuntime, () => {
 
             const runtime = new MaterializerRuntime([counts], { snapshotStore: store });
 
-            const recoveredSeq = await runtime.recoverFromSnapshots();
+            await runtime.recoverFromSnapshots();
 
-            expect(recoveredSeq).toBe(0);
             expect(runtime.appliedSeq).toBe(0);
             expect(Number.isNaN(runtime.appliedSeq)).toBe(false);
         }

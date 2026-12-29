@@ -19,16 +19,6 @@ const ping = action.input({ url: v.string() }).action(async ({ args, ctx }) => {
     return { status: response.status };
 });
 
-/**
- * Action that calls ctx.fetch — used with a harness that has NO fetch injected
- * to confirm the stub still throws.
- */
-const pingNoInject = action.input({ url: v.string() }).action(async ({ args, ctx }) => {
-    const response = await ctx.fetch(args.url);
-
-    return { status: response.status };
-});
-
 const harnesses = trackHarnesses();
 
 const start = (options?: Parameters<typeof lunoraTest>[1]): ReturnType<typeof lunoraTest> => {
@@ -62,7 +52,7 @@ describe("injectable action fetch", () => {
 
         const t = start();
 
-        await expect(t.action(pingNoInject, { url: "https://example.test/ping" })).rejects.toThrow(
+        await expect(t.action(ping, { url: "https://example.test/ping" })).rejects.toThrow(
             "ctx.fetch is not enabled in the @lunora/testing harness — pass lunoraTest(schema, { fetch })",
         );
     });

@@ -14,8 +14,6 @@ export class EventEmitter<EventMap extends Record<string, unknown>> {
     readonly #listeners = new Map<keyof EventMap, Set<(payload: unknown) => void>>();
     readonly #wildcardListeners = new Set<(event: keyof EventMap, payload: unknown) => void>();
 
-    // ── Registration ──────────────────────────────────────────────────
-
     /**
      * Register a handler for a specific event type.
      * @returns An unsubscribe function (equivalent to calling {@link off}).
@@ -61,18 +59,15 @@ export class EventEmitter<EventMap extends Record<string, unknown>> {
         this.#wildcardListeners.delete(handler);
     }
 
-    // ── Emission ──────────────────────────────────────────────────────
-
     /**
      * Emit an event. All registered handlers (typed + wildcard) are invoked
      * synchronously. Exceptions from handlers are caught and silently
      * swallowed — they **must not** break the emitter loop.
-     * @returns `true` if at least one handler was called.
+     * @returns `true` if at least one handler ran to completion; a handler that threw does not count.
      */
     public emit<K extends keyof EventMap>(event: K, payload: EventMap[K]): boolean {
         let called = false;
 
-        // Typed listeners
         const typed = this.#listeners.get(event);
 
         if (typed) {
@@ -86,7 +81,6 @@ export class EventEmitter<EventMap extends Record<string, unknown>> {
             }
         }
 
-        // Wildcard listeners
         for (const handler of this.#wildcardListeners) {
             try {
                 handler(event, payload);
@@ -98,8 +92,6 @@ export class EventEmitter<EventMap extends Record<string, unknown>> {
 
         return called;
     }
-
-    // ── Introspection ─────────────────────────────────────────────────
 
     /**
      * Return `true` when at least one listener is registered for `event`.

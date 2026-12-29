@@ -5,7 +5,7 @@ import { LunoraClient } from "../src/lunora-client";
 import { createInMemoryPersistence } from "../src/persistence";
 import { createInMemoryQueryCache, queryCacheKey } from "../src/query-cache";
 import type { HarnessSocket } from "./lib/harness";
-import { createSocketHarness, fnRef, jsonResponse, settle } from "./lib/harness";
+import { createSocketHarness, fnRef, jsonResponse, poke, settle, shapeIdOf } from "./lib/harness";
 
 /** One reconnect backoff step: long enough to arm the next socket, short enough to disturb nothing else. */
 const STEP_MS = 20;
@@ -38,14 +38,6 @@ const ackedClient = async () => {
     sockets[0]?.receive({ id: sockets[0]?.frames()[0]?.id, type: "ack" });
 
     return { client, sockets };
-};
-
-const poke = (socket: HarnessSocket | undefined, shapeId: string | undefined, checkpoint: number, baseCheckpoint?: number): void => {
-    const pokeId = `poke-${checkpoint.toString()}`;
-
-    socket?.receive({ ...(baseCheckpoint === undefined ? {} : { baseCheckpoint }), epoch: "e1", pokeId, type: "pokeStart" });
-    socket?.receive({ pokeId, rowsPatch: [], shapeId, type: "pokePart" });
-    socket?.receive({ checkpoint, epoch: "e1", pokeId, type: "pokeEnd" });
 };
 
 describe("sync status cost", () => {
@@ -129,7 +121,7 @@ describe("sync status cost", () => {
         client.subscribeShape({ name: "messages" }, () => undefined);
         await settle();
 
-        const shapeId = sockets[0]?.frames().find((frame) => frame.type === "shape_subscribe")?.id;
+        const shapeId = shapeIdOf(sockets[0]);
         const seen: SyncStatus[] = [];
 
         client.onSyncStatus((status) => seen.push(status));
@@ -562,6 +554,32 @@ describe("sync status of queued writes in flight", () => {
     });
 });
 
+/** Stubs `BroadcastChannel` with a channel that only records listeners; the returned function delivers to all of them. */
+const stubBroadcastChannel = (): ((data: unknown) => void) => {
+    const handlers: ((event: { data: unknown }) => void)[] = [];
+
+    class FakeChannel {
+        // eslint-disable-next-line class-methods-use-this -- test double
+        public addEventListener(_type: string, handler: (event: { data: unknown }) => void): void {
+            handlers.push(handler);
+        }
+
+        // eslint-disable-next-line class-methods-use-this -- test double
+        public close(): void {}
+
+        // eslint-disable-next-line class-methods-use-this -- test double
+        public postMessage(): void {}
+    }
+
+    vi.stubGlobal("BroadcastChannel", FakeChannel);
+
+    return (data) => {
+        for (const handler of handlers) {
+            handler({ data });
+        }
+    };
+};
+
 describe("sync status across a leadership change", () => {
     afterEach(() => {
         vi.unstubAllGlobals();
@@ -573,32 +591,14 @@ describe("sync status across a leadership change", () => {
 
         vi.useFakeTimers();
 
-        let deliver: (message: unknown) => void = vi.fn<(message: unknown) => void>();
-
-        class FakeChannel {
-            // eslint-disable-next-line class-methods-use-this -- test double
-            public addEventListener(_type: string, handler: (event: { data: unknown }) => void): void {
-                deliver = (message) => {
-                    handler({ data: message });
-                };
-            }
-
-            // eslint-disable-next-line class-methods-use-this -- test double
-            public close(): void {}
-
-            // eslint-disable-next-line class-methods-use-this -- test double
-            public postMessage(): void {}
-        }
-
-        vi.stubGlobal("BroadcastChannel", FakeChannel);
-
+        const send = stubBroadcastChannel();
         const { WebSocket } = createSocketHarness();
         const client = new LunoraClient({ crossTabSync: true, fetch: vi.fn<typeof fetch>(), heartbeatIntervalMs: 0, url: "http://app.test", WebSocket });
         const seen: SyncStatus[] = [];
 
         client.onSyncStatus((status) => seen.push(status));
         // The leader we mirror reports a live connection.
-        deliver({ status: "connected", tabId: "other-tab", type: "connection-status" });
+        send({ status: "connected", tabId: "other-tab", type: "connection-status" });
 
         expect(seen.at(-1)).toMatchObject({ connection: "connected" });
 
@@ -616,23 +616,7 @@ describe("sync status across a leadership change", () => {
 
         vi.useFakeTimers();
 
-        const handlers: ((event: { data: unknown }) => void)[] = [];
-
-        class FakeChannel {
-            // eslint-disable-next-line class-methods-use-this -- test double
-            public addEventListener(_type: string, handler: (event: { data: unknown }) => void): void {
-                handlers.push(handler);
-            }
-
-            // eslint-disable-next-line class-methods-use-this -- test double
-            public close(): void {}
-
-            // eslint-disable-next-line class-methods-use-this -- test double
-            public postMessage(): void {}
-        }
-
-        vi.stubGlobal("BroadcastChannel", FakeChannel);
-
+        const send = stubBroadcastChannel();
         const { sockets, WebSocket } = createSocketHarness();
         const client = new LunoraClient({ crossTabSync: true, fetch: vi.fn<typeof fetch>(), heartbeatIntervalMs: 0, url: "http://app.test", WebSocket });
         const seen: SyncStatus[] = [];
@@ -644,23 +628,19 @@ describe("sync status across a leadership change", () => {
         sockets[0]?.open();
         await settle();
         sockets[0]?.receive({ id: sockets[0]?.frames().find((frame) => frame.type === "subscribe")?.id, type: "ack" });
-        poke(sockets[0], sockets[0]?.frames().find((frame) => frame.type === "shape_subscribe")?.id, 5);
+        poke(sockets[0], shapeIdOf(sockets[0]), 5);
         client.onSyncStatus((status) => seen.push(status));
 
         expect(seen.at(-1)).toMatchObject({ connection: "connected", pendingSubscriptions: 0, synced: true });
 
         // A tab that outranks this one claims the leadership: this socket closes with both answers on it.
-        for (const handler of handlers) {
-            handler({ data: { tabId: "aaa-leader-tab", ts: Date.now(), type: "heartbeat" } });
-        }
+        send({ tabId: "aaa-leader-tab", ts: Date.now(), type: "heartbeat" });
 
         expect(client.syncStatus()).toMatchObject({ pendingSubscriptions: 2, synced: false });
         expect(seen.at(-1)).toMatchObject({ pendingSubscriptions: 2, synced: false });
 
         // The new leader delivers the query's value, which is what answers it again; nothing has answered the shape.
-        for (const handler of handlers) {
-            handler({ data: { data: [], key: "todos.list::{}::", tabId: "aaa-leader-tab", type: "subscription-data" } });
-        }
+        send({ data: [], key: "todos.list::{}::", tabId: "aaa-leader-tab", type: "subscription-data" });
 
         expect(client.syncStatus()).toMatchObject({ pendingSubscriptions: 1, synced: false });
 
@@ -672,31 +652,9 @@ describe("sync status across a leadership change", () => {
 
         vi.useFakeTimers();
 
-        const handlers: ((event: { data: unknown }) => void)[] = [];
-
-        class FakeChannel {
-            // eslint-disable-next-line class-methods-use-this -- test double
-            public addEventListener(_type: string, handler: (event: { data: unknown }) => void): void {
-                handlers.push(handler);
-            }
-
-            // eslint-disable-next-line class-methods-use-this -- test double
-            public close(): void {}
-
-            // eslint-disable-next-line class-methods-use-this -- test double
-            public postMessage(): void {}
-        }
-
-        vi.stubGlobal("BroadcastChannel", FakeChannel);
-
+        const send = stubBroadcastChannel();
         const { WebSocket } = createSocketHarness();
         const client = new LunoraClient({ crossTabSync: true, fetch: vi.fn<typeof fetch>(), heartbeatIntervalMs: 0, url: "http://app.test", WebSocket });
-        const send = (data: unknown): void => {
-            for (const handler of handlers) {
-                handler({ data });
-            }
-        };
-
         // A tab that outranks this one leads, so this tab follows it.
         send({ tabId: "aaa-leader-tab", ts: Date.now(), type: "heartbeat" });
         send({ status: "connected", tabId: "aaa-leader-tab", type: "connection-status" });

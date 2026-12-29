@@ -77,12 +77,8 @@ const projectFixedWindow = (config: RateLimitConfig, prior: RateLimitValue | und
     const start = config.start ?? 0;
     const windowStart = start + Math.floor((now - start) / config.period) * config.period;
 
-    // A key with no state is a key that has sat idle forever, and an idle key
-    // rolls over to `capacity` (the per-window grants below, capped). Starting it
-    // at one window's `rate` instead made a `count` in `(rate, capacity]`
-    // unadmittable: the rejection persists nothing, so the key stayed "fresh"
-    // and was re-projected to `rate` on every retry, forever. With the default
-    // `capacity === rate` this is the same `rate` as before.
+    // A key with no state has been idle forever, so it rolls over to `capacity`. Starting it at `rate` would leave a
+    // `count` in `(rate, capacity]` unadmittable for good: a rejection persists nothing.
     if (!prior) {
         return { ts: windowStart, value: capacityOf(config) };
     }
@@ -97,16 +93,8 @@ const projectFixedWindow = (config: RateLimitConfig, prior: RateLimitValue | und
         // `capacity === rate` disables cross-window rollover).
         if (prior.value < 0 || config.capacity !== undefined) {
             carry = prior.value;
-            // One grant per ELAPSED window, the way the token bucket refills per
-            // elapsed millisecond — the cap below still bounds the result.
-            //
-            // Granting a single period's rate however long the key sat idle
-            // strands any debt >= `rate` permanently: the rejection path
-            // persists nothing (`value: undefined`), so every later call
-            // re-projects that same stored debt against that same lone grant and
-            // lands back at zero. Two oversized reserves in one window would
-            // then deny a tenant forever while promising "retry next window"
-            // every window.
+            // One grant per ELAPSED window, as the token bucket refills; the cap below bounds the result. A single
+            // grant would strand a debt >= `rate` forever, since a rejection persists nothing (`value: undefined`).
             periods = Math.max(1, Math.ceil((windowStart - prior.ts) / config.period));
         }
 
@@ -216,10 +204,8 @@ const tokenBucket = (config: RateLimitConfig, prior: RateLimitValue | undefined,
  * to at least `needed` — the first window boundary after `windowTs` at which
  * {@link projectFixedWindow} (what the next call will actually run) says so.
  *
- * Always saying "the next window" was wrong whenever the balance carries across
- * the boundary (reserved debt, or rollover under an explicit `capacity`): one
- * window's `rate` does not repay a deeper debt, so the caller woke, was rejected
- * again, and was told "next window" once more.
+ * A balance carried across the boundary (reserved debt, or rollover under an explicit `capacity`) may need more than
+ * one window's `rate`, so the answer is not always the next window.
  *
  * The window count is estimated in closed form from `value` (the balance at
  * `windowTs`) and then corrected against the projection itself, because the
@@ -298,15 +284,11 @@ const slidingWindow = (config: RateLimitConfig, prior: RateLimitValue | undefine
     const estimated = previousCount * weight + currentCount;
     const admit = estimated + options.count <= limit;
 
-    // Time for the decaying previous-window contribution to make room for `count`,
-    // crossing into the next window when the current window alone is already full.
+    // Time for the decaying previous-window contribution to make room for `count`, crossing into the next window when
+    // the current window alone is already full.
     //
-    // `current` is the count that will be in the current window ONCE THIS CALL IS
-    // ACCOUNTED FOR, and must be passed as such: a reserve persists
-    // `currentCount + count`, so deriving its clear time from the pre-reserve
-    // `currentCount` under-reports it — the caller wakes at a time the reserve it
-    // just took still denies, and burns a rejected attempt. A rejection persists
-    // nothing, so there `current` is `currentCount`.
+    // `current` is the current window's count once this call is accounted for: `currentCount + count` for a reserve,
+    // which persists it (the pre-reserve count under-reports the wait), and `currentCount` for a rejection.
     const retryAfter = (current: number): number => {
         const headroomNow = limit - current - options.count;
 

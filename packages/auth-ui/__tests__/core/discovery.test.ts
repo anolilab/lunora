@@ -19,14 +19,14 @@ const payload = (overrides: Partial<DiscoveredConfig> = {}): DiscoveredConfig =>
 const contextFor = (authClient: AuthClient, discovered?: DiscoveredConfig, plugins?: Parameters<typeof resolveContext>[0]["plugins"]) =>
     resolveContext({ authClient, nav: { navigate: vi.fn(), replace: vi.fn() }, plugins }, discovered);
 
+/** An absolute ui-config URL with exactly one slash between origin and path. */
+const RESOLVED_URL = /^https?:\/\/[^/]+\/api\/auth\/ui-config$/u;
+
 /**
  * Wait for a discovery handle to leave `loading`, without asserting inside the
  * poll — `vi.waitFor` retries its callback, so an `expect` in there is counted
  * once per attempt and blows `expect.assertions`.
  */
-/** An absolute ui-config URL with exactly one slash between origin and path. */
-const RESOLVED_URL = /^https?:\/\/[^/]+\/api\/auth\/ui-config$/u;
-
 const settled = async (handle: { getState: () => { status: string } }): Promise<void> => {
     await vi.waitFor(() => {
         if (handle.getState().status === "loading") {

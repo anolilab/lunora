@@ -220,14 +220,11 @@ describe("shardDO durable streams", () => {
         expect.assertions(3);
 
         const shard = new DurableStreamShard(state, {});
-        let release = (): void => {};
-        const gate = new Promise<void>((resolve) => {
-            release = resolve;
-        });
+        const gate = Promise.withResolvers<undefined>();
 
         shard.registered.set("chat:answer", async function* answer() {
             yield "first";
-            await gate;
+            await gate.promise;
             yield "second";
         });
 
@@ -242,7 +239,7 @@ describe("shardDO durable streams", () => {
         await waitForChunk(a);
         await shard.driveMessage(b, { id: "stream_b", query: { functionPath: "chat:answer" }, type: "stream" });
 
-        release();
+        gate.resolve(undefined);
         await waitForTerminator(a);
         await waitForTerminator(b);
 
@@ -437,14 +434,11 @@ describe("shardDO durable streams", () => {
         expect.assertions(2);
 
         const shard = new DurableStreamShard(state, {});
-        let release = (): void => {};
-        const gate = new Promise<void>((resolve) => {
-            release = resolve;
-        });
+        const gate = Promise.withResolvers<undefined>();
 
         shard.registered.set("chat:answer", async function* answer() {
             yield "secret";
-            await gate;
+            await gate.promise;
         });
 
         const alice = createFakeWebSocket();
@@ -460,7 +454,7 @@ describe("shardDO durable streams", () => {
         // procedure, so it would also skip its RLS middleware.
         await shard.driveMessage(bob, { id: "stream_b", query: { functionPath: "chat:answer" }, type: "stream" });
         await waitForChunk(bob);
-        release();
+        gate.resolve(undefined);
 
         expect(shard.starts).toBe(2);
         expect(parseFrames(bob).filter((frame) => frame.type === "chunk")).toHaveLength(1);
@@ -470,14 +464,11 @@ describe("shardDO durable streams", () => {
         expect.assertions(2);
 
         const shard = new DurableStreamShard(state, {});
-        let release = (): void => {};
-        const gate = new Promise<void>((resolve) => {
-            release = resolve;
-        });
+        const gate = Promise.withResolvers<undefined>();
 
         shard.registered.set("chat:answer", async function* answer() {
             yield "row";
-            await gate;
+            await gate.promise;
         });
 
         const attach = async (identity: Record<string, unknown>): Promise<void> => {
@@ -497,7 +488,7 @@ describe("shardDO durable streams", () => {
 
         // The same claims again: it joins the run already producing under them.
         await attach({ orgId: "org-b" });
-        release();
+        gate.resolve(undefined);
 
         expect(shard.starts).toBe(2);
     });

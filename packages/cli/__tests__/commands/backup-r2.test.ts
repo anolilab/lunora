@@ -7,12 +7,11 @@
  * column, the two types that a naive `Response.json()` on the admin export path
  * would throw on and silently flatten to `{}` respectively.
  */
-import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 
-import { decodeWire, encodeWire } from "@lunora/wire";
+import { encodeWire } from "@lunora/wire";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { exportEndLine } from "../../../../shared/export-end";
@@ -21,21 +20,8 @@ import { temporaryFileName } from "../../src/commands/backup/r2-destination";
 import type { StreamingFetchLike } from "../../src/commands/data-transfer";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
+import { capturingLogger, importedDocuments, sha256, stream } from "../helpers/backup-doubles";
 import { HOSTILE_BODY, HOSTILE_BODY_INERT, TERMINAL_CONTROL } from "../helpers/terminal-control";
-
-const capturingLogger = (): { logger: Logger; logs: string[] } => {
-    const logs: string[] = [];
-
-    return {
-        logger: {
-            error: (message) => logs.push(`error: ${message}`),
-            info: (message) => logs.push(`info: ${message}`),
-            success: (message) => logs.push(`success: ${message}`),
-            warn: (message) => logs.push(`warn: ${message}`),
-        },
-        logs,
-    };
-};
 
 /** The two types plan 265 proved a decoded-JSON export corrupts, plus an ordinary field. */
 const BIG = 9_007_199_254_740_993n;
@@ -48,16 +34,6 @@ const DOCUMENTS = [
 
 /** Exactly what the admin export endpoint streams: wire-encoded envelopes, one per line. */
 const NDJSON = `${DOCUMENTS.map((document_) => JSON.stringify(encodeWire({ doc: document_, table: "users" }))).join("\n")}\n${exportEndLine(DOCUMENTS.length)}`;
-
-const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
-
-const stream = (bytes: Buffer): ReadableStream<Uint8Array> =>
-    new ReadableStream<Uint8Array>({
-        start(controller) {
-            controller.enqueue(new Uint8Array(bytes));
-            controller.close();
-        },
-    });
 
 const jsonResponse = (value: unknown): Awaited<ReturnType<StreamingFetchLike>> => {
     return { body: null, json: async () => value, ok: true, status: 200, text: async () => JSON.stringify(value) };
@@ -166,13 +142,6 @@ const createWorkerDouble = (): { bucket: Map<string, Buffer>; fetchImpl: Streami
 
 const FIXED_NOW = (): Date => new Date("2026-06-03T12:00:00.000Z");
 const SNAPSHOT_KEY = "backups/lunora-backup-2026-06-03T12-00-00-000Z.ndjson";
-
-/** Every document the import endpoint received, decoded back out of the wire form. */
-const importedDocuments = (imported: ReadonlyArray<string>): unknown[] =>
-    imported
-        .flatMap((body) => body.split("\n"))
-        .filter((line) => line.trim().length > 0)
-        .map((line) => (decodeWire(JSON.parse(line)) as { doc: unknown }).doc);
 
 let workDir: string;
 
@@ -672,11 +641,6 @@ describe("lunora backup --bucket", () => {
 
             const { logger, logs } = capturingLogger();
 
-            // `--prefix` names a key prefix inside an R2 bucket; a local directory
-            // has none. Ignored, `backup list --prefix archive/` listed
-            // `.lunora-backups` and reported "no backups found" for an archive that
-            // was there all along. The worker-answered verbs (`retention`/`prune`)
-            // already refuse a destination flag that does not apply to them.
             const result = await runBackupCommand({
                 cwd: workDir,
                 logger,

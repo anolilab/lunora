@@ -1,4 +1,3 @@
-import type { AdvisorAiToolSideEffect } from "../../ai-tool-side-effects";
 import emit from "../../finding";
 import type { Lint } from "../../types";
 import { callSiteFields, callSiteWhere } from "../helpers";
@@ -36,7 +35,7 @@ const aiToolSideEffectPromptInjection: Lint = {
         }
 
         return context.aiToolSideEffects
-            .filter((row: AdvisorAiToolSideEffect) => row.userInputDerived)
+            .filter((row) => row.userInputDerived)
             .map((row) => {
                 const location = callSiteWhere(row);
 

@@ -97,10 +97,6 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
-### `CreateOptions` (type)
-
-Re-exported from `@lunora/server` — signature tracked at its source.
-
 ### `CronJob` (interface)
 
 Re-exported from `@lunora/scheduler` — signature tracked at its source.
@@ -1907,6 +1903,74 @@ Re-exported from `@lunora/runtime` — signature tracked at its source.
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
 
+### `AgentApprovalGrant` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentApprovalGrantsReference` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentApprovalReference` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentApprovalTarget` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentChatMessage` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentDeclineSecretReference` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentLiveEvent` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentMessagesReference` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentProgressEvent` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentRevokeApprovalGrantReference` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentSupplySecretReference` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentThreadRecord` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentThreadReference` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentThreadStatus` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentTokenDelta` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentTokenStreamReference` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentToolEvent` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `ArgsOf` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -2140,6 +2204,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `LiveStreamSubscribeOptions` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `LiveTopicConnection` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -2523,6 +2591,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `connectionOf` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `createAsyncStoragePersistence` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -2579,6 +2651,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `deriveToolEvents` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `getErrorCode` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -2620,6 +2696,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `maxSeq` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `mergeOptimistic` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -2790,6 +2870,14 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `applyLoadMore` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `buildPageArgs` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `buildPageKey` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -3377,7 +3465,7 @@ Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 ### `SensitiveScope` (interface)
 
-Re-exported from `@lunora/do` — signature tracked at its source.
+Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `SessionDO` (class)
 
@@ -4211,7 +4299,7 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
-### `LogEventInput` (type)
+### `LogEvent` (interface)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -4677,10 +4765,6 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
 
-### `AnalyticsEngineDataPointLike` (interface)
-
-Re-exported from `@lunora/platform` — signature tracked at its source.
-
 ### `AnalyticsEngineDatasetLike` (interface)
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
@@ -4793,10 +4877,6 @@ Re-exported from `@lunora/platform` — signature tracked at its source.
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
 
-### `QueueMessageLike` (interface)
-
-Re-exported from `@lunora/platform` — signature tracked at its source.
-
 ### `QueueRetryOptions` (interface)
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
@@ -4806,14 +4886,6 @@ Re-exported from `@lunora/platform` — signature tracked at its source.
 Re-exported from `@lunora/platform` — signature tracked at its source.
 
 ### `QueueSendOptions` (interface)
-
-Re-exported from `@lunora/platform` — signature tracked at its source.
-
-### `QueueSendOptionsLike` (interface)
-
-Re-exported from `@lunora/platform` — signature tracked at its source.
-
-### `QueueSendRequestLike` (interface)
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
 
@@ -4973,15 +5045,7 @@ Re-exported from `@lunora/platform` — signature tracked at its source.
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
 
-### `VectorMatchLike` (interface)
-
-Re-exported from `@lunora/platform` — signature tracked at its source.
-
 ### `VectorMetric` (type)
-
-Re-exported from `@lunora/platform` — signature tracked at its source.
-
-### `VectorRecordLike` (interface)
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
 
@@ -6372,10 +6436,6 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `ComponentWithExtension` (type)
-
-Re-exported from `@lunora/server` — signature tracked at its source.
-
-### `CreateOptions` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 

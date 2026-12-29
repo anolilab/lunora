@@ -63,7 +63,8 @@ const FacetSection = ({
                     className="flex items-center justify-between gap-2 rounded px-1 py-0.5 text-left text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
                     data-index={index}
                     data-testid={`db-facet-value-${column}`}
-                    key={formatValue(entry.value)}
+                    // `1` and `"1"` render alike, and JSON refuses the real bigint of a `v.bigint()` column.
+                    key={`${typeof entry.value}:${formatValue(entry.value)}`}
                     onClick={onValueClick}
                     type="button"
                 >
@@ -91,13 +92,8 @@ const FacetSection = ({
  * Pure markup — all state (`facets`, the toggle, the value-click handler) is owned
  * by the data-browser model. Hidden entirely when there are no columns to facet.
  *
- * Mask-covered columns are withheld while the preview is on — both the toggle and
- * any section already open. A facet is a plaintext dump of a column's DISTINCT
- * values, and clicking one writes that value into the URL as an `eq` filter, so
- * offering it for a covered column would leak exactly what every other surface
- * (grid cell, row detail, JSON, transposed, all three exports) hides — and put a
- * secret in a shareable link besides. Same rule the grid cell takes when it drops
- * the expand-to-raw affordance for a covered column.
+ * Mask-covered columns (toggle and open section) are withheld while the preview is on: a facet
+ * dumps a column's DISTINCT values in plaintext, and a click writes one into the shareable URL.
  */
 const DataFacets = ({
     columns,

@@ -24,9 +24,8 @@ import type { WorkflowInstanceLike, WorkflowStatusResult, WorkflowStepLike } fro
  * anything else (miniflare's `binding.worker.js` — the same file the workerd
  * harness and `wrangler dev` load).
  *
- * Note what it excludes: `:` is NOT in the character class. A double that
- * accepts any string lets a colon-bearing id pass here and fail in production —
- * which is exactly how the group-saga rollback shipped inert.
+ * Note what it excludes: `:` is NOT in the character class, so a double that
+ * accepts any string lets a colon-bearing id pass here and fail in production.
  */
 const ENGINE_INSTANCE_ID_PATTERN = /^\w[\w-]*$/u;
 const ENGINE_MAX_INSTANCE_ID_LENGTH = 100;
@@ -428,14 +427,8 @@ describe("createParallel", () => {
     it("spawns branches of a 98-character parent, whose derived `-c<n>` ids overflow the ceiling", async () => {
         expect.assertions(4);
 
-        // The fold was applied to the compensation id but not to the CHILD id it
-        // derives from. The run context's allocator appends `-c<n>` with no ceiling
-        // of its own, so a 98-character host-issued parent (the id shapes hosts
-        // actually mint run long) yields a 101-character child. The
-        // engine checks length FIRST, so `create` rejects it outright — and the
-        // spawn `Promise.all` sits OUTSIDE `createParallel`'s try, so that
-        // rejection is not a `BranchJoinFailure`: the whole group-saga rollback is
-        // skipped and the raw engine error surfaces instead.
+        // A 98-character parent plus `-c<n>` is a 101-character child. A rejected
+        // spawn sits OUTSIDE `createParallel`'s try, so it skips the group-saga rollback.
         const parentId = `p${"0".repeat(97)}`;
         const step = makeStep([okOutcome({ a: 1 }), okOutcome({ b: 2 })]);
         const { create, deps } = makeDeps(step, parentId);
@@ -456,11 +449,8 @@ describe("createParallel", () => {
     it("folds an over-long explicit `branch(…, { id })` and still compensates it", async () => {
         expect.assertions(4);
 
-        // The other half of the same gap: `nextChildId` returns an explicit id
-        // VERBATIM, with no length check at all, so a caller-supplied 150-character
-        // branch id reaches `create` as-is. Its rollback is unreachable for the
-        // same reason — and on a saga that took payment, that unrun rollback is the
-        // refund.
+        // `nextChildId` returns an explicit id VERBATIM, with no length check, so
+        // the fold has to cover a caller-supplied 150-character branch id too.
         const longId = `b${"9".repeat(149)}`;
         const step = makeStep([okOutcome({ paid: true }), errorOutcome(new Error("boom"))]);
         const { create, deps } = makeDeps(step);
@@ -485,15 +475,8 @@ describe("createParallel", () => {
     it("compensates a branch whose own id sits just under the engine's 100-character ceiling", async () => {
         expect.assertions(3);
 
-        // The character class is only half of the engine's check, and it is the
-        // half that runs SECOND: the create-time id check rejects on
-        // `id.length > 100` before it ever tests the pattern. A branch id is
-        // caller-controlled right up to that ceiling — an explicit
-        // `branch(…, { id })`, or a derived `<parentId>-c<n>` under a long
-        // host-issued parent — so a 90-character branch id plus `-compensate` is
-        // 101: the create is rejected, `compensateCompleted` logs and continues,
-        // and the completed branch is never rolled back. On a saga that took
-        // payment, that unrun rollback is the refund.
+        // The engine checks length before the character class: a 90-character
+        // branch id plus `-compensate` is 101, and that rejected rollback is only logged.
         const longId = `b${"0".repeat(89)}`;
         const step = makeStep([okOutcome({ paid: true }), errorOutcome(new Error("boom"))]);
         const { create, deps } = makeDeps(step);
@@ -605,22 +588,10 @@ describe("createParallel", () => {
         const create = vi.fn<(options?: { id?: string; params?: Record<string, unknown> }) => Promise<WorkflowInstanceLike>>(async (options) =>
             makeInstance(options?.id ?? "auto"),
         );
-        const { deps } = makeDeps(step);
-        let counter = 0;
+        const { deps } = makeDeps(step, hostId);
 
         const hostDeps: FanOutDeps = {
             ...deps,
-            instanceId: hostId,
-            nextChildId: async (explicit?: string) => {
-                if (explicit !== undefined) {
-                    return explicit;
-                }
-
-                const id = `${hostId}-c${String(counter)}`;
-                counter += 1;
-
-                return id;
-            },
             // This host's `create` aliases any string, exactly as the Node host does.
             resolveBinding: () => {
                 return { create, get: async (id: string) => makeInstance(id) };
@@ -658,33 +629,18 @@ describe("createParallel", () => {
         // Reverse order compensates undoSecond (c1) first — its binding is unresolvable;
         // undoFirst (c0) must still be compensated, and the failure is logged.
         const step = makeStep([okOutcome({ a: 1 }), okOutcome({ b: 2 }), errorOutcome(new Error("boom"))]);
-        const create = makeCreate();
-        const get = vi.fn<(id: string) => Promise<WorkflowInstanceLike>>(async (id) => makeInstance(id));
+        const { create, deps: baseDeps } = makeDeps(step);
         const log = makeLog();
-        let counter = 0;
         const deps: FanOutDeps = {
-            env: {},
-            instanceId: "parent-1",
+            ...baseDeps,
             log: log as unknown as FanOutDeps["log"],
-            nextChildId: async (explicit?: string) => {
-                if (explicit !== undefined) {
-                    return explicit;
-                }
-
-                const id = `parent-1-c${String(counter)}`;
-                counter += 1;
-
-                return id;
-            },
-            parentClassName: "ParentWorkflow",
             resolveBinding: (workflow: string) => {
                 if (workflow === "undoSecond") {
                     throw new Error("no Workflow binding for undoSecond");
                 }
 
-                return { create, get };
+                return baseDeps.resolveBinding(workflow);
             },
-            step,
         };
 
         await createParallel(deps)([

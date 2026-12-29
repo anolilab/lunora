@@ -4,24 +4,7 @@ import { Node } from "ts-morph";
 import type { InsertWriteIR } from "../ir";
 import { collectCallRows } from "./ast";
 import { callSiteScopeOf } from "./attribution";
-import { isDatabaseAccessor } from "./database-calls";
-
-/**
- * True for a `ctx.db.insert(...)` (or bare `db.insert(...)`) call — the database
- * write entry point. The receiver must be `.db` so unrelated `.insert(...)` calls
- * don't match.
- */
-const isDatabaseInsertCall = (call: CallExpression): boolean => {
-    const callee = call.getExpression();
-
-    if (!Node.isPropertyAccessExpression(callee) || callee.getName() !== "insert") {
-        return false;
-    }
-
-    const receiver = callee.getExpression();
-
-    return isDatabaseAccessor(receiver);
-};
+import { isDatabaseMethodCall } from "./database-calls";
 
 /**
  * Resolve a string-const identifier to its literal value — `const T = "table"`
@@ -75,7 +58,7 @@ const tableOf = (call: CallExpression): string => {
  */
 const discoverInserts = (project: Project, lunoraDirectory: string): InsertWriteIR[] =>
     collectCallRows(project, lunoraDirectory, (call, file): InsertWriteIR | undefined =>
-        isDatabaseInsertCall(call) ? { file, line: call.getStartLineNumber(), scope: callSiteScopeOf(call), table: tableOf(call) } : undefined,
+        isDatabaseMethodCall(call, "insert") ? { file, line: call.getStartLineNumber(), scope: callSiteScopeOf(call), table: tableOf(call) } : undefined,
     );
 
 export default discoverInserts;

@@ -368,8 +368,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             // through to `buildCtx` — bypassing its `this.transactionHeadroom()`
             // fallback (the racy shared-field read) entirely for THIS dispatch.
             // The main `/rpc` path always supplies one; `dispatchLifecycle` /
-            // `handleRunAs` don't mint their own and omit it, so they keep the
-            // prior fallback behavior unchanged.
+            // `handleRunAs` don't mint their own and omit it, so they use that fallback.
             //
             // `scope` is the reactive cache's per-dispatch read capture, threaded
             // the same way and for the same reason: the ctx-db read hooks resolve
@@ -384,8 +383,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             // under `runMutationTransaction` — the ONE place that opens the span,
             // settles the deferred schedules and flushes the deferred deletes. The
             // same helper backs `ctx.runMutation` and `runReactor`, because a
-            // mutation reached by composition is promised exactly these guarantees
-            // and used to get none of them.
+            // mutation reached by composition is promised exactly these guarantees.
             //
             // The replay bookkeeping (idempotency dedup row + custom-mutator
             // watermark advance) commits INSIDE the span via
@@ -887,22 +885,10 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             return { id: args.id ?? null, op: "patch" };
         }
 
-        // The base `ShardDO` cannot build a schema-aware writer, so its
-        // `runShardExport`/`runShardImport` return `[]` and `{inserted:{}}`.
-        // Those are success-shaped: an empty export is what a correct export of
-        // an empty shard looks like, so a backup of a populated sharded schema
-        // reported success and wrote nothing, and an import reported success and
-        // dropped every row. Overriding both here is what makes the two admin
-        // RPCs real for a `.shardBy()` table.
-        //
-        // NOTE: the admin export RPC is not paginated — `parseExportShardArgs`
-        // takes `tables`/`batchSize` but no cursor, and the coordinator issues
-        // one call per shard — so the rows are collected into a single response.
-        // `batchSize` bounds the SQLite scan page, not the reply. A shard holding
-        // more rows than fit in the DO's memory budget will therefore fail the
-        // export rather than stream it. That is a loud failure where the bug this
-        // replaces was a silent empty one, but a cursor on the RPC is what makes
-        // this a complete backup path for large shards.
+        // The base `ShardDO` cannot build a schema-aware writer, so its export/import return success-shaped
+        // empty results; these overrides make them real for a `.shardBy()` table. The admin export RPC is not
+        // paginated (no cursor), so the rows are collected into one response and a shard too large for the DO's
+        // memory budget fails the export loudly.
         protected override async runShardExport(args: RunShardExportArgs): Promise<ExportRow[]> {
             this.ensureMigrated();
 
@@ -1134,12 +1120,11 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             // Every kind but `query` is wrapped, because `runMutationTransaction`
             // is installed on `ctx.runMutation` for every kind but `query`: a
             // STREAM ctx, and an admin/lifecycle ctx with no registered kind at all,
-            // both get the BEGIN/COMMIT span for a mutation they compose, and used
-            // to get it with the deferral missing — so that mutation's job reached
-            // the SchedulerDO while its transaction was still open, and survived the
-            // rollback. A query cannot host a mutation handler (`dispatchRun`
-            // refuses it) and its ctx is built on the hot subscription path, so it
-            // stays unwrapped.
+            // both get the BEGIN/COMMIT span for a mutation they compose, and need its
+            // deferral too, or that mutation's job reaches the SchedulerDO while its
+            // transaction is still open and survives the rollback. A query cannot host a
+            // mutation handler (`dispatchRun` refuses it) and its ctx is built on the hot
+            // subscription path, so it stays unwrapped.
             //
             // Wrapped OUTSIDE the read-stamping facade so `get`/`list` stay stamped.
             //

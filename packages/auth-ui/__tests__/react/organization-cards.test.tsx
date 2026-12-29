@@ -2,11 +2,10 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { AuthClient, AuthResponse } from "../../src/core";
+import type { AuthClient } from "../../src/core";
 import { resetFlowWarnings } from "../../src/core";
 import { AuthUIProvider, OrganizationsCard, TwoFactorSetupCard } from "../../src/react";
-
-const ok = <T,>(data: T = null as T): Promise<AuthResponse<T>> => Promise.resolve({ data, error: null });
+import { ok } from "../fake-client";
 
 const OTPAUTH_URI_PATTERN = /^otpauth:\/\//u;
 

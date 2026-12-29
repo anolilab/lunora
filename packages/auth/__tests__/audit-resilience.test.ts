@@ -111,14 +111,7 @@ describe("a recorded event is handed to the export tap", () => {
         const sqlite = new DatabaseSync(":memory:");
 
         try {
-            const executor: SqlExecutor = {
-                all: (sql, parameters) => Promise.resolve(sqlite.prepare(sql).all(...(parameters as never[])) as Record<string, unknown>[]),
-                run: (sql, parameters) => {
-                    sqlite.prepare(sql).run(...(parameters as never[]));
-
-                    return Promise.resolve();
-                },
-            };
+            const executor = executorFor(sqlite);
             const onRecord = vi.fn<(entry: { event: string }) => void>();
             const auth = createAuth(
                 withAuthAudit(

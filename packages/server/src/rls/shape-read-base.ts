@@ -40,10 +40,10 @@
 
 import { LunoraError } from "@lunora/errors";
 
-import { computeReadBaseWhere, indexRolePermissions, readIdentityRoles, resolveCan } from "./middleware";
+import { computeReadBaseWhere, indexRolePermissions, intersectBaseWheres, readIdentityRoles, resolveCan } from "./middleware";
 import type { RlsTag } from "./policy-tag";
 import { readRlsTags } from "./policy-tag";
-import { deny } from "./predicates";
+import { deny, isDeny } from "./predicates";
 import type { Policy, WhereInput } from "./types";
 
 /** A registered function that may carry the rls() tags hoisted from its `.use(rls(...))` chain. */
@@ -158,13 +158,6 @@ const addTagToRegistry = (byTable: Map<string, ScopedReadPolicies[]>, tag: RlsTa
     }
 };
 
-/** `true` for the vacuously-false sentinel (`{ OR: [] }`) — replicate nothing. */
-const isFalsePredicate = (where: WhereInput): boolean => {
-    const or = (where as { OR?: unknown }).OR;
-
-    return Array.isArray(or) && or.length === 0 && Object.keys(where).length === 1;
-};
-
 /** AND-merge the injected base-where with the caller's predicate (mirrors the middleware's `mergeBaseWhere`). */
 const andMerge = (injected: undefined | WhereInput, caller: WhereInput): WhereInput => {
     if (!injected || Object.keys(injected).length === 0) {
@@ -174,7 +167,7 @@ const andMerge = (injected: undefined | WhereInput, caller: WhereInput): WhereIn
     // A denied base-where short-circuits: the shape replicates nothing, and
     // wrapping it in `AND` would only obscure that for the shardability guard
     // and the row selector downstream.
-    if (isFalsePredicate(injected)) {
+    if (isDeny(injected)) {
         return injected;
     }
 
@@ -253,18 +246,14 @@ const resolveReadBaseWhere = (registry: RlsReadRegistry, request: ShapeReadWhere
         }
 
         // One denying guard denies the row whatever the others grant.
-        if (isFalsePredicate(base)) {
+        if (isDeny(base)) {
             return FALSE_PREDICATE;
         }
 
         predicates.push(base);
     }
 
-    if (predicates.length === 0) {
-        return undefined;
-    }
-
-    return predicates.length === 1 ? predicates[0] : { AND: predicates };
+    return intersectBaseWheres(predicates);
 };
 
 /**

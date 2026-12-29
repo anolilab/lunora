@@ -15,7 +15,6 @@
  * @packageDocumentation
  */
 
-/** A plain, JSON-serialisable Web Push subscription (the shape `ctx.push.register` accepts). */
 import { fromBase64Url } from "../../../shared/base64";
 
 /**
@@ -32,6 +31,7 @@ const READY_WAIT_TIMEOUT_MS = 30_000;
 /** The error message {@link existingRegistration} rejects with when the bound elapses. */
 const NEVER_ACTIVE_MESSAGE = "@lunora/notify: the registered service worker never became active";
 
+/** A plain, JSON-serialisable Web Push subscription (the shape `ctx.push.register` accepts). */
 interface SerializedPushSubscription {
     endpoint: string;
     expirationTime: number | null;
@@ -85,9 +85,6 @@ interface SubscribeToPushOptions {
     vapidPublicKey: string;
 }
 
-/** Convert a base64url string to the `Uint8Array` `pushManager.subscribe` wants for `applicationServerKey`. */
-const urlBase64ToUint8Array = (base64: string): Uint8Array => fromBase64Url(base64);
-
 /** Byte-for-byte equality of two `Uint8Array`s (VAPID application-server keys). */
 const bytesEqual = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((byte, index) => byte === b[index]);
 
@@ -107,7 +104,7 @@ const matchesVapidKey = (existing: PushSubscription, vapidPublicKey: string): bo
         return false;
     }
 
-    return bytesEqual(new Uint8Array(stored), urlBase64ToUint8Array(vapidPublicKey));
+    return bytesEqual(new Uint8Array(stored), fromBase64Url(vapidPublicKey));
 };
 
 /** A loose view of the browser globals, so support detection reads them without type-narrowing lint. */
@@ -163,6 +160,46 @@ const existingRegistration = async (): Promise<ServiceWorkerRegistration | undef
 };
 
 /**
+ * Resolve once `registration` has an active worker, bounded like
+ * {@link existingRegistration}. Waits on the registration's own worker rather than
+ * `navigator.serviceWorker.ready`, which tracks the page's scope and never
+ * settles for a registration with a different `scope`.
+ */
+const waitForActive = async (registration: ServiceWorkerRegistration): Promise<void> => {
+    const pending = registration.installing ?? registration.waiting;
+
+    if (registration.active !== null || pending === null) {
+        return;
+    }
+
+    await new Promise<void>((resolve, reject) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const check = (): void => {
+            if (pending.state !== "activated" && pending.state !== "redundant") {
+                return;
+            }
+
+            clearTimeout(timer);
+            pending.removeEventListener("statechange", check);
+
+            if (pending.state === "activated") {
+                resolve();
+            } else {
+                reject(new Error(NEVER_ACTIVE_MESSAGE));
+            }
+        };
+
+        timer = setTimeout(() => {
+            pending.removeEventListener("statechange", check);
+            reject(new Error(NEVER_ACTIVE_MESSAGE));
+        }, READY_WAIT_TIMEOUT_MS);
+
+        pending.addEventListener("statechange", check);
+        check();
+    });
+};
+
+/**
  * Register (or reuse) a service worker and subscribe the browser to Web Push,
  * returning the subscription in serialisable form. Reuses an existing subscription
  * when present. Throws if push is unsupported, no service worker is registered
@@ -191,6 +228,10 @@ const subscribeToPush = async (options: SubscribeToPushOptions): Promise<Subscri
         const registerOptions = options.scope === undefined ? undefined : { scope: options.scope };
 
         registration = await navigator.serviceWorker.register(options.serviceWorkerUrl, registerOptions);
+
+        // `register()` resolves while the worker is still installing, and
+        // `pushManager.subscribe()` rejects without an active one.
+        await waitForActive(registration);
     }
 
     const permission = await Notification.requestPermission();
@@ -222,7 +263,7 @@ const subscribeToPush = async (options: SubscribeToPushOptions): Promise<Subscri
     const subscription =
         reusable ??
         (await registration.pushManager.subscribe({
-            applicationServerKey: urlBase64ToUint8Array(options.vapidPublicKey) as BufferSource,
+            applicationServerKey: fromBase64Url(options.vapidPublicKey) as BufferSource,
             userVisibleOnly: true,
         }));
 

@@ -17,6 +17,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import type { TestShardDO } from "./test-worker";
+import waitFor from "./wait-for";
 
 // `env` is typed via the `Cloudflare.Env` augmentation in `./env.d.ts`.
 
@@ -30,23 +31,6 @@ interface OpenedSocket {
     client: WebSocket;
     received: string[];
 }
-
-const waitFor = async (predicate: () => boolean, { intervalMs = 10, timeoutMs = 2000 }: { intervalMs?: number; timeoutMs?: number } = {}): Promise<void> => {
-    const deadline = Date.now() + timeoutMs;
-
-    while (Date.now() < deadline) {
-        if (predicate()) {
-            return;
-        }
-
-        // eslint-disable-next-line no-await-in-loop -- polling loop must wait between predicate checks
-        await new Promise((resolve) => {
-            setTimeout(resolve, intervalMs);
-        });
-    }
-
-    throw new Error(`waitFor: predicate never became true within ${String(timeoutMs)}ms`);
-};
 
 const openSocket = async (stub: DurableObjectStub<TestShardDO>, subId: string, query: { table: string }): Promise<OpenedSocket> => {
     const upgrade = await stub.fetch("https://shard.internal/_ws", { headers: { Upgrade: "websocket" } });
@@ -121,7 +105,7 @@ describe("shardDO (workerd)", () => {
     });
 
     it("webSocket upgrade is accepted by the real Hibernation API and subscriptions round-trip via serializeAttachment", async () => {
-        expect.assertions(6);
+        expect.assertions(3);
 
         const stub = newStub("shard-ws");
 
@@ -132,7 +116,6 @@ describe("shardDO (workerd)", () => {
         });
 
         expect(upgrade.status).toBe(101);
-        expect(upgrade.webSocket).toBeDefined();
 
         const client = upgrade.webSocket!;
         const received: string[] = [];
@@ -148,12 +131,7 @@ describe("shardDO (workerd)", () => {
         // Drive a subscribe envelope. The DO's webSocketMessage() runs server-side.
         client.send(JSON.stringify({ id: "sub-1", query: { table: "messages" }, type: "subscribe" }));
 
-        // Wait until the server-side handler acks. We poll runInDurableObject()
-        // instead of relying on a brittle setTimeout — the runtime drains the
-        // message queue between turns.
         await waitFor(() => received.some((m) => m.includes('"type":"ack"')));
-
-        expect(received.some((m) => JSON.parse(m).type === "ack")).toBe(true);
 
         // Hibernation contract: the attachment is recoverable from the server
         // side, even after the runtime has serialized it.
@@ -164,7 +142,6 @@ describe("shardDO (workerd)", () => {
 
             const attachment = state.getWebSockets()[0]?.deserializeAttachment() as { subs: Record<string, unknown> };
 
-            expect(attachment).toBeDefined();
             expect(attachment.subs).toHaveProperty("sub-1");
         });
 
@@ -199,10 +176,7 @@ describe("shardDO (workerd)", () => {
     it("broadcasts are scoped per shard — a delta emitted on shard A does not reach a subscriber on shard B", async () => {
         expect.assertions(2);
 
-        // The Phase 1 verification gate per the plan: exercise two DOs from
-        // one Worker, assert a delta emitted on one shard is not delivered to
-        // a subscriber on the other. This catches any accidental cross-DO
-        // socket bleed-through (e.g. a static subscription registry).
+        // Catches cross-DO socket bleed-through, e.g. a static subscription registry.
         const shardA = newStub("shard-iso-a");
         const shardB = newStub("shard-iso-b");
 
@@ -237,12 +211,8 @@ describe("shardDO (workerd)", () => {
     it("puts the serializeAttachment ceiling where MAX_ATTACHMENT_BYTES says it is", async () => {
         expect.assertions(3);
 
-        // The number the per-socket subscription budget is derived from,
-        // measured against the runtime rather than read off a doc page — the
-        // previous derivation used 2048, which is nowhere near it, and cut the
-        // cap to a quarter of what a socket can actually hold. Nothing else in
-        // the repo can catch that: the mock suite's fake enforces whatever
-        // constant it is handed.
+        // The per-socket subscription budget derives from this ceiling. Only the runtime can check it: the mock suite's
+        // fake enforces whatever constant it is handed.
         const ceiling = 16_384;
 
         await runInDurableObject(newStub("attachment-ceiling"), async (_instance, state) => {

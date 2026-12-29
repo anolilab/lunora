@@ -192,7 +192,7 @@ describe("eventSource edge paths", () => {
         expect(source.state).toStrictEqual({ count: 2 });
     });
 
-    it("plan 284: abort while idle settles the pending next() promise", async () => {
+    it("abort while idle settles the pending next() promise", async () => {
         expect.assertions(2);
 
         const source = new EventSource({ count: 0 }, (state, entry) => (entry.type === "inc" ? { count: state.count + 1 } : state));
@@ -217,8 +217,8 @@ describe("eventSource edge paths", () => {
         await expect(pending).resolves.toStrictEqual({ done: true, value: undefined });
     });
 
-    it("plan 284: abort tears down the state-changed listener (no leaked listener/buffer)", async () => {
-        expect.assertions(3);
+    it("abort tears down the state-changed listener (no leaked listener/buffer)", async () => {
+        expect.assertions(2);
 
         const source = new EventSource({ count: 0 }, (state, entry) => (entry.type === "inc" ? { count: state.count + 1 } : state));
         const offSpy = vi.spyOn(source.emitter, "off");
@@ -238,23 +238,9 @@ describe("eventSource edge paths", () => {
         // because the generator never reaches its `finally` (the pending
         // `next()` above would hang, which the previous test already pins).
         expect(offSpy).toHaveBeenCalledWith("state-changed", expect.any(Function));
-
-        // Indirect corroboration: applying another event afterward is picked
-        // up by a fresh, independent events() generator exactly once — the
-        // aborted generator's (leaked, pre-fix) listener would otherwise still
-        // be registered alongside it, but that isn't observable here except
-        // via the direct off() assertion above.
-        source.applyEvent("inc", null);
-
-        const second = source.events();
-        const next = await second.next();
-
-        expect(next).toStrictEqual({ done: false, value: expect.objectContaining({ type: "inc" }) });
-
-        await second.return(undefined);
     });
 
-    it("plan 284: no duplicate seq is yielded across the phase-1/phase-2 boundary when an event is applied mid-replay", async () => {
+    it("no duplicate seq is yielded across the phase-1/phase-2 boundary when an event is applied mid-replay", async () => {
         expect.assertions(2);
 
         const source = new EventSource({ count: 0 }, (state, entry) => (entry.type === "inc" ? { count: state.count + 1 } : state));
@@ -536,50 +522,25 @@ describe(subscribeToMirror, () => {
         // id-less row the docstring warns about fails the `NOT NULL` insert — then
         // dropped the previous frame's ids while their rows were still in the
         // mirror, and nothing ever emitted those deletes again.
-        const applied: TableDiff[] = [];
-        let failNext = false;
+        const { double, push } = wire();
 
-        const mirror = {
-            applyDiff: (diff: TableDiff) => {
-                if (failNext) {
-                    throw new Error("NOT NULL constraint failed: fn_todos_list.id");
-                }
+        push([{ id: "1", title: "a" }]);
 
-                applied.push(diff);
-            },
-            onChange: () => () => undefined,
-            persistedKeysOf: () => [],
-            primaryKeyOf: () => "id",
-            registerTable: () => undefined,
-        } as unknown as LocalMirror;
-
-        let callback: ((data: unknown) => void) | undefined;
-        const client = {
-            subscribe: (_reference: { __lunoraRef: string }, _arguments: Record<string, unknown>, onData: (data: unknown) => void) => {
-                callback = onData;
-
-                return () => undefined;
-            },
-        };
-
-        subscribeToMirror(client, mirror, functionRef, {});
-
-        callback?.([{ id: "1", title: "a" }]);
-
-        expect(applied).toHaveLength(1);
+        expect(double.applied).toHaveLength(1);
 
         // A frame carrying an id-less row: the apply throws.
-        failNext = true;
+        vi.spyOn(double.mirror, "applyDiff").mockImplementationOnce(() => {
+            throw new Error("NOT NULL constraint failed: fn_todos_list.id");
+        });
 
         expect(() => {
-            callback?.([{ title: "no id" }]);
+            push([{ title: "no id" }]);
         }).toThrow(/NOT NULL/);
 
         // Next healthy frame drops row "1" — the delete must still be emitted.
-        failNext = false;
-        callback?.([]);
+        push([]);
 
-        expect(applied[1]?.changes).toStrictEqual([{ id: "1", type: "delete" }]);
+        expect(double.applied[1]?.changes).toStrictEqual([{ id: "1", type: "delete" }]);
     });
 
     it("tears down the underlying client subscription on unsubscribe", () => {

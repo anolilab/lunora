@@ -1,8 +1,8 @@
 import { displaySafe } from "../../../../../shared/display-safe";
-import { resolveAdminBearer } from "../../util/admin-token";
+import { resolveAdminCredential } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
-import { defineHandler } from "../../util/command";
+import { defineHandler, failure } from "../../util/command";
 import { EXIT_CODE, exitCodeForStatus } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { OutputFormat } from "../../util/output-format";
@@ -186,13 +186,6 @@ interface InsightsCommandResult {
     report?: InsightsReport;
 }
 
-/** Log the reason and fail with it — the message also rides the result document. */
-const insightsFailure = (logger: Logger, error: string, code: number): InsightsCommandResult => {
-    logger.error(error);
-
-    return { code, error };
-};
-
 /** Parse `--limit` to a positive integer, falling back to {@link DEFAULT_LIMIT} on an absent/invalid value. */
 const resolveLimit = (raw: number | undefined): number => {
     if (raw === undefined || !Number.isFinite(raw) || raw <= 0) {
@@ -205,18 +198,16 @@ const resolveLimit = (raw: number | undefined): number => {
 /**
  * `lunora insights` core: read the live worker's per-function metrics over the
  * `__lunora_admin__:getFunctionStats` admin RPC (bearer-gated, resolved by
- * `resolveAdminBearer`), then print the {@link buildInsightsReport} report as
+ * `resolveAdminCredential`), then print the {@link buildInsightsReport} report as
  * text (default) or JSON (`--format json`). The admin bearer rides the same
  * `/_lunora/rpc` transport the studio uses; `resolveAdminBaseUrl` refuses to
  * send it in cleartext to a non-loopback host.
  */
 const runInsightsCommand = async (options: InsightsCommandOptions): Promise<InsightsCommandResult> => {
-    // In `--format json` mode the human/progress channel moves to stderr so
-    // stdout carries only the JSON report.
     const { logger } = options;
 
     if (options.prod && options.url === undefined) {
-        return insightsFailure(
+        return failure(
             logger,
             "--prod needs --url or a project linked to production with `lunora link` (refusing to report from the implicit localhost worker)",
             EXIT_CODE.USAGE,
@@ -230,16 +221,13 @@ const runInsightsCommand = async (options: InsightsCommandOptions): Promise<Insi
         return { code: EXIT_CODE.USAGE, error: "could not resolve a usable worker URL" };
     }
 
-    // Resolved after `baseUrl`, and through the shared resolver: the `.dev.vars`
-    // fallback is loopback-gated, so it needs the target first. `insights`
-    // otherwise demanded a flag against the local worker while `run`, `export`
-    // and `import` read the same token straight out of `.dev.vars`.
-    const { token } = resolveAdminBearer({ cwd: options.cwd ?? process.cwd(), token: options.token, url: baseUrl });
+    // Resolved after `baseUrl` because the `.dev.vars` fallback is loopback-gated.
+    const { token } = await resolveAdminCredential({ cwd: options.cwd ?? process.cwd(), token: options.token, url: baseUrl });
 
     if (!token) {
-        return insightsFailure(
+        return failure(
             logger,
-            "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only)",
+            "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only); behind Cloudflare Access, `lunora access login <url> --client-id <id>`",
             EXIT_CODE.AUTH,
         );
     }
@@ -264,7 +252,7 @@ const runInsightsCommand = async (options: InsightsCommandOptions): Promise<Insi
     const text = await response.text();
 
     if (!response.ok) {
-        return insightsFailure(logger, `insights failed: HTTP ${String(response.status)}: ${displaySafe(text)}`, exitCodeForStatus(response.status));
+        return failure(logger, `insights failed: HTTP ${String(response.status)}: ${displaySafe(text)}`, exitCodeForStatus(response.status));
     }
 
     let parsed: unknown;
@@ -272,7 +260,7 @@ const runInsightsCommand = async (options: InsightsCommandOptions): Promise<Insi
     try {
         parsed = JSON.parse(text);
     } catch {
-        return insightsFailure(logger, `insights failed: worker returned non-JSON: ${displaySafe(text)}`, 1);
+        return failure(logger, `insights failed: worker returned non-JSON: ${displaySafe(text)}`, 1);
     }
 
     // The RPC may wrap the function result in `{ result }` (the runner envelope)
@@ -281,7 +269,7 @@ const runInsightsCommand = async (options: InsightsCommandOptions): Promise<Insi
     const { functions } = result as Partial<FunctionStatsResult>;
 
     if (!Array.isArray(functions)) {
-        return insightsFailure(logger, "insights failed: response carried no `functions` array", 1);
+        return failure(logger, "insights failed: response carried no `functions` array", 1);
     }
 
     const report = buildInsightsReport(functions, resolveLimit(options.limit));
@@ -299,7 +287,6 @@ const execute: CommandHandler<InsightsOptions> = defineHandler<InsightsOptions, 
 
     const result = await runInsightsCommand({
         cwd,
-        fetchImpl: undefined,
         format,
         limit,
         logger,
@@ -317,5 +304,3 @@ const execute: CommandHandler<InsightsOptions> = defineHandler<InsightsOptions, 
 
 export { buildInsightsReport, execute, formatInsightsReport, runInsightsCommand };
 export type { FunctionStatRow, InsightRow, InsightsCommandOptions, InsightsCommandResult, InsightsReport };
-
-export { type FetchLike } from "../run/handler";

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { AGGREGATE_SQL_FUNCTION, aggregateSqlFunction, matchesStaticWhere, normalizeCountArgument } from "../src/aggregate-sql";
+import { aggregateSqlFunction, matchesStaticWhere, normalizeCountArgument } from "../src/aggregate-sql";
 
 describe("aggregateSqlFunction", () => {
     it("maps every allowlisted op to its uppercase SQL function", () => {
@@ -11,15 +11,6 @@ describe("aggregateSqlFunction", () => {
         expect(aggregateSqlFunction("max")).toBe("MAX");
         expect(aggregateSqlFunction("min")).toBe("MIN");
         expect(aggregateSqlFunction("sum")).toBe("SUM");
-    });
-
-    it("every key in AGGREGATE_SQL_FUNCTION round-trips through aggregateSqlFunction", () => {
-        // AGGREGATE_SQL_FUNCTION has exactly 5 entries: avg, count, max, min, sum.
-        expect.assertions(5);
-
-        for (const [op, expected] of Object.entries(AGGREGATE_SQL_FUNCTION)) {
-            expect(aggregateSqlFunction(op)).toBe(expected);
-        }
     });
 
     it("throws for an off-allowlist op, naming the allowed ops in the message (injection guard)", () => {

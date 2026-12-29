@@ -6,10 +6,11 @@
  * (`useState` / `.value` / `.set()` / a store) and delegate the pure merge decision
  * here, so the heuristic lives — and is tested — in exactly one place.
  */
+import type { AgentChatMessage } from "./agent-chat-types";
 
 /**
- * The durable-message shape the reconcile reads: a structural subset of each
- * adapter's `AgentChatMessage` (itself a client-safe mirror of `@lunora/agent`'s
+ * The durable-message shape the reconcile reads: a structural subset of
+ * `AgentChatMessage` (itself a client-safe mirror of `@lunora/agent`'s
  * `AgentMessageRow`). Only `content`, `role`, and the per-thread-monotonic `seq` are
  * consulted; adapters pass their fuller row type, which is assignable to this.
  */
@@ -130,5 +131,29 @@ const reconcileOptimistic = (optimistic: ReadonlyArray<OptimisticMessage>, durab
     });
 };
 
+/**
+ * The rows a chat renders: the durable history followed by the optimistic user
+ * turns the server has not acknowledged yet. Returns `durable` itself when
+ * nothing is pending, so an unchanged history keeps its identity.
+ */
+const mergeOptimistic = (durable: ReadonlyArray<AgentChatMessage>, optimistic: ReadonlyArray<OptimisticMessage>): ReadonlyArray<AgentChatMessage> => {
+    const visible = reconcileOptimistic(optimistic, durable);
+
+    if (visible.length === 0) {
+        return durable;
+    }
+
+    // Base synthetic seqs above the highest real durable seq (not just `durable.length`,
+    // which under-counts when durable rows have gaps) so a placeholder never collides with a real one.
+    const maxDurableSeq = maxSeq(durable);
+
+    return [
+        ...durable,
+        ...visible.map<AgentChatMessage>((pending, index) => {
+            return { content: pending.content, optimistic: true, role: "user", seq: maxDurableSeq + 1 + index };
+        }),
+    ];
+};
+
 export type { OptimisticMessage, ReconcileDurableMessage };
-export { maxSeq, reconcileOptimistic, RETIRE_AFTER_DURABLE_SEQ_ADVANCE };
+export { maxSeq, mergeOptimistic, reconcileOptimistic, RETIRE_AFTER_DURABLE_SEQ_ADVANCE };

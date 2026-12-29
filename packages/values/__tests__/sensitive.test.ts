@@ -379,12 +379,13 @@ describe("v.sensitive — JSON Schema", () => {
     });
 
     it("marks only the sensitive argument in an args schema", () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const schema = argsToJsonSchema({ count: v.number(), value: v.sensitive(v.string()) });
 
         expect(schema["required"]).toStrictEqual(["count", "value"]);
         expect((schema["properties"] as Record<string, unknown>)["count"]).toStrictEqual({ type: "number" });
+        expect((schema["properties"] as Record<string, unknown>)["value"]).toStrictEqual({ format: "password", type: "string", writeOnly: true });
     });
 
     it("leaves an unmarked validator's schema unchanged", () => {

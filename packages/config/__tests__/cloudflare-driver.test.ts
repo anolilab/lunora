@@ -2,14 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import CLOUDFLARE_DRIVER from "../src/cloudflare/cloudflare-driver";
 
-describe("cLOUDFLARE_DRIVER", () => {
-    it("identifies itself as the cloudflare target", () => {
-        expect.assertions(1);
-
-        expect(CLOUDFLARE_DRIVER.id).toBe("cloudflare");
-    });
-});
-
 describe("cLOUDFLARE_DRIVER toolchain", () => {
     const { toolchain } = CLOUDFLARE_DRIVER;
 

@@ -220,7 +220,7 @@ describe("tableEditor", () => {
         });
 
     it("hydrates the search box from a deep-linked URL view", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         render(renderEditor(createEditorClient(), "/data?table=messages&search=needle").ui);
 
@@ -229,7 +229,6 @@ describe("tableEditor", () => {
         // The substring search rode in on the URL and seeds the filter box, so the
         // pasted link reconstructs the exact view rather than an empty table.
         expect(screen.getByTestId<HTMLInputElement>("db-filter").value).toBe("needle");
-        expect(screen.getByTestId("db-page")).toBeDefined();
     });
 
     it("saves the current view and applies it from the toolbar", async () => {

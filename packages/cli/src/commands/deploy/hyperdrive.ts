@@ -23,14 +23,19 @@ import { dirname, join, resolve } from "node:path";
 import { discoverSchemaInfo, resolveSchemaDirectory } from "@lunora/config";
 import { applyModify, findWranglerFile, HYPERDRIVE_PLACEHOLDER_ID, readWranglerJsonc } from "@lunora/config/cloudflare";
 
-import { cloudflareRestRequest } from "../../../../../shared/cloudflare-rest";
-import { displaySafe } from "../../../../../shared/display-safe";
+import { cloudflareRestRequest, describeCloudflareFailure } from "../../../../../shared/cloudflare-rest";
 import boundedName from "../../util/bounded-name";
 import type { CloudflareEnvironment } from "../../util/cloudflare-credentials";
 import { resolveCloudflareCredentials } from "../../util/cloudflare-credentials";
 import type { Logger } from "../../util/logger";
 import type { PreDeployCommand } from "./checks";
 import type { DeployCommandOptions } from "./types";
+
+/** A wrangler config and the environment to read in it, `undefined` for a generated one, which is already resolved. */
+interface DeployedConfig {
+    environment: string | undefined;
+    path: string;
+}
 
 /** Cloudflare caps a Hyperdrive config's name at 32 characters. */
 const NAME_LIMIT = 32;
@@ -158,24 +163,6 @@ const placeholderEntries = (hyperdrive: unknown): { binding: string; index: numb
         return typeof binding === "string" && id === HYPERDRIVE_PLACEHOLDER_ID ? [{ binding, index }] : [];
     });
 
-/** What Cloudflare said went wrong, from its error envelope, without echoing the request. */
-const describeFailure = (outcome: { status: number; text: string }): string => {
-    let reasons = "";
-
-    try {
-        const { errors } = JSON.parse(outcome.text) as { errors?: { message?: unknown }[] };
-
-        reasons = (errors ?? [])
-            .flatMap((error) => (typeof error.message === "string" ? [error.message] : []))
-            .slice(0, 2)
-            .join("; ");
-    } catch {
-        // Not JSON (a gateway page): the status is all there is.
-    }
-
-    return reasons === "" ? `HTTP ${String(outcome.status)}` : `HTTP ${String(outcome.status)}: ${displaySafe(reasons)}`;
-};
-
 /** A field as text, or `undefined` when it is absent. */
 const asText = (value: unknown): string | undefined => (typeof value === "string" || typeof value === "number" ? value.toString() : undefined);
 
@@ -208,7 +195,7 @@ const findConfig = async (request: Request, name: string): Promise<ListedConfig 
         const listed = await request(page === 1 ? "/hyperdrive/configs" : `/hyperdrive/configs?page=${String(page)}`);
 
         if (!listed.ok) {
-            throw new Error(`listing Hyperdrive configs failed (${describeFailure(listed)})`);
+            throw new Error(`listing Hyperdrive configs failed (${describeCloudflareFailure(listed)})`);
         }
 
         // A reply that isn't a list can't show the name is absent, and absence is what permits a create.
@@ -262,7 +249,7 @@ const configId = async (
         });
 
         if (!updated.ok) {
-            throw new Error(`updating its credentials failed (${describeFailure(updated)})`);
+            throw new Error(`updating its credentials failed (${describeCloudflareFailure(updated)})`);
         }
 
         return { id: existing.id, reused: true };
@@ -271,7 +258,7 @@ const configId = async (
     const created = await request("/hyperdrive/configs", { body: JSON.stringify({ name, origin, ...caching }), method: "POST" });
 
     if (!created.ok) {
-        throw new Error(`creating it failed (${describeFailure(created)})`);
+        throw new Error(`creating it failed (${describeCloudflareFailure(created)})`);
     }
 
     const { id } = (typeof created.body.result === "object" && created.body.result !== null ? created.body.result : {}) as { id?: unknown };
@@ -355,7 +342,7 @@ const generatedConfigPath = (wranglerPath: string): string | undefined => {
 };
 
 /** The config wrangler deploys in place of `wranglerPath`, and the environment to read in it: a generated config is already resolved for one. */
-const deployedConfig = (wranglerPath: string, environment: string | undefined): { environment: string | undefined; path: string } => {
+const deployedConfig = (wranglerPath: string, environment: string | undefined): DeployedConfig => {
     const generated = generatedConfigPath(wranglerPath);
 
     return generated !== undefined && existsSync(generated) ? { environment: undefined, path: generated } : { environment, path: wranglerPath };
@@ -507,7 +494,7 @@ const warnIfCaching = async (request: Request, binding: string, id: string, logg
     }
 
     if (!outcome.ok) {
-        logger.warn(`could not check whether the "${binding}" Hyperdrive config has query caching off (${describeFailure(outcome)}).`);
+        logger.warn(`could not check whether the "${binding}" Hyperdrive config has query caching off (${describeCloudflareFailure(outcome)}).`);
 
         return;
     }
@@ -729,7 +716,7 @@ const provisionDeployHyperdrive = async (
 const hasHyperdrivePlaceholder = (cwd: string, environment: string | undefined, configPath: string): boolean =>
     scanPlaceholders(cwd, environment, configPath) !== undefined;
 
-export type { ProvisionHyperdriveOptions };
+export type { DeployedConfig, ProvisionHyperdriveOptions };
 export {
     connectionStringVariable,
     deployedConfig,

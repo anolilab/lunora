@@ -29,9 +29,7 @@
 
 /*
  * One focus ring for every interactive control, so keyboard users see the same
- * indicator wherever they are (WCAG 2.4.7). Per-control rules used to cover only
- * the text input and the avatar trigger — and disagreed on the `--ring` fallback
- * — which left buttons and links on whatever the browser happened to draw.
+ * indicator wherever they are (WCAG 2.4.7).
  */
 .lunora-auth-button:focus-visible,
 .lunora-auth-button:focus-within,
@@ -291,13 +289,6 @@
     text-align: center;
 }
 
-/*
- * ── Additions for the plugin-backed cards ────────────────────────────────────
- *
- * Same rules as above: tokens with standalone fallbacks, no Tailwind, and every
- * selector matches a class all five ports emit.
- */
-
 .lunora-auth-button--danger {
     background: transparent;
     color: var(--destructive, hsl(0 72% 45%));
@@ -313,6 +304,7 @@
     gap: 0.75rem;
 }
 
+/* Equal widths: on the consent screen, approving must not be easier than refusing. */
 .lunora-auth-actions > * {
     flex: 1;
 }
@@ -364,8 +356,7 @@
  *
  *     .lunora-auth-social__icon--github { background-image: url(...); }
  */
-.lunora-auth-social__icon:not(:empty),
-.lunora-auth-social__icon[style*="background"] {
+.lunora-auth-social__icon {
     width: 1rem;
     height: 1rem;
     flex-shrink: 0;
@@ -644,15 +635,6 @@
 .lunora-auth-captcha {
     margin-bottom: 1rem;
     min-height: 65px;
-}
-
-/*
- * Consent screen. The two answers are given equal visual weight on purpose —
- * an authorization prompt that is easier to approve than to refuse is the
- * failure mode the screen exists to prevent.
- */
-.lunora-auth-actions > .lunora-auth-button--secondary {
-    flex: 1;
 }
 
 /* ── Password strength + username availability ──────────────────────────── */

@@ -1,32 +1,19 @@
 /**
- * `ctx.storage.deleteAfterCommit(key)` driven through the REAL dispatch, not
- * through assertions on the emitted string.
+ * `ctx.storage.deleteAfterCommit(key)` driven through the REAL dispatch.
  *
- * Every other suite around the emitter asserts on substrings of the generated
- * text, and the sibling `emit-shard-deferred-deletes.test.ts` says why that is
- * usually enough. It is not enough here: the defect this suite exists to pin was
- * a placement fact that read correctly in every one of those assertions — the
- * flush IS outside the transaction and every dispatch that installs the queue
- * DOES drain it — and still deleted an object whose row had been rolled back,
- * because the queue could not tell a composed mutation's keys from its caller's.
- * Only running it shows that.
+ * String assertions on the emitted text passed while a rolled-back mutation's object was still
+ * deleted: the queue could not tell a composed mutation's keys from its caller's. Only running it shows that.
  *
- * So this suite drives the committed golden `_generated/shard.ts`
- * (`fixtures/delta-sync`, the same tree `delta-sync.test.ts` snapshots) against
- * the real `@lunora/do` base class and the real `@lunora/server` deferral
- * modules, on Node's own SQLite. The pieces that are doubles are the HOST's:
- * `storage.transaction` (BEGIN/ROLLBACK on `node:sqlite`, the semantics workerd
- * gives `state.storage.transaction`) and the R2 bucket, which records the keys
- * it was asked to delete. The dispatch itself — `handleRpc`, `buildCtx`,
- * `dispatchRun`, `runMutationTransaction` — is generated code, executed.
- *
- * Handlers are registered by writing into the golden's own `LUNORA_FUNCTIONS`
- * table, which is how the emitted dispatch finds every function it runs.
+ * The committed golden `_generated/shard.ts` (`fixtures/delta-sync`) runs against the real `@lunora/do`
+ * base class and `@lunora/server` deferral modules, on Node's own SQLite. Only the HOST is doubled:
+ * `storage.transaction` and the R2 bucket, which records the keys it was asked to delete. Handlers are
+ * registered in the golden's own `LUNORA_FUNCTIONS` table, which the emitted dispatch reads.
  */
 import { DatabaseSync } from "node:sqlite";
 
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { sqliteExec, sqliteTransaction } from "./_helpers/sqlite-host";
 import { LUNORA_FUNCTIONS } from "./fixtures/delta-sync/lunora/_generated/functions";
 import { createShardDO } from "./fixtures/delta-sync/lunora/_generated/shard";
 
@@ -37,22 +24,10 @@ interface TestCtx {
     storage: { deleteAfterCommit: (key: string) => void };
 }
 
-/**
- * The DO state the shard is constructed with.
- *
- * `transaction` is the host primitive `ShardHost.transaction` delegates to — the
- * one that makes a failed handler roll back. Implemented here with real
- * BEGIN/ROLLBACK so the rollback under test is a rollback and not an assumption;
- * a state without it falls through to a bare call (see `cloudflare-host.ts`) and
- * every assertion below would pass for the wrong reason.
- */
+/** The DO state the shard is constructed with. */
 const createState = (): unknown => {
     const database = new DatabaseSync(":memory:");
-    const run = (query: string, ...parameters: unknown[]): unknown => {
-        const rows = database.prepare(query).all(...(parameters as never[])) as unknown[];
-
-        return { one: () => rows[0], toArray: () => rows, [Symbol.iterator]: () => rows[Symbol.iterator]() };
-    };
+    const run = sqliteExec(database);
 
     return {
         acceptWebSocket: () => undefined,
@@ -60,21 +35,7 @@ const createState = (): unknown => {
         id: { name: "shard-a" },
         storage: {
             sql: { exec: run },
-            transaction: async <R>(closure: () => Promise<R>): Promise<R> => {
-                run("BEGIN");
-
-                try {
-                    const result = await closure();
-
-                    run("COMMIT");
-
-                    return result;
-                } catch (error) {
-                    run("ROLLBACK");
-
-                    throw error;
-                }
-            },
+            transaction: sqliteTransaction(run),
         },
     };
 };

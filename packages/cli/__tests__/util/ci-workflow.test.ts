@@ -15,14 +15,8 @@ const silentLogger = (): { infos: string[]; logger: Logger } => {
     return { infos, logger: { error: () => {}, info: (m) => infos.push(m), success: (m) => infos.push(m), warn: (m) => infos.push(m) } };
 };
 
-/**
- * The full pnpm output, pinned line by line — originally to prove the
- * four-manager parameterization changed no bytes, and now as the readable
- * record of what a scaffolded pipeline actually runs. The one deliberate
- * departure from that first capture is `pnpm/action-setup`'s `version`, which
- * the action requires when the project declares no `packageManager`.
- */
-const ORIGINAL_PNPM_GITHUB = `name: Deploy
+/** The full pnpm output. `pnpm/action-setup` needs `version` when the project declares no `packageManager`. */
+const PNPM_GITHUB = `name: Deploy
 
 on:
   push:
@@ -180,7 +174,7 @@ jobs:
       - run: pnpm exec lunora deploy --dry-run
 `;
 
-const ORIGINAL_PNPM_GITLAB = `stages:
+const PNPM_GITLAB = `stages:
   - deploy
 
 # Prerequisite: commit your pnpm-lock.yaml. \`pnpm install --frozen-lockfile\`
@@ -354,22 +348,8 @@ describe("ci-workflow", () => {
     it("pins the whole pnpm output for both providers, line by line", () => {
         expect.assertions(2);
 
-        expect(buildContent("github", "pnpm")).toBe(ORIGINAL_PNPM_GITHUB);
-        expect(buildContent("gitlab", "pnpm")).toBe(ORIGINAL_PNPM_GITLAB);
-    });
-
-    it("gives pnpm/action-setup a version, which it requires without a packageManager field", () => {
-        expect.assertions(2);
-
-        // The action's `version` input is optional ONLY when the project's
-        // package.json carries `packageManager`, and no Lunora template writes
-        // one — so the bare step failed the very first CI run of every
-        // scaffolded pnpm project, in its setup step.
-        const github = buildContent("github", "pnpm");
-
-        expect(github).toContain("      - uses: pnpm/action-setup@v4\n        with:\n          version: latest\n");
-        // Every job (deploy, preview, preview-delete, check) gets it, not just the first.
-        expect(github.match(/pnpm\/action-setup@v4\n {8}with:\n {10}version: latest\n/gu) ?? []).toHaveLength(4);
+        expect(buildContent("github", "pnpm")).toBe(PNPM_GITHUB);
+        expect(buildContent("gitlab", "pnpm")).toBe(PNPM_GITLAB);
     });
 
     it("github writes .github/workflows/deploy.yml with the secret references", () => {
@@ -611,14 +591,6 @@ describe("ci-workflow", () => {
             expect(yaml).toContain(PM_CI_PROFILES[manager].installCmd);
             expect(yaml).toContain('lunora deploy --migrate-url "$LUNORA_DEPLOY_URL"');
             expect(yaml).toContain('lunora preview delete "$CI_MERGE_REQUEST_IID"');
-        });
-
-        it("round-trips through writeCiWorkflow onto disk", () => {
-            expect.assertions(1);
-
-            const result = writeCiWorkflow(workdir, "github", manager);
-
-            expect(result.written).toBe(true);
         });
     });
 

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { DatabaseWriterLike, SchemaLike } from "../src/ctx-db";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../src/ctx-db";
+import FTS5_IN_BUILD from "./_helpers/fts5-in-build";
 import createSqliteExec from "./_helpers/node-sqlite";
 
 /**
@@ -16,28 +17,11 @@ import createSqliteExec from "./_helpers/node-sqlite";
  * `node:sqlite` gives depends on the Node build — FTS5 was switched on in
  * 22.16.0 (nodejs/node#57621), so 22.15.x and older lack it while 22.16+ and
  * every 24.x have it — so leaving it ambient means one branch is under test and
- * the other is exercised by nobody. That is not hypothetical: an unguarded
- * read-time backfill passed here on Node 24 and threw "no such table" on every
- * search under 22.14, because the fallback creates no companion to back-fill.
+ * the other is exercised by nobody.
  *
  * The FTS5 *emitted SQL* (DDL + sync + MATCH) is asserted separately in
  * `ctx-db.search.fts.test.ts` via a recording double.
  */
-
-/** Whether this Node build's `node:sqlite` carries the FTS5 module at all. */
-const FTS5_IN_BUILD = ((): boolean => {
-    const probe = createSqliteExec();
-
-    try {
-        probe.raw(`CREATE VIRTUAL TABLE "__fts5_build_probe__" USING fts5(x)`);
-
-        return true;
-    } catch {
-        return false;
-    } finally {
-        probe.close();
-    }
-})();
 
 /**
  * The engine shapes to run every case against. The fallback is always
@@ -635,12 +619,8 @@ describe.each(ENGINES)("ctx-db search — $label", (engine) => {
         it("walks a match set that lands on the cap boundary with `for await`", async () => {
             expect.assertions(2);
 
-            // The iterator paged at `ITERATOR_PAGE_SIZE`, which divides the cap
-            // exactly (1024 / 128 = 8), so a walk of 897-1023 matches landed on
-            // the cap every time and died with a `BAD_REQUEST` naming a
-            // `numItems` the caller never passed — while `.collect()` on the same
-            // query returned every row. A search stage is read unbounded now, as
-            // the D1 twin already did.
+            // `ITERATOR_PAGE_SIZE` divides the cap (1024 / 128 = 8), so a paged walk of 897-1023 matches lands exactly on
+            // the cap. The iterator must not trip it.
             const writer = setupWriter();
             const total = MAX_SEARCH_SCAN - 124;
 

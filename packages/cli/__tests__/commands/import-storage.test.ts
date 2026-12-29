@@ -225,6 +225,17 @@ const writeMapping = (storageColumns: Record<string, string[]>, keyPrefix = ""):
     writeFileSync(join(workDir, "lunora", "import-convex.json"), JSON.stringify({ keyPrefix, storageColumns }), "utf8");
 };
 
+/** `lunora import` against the fake worker: the options every case shares, plus its own. */
+const run = async (file: string, overrides: Partial<Parameters<typeof runImportCommand>[0]>) =>
+    runImportCommand({
+        cwd: workDir,
+        file,
+        logger: capturingLogger().logger,
+        token: "t",
+        url: "http://localhost:8787",
+        ...overrides,
+    });
+
 describe("lunora import --with-storage", () => {
     beforeEach(() => {
         workDir = mkdtempSync(join(tmpdir(), "lunora-cli-import-storage-"));
@@ -251,15 +262,7 @@ describe("lunora import --with-storage", () => {
 
         const worker = fakeWorker();
 
-        const result = await runImportCommand({
-            cwd: workDir,
-            fetchImpl: worker.fetchImpl,
-            file: root,
-            logger: capturingLogger().logger,
-            token: "t",
-            url: "http://localhost:8787",
-            withStorage: true,
-        });
+        const result = await run(root, { fetchImpl: worker.fetchImpl, withStorage: true });
 
         expect(result.code).toBe(0);
 
@@ -312,25 +315,16 @@ describe("lunora import --with-storage", () => {
             return worker.fetchImpl(input, init);
         };
 
-        const run = async () =>
-            runImportCommand({
-                cwd: workDir,
-                fetchImpl,
-                file: root,
-                logger: capturingLogger().logger,
-                token: "t",
-                url: "http://localhost:8787",
-                withStorage: true,
-            });
+        const checkedRun = async () => run(root, { fetchImpl, withStorage: true });
 
-        const refused = await run();
+        const refused = await checkedRun();
 
         expect(refused.code).toBe(1);
         expect(worker.uploads).toStrictEqual([]);
 
         refusing = false;
 
-        const accepted = await run();
+        const accepted = await checkedRun();
 
         expect(accepted.code).toBe(0);
         expect(worker.uploads).toStrictEqual([hash]);
@@ -345,26 +339,11 @@ describe("lunora import --with-storage", () => {
         const root = writeConvexExport({ kg_a: "bytes" }, { files: [{ _id: "f1", blob: { $storage: "kg_a" } }] });
         const migrated = capturingLogger();
 
-        await runImportCommand({
-            cwd: workDir,
-            fetchImpl: fakeWorker().fetchImpl,
-            file: root,
-            logger: migrated.logger,
-            token: "t",
-            url: "http://localhost:8787",
-            withStorage: true,
-        });
+        await run(root, { fetchImpl: fakeWorker().fetchImpl, logger: migrated.logger, withStorage: true });
 
         const skipped = capturingLogger();
 
-        await runImportCommand({
-            cwd: workDir,
-            fetchImpl: fakeWorker().fetchImpl,
-            file: root,
-            logger: skipped.logger,
-            token: "t",
-            url: "http://localhost:8787",
-        });
+        await run(root, { fetchImpl: fakeWorker().fetchImpl, logger: skipped.logger });
 
         expect(migrated.logs.warn.join("\n")).not.toContain("_storage");
         expect(skipped.logs.warn.join("\n")).toContain("Re-run with --with-storage");
@@ -376,15 +355,7 @@ describe("lunora import --with-storage", () => {
         const root = writeConvexExport({ kg_a: "some-bytes" }, { files: [{ _id: "f1", blob: { $storage: "kg_a" } }] }, "base64");
         const worker = fakeWorker();
 
-        const result = await runImportCommand({
-            cwd: workDir,
-            fetchImpl: worker.fetchImpl,
-            file: root,
-            logger: capturingLogger().logger,
-            token: "t",
-            url: "http://localhost:8787",
-            withStorage: true,
-        });
+        const result = await run(root, { fetchImpl: worker.fetchImpl, withStorage: true });
 
         expect(result.code).toBe(0);
         expect(worker.uploads).toStrictEqual([sha256Hex("some-bytes")]);
@@ -400,15 +371,7 @@ describe("lunora import --with-storage", () => {
         );
         const worker = fakeWorker();
 
-        await runImportCommand({
-            cwd: workDir,
-            fetchImpl: worker.fetchImpl,
-            file: root,
-            logger: capturingLogger().logger,
-            token: "t",
-            url: "http://localhost:8787",
-            withStorage: true,
-        });
+        await run(root, { fetchImpl: worker.fetchImpl, withStorage: true });
 
         expect(worker.imported[0]?.doc).toStrictEqual({ _id: "p1", attachments: [hash], meta: { hero: hash } });
     });
@@ -426,15 +389,7 @@ describe("lunora import --with-storage", () => {
 
         const worker = fakeWorker();
 
-        await runImportCommand({
-            cwd: workDir,
-            fetchImpl: worker.fetchImpl,
-            file: root,
-            logger: capturingLogger().logger,
-            token: "t",
-            url: "http://localhost:8787",
-            withStorage: true,
-        });
+        await run(root, { fetchImpl: worker.fetchImpl, withStorage: true });
 
         expect(worker.imported[0]?.doc).toStrictEqual({ _id: "p1", meta: { gallery: [hash], hero: hash } });
     });
@@ -450,16 +405,7 @@ describe("lunora import --with-storage", () => {
         const worker = fakeWorker();
         const { logger, logs } = capturingLogger();
 
-        const result = await runImportCommand({
-            cwd: workDir,
-            fetchImpl: worker.fetchImpl,
-            file: root,
-            logger,
-            token: "t",
-            url: "http://localhost:8787",
-            verify: true,
-            withStorage: true,
-        });
+        const result = await run(root, { fetchImpl: worker.fetchImpl, logger, verify: true, withStorage: true });
 
         expect(result.code).toBe(0);
         expect(worker.imported[0]?.doc).toStrictEqual({ _id: "u1", avatarId: "kg_a" });
@@ -476,16 +422,7 @@ describe("lunora import --with-storage", () => {
         const worker = fakeWorker();
         const { logger, logs } = capturingLogger();
 
-        const result = await runImportCommand({
-            cwd: workDir,
-            fetchImpl: worker.fetchImpl,
-            file: root,
-            logger,
-            token: "t",
-            url: "http://localhost:8787",
-            verify: true,
-            withStorage: true,
-        });
+        const result = await run(root, { fetchImpl: worker.fetchImpl, logger, verify: true, withStorage: true });
 
         expect(result.code).toBe(1);
         expect(logs.warn.some((line) => line.includes("unmigrated storage reference posts.cover: kg_missing"))).toBe(true);
@@ -499,16 +436,7 @@ describe("lunora import --with-storage", () => {
         const worker = fakeWorker();
         const { logger, logs } = capturingLogger();
 
-        const result = await runImportCommand({
-            cwd: workDir,
-            fetchImpl: worker.fetchImpl,
-            file: root,
-            logger,
-            token: "t",
-            url: "http://localhost:8787",
-            verify: true,
-            withStorage: true,
-        });
+        const result = await run(root, { fetchImpl: worker.fetchImpl, logger, verify: true, withStorage: true });
 
         expect(result.code).toBe(1);
         expect(result.error).toContain("1 storage reference(s) resolve to no exported blob");
@@ -523,16 +451,7 @@ describe("lunora import --with-storage", () => {
         const root = writeConvexExport({ kg_a: "bytes" }, { users: [{ _id: "u1", avatarId: "kg_a" }] });
         const worker = fakeWorker();
 
-        const result = await runImportCommand({
-            cwd: workDir,
-            fetchImpl: worker.fetchImpl,
-            file: root,
-            logger: capturingLogger().logger,
-            token: "t",
-            url: "http://localhost:8787",
-            verify: true,
-            withStorage: true,
-        });
+        const result = await run(root, { fetchImpl: worker.fetchImpl, verify: true, withStorage: true });
 
         // No mapping means no plain-string rewriting — the same rule the docs and
         // the "run --scan" message state. It must not silently rewrite instead.
@@ -545,19 +464,10 @@ describe("lunora import --with-storage", () => {
 
         const root = writeConvexExport({ kg_a: "bytes" }, { files: [{ _id: "f1", blob: { $storage: "kg_a" } }] });
         const worker = fakeWorker();
-        const run = async () =>
-            runImportCommand({
-                cwd: workDir,
-                fetchImpl: worker.fetchImpl,
-                file: root,
-                logger: capturingLogger().logger,
-                token: "t",
-                url: "http://localhost:8787",
-                withStorage: true,
-            });
+        const upload = async () => run(root, { fetchImpl: worker.fetchImpl, withStorage: true });
 
-        await run();
-        await run();
+        await upload();
+        await upload();
 
         expect(worker.uploads).toHaveLength(1);
         expect(worker.bucket.size).toBe(1);
@@ -572,15 +482,7 @@ describe("lunora import --with-storage", () => {
 
         const worker = fakeWorker();
 
-        await runImportCommand({
-            cwd: workDir,
-            fetchImpl: worker.fetchImpl,
-            file: root,
-            logger: capturingLogger().logger,
-            token: "t",
-            url: "http://localhost:8787",
-            withStorage: true,
-        });
+        await run(root, { fetchImpl: worker.fetchImpl, withStorage: true });
 
         expect(worker.uploads).toStrictEqual([`convex/${sha256Hex("bytes")}`]);
     });
@@ -594,17 +496,7 @@ describe("lunora import --with-storage", () => {
 
         const worker = fakeWorker();
 
-        await expect(
-            runImportCommand({
-                cwd: workDir,
-                fetchImpl: worker.fetchImpl,
-                file: root,
-                logger: capturingLogger().logger,
-                token: "t",
-                url: "http://localhost:8787",
-                withStorage: true,
-            }),
-        ).rejects.toThrow(/bytes on disk but the export declares/);
+        await expect(run(root, { fetchImpl: worker.fetchImpl, withStorage: true })).rejects.toThrow(/bytes on disk but the export declares/);
     });
 
     it("refuses a `_storage` id that escapes the snapshot directory", async () => {
@@ -618,17 +510,7 @@ describe("lunora import --with-storage", () => {
             "utf8",
         );
 
-        await expect(
-            runImportCommand({
-                cwd: workDir,
-                fetchImpl: fakeWorker().fetchImpl,
-                file: root,
-                logger: capturingLogger().logger,
-                token: "t",
-                url: "http://localhost:8787",
-                withStorage: true,
-            }),
-        ).rejects.toThrow(/path-free/);
+        await expect(run(root, { fetchImpl: fakeWorker().fetchImpl, withStorage: true })).rejects.toThrow(/path-free/);
     });
 
     it("refuses to fall back to auto-detection when the mapping file is malformed", async () => {
@@ -639,17 +521,7 @@ describe("lunora import --with-storage", () => {
         mkdirSync(join(workDir, "lunora"), { recursive: true });
         writeFileSync(join(workDir, "lunora", "import-convex.json"), "{ not json", "utf8");
 
-        await expect(
-            runImportCommand({
-                cwd: workDir,
-                fetchImpl: fakeWorker().fetchImpl,
-                file: root,
-                logger: capturingLogger().logger,
-                token: "t",
-                url: "http://localhost:8787",
-                withStorage: true,
-            }),
-        ).rejects.toThrow(/invalid JSON/);
+        await expect(run(root, { fetchImpl: fakeWorker().fetchImpl, withStorage: true })).rejects.toThrow(/invalid JSON/);
     });
 
     it("rejects a mapping whose storageColumns are not column-name arrays", async () => {
@@ -660,17 +532,7 @@ describe("lunora import --with-storage", () => {
         mkdirSync(join(workDir, "lunora"), { recursive: true });
         writeFileSync(join(workDir, "lunora", "import-convex.json"), JSON.stringify({ storageColumns: { users: "avatarId" } }), "utf8");
 
-        await expect(
-            runImportCommand({
-                cwd: workDir,
-                fetchImpl: fakeWorker().fetchImpl,
-                file: root,
-                logger: capturingLogger().logger,
-                token: "t",
-                url: "http://localhost:8787",
-                withStorage: true,
-            }),
-        ).rejects.toThrow(/must be an array of column names/);
+        await expect(run(root, { fetchImpl: fakeWorker().fetchImpl, withStorage: true })).rejects.toThrow(/must be an array of column names/);
     });
 
     describe("blobs above the verified-upload cap", () => {
@@ -684,15 +546,7 @@ describe("lunora import --with-storage", () => {
             const root = writeConvexExport({ kg_big: LARGE }, { files: [{ _id: "f1", blob: { $storage: "kg_big" } }] });
             const worker = fakeWorker();
 
-            const result = await runImportCommand({
-                cwd: workDir,
-                fetchImpl: worker.fetchImpl,
-                file: root,
-                logger: capturingLogger().logger,
-                token: "t",
-                url: "http://localhost:8787",
-                withStorage: true,
-            });
+            const result = await run(root, { fetchImpl: worker.fetchImpl, withStorage: true });
 
             expect(result.code).toBe(0);
             expect(worker.signedPuts).toStrictEqual([sha256Hex(LARGE)]);
@@ -720,17 +574,7 @@ describe("lunora import --with-storage", () => {
                 return response;
             };
 
-            await expect(
-                runImportCommand({
-                    cwd: workDir,
-                    fetchImpl: lyingFetch,
-                    file: root,
-                    logger: capturingLogger().logger,
-                    token: "t",
-                    url: "http://localhost:8787",
-                    withStorage: true,
-                }),
-            ).rejects.toThrow(/post-upload verification failed/);
+            await expect(run(root, { fetchImpl: lyingFetch, withStorage: true })).rejects.toThrow(/post-upload verification failed/);
 
             expect(worker.deleted).toStrictEqual([key]);
             expect(worker.bucket.has(key)).toBe(false);
@@ -752,15 +596,7 @@ describe("lunora import --with-storage", () => {
                 return response;
             };
 
-            const message = await runImportCommand({
-                cwd: workDir,
-                fetchImpl: lyingFetch,
-                file: root,
-                logger: capturingLogger().logger,
-                token: "t",
-                url: "http://localhost:8787",
-                withStorage: true,
-            }).then(
+            const message = await run(root, { fetchImpl: lyingFetch, withStorage: true }).then(
                 () => "",
                 (error_: unknown) => (error_ as Error).message,
             );
@@ -785,15 +621,7 @@ describe("lunora import --with-storage", () => {
 
         worker.listPageSize = 1;
 
-        const result = await runImportCommand({
-            cwd: workDir,
-            fetchImpl: worker.fetchImpl,
-            file: root,
-            logger: capturingLogger().logger,
-            token: "t",
-            url: "http://localhost:8787",
-            withStorage: true,
-        });
+        const result = await run(root, { fetchImpl: worker.fetchImpl, withStorage: true });
 
         expect(result.code).toBe(0);
         expect(worker.uploads).toStrictEqual([]);
@@ -806,15 +634,7 @@ describe("lunora import --with-storage", () => {
         const worker = fakeWorker();
         const { logger, logs } = capturingLogger();
 
-        const result = await runImportCommand({
-            cwd: workDir,
-            fetchImpl: worker.fetchImpl,
-            file: root,
-            logger,
-            token: "t",
-            url: "http://localhost:8787",
-            verify: true,
-        });
+        const result = await run(root, { fetchImpl: worker.fetchImpl, logger, verify: true });
 
         expect(result.code).toBe(EXIT_CODE.USAGE);
         expect(logs.error.join("\n")).toContain("requires --with-storage");
@@ -857,15 +677,7 @@ describe("lunora import --with-storage", () => {
 
         const { logger, logs } = capturingLogger();
 
-        const result = await runImportCommand({
-            cwd: workDir,
-            fetchImpl: terseFetch,
-            file: root,
-            logger,
-            token: "t",
-            url: "http://localhost:8787",
-            withStorage: true,
-        });
+        const result = await run(root, { fetchImpl: terseFetch, logger, withStorage: true });
 
         expect(result.code).toBe(0);
         expect(worker.deleted).toStrictEqual([]);
@@ -886,15 +698,7 @@ describe("lunora import --with-storage", () => {
 
         const worker = fakeWorker();
 
-        const result = await runImportCommand({
-            cwd: workDir,
-            fetchImpl: worker.fetchImpl,
-            file: zipPath,
-            logger: capturingLogger().logger,
-            token: "t",
-            url: "http://localhost:8787",
-            withStorage: true,
-        });
+        const result = await run(zipPath, { fetchImpl: worker.fetchImpl, withStorage: true });
 
         expect(result.code).toBe(0);
         expect(worker.imported[0]?.doc).toStrictEqual({ _id: "f1", blob: sha256Hex("zip-bytes") });
@@ -911,15 +715,7 @@ describe("lunora import --with-storage", () => {
             const worker = fakeWorker();
             const { logger, logs } = capturingLogger();
 
-            const result = await runImportCommand({
-                cwd: workDir,
-                fetchImpl: worker.fetchImpl,
-                file,
-                logger,
-                token: "t",
-                url: "http://localhost:8787",
-                [flag]: true,
-            });
+            const result = await run(file, { fetchImpl: worker.fetchImpl, logger, [flag]: true });
 
             expect(result.code).toBe(EXIT_CODE.USAGE);
             expect(worker.imported).toHaveLength(0);
@@ -928,14 +724,7 @@ describe("lunora import --with-storage", () => {
     });
 
     describe("the storage-remap report", () => {
-        /**
-         * An unmapped import — no `import-convex.json` — leaves every plain-string
-         * storage id unrewritten, so a wholly-unmigrated run reports one entry PER
-         * OCCURRENCE. The display list dedups and caps at 20 while the count and the
-         * printed JSON body used the raw array, so the summary said "N ambiguous",
-         * listed a handful, and then buried itself under the full array — the exact
-         * outcome the cap exists to prevent.
-         */
+        // The distinct references are counted, and both the display list and the printed body are capped at 20.
         const unmappedRun = async () => {
             // 30 rows, all pointing at the same id in the same column: one distinct
             // (table, column, storageId) triple, thirty occurrences.
@@ -945,15 +734,7 @@ describe("lunora import --with-storage", () => {
             const root = writeConvexExport({ kg_a: "bytes" }, { users: rows });
             const { logger, logs } = capturingLogger();
 
-            const result = await runImportCommand({
-                cwd: workDir,
-                fetchImpl: fakeWorker().fetchImpl,
-                file: root,
-                logger,
-                token: "t",
-                url: "http://localhost:8787",
-                withStorage: true,
-            });
+            const result = await run(root, { fetchImpl: fakeWorker().fetchImpl, logger, withStorage: true });
 
             return { logs, result };
         };
@@ -978,19 +759,10 @@ describe("lunora import --with-storage", () => {
 
             const root = writeConvexExport({ kg_a: "bytes" }, { users: [row] });
 
-            const result = await runImportCommand({
-                cwd: workDir,
-                fetchImpl: fakeWorker().fetchImpl,
-                file: root,
-                logger: capturingLogger().logger,
-                token: "t",
-                url: "http://localhost:8787",
-                withStorage: true,
-            });
+            const result = await run(root, { fetchImpl: fakeWorker().fetchImpl, withStorage: true });
 
             expect(result.body?.storage?.ambiguousTotal).toBe(25);
-            // The body carries a sample, not the whole array — a 200k-row import
-            // otherwise emitted a ~20 MB blob through one `logger.info`.
+            // The printed JSON body is capped as well: 200k rows would otherwise emit a ~20 MB blob in one `logger.info`.
             expect(result.body?.storage?.ambiguous).toHaveLength(20);
         });
     });
@@ -1002,15 +774,7 @@ describe("lunora import --with-storage", () => {
             const root = writeConvexExport({ kg_a: "bytes" }, { posts: [{ _id: "p1", body: "just text" }], users: [{ _id: "u1", avatarId: "kg_a" }] });
             const worker = fakeWorker();
 
-            const result = await runImportCommand({
-                cwd: workDir,
-                fetchImpl: worker.fetchImpl,
-                file: root,
-                logger: capturingLogger().logger,
-                scan: true,
-                token: "t",
-                url: "http://localhost:8787",
-            });
+            const result = await run(root, { fetchImpl: worker.fetchImpl, scan: true });
 
             expect(result.code).toBe(0);
             expect(worker.imported).toHaveLength(0);
@@ -1034,15 +798,7 @@ describe("lunora import --with-storage", () => {
                 },
             );
 
-            await runImportCommand({
-                cwd: workDir,
-                fetchImpl: fakeWorker().fetchImpl,
-                file: root,
-                logger: capturingLogger().logger,
-                scan: true,
-                token: "t",
-                url: "http://localhost:8787",
-            });
+            await run(root, { fetchImpl: fakeWorker().fetchImpl, scan: true });
 
             expect(JSON.parse(readFileSync(join(workDir, "lunora", "import-convex.json"), "utf8")).storageColumns).toStrictEqual({ posts: ["meta"] });
         });
@@ -1054,15 +810,7 @@ describe("lunora import --with-storage", () => {
 
             writeMapping({ users: ["confirmed"] });
 
-            await runImportCommand({
-                cwd: workDir,
-                fetchImpl: fakeWorker().fetchImpl,
-                file: root,
-                logger: capturingLogger().logger,
-                scan: true,
-                token: "t",
-                url: "http://localhost:8787",
-            });
+            await run(root, { fetchImpl: fakeWorker().fetchImpl, scan: true });
 
             expect(JSON.parse(readFileSync(join(workDir, "lunora", "import-convex.json"), "utf8")).storageColumns).toStrictEqual({ users: ["confirmed"] });
         });
@@ -1094,15 +842,7 @@ describe("lunora import --with-storage", () => {
             mkdirSync(join(root, "users"), { recursive: true });
             writeFileSync(join(root, "users", "documents.jsonl"), `${JSON.stringify({ _id: "u1" })}\n`, "utf8");
 
-            const result = await runImportCommand({
-                cwd: workDir,
-                fetchImpl: fakeWorker().fetchImpl,
-                file: root,
-                logger: capturingLogger().logger,
-                scan: true,
-                token: "t",
-                url: "http://localhost:8787",
-            });
+            const result = await run(root, { fetchImpl: fakeWorker().fetchImpl, scan: true });
 
             expect(result.code).toBe(EXIT_CODE.USAGE);
         });
@@ -1134,15 +874,7 @@ describe("lunora import --with-storage", () => {
 
             const { logger, logs } = capturingLogger();
 
-            const result = await runImportCommand({
-                cwd: workDir,
-                fetchImpl: lossyFetch,
-                file: root,
-                logger,
-                token: "t",
-                url: "http://localhost:8787",
-                verify: true,
-            });
+            const result = await run(root, { fetchImpl: lossyFetch, logger, verify: true });
 
             expect(result.code).toBe(1);
             expect(logs.error.join("\n")).toContain("verify: users inserted 1 of 2 source rows");
@@ -1151,11 +883,7 @@ describe("lunora import --with-storage", () => {
         it("refuses when the export was taken without --include-file-storage", async () => {
             expect.assertions(2);
 
-            // No `_storage` directory at all. This used to sail through: the
-            // guard keyed on the table existing, so with none present nothing
-            // fired, no warning printed, and every `{ $storage }` reference
-            // imported verbatim as an object resolving to nothing — under a
-            // green verify line and exit 0.
+            // A missing `_storage` directory must refuse: `{ $storage }` references would otherwise import resolving to nothing.
             const root = join(workDir, "no-storage-dir");
 
             mkdirSync(join(root, "posts"), { recursive: true });
@@ -1164,15 +892,7 @@ describe("lunora import --with-storage", () => {
             const worker = fakeWorker();
             const { logger, logs } = capturingLogger();
 
-            const result = await runImportCommand({
-                cwd: workDir,
-                fetchImpl: worker.fetchImpl,
-                file: root,
-                logger,
-                token: "t",
-                url: "http://localhost:8787",
-                verify: true,
-            });
+            const result = await run(root, { fetchImpl: worker.fetchImpl, logger, verify: true });
 
             expect(result.code).toBe(EXIT_CODE.USAGE);
             expect(logs.error.join("\n")).toContain("--include-file-storage");
@@ -1181,9 +901,7 @@ describe("lunora import --with-storage", () => {
         it("reports an unresolvable id in a column the mapping declared", async () => {
             expect.assertions(3);
 
-            // The self-describing form had a dangling check; the declared column
-            // — the one the mapping file exists to serve — did not, so a blob
-            // deleted between the last write and the export vanished silently.
+            // A declared column needs the dangling check too, not only the self-describing `{ $storage }` form.
             const root = writeConvexExport({ kg_a: "bytes" }, { users: [{ _id: "u1", avatarId: "kg_deleted" }] });
 
             writeMapping({ users: ["avatarId"] });
@@ -1191,16 +909,7 @@ describe("lunora import --with-storage", () => {
             const worker = fakeWorker();
             const { logger, logs } = capturingLogger();
 
-            const result = await runImportCommand({
-                cwd: workDir,
-                fetchImpl: worker.fetchImpl,
-                file: root,
-                logger,
-                token: "t",
-                url: "http://localhost:8787",
-                verify: true,
-                withStorage: true,
-            });
+            const result = await run(root, { fetchImpl: worker.fetchImpl, logger, verify: true, withStorage: true });
 
             expect(result.code).toBe(1);
             expect(worker.imported).toHaveLength(0);
@@ -1233,15 +942,7 @@ describe("lunora import --with-storage", () => {
 
             const { logger, logs } = capturingLogger();
 
-            const result = await runImportCommand({
-                cwd: workDir,
-                fetchImpl: conflictingFetch,
-                file: root,
-                logger,
-                token: "t",
-                url: "http://localhost:8787",
-                verify: true,
-            });
+            const result = await run(root, { fetchImpl: conflictingFetch, logger, verify: true });
 
             expect(result.code).toBe(0);
             expect(logs.error.join("\n")).not.toContain("missing");
@@ -1252,15 +953,7 @@ describe("lunora import --with-storage", () => {
 
             const root = writeConvexExport({}, { users: [{ _id: "u1" }, { _id: "u2" }] });
 
-            const result = await runImportCommand({
-                cwd: workDir,
-                fetchImpl: fakeWorker().fetchImpl,
-                file: root,
-                logger: capturingLogger().logger,
-                token: "t",
-                url: "http://localhost:8787",
-                verify: true,
-            });
+            const result = await run(root, { fetchImpl: fakeWorker().fetchImpl, verify: true });
 
             expect(result.code).toBe(0);
         });

@@ -366,7 +366,7 @@ describe("ctx-db .dropStalePatches()", () => {
         expect(titleRow?.["title"]).toBe("theirs");
     });
 
-    it("compares bigint and Date fields without throwing", async () => {
+    it("compares bigint fields without throwing", async () => {
         expect.assertions(2);
 
         const wide: SchemaLike = {

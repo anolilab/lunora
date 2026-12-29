@@ -145,17 +145,17 @@ describe("a many-to-many predicate whose join table holds more rows than the key
     const ownerId = (owner: number): string => `p${pad(owner)}`;
     const allOwners = Array.from({ length: OWNERS }, (_, owner) => ownerId(owner));
 
-    const seedWideJoin = async (writer: ReturnType<typeof makeWriter>): Promise<void> => {
-        for (let tag = 0; tag < TAGS; tag += 1) {
+    const seedWideJoin = async (writer: ReturnType<typeof makeWriter>, owners = OWNERS, tags = TAGS): Promise<void> => {
+        for (let tag = 0; tag < tags; tag += 1) {
             // eslint-disable-next-line no-await-in-loop -- sequential seed writes into the same DB
             await writer.insert("tags", { _id: `t${pad(tag)}`, label: "red" }, { allowExplicitId: true });
         }
 
-        for (let owner = 0; owner < OWNERS; owner += 1) {
+        for (let owner = 0; owner < owners; owner += 1) {
             // eslint-disable-next-line no-await-in-loop -- sequential seed writes into the same DB
             await writer.insert("posts", { _id: ownerId(owner), title: `post ${String(owner)}` }, { allowExplicitId: true });
 
-            for (let tag = 0; tag < TAGS; tag += 1) {
+            for (let tag = 0; tag < tags; tag += 1) {
                 // eslint-disable-next-line no-await-in-loop -- sequential seed writes into the same DB
                 await writer.insert(
                     "post_tags",
@@ -216,24 +216,7 @@ describe("a many-to-many predicate whose join table holds more rows than the key
         // Eleven owners, each linked to the same three red tags: the targets fit under a cap of ten, the owners do not.
         const writer = makeWriter(10);
 
-        for (let tag = 0; tag < 3; tag += 1) {
-            // eslint-disable-next-line no-await-in-loop -- sequential seed writes into the same DB
-            await writer.insert("tags", { _id: `t${pad(tag)}`, label: "red" }, { allowExplicitId: true });
-        }
-
-        for (let owner = 0; owner < 11; owner += 1) {
-            // eslint-disable-next-line no-await-in-loop -- sequential seed writes into the same DB
-            await writer.insert("posts", { _id: ownerId(owner), title: `post ${String(owner)}` }, { allowExplicitId: true });
-
-            for (let tag = 0; tag < 3; tag += 1) {
-                // eslint-disable-next-line no-await-in-loop -- sequential seed writes into the same DB
-                await writer.insert(
-                    "post_tags",
-                    { _id: `l${pad(owner)}${pad(tag)}`, postId: ownerId(owner), tagId: `t${pad(tag)}` },
-                    { allowExplicitId: true },
-                );
-            }
-        }
+        await seedWideJoin(writer, 11, 3);
 
         await expect(selectedOwners(writer, { tags: { some: { label: "red" } } })).rejects.toThrow(/exceeding the 10-key limit/u);
     });

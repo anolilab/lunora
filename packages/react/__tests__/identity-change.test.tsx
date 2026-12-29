@@ -60,8 +60,8 @@ const View = (): ReactElement => {
     return <div>{text}</div>;
 };
 
-/** Open the newest socket and answer each subscribe frame it carries with `rows`. */
-const serve = async (sockets: MockSocket[], rows: unknown): Promise<void> => {
+/** Open the newest socket and answer each subscribe frame it carries with `reply`. */
+const answer = async (sockets: MockSocket[], reply: (id: unknown) => Record<string, unknown>): Promise<void> => {
     const socket = sockets.at(-1);
 
     await act(async () => {
@@ -72,7 +72,7 @@ const serve = async (sockets: MockSocket[], rows: unknown): Promise<void> => {
     await act(async () => {
         for (const frame of socket?.sent ?? []) {
             if (frame.type === "subscribe") {
-                socket?.receive({ cursor: 1, data: rows, id: frame.id, type: "data" });
+                socket?.receive(reply(frame.id));
             }
         }
 
@@ -80,25 +80,15 @@ const serve = async (sockets: MockSocket[], rows: unknown): Promise<void> => {
     });
 };
 
-/** Open the newest socket and refuse each subscribe frame it carries. */
-const refuse = async (sockets: MockSocket[]): Promise<void> => {
-    const socket = sockets.at(-1);
-
-    await act(async () => {
-        socket?.open();
-        await settle();
+const serve = (sockets: MockSocket[], rows: unknown): Promise<void> =>
+    answer(sockets, (id) => {
+        return { cursor: 1, data: rows, id, type: "data" };
     });
 
-    await act(async () => {
-        for (const frame of socket?.sent ?? []) {
-            if (frame.type === "subscribe") {
-                socket?.receive({ error: { code: "UNAUTHENTICATED", message: "sign in" }, id: frame.id, type: "error" });
-            }
-        }
-
-        await settle();
+const refuse = (sockets: MockSocket[]): Promise<void> =>
+    answer(sockets, (id) => {
+        return { error: { code: "UNAUTHENTICATED", message: "sign in" }, id, type: "error" };
     });
-};
 
 const signedInAsA = async (sockets: MockSocket[]): Promise<{ client: LunoraClient; screen: HTMLElement }> => {
     const client = new LunoraClient({ fetch: server, reconnect: FAST_RECONNECT, url: "https://app.example", WebSocket: createMockWebSocket(sockets) });

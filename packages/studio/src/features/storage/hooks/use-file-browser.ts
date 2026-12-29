@@ -465,20 +465,8 @@ const useFileBrowser = ({ initialPrefix, pageSize }: UseFileBrowserOptions): Fil
         setView("grid");
     };
 
-    const onSortKeyChange = (key: string): void => {
-        setSortKey(key);
-    };
-
     const toggleSortDirection = (): void => {
         setSortDirection((current) => (current === "asc" ? "desc" : "asc"));
-    };
-
-    const onThumbSizeChange = (size: number): void => {
-        setThumbSize(size);
-    };
-
-    const onExpiryChange = (seconds: number): void => {
-        setExpiry(seconds);
     };
 
     // Run a write against the active bucket, then reload the listing — unless the
@@ -715,10 +703,10 @@ const useFileBrowser = ({ initialPrefix, pageSize }: UseFileBrowserOptions): Fil
         onCopy,
         onDelete,
         onDownload,
-        onExpiryChange,
+        onExpiryChange: setExpiry,
         onFile,
-        onSortKeyChange,
-        onThumbSizeChange,
+        onSortKeyChange: setSortKey,
+        onThumbSizeChange: setThumbSize,
         prefix,
         referenceShard,
         references,
@@ -741,5 +729,5 @@ const useFileBrowser = ({ initialPrefix, pageSize }: UseFileBrowserOptions): Fil
     };
 };
 
-export { enumerateLiveKeys, ORPHAN_LIVE_KEY_CAP, THUMBNAIL_URL_TTL, useFileBrowser };
-export type { FileBrowserModel, FileView };
+export { enumerateLiveKeys, ORPHAN_LIVE_KEY_CAP, useFileBrowser };
+export type { FileView };

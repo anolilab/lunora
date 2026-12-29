@@ -1,4 +1,6 @@
-import type { CapabilityLevel, SecretValueHost } from "../index";
+import type { TestContext } from "vitest";
+
+import type { CapabilityLevel, SchedulerHost, SecretValueHost, ShardKvStore } from "../index";
 import {
     encryptingSecretValueHost,
     resolveShard,
@@ -76,12 +78,9 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
         /**
          * Create a fresh host for one leg and guarantee its `cleanup` runs no
          * matter how the leg ends — a thrown assertion, a thrown
-         * `context.skip()`, or a normal return. This replaces 43 bare trailing
-         * calls to the host's cleanup hook: a failing assertion above one of
-         * those used to skip cleanup entirely, leaving the alarm/scheduler
-         * `setTimeout`s (and, on a real file-backed host, the open connection)
-         * alive — a red run that also hangs on exit, right when the output
-         * matters most.
+         * `context.skip()`, or a normal return. A skipped cleanup leaves the
+         * alarm/scheduler timers (and a file-backed host's connection) alive, so
+         * a red run also hangs on exit.
          */
         const withHost = async (run: (host: ConformanceHost) => Promise<void>): Promise<void> => {
             const host = await createHost();
@@ -92,6 +91,26 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
                 host.cleanup?.();
             }
         };
+
+        /** `withHost` for a leg that needs a SchedulerHost; a host without one skips, visibly. */
+        const withScheduler = (context: TestContext, run: (scheduler: SchedulerHost, host: ConformanceHost) => Promise<void>): Promise<void> =>
+            withHost(async (host) => {
+                if (host.scheduler === undefined) {
+                    context.skip(`${name} does not implement SchedulerHost`);
+                }
+
+                await run(host.scheduler, host);
+            });
+
+        /** `withScheduler`, for ShardKvStore. */
+        const withKv = (context: TestContext, run: (kv: ShardKvStore) => Promise<void>): Promise<void> =>
+            withHost(async (host) => {
+                if (host.kv === undefined) {
+                    context.skip(`${name} does not implement ShardKvStore`);
+                }
+
+                await run(host.kv);
+            });
 
         /**
          * Run a secret-value leg against the host, held to the matrix rating.
@@ -134,16 +153,12 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
                     await Promise.all([
                         host.shard.runSerialized(async () => {
                             observed.push("a-start");
-                            await new Promise((resolve) => {
-                                setTimeout(resolve, 10);
-                            });
+                            await sleep(10);
                             observed.push("a-end");
                         }),
                         host.shard.runSerialized(async () => {
                             observed.push("b-start");
-                            await new Promise((resolve) => {
-                                setTimeout(resolve, 5);
-                            });
+                            await sleep(5);
                             observed.push("b-end");
                         }),
                     ]);
@@ -297,11 +312,8 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
                 });
             });
 
-            // Plan 268 (W4): two overlapping bare `transaction()` calls must
-            // serialize against each other rather than corrupt each other's
-            // commits — the exact bug plan 267 fixed on the reference and Node
-            // hosts with a dedicated `transactionTail` lane. Pins the fix
-            // suite-wide, on every host that implements `transaction`.
+            // Overlapping bare `transaction()` calls must serialize, not corrupt
+            // each other's commits.
             it("keeps overlapping transactions atomic", async () => {
                 expect.assertions(2);
 
@@ -310,9 +322,7 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
 
                     const first = host.shard.transaction(async () => {
                         host.shard.sql.exec("INSERT INTO overlap_test (id) VALUES ('A')");
-                        await new Promise((resolve) => {
-                            setTimeout(resolve, 20);
-                        });
+                        await sleep(20);
                         host.shard.sql.exec("INSERT INTO overlap_test (id) VALUES ('B')");
                     });
 
@@ -449,7 +459,9 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
                     const handle = host.socket.accept(rawSocket(host), attachment);
 
                     host.simulateRecycle();
-                    const restored = host.restoreSocket(host.socket.idFor(handle), attachment);
+                    // The argument is a fallback for ids a host never tracked, so a decoy
+                    // keeps a host that does not persist attachments from passing.
+                    const restored = host.restoreSocket(host.socket.idFor(handle), { decoy: true });
 
                     expect(restored.deserializeAttachment()).toEqual(attachment);
                 });
@@ -535,16 +547,15 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
             it("accepts the portable budget of nine caller tags", async () => {
                 expect.assertions(9);
 
-                const host = await createHost();
-                const tags = Array.from({ length: 9 }, (_unused, index) => `tag-${String(index)}`);
-                const socket = host.socket.accept(rawSocket(host), {}, tags);
-                const idOf = (s: SocketHandle): string => host.socket.idFor(s);
+                await withHost(async (host) => {
+                    const tags = Array.from({ length: 9 }, (_unused, index) => `tag-${String(index)}`);
+                    const socket = host.socket.accept(rawSocket(host), {}, tags);
+                    const idOf = (s: SocketHandle): string => host.socket.idFor(s);
 
-                for (const tag of tags) {
-                    expect(host.socket.getSockets(tag).map(idOf)).toStrictEqual([idOf(socket)]);
-                }
-
-                host.cleanup?.();
+                    for (const tag of tags) {
+                        expect(host.socket.getSockets(tag).map(idOf)).toStrictEqual([idOf(socket)]);
+                    }
+                });
             });
 
             // The ceiling pair to the nine-tag floor above: every host refuses an
@@ -665,42 +676,25 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
             // rather than silently skipping the block: "not implemented here" is
             // a result the suite output should carry, not one it should hide.
             it("schedules a job for a future timestamp", async (context) => {
-                await withHost(async (host) => {
-                    if (host.scheduler === undefined) {
-                        context.skip(`${name} does not implement SchedulerHost`);
-
-                        return;
-                    }
-
+                await withScheduler(context, async (scheduler) => {
                     expect.assertions(2);
 
                     const now = Date.now();
-                    const job = await host.scheduler.schedule("tasks/remind", { user: "ada" }, { delayMs: 50 });
+                    const job = await scheduler.schedule("tasks/remind", { user: "ada" }, { delayMs: 50 });
 
                     expect(job.scheduledFor).toBeGreaterThanOrEqual(now + 50);
                     expect(job.id).toBeDefined();
                 });
             });
 
-            // Plan 268 (W1): the schedule leg above only asserts arithmetic — it
-            // never waits for a job to actually RUN. A host that stores jobs and
-            // drops them on the floor passes every other scheduler leg,
-            // including the dead-letter ones that exist to make at-least-once
-            // checkable. A host that declares `scheduler.deadLetter` — the
-            // contract's documented at-least-once claim — MUST supply
-            // `awaitJobDispatched` and must observably dispatch; a missing hook
-            // on such a host is a leg FAILURE, not a skip, because presence of
-            // `deadLetter` without a way to prove dispatch is a claim the suite
-            // cannot check. A host with neither skips, visibly.
+            // The schedule leg above only asserts arithmetic; a host that stores
+            // jobs and drops them passes every other scheduler leg. A host that
+            // declares `scheduler.deadLetter` (the at-least-once claim) MUST supply
+            // `awaitJobDispatched` and observably dispatch: a missing hook there is
+            // a FAILURE, not a skip. A host with neither skips, visibly.
             it("dispatches a scheduled job at least once", async (context) => {
-                await withHost(async (host) => {
-                    if (host.scheduler === undefined) {
-                        context.skip(`${name} does not implement SchedulerHost`);
-
-                        return;
-                    }
-
-                    const claimsAtLeastOnce = host.scheduler.deadLetter !== undefined;
+                await withScheduler(context, async (scheduler, host) => {
+                    const claimsAtLeastOnce = scheduler.deadLetter !== undefined;
 
                     if (!claimsAtLeastOnce && host.awaitJobDispatched === undefined) {
                         context.skip(`${name} does not claim at-least-once delivery (no deadLetter) and supplies no awaitJobDispatched hook`);
@@ -716,7 +710,7 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
                         return;
                     }
 
-                    const hasList = host.scheduler.list !== undefined;
+                    const hasList = scheduler.list !== undefined;
 
                     // 1 for the dispatch assertion, always reached at this point
                     // (the hook is defined); +1 for the deadLetter-presence
@@ -724,12 +718,12 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
                     // the disjoint-from-pending assertion when `list` exists.
                     expect.assertions(1 + (claimsAtLeastOnce ? 1 : 0) + (hasList ? 1 : 0));
 
-                    const job = await host.scheduler.schedule("tasks/remind", { user: "ada" }, { delayMs: 30 });
+                    const job = await scheduler.schedule("tasks/remind", { user: "ada" }, { delayMs: 30 });
 
                     await expect(host.awaitJobDispatched(job.id)).resolves.toBe(true);
 
                     if (hasList) {
-                        const pending = await host.scheduler.list?.();
+                        const pending = await scheduler.list?.();
 
                         expect(pending?.some((entry) => entry.id === job.id)).toBe(false);
                     }
@@ -737,57 +731,39 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
             });
 
             it("cancels a scheduled job", async (context) => {
-                await withHost(async (host) => {
-                    if (host.scheduler === undefined) {
-                        context.skip(`${name} does not implement SchedulerHost`);
-
-                        return;
-                    }
-
+                await withScheduler(context, async (scheduler) => {
                     expect.assertions(1);
 
-                    const job = await host.scheduler.schedule("tasks/remind", {}, { delayMs: 10_000 });
-                    const cancelled = await host.scheduler.cancel(job.id);
+                    const job = await scheduler.schedule("tasks/remind", {}, { delayMs: 10_000 });
+                    const cancelled = await scheduler.cancel(job.id);
 
                     expect(cancelled).toBe(true);
                 });
             });
 
             it("reports a second cancel of the same job as false", async (context) => {
-                await withHost(async (host) => {
-                    if (host.scheduler === undefined) {
-                        context.skip(`${name} does not implement SchedulerHost`);
-
-                        return;
-                    }
-
+                await withScheduler(context, async (scheduler) => {
                     expect.assertions(2);
 
-                    const job = await host.scheduler.schedule("tasks/remind", {}, { delayMs: 10_000 });
+                    const job = await scheduler.schedule("tasks/remind", {}, { delayMs: 10_000 });
 
-                    expect(await host.scheduler.cancel(job.id)).toBe(true);
+                    expect(await scheduler.cancel(job.id)).toBe(true);
 
                     // `cancel` is documented to answer "was there something to
                     // cancel". A host that returned `true` unconditionally would let
                     // a caller believe it had stopped a job that is still pending —
                     // and a retry layer reading that answer would stop retrying a
                     // delivery that never happened.
-                    expect(await host.scheduler.cancel(job.id)).toBe(false);
+                    expect(await scheduler.cancel(job.id)).toBe(false);
                 });
             });
 
             it("gives two identical schedules independently cancellable ids", async (context) => {
-                await withHost(async (host) => {
-                    if (host.scheduler === undefined) {
-                        context.skip(`${name} does not implement SchedulerHost`);
-
-                        return;
-                    }
-
+                await withScheduler(context, async (scheduler) => {
                     expect.assertions(3);
 
-                    const first = await host.scheduler.schedule("tasks/remind", { user: "ada" }, { delayMs: 10_000 });
-                    const second = await host.scheduler.schedule("tasks/remind", { user: "ada" }, { delayMs: 10_000 });
+                    const first = await scheduler.schedule("tasks/remind", { user: "ada" }, { delayMs: 10_000 });
+                    const second = await scheduler.schedule("tasks/remind", { user: "ada" }, { delayMs: 10_000 });
 
                     expect(second.id).not.toBe(first.id);
 
@@ -795,8 +771,8 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
                     // leave the other pending. A host that keyed jobs by payload
                     // would silently drop the survivor: the caller enqueued twice,
                     // cancelled once, and is owed one delivery.
-                    expect(await host.scheduler.cancel(first.id)).toBe(true);
-                    expect(await host.scheduler.cancel(second.id)).toBe(true);
+                    expect(await scheduler.cancel(first.id)).toBe(true);
+                    expect(await scheduler.cancel(second.id)).toBe(true);
                 });
             });
 
@@ -951,22 +927,15 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
                 });
             });
 
-            // `SchedulerHost.cron` had an implementation and no leg here, which
-            // is how a `setTimeout` overflow lived in it: `setTimeout` clamps
-            // any delay above 2^31-1 ms (~24.8 days) to 1 ms, so a monthly cron
-            // fired at once, dispatched, recomputed the same far-future target
-            // and fired again — an unbounded dispatch loop for a schedule that
-            // should tick once a month. Both halves are asserted in one leg so
-            // the negative one cannot pass vacuously on a host whose cron never
-            // ticks at all.
+            // `setTimeout` clamps any delay above 2^31-1 ms (~24.8 days) to 1 ms,
+            // so a naive monthly cron fires at once, recomputes the same target and
+            // loops. Both halves are asserted in one leg so the negative one cannot
+            // pass vacuously on a host whose cron never ticks.
             //
-            // A missing `cronTicks` is NOT a reason to skip. Skipping on either
-            // half made the whole leg vanish for precisely the host the contract
-            // forbids — one whose `cron` is present and inert — because such a
-            // host has no ticks to expose either. `SchedulerHost.cron`'s docblock
-            // is explicit that a host without dynamic cron OMITS the method
-            // rather than supplying one that throws or silently no-ops, so a
-            // declared `cron` the suite cannot observe is a conformance failure.
+            // A missing `cronTicks` is NOT a reason to skip: a host whose `cron` is
+            // present and inert has no ticks to expose. A host without dynamic cron
+            // OMITS the method, so a declared `cron` the suite cannot observe is a
+            // conformance failure.
             it("ticks a cron on schedule, and not before its next occurrence", async (context) => {
                 await withHost(async (host) => {
                     if (host.scheduler?.cron === undefined) {
@@ -999,9 +968,7 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
 
                     await host.scheduler.cron(`0 0 1 ${String(farMonth)} *`, "tasks/far");
 
-                    await new Promise((resolve) => {
-                        setTimeout(resolve, 1200);
-                    });
+                    await sleep(1200);
 
                     expect(cronTicks("tasks/tick")).toBeGreaterThanOrEqual(1);
                     expect(cronTicks("tasks/far")).toBe(0);
@@ -1013,58 +980,40 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
             // As with the scheduler, a host without a KV surface reports the gap
             // as its own result rather than skipping the block silently.
             it("reads back a written value", async (context) => {
-                await withHost(async (host) => {
-                    if (host.kv === undefined) {
-                        context.skip(`${name} does not implement ShardKvStore`);
-
-                        return;
-                    }
-
+                await withKv(context, async (kv) => {
                     expect.assertions(2);
 
-                    await host.kv.put("s:token-1", { userId: "ada" });
+                    await kv.put("s:token-1", { userId: "ada" });
 
-                    expect(await host.kv.get("s:token-1")).toEqual({ userId: "ada" });
-                    expect(await host.kv.get("s:missing")).toBeUndefined();
+                    expect(await kv.get("s:token-1")).toEqual({ userId: "ada" });
+                    expect(await kv.get("s:missing")).toBeUndefined();
                 });
             });
 
             it("deletes a key idempotently", async (context) => {
-                await withHost(async (host) => {
-                    if (host.kv === undefined) {
-                        context.skip(`${name} does not implement ShardKvStore`);
-
-                        return;
-                    }
-
+                await withKv(context, async (kv) => {
                     expect.assertions(3);
 
-                    await host.kv.put("k", 1);
+                    await kv.put("k", 1);
 
-                    expect(await host.kv.delete("k")).toBe(true);
-                    expect(await host.kv.delete("k")).toBe(false);
-                    expect(await host.kv.get("k")).toBeUndefined();
+                    expect(await kv.delete("k")).toBe(true);
+                    expect(await kv.delete("k")).toBe(false);
+                    expect(await kv.get("k")).toBeUndefined();
                 });
             });
 
             // A prefix scan must return exactly the keys under the prefix — a
             // superset would let a GC sweep or migration touch unrelated keys.
             it("enumerates exactly the keys under a prefix", async (context) => {
-                await withHost(async (host) => {
-                    if (host.kv === undefined) {
-                        context.skip(`${name} does not implement ShardKvStore`);
-
-                        return;
-                    }
-
+                await withKv(context, async (kv) => {
                     expect.assertions(2);
 
-                    await host.kv.put("s:a", 1);
-                    await host.kv.put("s:b", 2);
-                    await host.kv.put("other", 3);
+                    await kv.put("s:a", 1);
+                    await kv.put("s:b", 2);
+                    await kv.put("other", 3);
 
-                    const scoped = await host.kv.list({ prefix: "s:" });
-                    const all = await host.kv.list();
+                    const scoped = await kv.list({ prefix: "s:" });
+                    const all = await kv.list();
 
                     expect([...scoped.keys()].toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["s:a", "s:b"]);
                     expect(all.size).toBe(3);
@@ -1211,7 +1160,7 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
                         return;
                     }
 
-                    expect.assertions(3);
+                    expect.assertions(2);
 
                     await host.kv.put("s:visible", 1);
                     const beforeListing = await host.kv.list();
@@ -1223,7 +1172,6 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
 
                     expect(after).toStrictEqual(before);
                     expect(await host.kv.get(ref)).toBeUndefined();
-                    expect(listed.size).toBe(before.length);
                 });
             });
         });
@@ -1390,15 +1338,9 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
 
         describe("post-dispose", () => {
             // Not every host can be driven through a terminal teardown from
-            // inside a test (Cloudflare's DO storage has no explicit close),
-            // so this leg is opt-in via `disposeTerminally` — see its
-            // docstring on `ConformanceHost`. Where a host declares it, this
-            // is the leg plan 347 added after `ShardHost.asyncSql` turned out
-            // to be an unread contract field and `platform-node`'s
-            // `sockets.accept` turned out not to fail closed post-teardown:
-            // the one-line guard fixed the gap found by inspection, this leg
-            // is what catches the next one mechanically instead of by a
-            // repo-wide grep.
+            // inside a test (Cloudflare's DO storage has no explicit close), so
+            // this leg is opt-in via `disposeTerminally`; see its docstring on
+            // `ConformanceHost`.
             it("fails closed on every documented surface once the host is terminally disposed", async (context) => {
                 const host = await createHost();
 

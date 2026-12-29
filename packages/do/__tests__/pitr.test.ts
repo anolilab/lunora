@@ -95,12 +95,7 @@ describe("pitr admin RPC", () => {
             getWebSockets() {
                 return [];
             },
-            storage: {
-                getBookmarkForTime: async () => "bm-for-time",
-                getCurrentBookmark: async () => "bm-current",
-                onNextSessionRestoreBookmark: async (bookmark: string) => `undo-of-${bookmark}`,
-                sql: database.sql as unknown as ShardDOState["storage"]["sql"],
-            },
+            storage: { ...mockStorage(), sql: database.sql as unknown as ShardDOState["storage"]["sql"] },
         };
     });
 

@@ -36,7 +36,6 @@ export { NOOP_EXECUTION_CONTEXT } from "../../../shared/execution-context";
 // by its owning package rather than duplicated there.
 export type {
     AnalyticsEngineDataPoint,
-    AnalyticsEngineDataPointLike,
     AnalyticsEngineDatasetLike,
     D1DatabaseLike,
     D1PreparedStatementLike,
@@ -55,12 +54,9 @@ export type {
     MessageSendRequestLike,
     QueueBindingLike,
     QueueContentType,
-    QueueMessageLike,
     QueueRetryOptions,
     QueueSendBatchOptions,
     QueueSendOptions,
-    QueueSendOptionsLike,
-    QueueSendRequestLike,
     R2BucketLike,
     R2ConditionalLike,
     R2MultipartUploadLike,
@@ -78,9 +74,7 @@ export type {
     VectorizeQueryOptions,
     VectorizeUpsertMutation,
     VectorizeVector,
-    VectorMatchLike,
     VectorMetric,
-    VectorRecordLike,
     VectorValues,
 } from "./bindings";
 

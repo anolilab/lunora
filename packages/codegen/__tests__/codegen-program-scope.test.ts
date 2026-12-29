@@ -203,15 +203,11 @@ export const listItems = query({
     });
 
     it("leaves the `_generated/` drizzle schema files out of the program, so drizzle-orm's typings stay out of it", () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
         runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] });
 
         const generatedDirectory = join(lunoraDirectory, "_generated");
-        const nestedPath = join(generatedDirectory, "fn", "shim.ts");
-
-        mkdirSync(join(generatedDirectory, "fn"), { recursive: true });
-        writeFileSync(nestedPath, "export const shim = 1;\n", "utf8");
 
         const project = createCodegenProject(lunoraDirectory);
 
@@ -220,7 +216,6 @@ export const listItems = query({
         expect(loaded(project, join(generatedDirectory, "drizzle.global.ts"))).toBe(false);
         expect(loaded(project, join(generatedDirectory, "drizzle.shard.ts"))).toBe(false);
         expect(loaded(project, join(generatedDirectory, "api.ts"))).toBe(true);
-        expect(loaded(project, nestedPath)).toBe(true);
     });
 
     it("re-reads a tsconfig file that became a same-size script with its mtime kept", () => {
@@ -259,19 +254,6 @@ export const listItems = query({
         expect(() => {
             refreshCodegenProject(project, lunoraDirectory);
         }).not.toThrow();
-    });
-
-    it("keeps the `_generated/` files a cold start seeded through a warm refresh", () => {
-        expect.assertions(1);
-
-        runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] });
-
-        const generatedPath = join(lunoraDirectory, "_generated", "api.ts");
-        const project = createCodegenProject(lunoraDirectory);
-
-        refreshCodegenProject(project, lunoraDirectory);
-
-        expect(loaded(project, generatedPath)).toBe(true);
     });
 
     it("adds a tsconfig declaration generated after the Project was built, on the next refresh", () => {

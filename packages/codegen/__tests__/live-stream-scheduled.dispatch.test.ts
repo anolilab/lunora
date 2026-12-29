@@ -27,6 +27,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { LIVE_RETENTION_SIGNATURE_HEADER, signLiveRetention } from "../../../shared/live-retention-signature";
 import type { CodegenResult } from "../src/index";
 import { runCodegen } from "../src/index";
+import { sqliteExec, sqliteTransaction } from "./_helpers/sqlite-host";
 import { createShardDO } from "./fixtures/live-stream/lunora/_generated/shard";
 import { GOLDEN_OUTPUTS, makeFixtureWorkdir } from "./golden-fixtures";
 
@@ -55,11 +56,7 @@ interface LiveShard {
 /** The DO state the shard is built on: SQLite in memory, and the transaction the host supplies. */
 const createState = (): unknown => {
     const database = new DatabaseSync(":memory:");
-    const run = (query: string, ...parameters: unknown[]): unknown => {
-        const rows = database.prepare(query).all(...(parameters as never[])) as unknown[];
-
-        return { one: () => rows[0], toArray: () => rows, [Symbol.iterator]: () => rows[Symbol.iterator]() };
-    };
+    const run = sqliteExec(database);
 
     return {
         acceptWebSocket: () => undefined,
@@ -67,21 +64,7 @@ const createState = (): unknown => {
         id: { name: "shard-a" },
         storage: {
             sql: { exec: run },
-            transaction: async <R>(closure: () => Promise<R>): Promise<R> => {
-                run("BEGIN");
-
-                try {
-                    const result = await closure();
-
-                    run("COMMIT");
-
-                    return result;
-                } catch (error) {
-                    run("ROLLBACK");
-
-                    throw error;
-                }
-            },
+            transaction: sqliteTransaction(run),
         },
     };
 };

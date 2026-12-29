@@ -67,5 +67,3 @@ const resolveCloudflare = (event: H3EventLike): ResolvedCloudflare => {
 
 export type { H3EventLike, ResolvedCloudflare };
 export { resolveCloudflare };
-
-export { type ExecutionContextLike } from "@lunora/runtime";

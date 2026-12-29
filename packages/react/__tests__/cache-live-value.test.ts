@@ -4,7 +4,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LunoraSubscriptionRegistry } from "../src/cache";
-import { keyHash } from "../src/query-key";
+import { serializeQueryKey } from "../src/query-key";
 import type { MockSocket } from "./mock-socket";
 import { createMockWebSocket } from "./mock-socket";
 
@@ -17,6 +17,28 @@ const silentClient = {
     isCrossTabFollower: () => false,
     onConnectionStatus: () => () => undefined,
 } as unknown as LunoraClient;
+
+/** A real client over mock sockets that never retries within a test, with its registry. */
+const createRealClient = () => {
+    const sockets: MockSocket[] = [];
+    const client = new LunoraClient({
+        fetch: vi.fn<typeof fetch>(async () => Response.json({ result: "snapshot" })),
+        persistence: false,
+        pollingFallback: { intervalMs: 0 },
+        queryCache: false,
+        reconnect: { initialDelayMs: 60_000, jitter: false, maxDelayMs: 60_000 },
+        url: "https://app.example",
+        WebSocket: createMockWebSocket(sockets),
+    });
+
+    return {
+        client,
+        postsList: { __lunoraRef: "posts:list" },
+        queryClient: new QueryClient(),
+        registry: new LunoraSubscriptionRegistry(client),
+        sockets,
+    };
+};
 
 describe("lunoraSubscriptionRegistry.liveValue", () => {
     afterEach(() => {
@@ -55,7 +77,7 @@ describe("lunoraSubscriptionRegistry.liveValue", () => {
         const result = registry.liveValue(queryClient, KEY, new AbortController().signal, {
             fetch: async () => {
                 // A push lands while the fallback runs: the subscription now holds `null`.
-                registry["liveFor"](keyHash(KEY)).state = { status: "pushed", value: null };
+                registry["liveFor"](serializeQueryKey(KEY)).state = { status: "pushed", value: null };
                 queryClient.setQueryData(KEY, null);
 
                 return "snapshot";
@@ -131,11 +153,11 @@ describe("lunoraSubscriptionRegistry.liveValue", () => {
 
         const registry = new LunoraSubscriptionRegistry(silentClient);
 
-        registry["entries"].set(keyHash(KEY), {} as never);
+        registry["entries"].set(serializeQueryKey(KEY), {} as never);
 
         await registry.liveValue(new QueryClient(), KEY, new AbortController().signal, { fetch: async () => "snapshot", waitForPush: false });
 
-        expect(registry["live"].has(keyHash(KEY))).toBe(true);
+        expect(registry["live"].has(serializeQueryKey(KEY))).toBe(true);
     });
 
     it("fetches over HTTP at once when the socket has already failed to open and nothing polls", async () => {
@@ -143,19 +165,7 @@ describe("lunoraSubscriptionRegistry.liveValue", () => {
 
         vi.useFakeTimers();
 
-        const sockets: MockSocket[] = [];
-        const client = new LunoraClient({
-            fetch: vi.fn<typeof fetch>(async () => Response.json({ result: "snapshot" })),
-            persistence: false,
-            pollingFallback: { intervalMs: 0 },
-            queryCache: false,
-            reconnect: { initialDelayMs: 60_000, jitter: false, maxDelayMs: 60_000 },
-            url: "https://app.example",
-            WebSocket: createMockWebSocket(sockets),
-        });
-        const registry = new LunoraSubscriptionRegistry(client);
-        const queryClient = new QueryClient();
-        const postsList = { __lunoraRef: "posts:list" };
+        const { client, postsList, queryClient, registry, sockets } = createRealClient();
 
         try {
             const detach = registry.attach(queryClient, KEY, postsList, {}, undefined);
@@ -185,19 +195,7 @@ describe("lunoraSubscriptionRegistry.liveValue", () => {
 
         vi.useFakeTimers();
 
-        const sockets: MockSocket[] = [];
-        const client = new LunoraClient({
-            fetch: vi.fn<typeof fetch>(async () => Response.json({ result: "snapshot" })),
-            persistence: false,
-            pollingFallback: { intervalMs: 0 },
-            queryCache: false,
-            reconnect: { initialDelayMs: 60_000, jitter: false, maxDelayMs: 60_000 },
-            url: "https://app.example",
-            WebSocket: createMockWebSocket(sockets),
-        });
-        const registry = new LunoraSubscriptionRegistry(client);
-        const queryClient = new QueryClient();
-        const postsList = { __lunoraRef: "posts:list" };
+        const { client, postsList, queryClient, registry, sockets } = createRealClient();
 
         try {
             const detach = registry.attach(queryClient, KEY, postsList, {}, undefined);

@@ -24,37 +24,17 @@
  * and none is needed — the transport hand-rolls `Json.kt` precisely so the JVM's
  * missing JSON costs no dependency.
  *
- * ## Why the models come from the schema and not from quicktype
- *
- * The same reason as the Java target, which carries the measurements for both:
- * quicktype's JVM backends RENAME properties — a wire `channelId` becomes
- * `channelID` — and under `just-types` they emit no mapping metadata, so a model
- * they render cannot be projected back onto the wire. So this target sets no
- * `quicktype` backend and implements `renderModels` instead; the JSON Schema's
- * property names ARE the wire names, which is what makes that sound. See
- * {@link file://../jvm-models.ts}.
- *
- * Kotlin was the harder of the two, and the extra reason is worth keeping here
- * rather than only in `targets/java.ts`: under `just-types` that backend also
- * erases enum wire values. A `v.union(v.literal("text"), v.literal("image"))`
- * renders as `enum class Kind { Image, Text }` with the strings `"text"` and
- * `"image"` nowhere in the output, so even a perfect property-name projection could
- * not have encoded the committed fixture's own `kind` argument. Java's `just-types`
- * enum keeps `toValue()`/`forValue()`; restoring the mapping for Kotlin meant
- * picking a `framework` (`jackson`, `klaxon`, `kotlinx`), each of which drags a
- * third-party library into a transport that hand-rolls `Json.kt` precisely to avoid
- * one. The emitted enum carries the value itself — `enum class Kind(val wireValue:
- * String)` — so nothing is lost and nothing is installed.
+ * The models come from the schema through `renderModels`, not from quicktype, for the
+ * reasons `targets/java.ts` and {@link file://../jvm-models.ts} record. The emitted enum
+ * carries `wireValue`, because quicktype's Kotlin `just-types` erases enum wire values.
  */
 
 import { kotlinModelFiles, MODEL_PACKAGE } from "../jvm-models";
 import type { SdkMethod, SdkNamespace } from "../spec";
-import { commentText, generatedHeaderLines, kotlinLiteral, referencedModels, toPascalCase } from "../spec";
+import { commentedHeader, commentText, kotlinLiteral, referencedModels, toPascalCase } from "../spec";
 import type { SdkRenderInput, SdkTarget } from "../target";
 
-const GENERATED_HEADER = `${generatedHeaderLines("kotlin")
-    .map((line) => `// ${line}`)
-    .join("\n")}\n\n`;
+const GENERATED_HEADER = commentedHeader("kotlin", "//");
 
 /** The package generated code lives in. */
 const PACKAGE_NAME = "lunoraapi";

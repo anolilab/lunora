@@ -68,7 +68,7 @@ import { initLunora } from "./builder/index";
 import type { Component, ComponentWithExtension, SchemaExtension } from "./plugin";
 import { defineComponent, defineInternalSchemaExtension } from "./plugin";
 import { defineTable } from "./schema";
-import type { RegisteredInternalMutation } from "./types";
+import type { IndexRangeBuilder, RegisteredInternalMutation } from "./types";
 
 /** Default lifetime of a cached entry: one hour. */
 const DEFAULT_ACTION_CACHE_TTL_MS: number = 60 * 60 * 1000;
@@ -110,26 +110,12 @@ const ACTION_CACHE_BARE_TABLE = "entries";
  */
 const ACTION_CACHE_TABLE: "actionCache_entries" = `${ACTION_CACHE_KEY}_${ACTION_CACHE_BARE_TABLE}`;
 
-/**
- * The slice of an index-range builder this preset uses. Mirrors `IndexRangeBuilder`
- * field-for-field so the real `ctx.db` query builder is assignable — the generated
- * `ctx.db.query` is typed per table, and a helper holding a runtime string needs
- * the wide overload.
- */
-interface ActionCacheIndexRange {
-    eq: (field: string, value: unknown) => ActionCacheIndexRange;
-    gt: (field: string, value: unknown) => ActionCacheIndexRange;
-    gte: (field: string, value: unknown) => ActionCacheIndexRange;
-    lt: (field: string, value: unknown) => ActionCacheIndexRange;
-    lte: (field: string, value: unknown) => ActionCacheIndexRange;
-}
-
 /** The slice of a `ctx.db` table query this preset relies on. */
 interface ActionCacheQuery {
     first: () => Promise<Record<string, unknown> | null>;
     order: (direction: "asc" | "desc") => ActionCacheQuery;
     take: (limit: number) => Promise<Record<string, unknown>[]>;
-    withIndex: (indexName: string, range?: (q: ActionCacheIndexRange) => ActionCacheIndexRange) => ActionCacheQuery;
+    withIndex: (indexName: string, range?: (q: IndexRangeBuilder) => IndexRangeBuilder) => ActionCacheQuery;
 }
 
 /**
@@ -214,9 +200,6 @@ const serializeArgs = (args: unknown): string => (args === undefined ? "" : stab
  * @param name the logical cache namespace (usually the action's name)
  * @param argumentsKey the arguments, already serialized by {@link serializeArgs}
  */
-// SCOPE: `name` + args, with NO identity component — the cache is global to the
-// shard. Per-caller results must carry the caller in `args`; see the module
-// docblock's "What it does not do".
 const cacheKeyFor = async (name: string, argumentsKey: string): Promise<string> => {
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${name}\u0000${argumentsKey}`));
 

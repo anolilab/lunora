@@ -5,6 +5,7 @@ import { useT } from "../i18n/i18n-context";
 import type { ThemePreference } from "../lib/theme";
 import { cn } from "../lib/utils";
 import { useTheme } from "./theme-provider";
+import { Icon as StrokeIcon } from "./ui/icon";
 
 const MonitorIcon = (): ReactElement => (
     <svg
@@ -38,20 +39,7 @@ const SunIcon = (): ReactElement => (
     </svg>
 );
 
-const MoonIcon = (): ReactElement => (
-    <svg
-        aria-hidden="true"
-        className="size-3.5"
-        fill="none"
-        stroke="currentColor"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={1.8}
-        viewBox="0 0 24 24"
-    >
-        <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
-    </svg>
-);
+const MoonIcon = (): ReactElement => <StrokeIcon className="size-3.5" d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" strokeWidth={1.8} />;
 
 // The animated indicator pulls in `motion` (~130 KiB), so it loads on demand
 // instead of in the static first-load closure. A failed chunk fetch resolves to

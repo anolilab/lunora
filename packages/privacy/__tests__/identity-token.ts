@@ -1,15 +1,7 @@
+import { toBase64Url } from "../../../shared/base64";
+
 /** Signs HS256 identity tokens the way the app's sign-in does, so a test can present a valid or a forged one. */
 const encoder = new TextEncoder();
-
-const toBase64Url = (bytes: Uint8Array): string => {
-    let binary = "";
-
-    for (const byte of bytes) {
-        binary += String.fromCodePoint(byte);
-    }
-
-    return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-};
 
 const jsonPart = (value: unknown): string => toBase64Url(encoder.encode(JSON.stringify(value)));
 
@@ -45,4 +37,4 @@ const signIdentityToken = async (claims: TokenClaims, key: string, header: Recor
     return `${signingInput}.${toBase64Url(signature)}`;
 };
 
-export { defaultClaims, signIdentityToken, toBase64Url };
+export { defaultClaims, signIdentityToken };

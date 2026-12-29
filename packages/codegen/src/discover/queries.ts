@@ -5,18 +5,13 @@ import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import type { FunctionIR, QueryReadIR } from "../ir";
 import { collectCallRows } from "./ast";
 import { callSiteScopeOf, withCallerVisibility } from "./attribution";
-import { isDatabaseAccessor } from "./database-calls";
+import { isDatabaseMethodCall } from "./database-calls";
 
 /**
  * Chain methods that narrow a read so it is not a full scan.
  *
- * `withGeoIndex` belongs here for the same reason as the other two: it resolves
- * a geohash-prefix range plus a distance refine, never a table scan. It was
- * missing while this feeder only reported `.filter()` reads — a geo query is
- * normally written without one, so nothing could observe the gap. Once
- * unfiltered reads are reported (for `unbounded_collect`), omitting it would
- * flag the idiomatic `withGeoIndex(...).collect()` as an unbounded scan, which
- * `geo_index_unused` tells authors to write in the first place.
+ * `withGeoIndex` narrows by geohash-prefix range, never a table scan, and
+ * `geo_index_unused` tells authors to write `withGeoIndex(...).collect()`.
  */
 const INDEX_METHODS = new Set(["withGeoIndex", "withIndex", "withSearchIndex"]);
 
@@ -33,23 +28,6 @@ const INDEX_METHODS = new Set(["withGeoIndex", "withIndex", "withSearchIndex"]);
  * `query(...)`) reports `undefined`, which the terminal-shaped lints skip.
  */
 const TERMINAL_METHODS = new Set(["collect", "collectWithScores", "first", "paginate", "take", "unique"]);
-
-/**
- * True for a `ctx.db.query(...)` (or bare `db.query(...)`) call — the database
- * read entry point. The receiver must be `.db` so unrelated `.query(...)` calls
- * and the `ctx.db.system.query(...)` system reader (receiver `system`) don't match.
- */
-const isDatabaseQueryCall = (call: CallExpression): boolean => {
-    const callee = call.getExpression();
-
-    if (!Node.isPropertyAccessExpression(callee) || callee.getName() !== "query") {
-        return false;
-    }
-
-    const receiver = callee.getExpression();
-
-    return isDatabaseAccessor(receiver);
-};
 
 /**
  * Walk the fluent chain rooted at a `query(...)` call and collect the calls made
@@ -302,14 +280,12 @@ const tableOf = (queryCall: CallExpression): string => {
  * and reduce each to a {@link QueryReadIR}, one per read site with its
  * `CallSiteScope`.
  *
- * Reads without a `.filter()` are kept too. They are never
- * `filter_without_index` candidates (that lint gates on `hasFilter`), but an
- * unfiltered, unindexed `.collect()` is the read `unbounded_collect` exists for
- * — and dropping it here is precisely why nothing could see it.
+ * Every read is kept, filtered or not: `unbounded_collect` needs the unfiltered ones.
  */
 const discoverQueries = (project: Project, lunoraDirectory: string, functions: ReadonlyArray<FunctionIR> = []): QueryReadIR[] => {
     const reads = collectCallRows(project, lunoraDirectory, (call, file): QueryReadIR | undefined => {
-        if (!isDatabaseQueryCall(call)) {
+        // `.db` only: `ctx.db.system.query(...)` and unrelated `.query(...)` calls do not match.
+        if (!isDatabaseMethodCall(call, "query")) {
             return undefined;
         }
 

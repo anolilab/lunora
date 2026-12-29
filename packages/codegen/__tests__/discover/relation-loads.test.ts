@@ -32,11 +32,10 @@ describe("discoverRelationLoads", () => {
     });
 
     it("records a with-hydrated relation on a public facade read", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         write("list.ts", `export const listPosts = query(async ({ ctx }) => ctx.db.posts.findMany({ with: { author: true } }));`);
 
-        expect(rowFor("listPosts")).toBeDefined();
         expect(rowFor("listPosts")).toMatchObject({ parentTable: "posts", relations: ["author"], visibility: "public" });
     });
 

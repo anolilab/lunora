@@ -178,9 +178,7 @@ describe("schedulerDO alarm drain concurrency", () => {
         // Start the drain and abandon it, the way the runtime abandons an alarm
         // invocation that hits its 15-minute wall clock mid-drain. The promise
         // is deliberately never awaited — its lanes stay parked forever.
-        const abandoned = scheduler.alarm();
-
-        expect(abandoned).toBeInstanceOf(Promise);
+        scheduler.alarm().catch(() => undefined);
 
         await settle();
 

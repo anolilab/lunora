@@ -23,14 +23,12 @@ const methodTone = (method: string): Tone => {
         case "GET": {
             return "emerald";
         }
-        case "PATCH": {
+        case "PATCH":
+        case "PUT": {
             return "orange";
         }
         case "POST": {
             return "blue";
-        }
-        case "PUT": {
-            return "orange";
         }
         default: {
             return "neutral";

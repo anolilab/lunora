@@ -121,22 +121,6 @@ describe("lunora shards prune", () => {
         expect(message).toContain(HOSTILE_BODY_INERT);
     });
 
-    it("prints a plain unreachable shard's key, tables and reason unchanged", async () => {
-        expect.assertions(1);
-
-        const { lines, logger } = capturingLogger();
-
-        await runShardsCommand({
-            fetchImpl: pruneFetch({ failed: [{ message: "timed out", shardKey: "c3", tables: ["messages"] }], kept: [], released: [] }, 207, []),
-            logger,
-            subcommand: "prune",
-            token: "t",
-            url: "http://localhost:8787",
-        });
-
-        expect(lines).toContain("error could not check c3 (messages) — kept: timed out");
-    });
-
     it("strips terminal control sequences from the shard keys, tables and reasons the worker reports", async () => {
         expect.assertions(3);
 
@@ -161,6 +145,21 @@ describe("lunora shards prune", () => {
         expect(lines.join("")).not.toMatch(TERMINAL_CONTROL);
         expect(lines).toContain(`info released r${HOSTILE_BODY_INERT} (t${HOSTILE_BODY_INERT})`);
         expect(lines).toContain(`error could not check k${HOSTILE_BODY_INERT} (t${HOSTILE_BODY_INERT}) — kept: ${HOSTILE_BODY_INERT}`);
+    });
+
+    it.each(["{}", "null", '{"failed":[],"kept":[]}'])("fails cleanly when a 200 body is not a prune result (%s)", async (body) => {
+        expect.assertions(2);
+
+        const result = await runShardsCommand({
+            fetchImpl: rawBodyFetch(200, body),
+            logger: capturingLogger().logger,
+            subcommand: "prune",
+            token: "t",
+            url: "http://localhost:8787",
+        });
+
+        expect(result.code).toBe(1);
+        expect(result.error).toContain("unexpected body");
     });
 
     it("strips terminal control sequences from a non-JSON success body", async () => {

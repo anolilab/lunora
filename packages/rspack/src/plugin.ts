@@ -13,12 +13,11 @@ import {
     ensureDevVariables,
     ensureDevWorkerEnv,
     fillDevSecrets,
-    inferLunoraBindings,
     isCodegenDisabled,
     localWorkerEnvFiles,
     lunoraLine,
     runPostCodegenHook,
-    secretSourcesFromBindings,
+    secretSourcesOrUndefined,
 } from "@lunora/config";
 import {
     assertWranglerSatisfiesSchema,
@@ -44,10 +43,8 @@ const PLUGIN_NAME = "LunoraRspackPlugin";
  * A failed pass records no fingerprint, so the next compilation retries it — that
  * is what lets a `postcodegen` recover once whatever broke it is repaired, since
  * the repair may be external and move nothing this plugin hashes. Uncapped, that
- * makes every UNRELATED rebuild pay for the whole pass for as long as the failure
- * stands: editing app code with a broken hook re-ran codegen and respawned the
- * hook on every save (measured across four saves: five hook spawns, versus two
- * with this cap).
+ * makes every UNRELATED rebuild pay for the whole pass, hook included, for as
+ * long as the failure stands.
  *
  * Two, matching `@lunora/vite`'s `MAX_SETTLE_RERUNS`: enough to ride out a
  * transient cause, few enough that a permanently broken hook settles. The finding
@@ -55,12 +52,8 @@ const PLUGIN_NAME = "LunoraRspackPlugin";
  * edit to the schema, tsconfig or wrangler config moves the fingerprint and
  * rearms it.
  *
- * Note what this is NOT guarding: a failing hook's own write under `_generated/`
- * does not start another compilation. `runPostCodegenHook` is awaited inside
- * `beforeCompile`, so the write lands before that compilation arms its watcher and
- * is absorbed — verified by measuring the build count with this cap present and
- * removed. Guarding a self-triggered spin was the first, wrong reading of this
- * problem, and a test written against it passed either way.
+ * This does not guard a self-triggered spin: the hook is awaited in
+ * `beforeCompile`, so its `_generated/` writes land before the watcher is armed.
  */
 const MAX_FAILED_RETRIES = 2;
 
@@ -158,24 +151,6 @@ const consoleLogger: CodegenLogger = {
         // eslint-disable-next-line no-console -- compiler-lifecycle notice; Rspack owns no logger before a compilation exists
         console.warn(message);
     },
-};
-
-/**
- * The project's secret sources, read with the schema directory the plugin was given. When its bindings cannot be read, every dev
- * secret is generated as before the sources were passed, so a broken tsconfig or barrel does not stop dev startup.
- */
-const secretSourcesOrUndefined = async (
-    projectRoot: string,
-    schemaDirectory: string,
-    info: (message: string) => void,
-): Promise<ReadonlyArray<string> | undefined> => {
-    try {
-        return secretSourcesFromBindings(await inferLunoraBindings({ projectRoot, schemaDir: schemaDirectory }));
-    } catch (error) {
-        info(`could not read the project's bindings, so every dev secret is generated: ${error instanceof Error ? error.message : String(error)}`);
-
-        return undefined;
-    }
 };
 
 /**
@@ -570,12 +545,8 @@ class LunoraRspackPlugin {
 
             await this.#generate(watching);
 
-            // Recorded only after a CLEAN pass, and deliberately keyed on the
-            // findings rather than on whether anything threw: `#generate` REPORTS a
-            // `postcodegen` failure instead of throwing, so a throw-only check
-            // still pinned the inputs of a failed pass. Either way the effect was
-            // the same — the stale finding replayed on every later compilation and
-            // nothing short of editing the schema could clear it.
+            // Recorded only after a CLEAN pass, judged by the findings: `#generate`
+            // REPORTS a `postcodegen` failure instead of throwing.
             //
             // A watch-mode schema advisory is not a finding (it is logged, not
             // reported), so a session with a standing advisory still records its
@@ -627,11 +598,9 @@ class LunoraRspackPlugin {
      * reads, the tsconfig and `lunora.config.*` that decide how they resolve, and
      * the wrangler config that validation checks them against.
      *
-     * The wrangler config has to be in here. Without it, editing `wrangler.jsonc`
-     * in a live session left the fingerprint unchanged, so the next compilation
-     * skipped binding reconciliation, validation and codegen entirely — and a
-     * changed top-level `vars` never reached the `plaintext_secret_in_wrangler_vars`
-     * advisory.
+     * The wrangler config has to be in here, or editing it in a live session skips
+     * binding reconciliation, validation and codegen, including the
+     * `plaintext_secret_in_wrangler_vars` advisory on top-level `vars`.
      *
      * Each part is hashed to a fixed-width digest before being combined, so no
      * concatenation of one part's content can impersonate another's.

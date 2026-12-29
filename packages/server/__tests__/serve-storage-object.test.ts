@@ -150,11 +150,9 @@ describe("serveStorageObject — authorization", () => {
     // that still compiles, which is what keeps a mounted route from being an
     // open object store.
     it("requires the authorizer at the type level", () => {
-        expect.assertions(1);
+        expect.assertions(0);
 
         expectTypeOf<Parameters<typeof serveStorageObject>[3]>().toEqualTypeOf<StorageServeAuthorizer>();
-
-        expect(true).toBe(true);
     });
 });
 
@@ -430,6 +428,16 @@ describe("serveStorageObject", () => {
         // object's Content-Type, nor carry the object's representation digest.
         expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
         expect(response.headers.get("repr-digest")).toBeNull();
+    });
+
+    it("ignores an inverted range (bytes=5-2) and serves the whole object (200)", async () => {
+        expect.assertions(2);
+
+        const { ctx } = ctxWith(BODY);
+        const response = await serveStorageObject(ctx, "k", new Request("https://x/k", { headers: { range: "bytes=5-2" } }), ALLOW);
+
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-range")).toBeNull();
     });
 
     it("ignores a multi-range request and serves the whole object (200)", async () => {

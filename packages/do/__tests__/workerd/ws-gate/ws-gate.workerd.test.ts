@@ -60,7 +60,7 @@ const upgrade = async (stub: ReturnType<typeof newStub>): Promise<GatedSocket> =
 
 describe("shardDO bearer gate (workerd)", () => {
     it("holds an unauthenticated upgrade until connect, then admits it on the matching bearer", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const stub = newStub();
         const socket = await upgrade(stub);
@@ -77,8 +77,6 @@ describe("shardDO bearer gate (workerd)", () => {
 
             expect(attachment.authenticated).toBe(true);
         });
-
-        expect(socket.received.some((message) => message.includes('"type":"identity"'))).toBe(true);
 
         socket.client.close(1000, "bye");
     });

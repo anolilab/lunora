@@ -9,17 +9,7 @@ import { appendAuthAuditEntry, readAuthAuditLog } from "../src/audit";
 import { withAuthAudit } from "../src/audit-hooks";
 import { createAuth } from "../src/create-auth";
 import type { SqlExecutor } from "../src/sql-store";
-
-const executorFor = (database: DatabaseSync): SqlExecutor => {
-    return {
-        all: (sql, parameters) => Promise.resolve(database.prepare(sql).all(...(parameters as never[])) as Record<string, unknown>[]),
-        run: (sql, parameters) => {
-            database.prepare(sql).run(...(parameters as never[]));
-
-            return Promise.resolve();
-        },
-    };
-};
+import { executorFor } from "./helpers/sqlite-auth-db";
 
 const PASTED = "hunter2-pasted-as-an-identifier";
 
@@ -35,15 +25,19 @@ const failedEntry = (clientId: string): AppendAuthAuditEntry => {
     };
 };
 
-describe("failed-attempt identifiers are keyed digests, not the caller's text", () => {
-    beforeEach(() => {
-        database = new DatabaseSync(":memory:");
-        executor = executorFor(database);
-    });
+const openDatabase = (): void => {
+    database = new DatabaseSync(":memory:");
+    executor = executorFor(database);
+};
 
-    afterEach(() => {
-        database.close();
-    });
+const closeDatabase = (): void => {
+    database.close();
+};
+
+describe("failed-attempt identifiers are keyed digests, not the caller's text", () => {
+    beforeEach(openDatabase);
+
+    afterEach(closeDatabase);
 
     it("stores a failed attempt's identifier as an HMAC under the hash key, never the raw value", async () => {
         expect.assertions(2);
@@ -139,14 +133,9 @@ const failedSignIn = (targetEmail: string): AppendAuthAuditEntry => {
 };
 
 describe("a failed sign-in's typed identifier is a keyed digest, not the caller's text", () => {
-    beforeEach(() => {
-        database = new DatabaseSync(":memory:");
-        executor = executorFor(database);
-    });
+    beforeEach(openDatabase);
 
-    afterEach(() => {
-        database.close();
-    });
+    afterEach(closeDatabase);
 
     it("stores the attempted identifier as an HMAC under the hash key, never the typed text", async () => {
         expect.assertions(2);

@@ -18,14 +18,13 @@
  * the same path the add-row form uses — so all the write-side authz is unchanged.
  */
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 import { discoverSchema, schemaFromIr } from "@lunora/codegen";
 import { LunoraError } from "@lunora/errors";
 import type { TablePlan } from "@lunora/seed";
 import { encodeWire } from "@lunora/wire";
 import { Project } from "ts-morph";
-
-import join from "../path";
 
 /**
  * Endpoint path both dev hosts mount the handler at. A sibling of the schema
@@ -157,16 +156,8 @@ const handleSeedRequest = async (request: SeedRequest): Promise<SeedResponse> =>
         throw error;
     }
 
-    // `existingIds` covers a parent only when it supplies at least one id; where it
-    // does not, `seedPlan` FABRICATES that parent's rows and points the children at
-    // them. Those extra table plans are dropped one line down, so the returned
-    // children would carry `_id`s of parents that never reach `writeRow` — dangling
-    // foreign keys the caller inserts. Refuse instead, which is what this endpoint's
-    // own doc comment claims and what only the studio client enforced.
-    //
-    // `fk-parents-empty` is the code the studio client (and its tests) already
-    // decode into "no rows to reference in X — seed those tables first"; nothing
-    // ever emitted it, so that branch had never run against a real reply.
+    // A parent absent from `existingIds` is fabricated by `seedPlan` and its rows are dropped below, so
+    // the children would carry dangling foreign keys. Refuse with the code the studio client decodes.
     const fabricated = plan.filter((entry) => entry.table !== table).map((entry) => entry.table);
 
     if (fabricated.length > 0) {

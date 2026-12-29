@@ -97,11 +97,23 @@ describe("chess engine", () => {
 
         const start = createInitialState();
 
-        expect(getMoveNotation(start, { from: nameToSquare("g1"), to: nameToSquare("f3") })).toBe("Ngf3");
+        expect(getMoveNotation(start, { from: nameToSquare("g1"), to: nameToSquare("f3") })).toBe("Nf3");
 
         const beforeMate = play(["f2f3", "e7e5", "g2g4"]);
 
-        expect(getMoveNotation(beforeMate, { from: nameToSquare("d8"), to: nameToSquare("h4") })).toBe("Qdh4#");
+        expect(getMoveNotation(beforeMate, { from: nameToSquare("d8"), to: nameToSquare("h4") })).toBe("Qh4#");
+    });
+
+    it("names the origin file only when another piece of that type can reach the square", () => {
+        expect.hasAssertions();
+
+        // With e2 vacated, the knights on c3 and g1 both reach it.
+        const state = play(["e2e4", "e7e5", "b1c3", "b8c6"]);
+
+        expect(getMoveNotation(state, { from: nameToSquare("c3"), to: nameToSquare("e2") })).toBe("Nce2");
+        expect(getMoveNotation(state, { from: nameToSquare("g1"), to: nameToSquare("e2") })).toBe("Nge2");
+        // Only one knight can reach f3.
+        expect(getMoveNotation(state, { from: nameToSquare("g1"), to: nameToSquare("f3") })).toBe("Nf3");
     });
 
     it("refuses a promoting move that names no piece", () => {

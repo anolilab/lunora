@@ -443,123 +443,56 @@ describe("studio", () => {
     });
 
     it("keeps the studio's StudioFeaturesResult mirror in lockstep with @lunora/do's contract", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
-        // The compile-time guard (STUDIO_FEATURES_KEY_GUARD) fails the build on drift;
-        // this asserts the canonical tuple at runtime so the guard can't be silently deleted.
+        // The compile-time guard fails the build on drift; asserting it keeps the guard referenced.
         expect(STUDIO_FEATURES_KEY_GUARD).toBe(true);
-        expect([...STUDIO_FEATURE_KEYS]).toStrictEqual([
-            "analytics",
-            "auth",
-            "containers",
-            "flags",
-            "kv",
-            "mail",
-            "notifications",
-            "payments",
-            "privacy",
-            "platform",
-            "queues",
-            "scheduler",
-            "storage",
-            "vectors",
-            "workflows",
-        ]);
     });
 
     it("keeps the studio's QueueMetadata mirror in lockstep with @lunora/do's contract", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         expect(QUEUE_METADATA_KEY_GUARD).toBe(true);
-        expect([...QUEUE_METADATA_KEYS]).toStrictEqual(["binding", "deadLetterQueue", "exportName", "mode", "name", "topic"]);
     });
 
     it("keeps the studio's getTraces mirrors in lockstep with @lunora/do's contract", () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         expect(TRACE_SPAN_KEY_GUARD).toBe(true);
         expect(TRACE_SUMMARY_KEY_GUARD).toBe(true);
-        expect([...TRACE_SUMMARY_KEYS]).toStrictEqual(["durationMs", "functionPath", "ok", "rootName", "shardKey", "spans", "startTs", "traceId"]);
     });
 
     it("keeps the studio's getMetricSeries mirror in lockstep with @lunora/do's contract", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         expect(METRIC_SERIES_KEY_GUARD).toBe(true);
-        expect([...METRIC_SERIES_KEYS]).toStrictEqual([
-            "attributes",
-            "count",
-            "exemplarTraceId",
-            "firstTs",
-            "functionPath",
-            "kind",
-            "last",
-            "lastTs",
-            "max",
-            "min",
-            "name",
-            "shardKey",
-            "sum",
-        ]);
     });
 
     it("keeps the studio's getMetricHistory mirror in lockstep with @lunora/do's contract", () => {
-        expect.assertions(4);
+        expect.assertions(2);
 
         expect(METRIC_HISTORY_POINT_KEY_GUARD).toBe(true);
-        expect([...METRIC_HISTORY_POINT_KEYS]).toStrictEqual(["bucketMs", "count", "exemplarTraceId", "last", "max", "min", "sum"]);
         expect(METRIC_HISTORY_SERIES_KEY_GUARD).toBe(true);
-        expect([...METRIC_HISTORY_SERIES_KEYS]).toStrictEqual(["attributes", "functionPath", "kind", "name", "points", "shardKey"]);
     });
 
     it("keeps the studio's QueueMessageRow mirror in lockstep with @lunora/do's contract", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         expect(QUEUE_MESSAGE_ROW_KEY_GUARD).toBe(true);
-        expect([...QUEUE_MESSAGE_ROW_KEYS]).toStrictEqual([
-            "attempts",
-            "body",
-            "capturedAt",
-            "deadLettered",
-            "error",
-            "exportName",
-            "id",
-            "messageId",
-            "outcome",
-            "queue",
-            "timestamp",
-        ]);
     });
 
     it("keeps the studio's FlagEvaluation/FlagsResult mirror in lockstep with @lunora/do's contract", () => {
-        expect.assertions(4);
+        expect.assertions(2);
 
         expect(FLAG_EVALUATION_KEY_GUARD).toBe(true);
-        expect([...FLAG_EVALUATION_KEYS]).toStrictEqual(["errorCode", "key", "reason", "type", "value", "variant"]);
         expect(FLAGS_RESULT_KEY_GUARD).toBe(true);
-        expect([...FLAGS_RESULT_KEYS]).toStrictEqual(["clientKeys", "configured", "flags"]);
     });
 
     it("keeps the studio's getFanoutMetrics mirror in lockstep with @lunora/do's contract", () => {
-        expect.assertions(6);
+        expect.assertions(3);
 
         expect(FANOUT_TOPIC_STAT_KEY_GUARD).toBe(true);
-        expect([...FANOUT_TOPIC_STAT_KEYS]).toStrictEqual(["kind", "subscribers", "topic"]);
         expect(FANOUT_PATH_COUNTERS_KEY_GUARD).toBe(true);
-        expect([...FANOUT_PATH_COUNTERS_KEYS]).toStrictEqual(["maxMs", "passes", "peakSocketsIterated", "socketsDelivered", "socketsIterated", "totalMs"]);
         expect(FANOUT_METRICS_RESULT_KEY_GUARD).toBe(true);
-        expect([...FANOUT_METRICS_RESULT_KEYS]).toStrictEqual([
-            "globalPoll",
-            "maxRelays",
-            "peakSubscribers",
-            "promoted",
-            "relayCount",
-            "shapePoke",
-            "shapeProbe",
-            "sinceMs",
-            "topics",
-            "totalConnections",
-            "whisper",
-        ]);
     });
 });

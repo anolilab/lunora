@@ -1,18 +1,7 @@
 /**
- * A Playwright test double for Lunora's browser wire protocol.
- *
- * An e2e suite for a Lunora app needs the app's data layer to behave — live
- * queries resolve, shapes replicate, mutations ack and echo a watermark — without
- * standing up a worker and a Durable Object per test. Doing that by hand means
- * reimplementing the protocol from the outside: `page.route` on `/_lunora/rpc`, a
- * `page.routeWebSocket` server that answers `subscribe` with `data` frames and
- * `shape_subscribe` with a `pokeStart`/`pokePart`/`pokeEnd` triple, per-client
- * watermark bookkeeping so optimistic overlays clear, and re-entrancy cleanup so a
- * stacked handler from a previous `page.reload()` doesn't keep an old row store
- * alive. Every adopter needs it, and every adopter gets the watermark bookkeeping
- * subtly wrong — which then looks like a bug in Lunora.
- *
- * So it ships here, and doubles as an executable spec of the protocol.
+ * A Playwright test double for Lunora's browser wire protocol: live queries, shapes, mutation
+ * acks and watermarks without a worker or Durable Object. It doubles as an executable spec of
+ * that protocol.
  *
  * ```ts
  * const lunora = await mockLunora(page, {
@@ -41,7 +30,6 @@ interface MockablePage {
     route: (url: string, handler: (route: MockRoute) => Promise<void> | void) => Promise<void>;
     routeWebSocket: (url: RegExp | string, handler: (ws: MockWebSocketRoute) => void) => Promise<void>;
     unroute: (url: string) => Promise<void>;
-    unrouteAll?: () => Promise<void>;
 }
 
 /** The slice of Playwright's `Route` used to answer an RPC POST. */
@@ -273,33 +261,22 @@ const mockLunora = async (page: MockablePage, options: MockLunoraOptions = {}): 
         const pokeId = `poke_${String(pokeCounter)}`;
         const lastMutationId = highestWatermark();
 
-        for (const { shapeId } of parts) {
-            const shape = liveShapes.get(shapeId);
+        // Resolved once, so every frame of the triple reaches the same shapes.
+        const live = parts.flatMap((part) => {
+            const shape = liveShapes.get(part.shapeId);
 
-            if (!shape) {
-                continue;
-            }
+            return shape ? [{ ...part, shape }] : [];
+        });
 
+        for (const { shape } of live) {
             shape.send(JSON.stringify({ baseCheckpoint: checkpoint - 1, pokeId, type: "pokeStart" }));
         }
 
-        for (const { ops, shapeId } of parts) {
-            const shape = liveShapes.get(shapeId);
-
-            if (!shape) {
-                continue;
-            }
-
+        for (const { ops, shape, shapeId } of live) {
             shape.send(JSON.stringify({ lastMutationId, pokeId, rowsPatch: ops, shapeId, type: "pokePart" }));
         }
 
-        for (const { shapeId } of parts) {
-            const shape = liveShapes.get(shapeId);
-
-            if (!shape) {
-                continue;
-            }
-
+        for (const { shape } of live) {
             shape.send(JSON.stringify({ checkpoint, pokeId, type: "pokeEnd" }));
         }
     };
@@ -353,11 +330,21 @@ const mockLunora = async (page: MockablePage, options: MockLunoraOptions = {}): 
         }
     };
 
+    const resolveAnswer = (functionPath: string, args: Record<string, unknown>): unknown => {
+        const answer = functions[functionPath];
+
+        return typeof answer === "function" ? (answer as (args: Record<string, unknown>) => unknown)(args) : answer;
+    };
+
     /** Answers both the single-call and the coalesced batch RPC path. */
     const rpcHandler = async (route: MockRoute): Promise<void> => {
         const request = route.request();
         const raw = request.postData();
-        let body: { args?: Record<string, unknown>; functionPath?: string } = {};
+        let body: {
+            args?: Record<string, unknown>;
+            calls?: { args?: Record<string, unknown>; functionPath?: string; id?: number; mutationId?: string }[];
+            functionPath?: string;
+        } = {};
 
         if (typeof raw === "string") {
             try {
@@ -376,13 +363,34 @@ const mockLunora = async (page: MockablePage, options: MockLunoraOptions = {}): 
             }
         }
 
+        // The coalesced path answers one slot per call, which is the shape the client demuxes; the
+        // single-call envelope has no `results`, so a replayed batch would read as a transport failure.
+        if (Array.isArray(body.calls)) {
+            const lastMutationId = highestWatermark();
+            const results = body.calls.map((call, index) => {
+                // A queued write carries `mutationId`; `failWrites` fails writes only.
+                if (failCode !== false && call.mutationId !== undefined) {
+                    return { body: { error: { code: failCode, message: `mockLunora: writes are failing with ${failCode}` } }, id: call.id ?? index };
+                }
+
+                return {
+                    body: { commitCursor: checkpoint, lastMutationId, result: resolveAnswer(call.functionPath ?? "", call.args ?? {}) },
+                    id: call.id ?? index,
+                };
+            });
+
+            await route.fulfill({ body: JSON.stringify({ results }), contentType: "application/json", status: 200 });
+
+            return;
+        }
+
         const functionPath = body.functionPath ?? "";
 
         // A custom-mutator push carries `x-lunora-client-id` + a monotonic
         // `x-lunora-client-seq`. Advancing this client's watermark and echoing it
         // back is the bookkeeping that lets an optimistic overlay clear — get it
         // wrong and rows sit in a pending state forever, which reads as a Lunora bug
-        // rather than a mock bug. This is the reason this file exists.
+        // rather than a mock bug.
         const headers = request.headers();
         const clientId = headers["x-lunora-client-id"] ?? "";
         const clientSeq = Number.parseInt(headers["x-lunora-client-seq"] ?? "", 10);
@@ -408,8 +416,7 @@ const mockLunora = async (page: MockablePage, options: MockLunoraOptions = {}): 
             watermarks.set(clientId, Math.max(watermarks.get(clientId) ?? 0, clientSeq));
         }
 
-        const answer = functions[functionPath];
-        const result = typeof answer === "function" ? (answer as (args: Record<string, unknown>) => unknown)(body.args ?? {}) : answer;
+        const result = resolveAnswer(functionPath, body.args ?? {});
 
         await route.fulfill({
             body: JSON.stringify({
@@ -438,7 +445,7 @@ const mockLunora = async (page: MockablePage, options: MockLunoraOptions = {}): 
         ws.onMessage((raw) => {
             let message: {
                 id?: string;
-                query?: { functionPath?: string };
+                query?: { args?: Record<string, unknown>; functionPath?: string };
                 shape?: { name?: string };
                 type?: string;
             };
@@ -487,8 +494,7 @@ const mockLunora = async (page: MockablePage, options: MockLunoraOptions = {}): 
                     liveQueries.set(id, { functionPath: message.query?.functionPath ?? "", id, send });
                     send(JSON.stringify({ id, type: "ack" }));
 
-                    const answer = functions[message.query?.functionPath ?? ""];
-                    const data = typeof answer === "function" ? (answer as (args: Record<string, unknown>) => unknown)({}) : (answer ?? []);
+                    const data = resolveAnswer(message.query?.functionPath ?? "", message.query?.args ?? {}) ?? [];
 
                     send(JSON.stringify({ cursor: checkpoint, data, id, type: "data" }));
 

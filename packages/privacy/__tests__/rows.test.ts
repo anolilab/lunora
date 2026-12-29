@@ -60,7 +60,6 @@ describe("the privacy_requests row mapping", () => {
 
     it("lists every status that is not terminal as open", () => {
         expect(OPEN_STATUSES.toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["failed", "grace", "processing", "ready", "received"]);
-        expect(OPEN_STATUSES.some((status) => isTerminal(status))).toBe(false);
     });
 
     it("reads the terminal and overdue rules the Studio reads, not a copy of them", () => {

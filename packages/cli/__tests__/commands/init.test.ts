@@ -49,8 +49,7 @@ describe("lunora init", () => {
         it("routes the four overlay framework names to the overlay path", () => {
             expect.assertions(4);
 
-            // These are the values the docs table documents for `-t`; they used to
-            // be dropped as "unknown template" and silently scaffold React.
+            // The values the docs table documents for `-t`.
             for (const framework of ["react", "solid", "svelte", "vue"]) {
                 expect(resolveTemplateFlag(framework)).toStrictEqual({ vite: framework });
             }
@@ -171,11 +170,8 @@ describe("lunora init", () => {
         it("writes the allowBuilds allowlist for --yes, which never reaches the install offer", async () => {
             expect.assertions(4);
 
-            // The allowlist used to be written INSIDE the install offer, after
-            // `confirm()` returned true — so `--yes`, a non-TTY (CI, an agent) and
-            // "No" at the prompt each produced a project whose very next step,
-            // `pnpm install`, exits 1 with `ERR_PNPM_IGNORED_BUILDS: esbuild,
-            // workerd, …`. It belongs to the scaffold, not to the offer.
+            // The allowlist belongs to the scaffold, not the install offer: `--yes`, a non-TTY or "No" would
+            // otherwise leave `pnpm install` exiting 1 with `ERR_PNPM_IGNORED_BUILDS`.
             //
             // A bare lock file above the target pins `detectPackageManager` to
             // pnpm without making the parent a workspace root (`isWorkspaceRoot`
@@ -458,7 +454,10 @@ describe("lunora init", () => {
             expect(existsSync(join(target, "lunora", "schema.ts"))).toBe(true);
         });
 
-        it("tanstack-start-react template scaffolds router + route entries", async () => {
+        it.each([
+            { adapter: "@lunora/react", framework: "@tanstack/react-start", templateType: "tanstack-start-react" as const },
+            { adapter: "@lunora/solid", framework: "@tanstack/solid-start", templateType: "tanstack-start-solid" as const },
+        ])("$templateType template scaffolds router + route entries", async ({ adapter, framework, templateType }) => {
             expect.assertions(10);
 
             const result = await runInitCommand({
@@ -466,7 +465,7 @@ describe("lunora init", () => {
                 from: templatesRoot,
                 logger: silentLogger(),
                 name: "starter",
-                templateType: "tanstack-start-react",
+                templateType,
             });
 
             expect(result.code).toBe(0);
@@ -482,37 +481,8 @@ describe("lunora init", () => {
 
             const pkg = readFileSync(join(target, "package.json"), "utf8");
 
-            expect(pkg).toContain("@tanstack/react-start");
-            expect(pkg).toContain("@lunora/react");
-            expect(pkg).toContain('"name": "starter"');
-        });
-
-        it("tanstack-start-solid template scaffolds router + route entries", async () => {
-            expect.assertions(10);
-
-            const result = await runInitCommand({
-                cwd: workdir,
-                from: templatesRoot,
-                logger: silentLogger(),
-                name: "starter",
-                templateType: "tanstack-start-solid",
-            });
-
-            expect(result.code).toBe(0);
-
-            const target = join(workdir, "starter");
-
-            expect(existsSync(join(target, "vite.config.ts"))).toBe(true);
-            expect(existsSync(join(target, "src", "router.tsx"))).toBe(true);
-            expect(existsSync(join(target, "src", "routes", "__root.tsx"))).toBe(true);
-            expect(existsSync(join(target, "src", "routes", "index.tsx"))).toBe(true);
-            expect(existsSync(join(target, "lunora", "schema.ts"))).toBe(true);
-            expect(existsSync(join(target, "wrangler.jsonc"))).toBe(true);
-
-            const pkg = readFileSync(join(target, "package.json"), "utf8");
-
-            expect(pkg).toContain("@tanstack/solid-start");
-            expect(pkg).toContain("@lunora/solid");
+            expect(pkg).toContain(framework);
+            expect(pkg).toContain(adapter);
             expect(pkg).toContain('"name": "starter"');
         });
 
@@ -734,11 +704,8 @@ describe("lunora init", () => {
         it("fails instead of reporting success when the template directory holds no files", async () => {
             expect.assertions(3);
 
-            // A template subdirectory that exists but is empty — what a bad
-            // `--ref` / `--source` / template-name typo produces remotely, since
-            // giget drops every entry outside the requested subdir without
-            // throwing. This used to copy 0 files and exit 0 with
-            // "Project initialized!" over an empty project directory.
+            // An empty template subdirectory is what a bad `--ref` / `--source` / name typo produces remotely:
+            // giget drops every entry outside the requested subdir without throwing.
             const emptySource = join(workdir, "empty-templates");
 
             mkdirSync(join(emptySource, "tanstack-start-react"), { recursive: true });
@@ -782,8 +749,7 @@ describe("lunora init", () => {
         it("does not let a $-pattern in the name corrupt {{name}} substitution", async () => {
             expect.assertions(2);
 
-            // `String.replaceAll` interprets `$&` / `$'` in a STRING replacement,
-            // so a name carrying one used to splice the matched text back in.
+            // `String.replaceAll` interprets `$&` / `$'` in a STRING replacement, splicing the matched text back in.
             const errors: string[] = [];
 
             const result = await runInitCommand({

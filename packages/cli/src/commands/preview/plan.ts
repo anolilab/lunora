@@ -192,7 +192,7 @@ const previewNames = (config: PreviewConfig, name: string): { error: string; nam
  * Whether `env.<key>` is the block a preview run wrote: its key, Worker name and marker are all the ones the slug
  * and production name in its marker derive. Any other block, marked or not, is one of the user's environments.
  */
-const isPreviewBlock = (_config: PreviewConfig, key: string, block: PreviewConfig | undefined): boolean => {
+const isPreviewBlock = (key: string, block: PreviewConfig | undefined): boolean => {
     const marker = block?.vars?.[PREVIEW_MARKER_VAR];
     const split = typeof marker === "string" ? marker.lastIndexOf("/") : -1;
 
@@ -217,7 +217,7 @@ const isPreviewBlock = (_config: PreviewConfig, key: string, block: PreviewConfi
  * `name`, else `<name>-<envName>`. An unknown environment is an error that lists the valid ones.
  */
 const environmentConfig = (config: PreviewConfig, envName: string): { config: PreviewConfig; error?: never } | { config?: never; error: string } => {
-    const blocks = Object.entries(config.env ?? {}).filter(([key, block]) => !isPreviewBlock(config, key, block));
+    const blocks = Object.entries(config.env ?? {}).filter(([key, block]) => !isPreviewBlock(key, block));
     const found = blocks.find(([key]) => key === envName)?.[1];
 
     if (found === undefined) {
@@ -239,27 +239,27 @@ const environmentConfig = (config: PreviewConfig, envName: string): { config: Pr
 /** The user's environments that name an `account_id` other than the top level's: previews made with `--env` there live in another account. */
 const accountsOfEnvironments = (config: PreviewConfig): string[] =>
     Object.entries(config.env ?? {})
-        .filter(([key, block]) => !isPreviewBlock(config, key, block))
+        .filter(([key, block]) => !isPreviewBlock(key, block))
         .filter(([, block]) => typeof block.account_id === "string" && block.account_id !== "" && block.account_id !== config.account_id)
         .map(([key]) => key);
 
 /** The name of the resource a preview Worker owns for `binding`. */
 const previewResourceName = (worker: string, binding: string): string => boundedName(`${worker}-${binding}`, NAME_LIMIT);
 
-/**
- * A preview is planned from the top-level config unless `--env` says otherwise. Bindings declared only inside an
- * `env.<name>` (an app that deploys with `--env production`) would be missing from it, leaving a working-looking
- * preview with no database or storage.
- */
 const declaredNames = (key: string, value: unknown): Set<string> => {
     const entries = key === "durable_objects" ? entriesOf((value as { bindings?: unknown } | undefined)?.bindings) : entriesOf(value);
 
     return new Set(entries.map((entry) => String(key === "durable_objects" ? entry.name : entry.binding)));
 };
 
+/**
+ * A preview is planned from the top-level config unless `--env` says otherwise. Bindings declared only inside an
+ * `env.<name>` (an app that deploys with `--env production`) would be missing from it, leaving a working-looking
+ * preview with no database or storage.
+ */
 const envOnlyRefusals = (config: PreviewConfig): string[] =>
     Object.entries(config.env ?? {}).flatMap(([envName, block]) =>
-        isPreviewBlock(config, envName, block)
+        isPreviewBlock(envName, block)
             ? []
             : Object.entries(block as Record<string, unknown>).flatMap(([key, value]) => {
                   const top = (config as Record<string, unknown>)[key];
@@ -304,7 +304,7 @@ const planPreview = (config: PreviewConfig, name: string, fromEnv?: string): { e
     const { environment, worker } = named.names;
 
     // A block this command wrote and an interrupted run left behind is overwritten; any other is the user's.
-    if (config.env?.[environment] !== undefined && !isPreviewBlock(config, environment, config.env[environment])) {
+    if (config.env?.[environment] !== undefined && !isPreviewBlock(environment, config.env[environment])) {
         return { error: `wrangler.jsonc already declares "env.${environment}"; a preview writes that block itself, so name the preview differently` };
     }
 
@@ -482,7 +482,7 @@ const identitiesOf = (block: Record<string, unknown>): string[] => {
 /** Every resource identity and Worker name production's config (top level and every environment) points at. */
 const productionIdentities = (config: PreviewConfig): Set<string> =>
     new Set(
-        [config, ...Object.entries(config.env ?? {}).flatMap(([key, block]) => (isPreviewBlock(config, key, block) ? [] : [block]))].flatMap((block) =>
+        [config, ...Object.entries(config.env ?? {}).flatMap(([key, block]) => (isPreviewBlock(key, block) ? [] : [block]))].flatMap((block) =>
             identitiesOf(block as Record<string, unknown>),
         ),
     );

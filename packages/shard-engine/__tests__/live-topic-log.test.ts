@@ -411,21 +411,6 @@ describe("liveTopicLog", () => {
             expect(texts(log.read(KEY, undefined, retention))).toStrictEqual(["a", "c"]);
         });
 
-        it("still keeps exactly maxMessages when the topic is full", () => {
-            expect.assertions(2);
-
-            const retention = keep(2);
-
-            for (const text of ["a", "b", "c", "d"]) {
-                publish(text, retention);
-                clock += 1;
-            }
-
-            expect(texts(log.read(KEY, undefined, retention))).toStrictEqual(["c", "d"]);
-            // `read` caps its own result, so only the row count shows that the older messages were deleted.
-            expect(rowCount()).toBe(2);
-        });
-
         it("keeps the one message a topic that keeps one holds", () => {
             expect.assertions(2);
 

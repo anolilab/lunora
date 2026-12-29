@@ -141,12 +141,14 @@ const connect = async (url: string, dialect: SqlDialect, schemaOverride?: string
 
     const driver = loadDriver("mysql2/promise", "mysql2", cwd);
     const createConnection = driver.createConnection as (config: string) => Promise<MysqlConnectionLike>;
-    const connection = await createConnection(url);
     const database = schemaOverride ?? databaseFromUrl(url);
 
+    // Checked before the socket opens: a throw after `createConnection` would leave it unclosed.
     if (database === undefined) {
         throw new LunoraError("INTERNAL", "A MySQL connection string must name a database (`mysql://host/<database>`), or pass `--schema`.");
     }
+
+    const connection = await createConnection(url);
 
     return {
         close: async () => {

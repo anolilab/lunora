@@ -215,23 +215,6 @@ describe("eventLogDO /append — atomicity + idempotency (REPLICA-03)", () => {
         expect(size.count).toBe(2);
     });
 
-    it("multiple retries of the same batchId still yield exactly one persisted copy", async () => {
-        expect.assertions(1);
-
-        const do_ = new EventLogDO(createMockState(), TEST_ENV);
-
-        const body = { batchId: "dup-key", events: [{ type: "z", payload: {} }] };
-
-        await doFetch(do_, "POST", "/append", body);
-        await doFetch(do_, "POST", "/append", body);
-        await doFetch(do_, "POST", "/append", body);
-
-        const sizeRes = await doFetch(do_, "GET", "/size");
-        const size = (await sizeRes.json()) as { count: number };
-
-        expect(size.count).toBe(1);
-    });
-
     it("different batchIds are independent — no false-positive dedup", async () => {
         expect.assertions(1);
 

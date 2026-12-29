@@ -26,6 +26,8 @@ interface CascadeNode {
     capNote: string | undefined;
     /** Child impact nodes (tables the deletes cascade or block to). */
     children: CascadeNode[];
+    /** The count read threw: zero rows here means unknown, not empty. */
+    countFailed: boolean;
     /** Whether the relation is declared `restrict`; it blocks only when rows use it. */
     isRestrict: boolean;
     /** The relation that caused this node to appear (undefined for the root). */
@@ -69,7 +71,7 @@ const rowStyle = (depth: number): { paddingLeft: number } => {
  * Whether a node stops the delete: a restrict relation that rows actually use. A
  * count that failed reads as zero rows but carries a note, and still warns.
  */
-const blocksDelete = (node: CascadeNode): boolean => node.isRestrict && (node.rowCount > 0 || node.capNote !== undefined);
+const blocksDelete = (node: CascadeNode): boolean => node.isRestrict && (node.rowCount > 0 || node.countFailed);
 
 /** The restrict badge, which only claims to block the delete when it does. */
 const RestrictBadge = ({ blocks, table }: { blocks: boolean; table: string }): ReactElement => (
@@ -172,20 +174,17 @@ const fetchRelatedRows = async (
     column: string,
     rowId: string,
     readPage: (t: string, c: string, v: string) => Promise<TablePage>,
-): Promise<{ capNote: string | undefined; rowCount: number; rowIds: string[] }> => {
+): Promise<{ capNote: string | undefined; countFailed: boolean; rowCount: number; rowIds: string[] }> => {
     try {
         const page = await readPage(table, column, rowId);
-        // One pass: `.map().filter(Boolean)` walked the page twice and, worse, did
-        // not narrow away the empty ids — `flatMap` does both.
         const rowIds = page.rows.flatMap((r) => extractRowId(r) || []).slice(0, MAX_ROWS_PER_TABLE);
-        // This read runs the COUNT (no `skipCount`), so `total` is present; the
-        // `?? 0` only satisfies the now-optional `TablePage.total` type.
+        // This read runs the COUNT, so `total` is present; `?? 0` only satisfies its optional type.
         const total = page.total ?? 0;
         const capNote = total > MAX_ROWS_PER_TABLE ? `showing first ${MAX_ROWS_PER_TABLE.toString()} of ${total.toString()}` : undefined;
 
-        return { capNote, rowCount: total, rowIds };
+        return { capNote, countFailed: false, rowCount: total, rowIds };
     } catch {
-        return { capNote: "count unavailable", rowCount: 0, rowIds: [] };
+        return { capNote: "count unavailable", countFailed: true, rowCount: 0, rowIds: [] };
     }
 };
 
@@ -207,8 +206,10 @@ const resolveCascadeNode = async (
     readPage: (t: string, c: string, v: string) => Promise<TablePage>,
 ): Promise<CascadeNode> => {
     // Root node (the row being deleted) vs a related child node.
-    const { capNote, rowCount, rowIds } =
-        relation === undefined ? { capNote: undefined, rowCount: 1, rowIds: [rowId] } : await fetchRelatedRows(table, relation.field, rowId, readPage);
+    const { capNote, countFailed, rowCount, rowIds } =
+        relation === undefined
+            ? { capNote: undefined, countFailed: false, rowCount: 1, rowIds: [rowId] }
+            : await fetchRelatedRows(table, relation.field, rowId, readPage);
 
     const isRestrict = relation?.onDelete === "restrict";
     const children: CascadeNode[] = [];
@@ -230,7 +231,7 @@ const resolveCascadeNode = async (
                 const child = await resolveCascadeNode(childRelation.table, id, childRelation, cascadeMap, visited, depth + 1, readPage);
                 /* eslint-enable no-await-in-loop */
 
-                if (child.rowCount > 0 || depth === 0) {
+                if (child.rowCount > 0 || child.countFailed || depth === 0) {
                     children.push(child);
                 }
             }
@@ -247,7 +248,7 @@ const resolveCascadeNode = async (
         finalCapNote = capNote === undefined ? depthCapSuffix : `${capNote}; ${depthCapSuffix}`;
     }
 
-    return { capNote: finalCapNote, children, isRestrict, relation, rowCount, rowIds, table };
+    return { capNote: finalCapNote, children, countFailed, isRestrict, relation, rowCount, rowIds, table };
 };
 
 /**
@@ -277,17 +278,6 @@ const CascadePreviewDialog = ({ onClose, onConfirm, readPage, rowId, schema, tab
                 setError(null);
 
                 const cascadeMap = buildCascadeMap(schema);
-                const hasRelations = (cascadeMap.get(table) ?? []).length > 0;
-
-                if (!hasRelations) {
-                    if (!cancelled) {
-                        setRootNode({ capNote: undefined, children: [], isRestrict: false, relation: undefined, rowCount: 1, rowIds: [rowId], table });
-                        setLoading(false);
-                    }
-
-                    return;
-                }
-
                 const node = await resolveCascadeNode(table, rowId, undefined, cascadeMap, new Set<string>(), 0, readPage);
 
                 if (!cancelled) {

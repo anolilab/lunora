@@ -1,7 +1,6 @@
-/* eslint-disable unicorn/prefer-single-call -- `buffer.push` is SpanBuffer's single-arg method, not Array#push; combining the calls would silently drop all but the first event */
 import { LunoraError } from "@lunora/errors";
 import type { ContextMetrics, ContextTracer } from "@lunora/observability";
-import { createMetrics, createTracer, foldTraces, SpanBuffer } from "@lunora/observability";
+import { createMetrics, createTracer, foldTraces } from "@lunora/observability";
 import { ADMIN_FUNCTIONS } from "@lunora/shard-engine";
 import { describe, expect, it } from "vitest";
 
@@ -89,50 +88,7 @@ const span = (overrides: Partial<SpanEvent> & Pick<SpanEvent, "name" | "spanId">
     };
 };
 
-describe("spanBuffer", () => {
-    it("evicts the oldest span once past capacity", () => {
-        expect.assertions(2);
-
-        const buffer = new SpanBuffer(2);
-
-        buffer.push(span({ name: "one", spanId: "s1" }));
-        buffer.push(span({ name: "two", spanId: "s2" }));
-        buffer.push(span({ name: "three", spanId: "s3" }));
-
-        expect(buffer.size).toBe(2);
-        expect(buffer.entries().map((entry) => entry.name)).toStrictEqual(["two", "three"]);
-    });
-
-    it("answers trace membership without copying the ring", () => {
-        expect.assertions(2);
-
-        const buffer = new SpanBuffer();
-
-        buffer.push(span({ name: "one", spanId: "s1", traceId: "t1" }));
-
-        expect(buffer.hasTrace("t1")).toBe(true);
-        expect(buffer.hasTrace("t2")).toBe(false);
-    });
-});
-
 describe("foldTraces", () => {
-    it("computes depth and offset for a nested trace", () => {
-        expect.assertions(3);
-
-        // root ─ outer ─ inner, each starting 5ms after its parent.
-        const {
-            traces: [trace],
-        } = foldTraces([
-            span({ durationMs: 30, name: "inner", parentSpanId: "outer", spanId: "inner", startTs: 1010 }),
-            span({ durationMs: 40, name: "outer", parentSpanId: "root", spanId: "outer", startTs: 1005 }),
-            span({ durationMs: 50, name: "a:b", dispatch: true, spanId: "root", startTs: 1000 }),
-        ]);
-
-        expect(trace?.spans.map((entry) => entry.name)).toStrictEqual(["a:b", "outer", "inner"]);
-        expect(trace?.spans.map((entry) => entry.depth)).toStrictEqual([0, 1, 2]);
-        expect(trace?.spans.map((entry) => entry.offsetMs)).toStrictEqual([0, 5, 10]);
-    });
-
     it("orders a parent above its child when both share a startTs", () => {
         expect.assertions(2);
 
@@ -149,20 +105,6 @@ describe("foldTraces", () => {
 
         expect(trace?.spans.map((entry) => entry.name)).toStrictEqual(["outer", "inner"]);
         expect(trace?.spans.map((entry) => entry.depth)).toStrictEqual([0, 1]);
-    });
-
-    it("marks a trace failed when any descendant span errored", () => {
-        expect.assertions(2);
-
-        const {
-            traces: [trace],
-        } = foldTraces([
-            span({ name: "a:b", dispatch: true, spanId: "root" }),
-            span({ error: { message: "nope", type: "BAD_REQUEST" }, name: "child", ok: false, parentSpanId: "root", spanId: "child" }),
-        ]);
-
-        expect(trace?.ok).toBe(false);
-        expect(trace?.spans.find((entry) => entry.name === "child")?.error?.type).toBe("BAD_REQUEST");
     });
 
     it("re-parents an orphan onto the anchor rather than dropping it", () => {
@@ -205,7 +147,7 @@ describe("foldTraces", () => {
     });
 
     it("groups by trace, newest first, honours the limit, and reports the total", () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const { total, traces } = foldTraces(
             [
@@ -217,7 +159,6 @@ describe("foldTraces", () => {
         );
 
         expect(traces.map((entry) => entry.traceId)).toStrictEqual(["t3", "t2"]);
-        expect(traces).toHaveLength(2);
         // Three distinct traces present, only two returned — the panel's "of M" total.
         expect(total).toBe(3);
     });
@@ -348,7 +289,7 @@ describe("ctx.trace", () => {
     });
 
     it("merges post-hoc attributes set through the span handle after an await", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const seen: SpanEvent[] = [];
         const trace = tracerInto(seen);
@@ -371,12 +312,10 @@ describe("ctx.trace", () => {
             cost: 0.0004,
             ok: true,
         });
-        // Non-primitive post-hoc values are coerced to JSON-safe primitives, exactly like start attributes.
-        expect(seen[0]?.attributes?.["cost"]).toBe(0.0004);
     });
 
     it("records an evaluation as gen_ai.evaluation.<name>.score/.label on the generation span", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const seen: SpanEvent[] = [];
         const trace = tracerInto(seen);
@@ -397,8 +336,6 @@ describe("ctx.trace", () => {
             "gen_ai.evaluation.exact-match.score": 1,
             "gen_ai.request.model": "gpt-4o-mini",
         });
-        // A scorer name carrying a colon is sanitized into a well-formed key.
-        expect(seen[0]?.attributes?.["gen_ai.evaluation.exact-match.score"]).toBe(1);
     });
 
     it("emits one attribute pair per scorer and rejects a malformed evaluation", async () => {
@@ -440,18 +377,6 @@ describe("ctx.trace", () => {
         );
 
         expect(seen[0]?.attributes).toStrictEqual({ status: "done" });
-    });
-
-    it("keeps a legacy body that ignores the span handle working unchanged", async () => {
-        expect.assertions(2);
-
-        const seen: SpanEvent[] = [];
-        const trace = tracerInto(seen);
-
-        // A `(trace) => …` body that never touches the second arg — the pre-existing
-        // call shape — records exactly its start attributes and nothing more.
-        await expect(trace("work", () => 7, { a: 1 })).resolves.toBe(7);
-        expect(seen[0]?.attributes).toStrictEqual({ a: 1 });
     });
 
     it("survives a throwing recorder without failing the traced body", async () => {

@@ -1,12 +1,15 @@
 import type { VectorIndexSummary, VectorQueryMatch } from "@lunora/client";
+import type { LunoraAdminClient } from "@lunora/client/admin";
 import type { ReactElement } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
 import { EmptyState } from "../../components/ui/empty-state";
+import { Icon } from "../../components/ui/icon";
 import { Input } from "../../components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
+import useSelectableList from "../../hooks/use-selectable-list";
 import useStudioClient from "../../hooks/use-studio-client";
 import { useT } from "../../i18n/i18n-context";
 import { errorMessage, fireAndForget, formatCell } from "../../lib/internal";
@@ -128,6 +131,10 @@ const VectorMatches = ({ matches }: { readonly matches: ReadonlyArray<VectorQuer
     );
 };
 
+const listIndexes = (client: LunoraAdminClient): Promise<VectorIndexSummary[]> => client.listVectorIndexes();
+
+const nameOf = (index: VectorIndexSummary): string => index.name;
+
 /**
  * **Vector index browser**. Lists every Vectorize index the schema
  * declares (via the generated `LUNORA_VECTOR_INDEXES` registry — Vectorize can't
@@ -143,9 +150,7 @@ export const VectorBrowser = ({ loadIndexes, runQuery }: VectorBrowserProps = {}
     const client = useStudioClient();
     const t = useT();
 
-    const [indexes, setIndexes] = useState<VectorIndexSummary[] | null>(null);
-    const [error, setError] = useState<null | string>(null);
-    const [selected, setSelected] = useState<null | string>(null);
+    const { error, items: indexes, selected, setSelected } = useSelectableList(loadIndexes ?? listIndexes, nameOf);
 
     const [queryText, setQueryText] = useState<string>("");
     const [matches, setMatches] = useState<VectorQueryMatch[] | null>(null);
@@ -155,33 +160,6 @@ export const VectorBrowser = ({ loadIndexes, runQuery }: VectorBrowserProps = {}
     // longer the latest was superseded, so its matches (another index's rows)
     // must not render under the current selection.
     const searchSeq = useRef(0);
-
-    useEffect(() => {
-        const token = { cancelled: false };
-
-        fireAndForget(
-            (async (): Promise<void> => {
-                try {
-                    const result = await (loadIndexes ?? (() => client.listVectorIndexes()))();
-
-                    if (!token.cancelled) {
-                        setIndexes(result);
-                        setError(null);
-                        setSelected((current) => current ?? result[0]?.name ?? null);
-                    }
-                } catch (error_) {
-                    if (!token.cancelled) {
-                        setIndexes(null);
-                        setError(errorMessage(error_));
-                    }
-                }
-            })(),
-        );
-
-        return () => {
-            token.cancelled = true;
-        };
-    }, [client, loadIndexes]);
 
     const selectedIndex = indexes?.find((index) => index.name === selected) ?? null;
 
@@ -249,19 +227,7 @@ export const VectorBrowser = ({ loadIndexes, runQuery }: VectorBrowserProps = {}
             {indexes !== null && indexes.length === 0 && (
                 <EmptyState
                     description={t("Indexes declared with .vectorize() or defineVectorIndex() appear here.")}
-                    icon={
-                        <svg
-                            aria-hidden="true"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={1.6}
-                            viewBox="0 0 24 24"
-                        >
-                            <path d="M4 7l8-4 8 4-8 4-8-4Zm0 5 8 4 8-4M4 17l8 4 8-4" />
-                        </svg>
-                    }
+                    icon={<Icon d="M4 7l8-4 8 4-8 4-8-4Zm0 5 8 4 8-4M4 17l8 4 8-4" />}
                     testId="vector-empty"
                     title={t("No vector indexes.")}
                 />

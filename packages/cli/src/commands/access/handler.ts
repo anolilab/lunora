@@ -1,7 +1,7 @@
 import type { AccessOAuthDeps, SignInStatus } from "../../util/access-oauth";
 import { AccessOAuthError, listSignIns, login, logout } from "../../util/access-oauth";
 import type { CommandHandler } from "../../util/command";
-import { defineHandler } from "../../util/command";
+import { defineHandler, failure } from "../../util/command";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { AccessOptions } from "./index";
@@ -21,12 +21,6 @@ interface AccessCommandResult {
     data?: { origins?: string[]; signIns?: SignInStatus[] };
     error?: string;
 }
-
-const failure = (logger: Logger, error: string, code: number): AccessCommandResult => {
-    logger.error(error);
-
-    return { code, error };
-};
 
 const runLogin = async ({ argument, clientId, deps, env = process.env, logger }: AccessCommandInputs): Promise<AccessCommandResult> => {
     const [, url, ...extra] = argument;

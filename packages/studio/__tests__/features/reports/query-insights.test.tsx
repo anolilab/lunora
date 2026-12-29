@@ -12,7 +12,6 @@ const makeStat = (over: Partial<EnrichedQueryStat> & { normalizedSql: string }):
         rowsWritten: 0,
         totalDurationMs: 0,
         ...over,
-        normalizedSql: over.normalizedSql,
     };
 };
 
@@ -33,8 +32,6 @@ const THREE_ROWS = [
 ];
 
 const ONE_EXPAND_STAT = [makeStat({ avgDurationMs: 10, execCount: 3, normalizedSql: "SELECT id FROM users WHERE id = ?" })];
-
-const ONE_SORT_STAT = [makeStat({ avgDurationMs: 10, normalizedSql: "SELECT * FROM t" })];
 
 describe("queryInsights", () => {
     it("shows empty state when queryStats is empty", () => {
@@ -90,8 +87,16 @@ describe("queryInsights", () => {
     it("renders the sort control", () => {
         expect.assertions(1);
 
-        render(<QueryInsights queryStats={ONE_SORT_STAT} />);
+        render(<QueryInsights queryStats={ONE_STAT} />);
 
         expect(screen.getByTestId("qi-sort")).toBeDefined();
+    });
+
+    it("shows an em dash for a zero duration, like the metrics overview", () => {
+        expect.assertions(1);
+
+        render(<QueryInsights queryStats={[makeStat({ avgDurationMs: 0, normalizedSql: "SELECT 1", totalDurationMs: 0 })]} />);
+
+        expect(document.body.textContent).not.toContain("0μs");
     });
 });

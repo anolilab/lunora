@@ -7,32 +7,9 @@ import { AuthUIProvider, SignInCard } from "../../src/react";
 import { bareClient, fakeNav } from "../fake-client";
 
 /**
- * Plan 278 (c) — measured, not fixed.
- *
- * `provider.tsx`'s `core` memo keys on `discoveryKey`, so the arrival of the
- * server's `/ui-config` answer rebuilds every controller memoized on it from
- * `initialState()` — including whatever the user already typed. The mechanism
- * is certain (see `provider.tsx`'s `discoveryKey` comment); this test pins the
- * measured* window instead of "fixing" it, per plan 278 §5 S3.
- *
- * Why "accept" rather than fix A (stable accessor) or fix B (re-seed): the
- * request is a same-origin GET fired on provider mount (`provider.tsx:131`),
- * so on a healthy deployment it resolves in the tens-of-milliseconds range —
- * well before a human reads a label, moves focus, and types. The realistic
- * risk window is therefore narrow for manual typing. It is *not* narrow for a
- * password manager's autofill, which can land within the same tick as mount —
- * that case can still lose a race with the network. Both fix directions carry
- * their own cost: fix A threads an accessor through `ControllerContext`'s
- * public field shape (a ripple through every controller and all five ports —
- * flagged as a plan 278 §8 STOP condition on its own); fix B needs a generic
- * `seed`/`hydrate` seam on `Controller` that would have to make sense for
- * every domain controller's state shape, not just form fields (a resource
- * controller's in-flight loading state, an upload controller's `File` handle,
- * …). Neither is a change to make inside this plan without a wider design
- * pass, so (c) is accepted here: this test documents the trade-off rather
- * than asserting a bug, and the same note lives beside `discoveryKey` in
- * `provider.tsx`. A follow-up plan is the right place to revisit fix A/B if
- * the autofill case turns out to matter in practice.
+ * Pins an accepted trade-off: a late `/ui-config` answer rebuilds every
+ * controller, clearing what the user already typed. The reasoning lives beside
+ * `discoveryKey` in `react/provider.tsx`.
  */
 describe("discovery rebuild vs in-flight form state (documented trade-off, not a regression)", () => {
     afterEach(() => {

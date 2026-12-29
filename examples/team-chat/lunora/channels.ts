@@ -4,15 +4,8 @@ import { rateLimit } from "lunorash/ratelimit";
 import type { Doc as Document_, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { mutation, query, v } from "./_generated/server";
+import { byUser, mutationLimiter } from "./limits";
 import { requireMember } from "./membership";
-import { makeRateLimiter } from "./ratelimit/schema";
-
-/**
- * Everyone here is signed in, so limits are keyed by user rather than by IP —
- * one person on a shared network must not be able to exhaust another's budget.
- */
-const mutationLimiter = (ctx: MutationCtx) => makeRateLimiter(ctx);
-const byUser = { key: (ctx: { auth: { userId?: string | null }; ip?: string }): string => ctx.auth.userId ?? ctx.ip ?? "anon" };
 
 /** Root-scoped, so no shard key: this is the list you read before you know which channel you want. */
 export const list = query.query(async ({ ctx }): Promise<Document_<"channels">[]> => {

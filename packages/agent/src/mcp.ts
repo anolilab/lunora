@@ -59,13 +59,6 @@ interface McpToolsOptions {
      */
     client?: McpClientLike;
 
-    /**
-     * A stdio command. NOT supported in the Workers runtime (stdio transports
-     * cannot run in workerd) — passing it throws unless a `client` is injected.
-     * Present so the intent is explicit rather than silently unsupported.
-     */
-    command?: string;
-
     /** Identify this client to the server on connect. Default `"lunora-agent"`. */
     name?: string;
 
@@ -156,13 +149,6 @@ const adaptMcpTool = (
 
 /** Open an MCP client for `url` over the requested transport (Streamable HTTP by default). */
 const connectClient = async (options: McpToolsOptions): Promise<McpClientLike> => {
-    if (options.command !== undefined) {
-        throw new LunoraError(
-            "INTERNAL",
-            "@lunora/agent: mcpTools `command` (stdio transport) cannot run in the Workers runtime — pass a `url` for an HTTP/SSE MCP server, or inject a connected `client`",
-        );
-    }
-
     if (options.url === undefined) {
         throw new LunoraError("INTERNAL", "@lunora/agent: mcpTools requires a `url` (an HTTP/SSE MCP server) or an injected `client`");
     }

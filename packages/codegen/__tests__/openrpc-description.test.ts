@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,7 +29,6 @@ describe("doc comments on a registration", () => {
     beforeEach(() => {
         workdir = mkdtempSync(join(tmpdir(), "lunora-openrpc-description-"));
         cpSync(join(fixtureRoot, "lunora"), join(workdir, "lunora"), { recursive: true });
-        mkdirSync(join(workdir, "lunora"), { recursive: true });
         writeFileSync(
             join(workdir, "lunora", "notes.ts"),
             `import { mutation, query } from "@lunora/server";

@@ -238,12 +238,11 @@ ${vectorsBuild}${everyContextBuild}${containersBuild}${workflowsBuild}${queuesBu
             // Every kind but \`query\` is wrapped, because \`runMutationTransaction\`
             // is installed on \`ctx.runMutation\` for every kind but \`query\`: a
             // STREAM ctx, and an admin/lifecycle ctx with no registered kind at all,
-            // both get the BEGIN/COMMIT span for a mutation they compose, and used
-            // to get it with the deferral missing — so that mutation's job reached
-            // the SchedulerDO while its transaction was still open, and survived the
-            // rollback. A query cannot host a mutation handler (\`dispatchRun\`
-            // refuses it) and its ctx is built on the hot subscription path, so it
-            // stays unwrapped.
+            // both get the BEGIN/COMMIT span for a mutation they compose, and need its
+            // deferral too, or that mutation's job reaches the SchedulerDO while its
+            // transaction is still open and survives the rollback. A query cannot host a
+            // mutation handler (\`dispatchRun\` refuses it) and its ctx is built on the hot
+            // subscription path, so it stays unwrapped.
             //
             // Wrapped OUTSIDE the read-stamping facade so \`get\`/\`list\` stay stamped.
             //

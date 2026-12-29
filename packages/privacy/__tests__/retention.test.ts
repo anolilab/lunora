@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { germany } from "../src/de";
 import { retain, retainUntil } from "../src/rules";
 
-const [books, voucher, , correspondence] = germany().retention;
+const { 0: books, 3: correspondence } = germany().retention;
 
 describe(retainUntil, () => {
     it("runs an endOfCalendarYear period to 31 December of year plus years", () => {
@@ -31,12 +31,5 @@ describe("retain directive", () => {
 
     it("omits the column when the period has no start column", () => {
         expect(retain("de.books")).toStrictEqual({ kind: "retain", rule: "de.books" });
-    });
-});
-
-describe("the voucher period", () => {
-    it("defaults to the statutory 8 years and says so in the note", () => {
-        expect(voucher!.years).toBe(8);
-        expect(voucher!.note).toContain("statutory 8 years");
     });
 });

@@ -47,9 +47,6 @@ const STATUS_VARIANT: Readonly<Record<RequestStatus, StatusBadgeVariant>> = {
     restored: "outline",
 };
 
-/** Human-readable deadline cell: the extended date when one is set, otherwise a dash. */
-const formatOptionalTimestamp = (value: null | number | undefined): string => formatTimestamp(value ?? undefined, "—");
-
 interface PrivacyRequestRowViewProps {
     readonly asOf: number;
     readonly onRetry: (id: string) => void;
@@ -73,7 +70,7 @@ const PrivacyRequestRowView = ({ asOf, retrying, row, onRetry }: PrivacyRequestR
             </TableCell>
             <TableCell>{formatTimestamp(row.receivedAt)}</TableCell>
             <TableCell>{formatTimestamp(row.dueAt)}</TableCell>
-            <TableCell>{formatOptionalTimestamp(row.extendedDueAt)}</TableCell>
+            <TableCell>{formatTimestamp(row.extendedDueAt, "—")}</TableCell>
             <TableCell>
                 {overdue && (
                     <Badge data-testid="privacy-overdue" variant="destructive">

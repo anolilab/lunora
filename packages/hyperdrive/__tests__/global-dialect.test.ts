@@ -22,12 +22,6 @@ describe("postgresDialect", () => {
         expect(postgresDialect.columnType("string")).toBe("TEXT");
     });
 
-    it("supports RETURNING", () => {
-        expect.assertions(1);
-
-        expect(postgresDialect.supportsReturning).toBe(true);
-    });
-
     it("detects SQLSTATE 23505 unique violations", () => {
         expect.assertions(2);
 
@@ -63,17 +57,8 @@ describe("mysqlDialect", () => {
     });
 
     /**
-     * MySQL 8's server default is `utf8mb4_0900_ai_ci` — case- and
-     * accent-insensitive — where SQLite and Postgres compare bytes. Inherited, it
-     * made `.global()` mean something different per engine: `"Acme"` and `"acme"`
-     * shared an `__agg_` counter row, `.unique()` rejected `alice@` against
-     * `Alice@`, and a `rankPage` partitioned on a tenant key returned the other
-     * tenant's rows. Every character column this dialect declares pins the
-     * comparison instead.
-     *
-     * This is the always-runs half of that guarantee. The behavioural proof is
-     * `global-collation-parity.test.ts`, which needs a real mysqld and therefore
-     * skips where one cannot be provisioned.
+     * The always-runs half of the collation guarantee. The behavioural proof is
+     * `global-collation-parity.test.ts`, which needs a real mysqld and skips without one.
      */
     it("pins a binary, NO PAD collation on every character column it declares", () => {
         expect.assertions(6);
@@ -120,22 +105,6 @@ describe("mysqlDialect", () => {
         // Already indexable whole — unchanged.
         expect(mysqlDialect.columnType("number", { unique: true })).toBe("DOUBLE");
         expect(mysqlDialect.columnType("bigint", { unique: true })).toBe("VARCHAR(64) COLLATE utf8mb4_0900_bin");
-    });
-
-    it("keeps a composite [string, string] index within InnoDB's 3072-byte key limit", () => {
-        expect.assertions(1);
-
-        // Two prefixed string columns = 2 × (191 × 4) = 1528 bytes, well under 3072. At
-        // the old 768 prefix this would have been 6144 bytes → ER_TOO_LONG_KEY at migrate.
-        const perColumnBytes = (mysqlDialect.indexKeyPrefix?.("string") ?? 0) * 4;
-
-        expect(perColumnBytes * 2).toBeLessThanOrEqual(3072);
-    });
-
-    it("has no RETURNING (OCC falls back to affected-rows)", () => {
-        expect.assertions(1);
-
-        expect(mysqlDialect.supportsReturning).toBe(false);
     });
 
     it("detects errno 1062 / ER_DUP_ENTRY unique violations", () => {

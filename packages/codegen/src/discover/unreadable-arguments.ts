@@ -98,7 +98,7 @@ const declaresUnreadableArguments = (call: CallExpression, receiver: TsNode | un
     return opaque || objects.some((object) => Object.values(parseObjectShape(object)).some((validator) => holdsUnresolvedShape(validator)));
 };
 
-/** The `[exportName, line]` of every procedure in one file whose declared args could not be read. */
+/** The findings for every procedure in one file whose declared args could not be read. */
 const fileFindings = (source: SourceFile, relativePath: string): Finding[] => {
     const findings: Finding[] = [];
 
@@ -135,7 +135,7 @@ const discoverUnreadableArguments = (project: Project, lunoraDirectory: string, 
     for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
         // Only files the discovery pass already loaded — never add one here, so
         // this stays a read over work that has been done.
-        const source: SourceFile | undefined = project.getSourceFile(filePath);
+        const source = project.getSourceFile(filePath);
 
         if (source !== undefined) {
             findings.push(...fileFindings(source, lunoraRelativePath(lunoraDirectory, filePath)));

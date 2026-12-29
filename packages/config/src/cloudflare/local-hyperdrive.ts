@@ -19,9 +19,9 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { relative } from "node:path";
+import { join, relative } from "node:path";
 
-import join from "../path";
+import { isProcessAlive } from "./dev-config";
 import { findWranglerFile, readWranglerJsonc } from "./wrangler-path";
 
 /** Wrangler's variable for a binding's local database; the `WRANGLER_` spelling is its deprecated twin. */
@@ -154,19 +154,8 @@ const directoryNameFor = (binding: string): string => {
     return safe === binding ? binding : `${safe}-${createHash("sha256").update(binding).digest("hex").slice(0, 8)}`;
 };
 
-/** Whether a process id is running. `EPERM` means it exists but belongs to someone else. */
-const isProcessAlive = (pid: number): boolean => {
-    try {
-        process.kill(pid, 0);
-
-        return true;
-    } catch (error) {
-        return (error as NodeJS.ErrnoException).code === "EPERM";
-    }
-};
-
 /** What taking a data directory's lock came to: the release to call on stop, or the process that holds it. */
-type DirectoryLock = { holder: number } | { release: () => void };
+type DirectoryLock = { holder: number | undefined } | { release: () => void };
 
 /**
  * Whether the project's only SQL driver is `mysql2`: then the embedded Postgres cannot back its
@@ -227,6 +216,12 @@ const readHolder = (lockPath: string): LockHolder => {
         return { kind: (error as NodeJS.ErrnoException).code === "ENOENT" ? "gone" : "unreadable", pid: -1, token: "" };
     }
 };
+
+/** The pid a lock names, or `undefined` when the file was unreadable, garbage or gone. */
+const knownPid = (holder: LockHolder): number | undefined => (holder.kind === "pid" ? holder.pid : undefined);
+
+/** The warning's pid clause, empty when no pid is known. */
+const describeHolder = (pid: number | undefined): string => (pid === undefined ? "" : ` (pid ${String(pid)})`);
 
 /** Whether the lock names another process that is running. */
 const isOtherLiveProcess = (holder: LockHolder): boolean => holder.kind === "pid" && holder.pid !== process.pid && isProcessAlive(holder.pid);
@@ -318,7 +313,7 @@ const lockDirectory = (lockPath: string): DirectoryLock => {
             const holder = readHolder(lockPath);
 
             if (holder.kind === "unreadable" || isOtherLiveProcess(holder)) {
-                return { holder: holder.pid };
+                return { holder: knownPid(holder) };
             }
 
             // Gone: the next attempt takes it. Otherwise it is stale: its process has gone, it is not a pid,
@@ -330,7 +325,7 @@ const lockDirectory = (lockPath: string): DirectoryLock => {
             }
         }
 
-        return { holder: readHolder(lockPath).pid };
+        return { holder: knownPid(readHolder(lockPath)) };
     } finally {
         rmSync(mine, { force: true });
     }
@@ -495,7 +490,7 @@ const startLocalHyperdrive = async (options: StartLocalHyperdriveOptions): Promi
 
             if ("holder" in lock) {
                 options.onWarning?.(
-                    `Hyperdrive binding "${binding}": another process (pid ${String(lock.holder)}) has its embedded Postgres open, so \`ctx.sql\` will fail to connect here. Stop it, or set ${variableFor(binding)} to use a database of your own.`,
+                    `Hyperdrive binding "${binding}": another process${describeHolder(lock.holder)} has its embedded Postgres open, so \`ctx.sql\` will fail to connect here. Stop it, or set ${variableFor(binding)} to use a database of your own.`,
                 );
                 makeUnavailable(binding);
 

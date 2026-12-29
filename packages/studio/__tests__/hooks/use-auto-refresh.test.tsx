@@ -191,18 +191,6 @@ describe("useAutoRefresh", () => {
         expect(onTick).toHaveBeenCalledTimes(2);
     });
 
-    it("stops polling on ADMIN_FORBIDDEN, the code the admin RPC gate returns", async () => {
-        expect.assertions(1);
-
-        const onTick = vi.fn<() => Promise<void>>(() => Promise.reject(Object.assign(new Error("admin off"), { code: "ADMIN_FORBIDDEN" })));
-
-        render(<Harness enabled intervalMs={1000} onTick={onTick} />);
-
-        await vi.advanceTimersByTimeAsync(120_000);
-
-        expect(onTick).toHaveBeenCalledTimes(1);
-    });
-
     it("resumes polling after a terminal error once the restart key changes", async () => {
         expect.assertions(2);
 

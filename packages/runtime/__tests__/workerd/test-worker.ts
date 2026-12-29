@@ -99,14 +99,7 @@ class TestShardDO extends DurableObject<Env> {
 
 // Custom routes exercised by the workerd suite.
 const healthzRoute: Route = () => new Response("ok", { status: 200 });
-const echoMethodRoute: Route = (request) =>
-    Response.json(
-        { method: request.method, path: new URL(request.url).pathname },
-        {
-            headers: { "content-type": "application/json" },
-            status: 200,
-        },
-    );
+const echoMethodRoute: Route = (request) => Response.json({ method: request.method, path: new URL(request.url).pathname });
 const throwsLunoraRoute: Route = () => {
     throw new LunoraError("nope", { code: "FORBIDDEN", status: 403 });
 };

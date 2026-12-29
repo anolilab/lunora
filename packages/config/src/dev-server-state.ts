@@ -21,9 +21,9 @@
  * can report the crash reads it; any other record is removed.
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { atomicWrite } from "./atomic-write";
-import join from "./path";
 
 /** Directory holding per-checkout Lunora state (gitignored by convention). */
 const DEV_STATE_DIR = ".lunora";
@@ -503,23 +503,6 @@ interface ClaimDevServerStateResult {
 }
 
 /**
- * Atomically claim `.lunora/dev.json` for a starting dev server. Unlike
- * {@link writeDevServerState}, the create is exclusive (`wx`), which closes
- * the check-then-write race where two near-simultaneous starts both read "no
- * server", both spawn, and the second silently clobbers the first's record —
- * leaving `dev stop` blind to the survivor. On losing the race to a LIVE
- * server the claim fails with that record; a stale incumbent is cleared and
- * the claim retried. Still best-effort on I/O errors: an unwritable checkout
- * degrades to the plain (non-exclusive) write, never a crash.
- *
- * `supersedePid` names ONE live record this claim may replace instead of
- * losing to: the provisional record a parent CLI wrote before spawning this
- * server (handed down via {@link DEV_HANDOFF_ENV}). A provisional record whose
- * `launcherPid` is that parent is replaced too, whichever pid it carries now.
- * Any other live record still wins.
- */
-
-/**
  * Resolve an exclusive-create conflict for {@link claimDevServerState}:
  * someone holds the file. Live (and not us) → they won — unless it is the
  * provisional record this claim was spawned to supersede. `undefined` means
@@ -559,6 +542,22 @@ const resolveClaimConflict = (projectRoot: string, state: StampedDevServerState,
     return { ok: writeDevServerState(projectRoot, { ...state, tunnelUrl: state.tunnelUrl ?? existing.tunnelUrl }) !== undefined };
 };
 
+/**
+ * Atomically claim `.lunora/dev.json` for a starting dev server. Unlike
+ * {@link writeDevServerState}, the create is exclusive (`wx`), which closes
+ * the check-then-write race where two near-simultaneous starts both read "no
+ * server", both spawn, and the second silently clobbers the first's record —
+ * leaving `dev stop` blind to the survivor. On losing the race to a LIVE
+ * server the claim fails with that record; a stale incumbent is cleared and
+ * the claim retried. Still best-effort on I/O errors: an unwritable checkout
+ * degrades to the plain (non-exclusive) write, never a crash.
+ *
+ * `supersedePid` names ONE live record this claim may replace instead of
+ * losing to: the provisional record a parent CLI wrote before spawning this
+ * server (handed down via {@link DEV_HANDOFF_ENV}). A provisional record whose
+ * `launcherPid` is that parent is replaced too, whichever pid it carries now.
+ * Any other live record still wins.
+ */
 const claimDevServerState = (projectRoot: string, state: StampedDevServerState, options?: { supersedePid?: number }): ClaimDevServerStateResult => {
     const path = join(projectRoot, DEV_STATE_FILE);
     const payload = `${JSON.stringify(state, undefined, 2)}\n`;

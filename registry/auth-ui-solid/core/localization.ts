@@ -103,6 +103,7 @@ interface Localization {
     newPasswordLabel: string;
     noAccount: string;
     noOrganizations: string;
+    or: string;
     organizationCreateDisallowed: string;
     organizationLimitReached: string;
     organizationLogo: string;
@@ -290,6 +291,7 @@ const DEFAULT_LOCALIZATION: Localization = {
     newPasswordLabel: "New password",
     noAccount: "Don't have an account? Sign up",
     noOrganizations: "You're not in any organization yet.",
+    or: "or",
     organizationCreateDisallowed: "Your account can't create organizations.",
     organizationLimitReached: "You've reached the maximum number of organizations.",
     organizationLogo: "Logo URL",

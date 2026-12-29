@@ -16,7 +16,7 @@ import { MAX_BATCH_ENTRIES } from "../../../shared/batch-wire";
 import { LunoraClient } from "../src/lunora-client";
 import { OfflineQueue } from "../src/offline-queue";
 import { isTransientReplayFailure } from "../src/replay";
-import type { FunctionReference } from "../src/types";
+import { fnRef, jsonResponse } from "./lib/harness";
 
 const readFixture = (name: string): unknown => {
     const path = fileURLToPath(new URL(`../../../protocol/fixtures/${name}`, import.meta.url));
@@ -24,28 +24,9 @@ const readFixture = (name: string): unknown => {
     return JSON.parse(readFileSync(path, "utf8"));
 };
 
-const fnRef = (ref: string): FunctionReference => {
-    return { __lunoraRef: ref };
-};
-
-const jsonResponse = (body: unknown, init: ResponseInit = {}): Response =>
-    Response.json(body, { headers: { "content-type": "application/json" }, status: 200, ...init });
-
 /**
- * Every `it.each` table below is derived from a fixture, and `it.each([])`
- * registers no tests at all while the file still reports green. So a fixture
- * whose shape drifts — a renamed discriminant, a section emptied, a `filter`
- * that stops matching — silently DELETES its cases instead of failing them.
- * Renaming `"kind": "data"` to `"datum"` in `ws-frames.json` took this suite
- * from 187 passing to 185 passing, still green, and nothing said so.
- *
- * That matters more here than in an ordinary suite: this is the reference
- * implementation the eight `sdks/*` ports are held to. Every port fails on an
- * uncovered `required` name in `protocol/conformance-cases.json`; the port that
- * DEFINES the contract was the one that could quietly stop checking it.
- *
- * So no table reaches `it.each` unrouted: an empty one throws during collection,
- * which fails the file rather than shrinking it.
+ * `it.each([])` registers no tests and the file still passes, so a drifted fixture would silently drop
+ * cases. Every table goes through here: an empty one throws during collection.
  */
 const table = <T extends ReadonlyArray<unknown>>(name: string, rows: ReadonlyArray<T>): ReadonlyArray<T> => {
     if (rows.length === 0) {
@@ -83,10 +64,7 @@ describe("wire-codec fixtures", () => {
         expect(encodeWire(decodeWire(testCase.encoded))).toStrictEqual(expected);
     });
 
-    // The other half of the fixture: wire values a conforming codec MUST refuse.
-    // These drive all eight SDK suites, and the reference implementation is the
-    // normative one — holding the ports to a rejection list the reference is
-    // never checked against is exactly backwards.
+    // Wire values a conforming codec MUST refuse; all eight SDK suites are held to the same list.
     it.each(
         table(
             "wire-codec rejections",
@@ -149,11 +127,8 @@ interface QueueFixtures {
 }
 
 describe("offline-queue fixtures", () => {
-    // `offline-optimistic.json` says `@lunora/client` is the reference every port
-    // is held to — and no test here read a byte of it, so the reference could move
-    // and leave eight suites pinned to numbers it no longer produces, with nothing
-    // red. These drive the real `OfflineQueue` against the same scenarios the
-    // ports run.
+    // `@lunora/client` is the reference every port is held to, so the real `OfflineQueue` runs the
+    // same `offline-optimistic.json` scenarios.
     const { offlineQueue } = readFixture("offline-optimistic.json") as QueueFixtures;
 
     /** A queue entry whose `functionPath` carries the fixture's id, so a drain is identifiable. */
@@ -225,14 +200,8 @@ describe("batch entry cap", () => {
     it("matches the value every port reads from the fixture", () => {
         expect.hasAssertions();
 
-        // The cap is normative and duplicated by hand in ten places — this file's
-        // constant, the worker and shard-DO enforcement that import it, and the
-        // eight ports, which each hard-code the number. Nothing reconciled them,
-        // and the failure is silent in the worst direction: lower the server's cap
-        // and a client still chunking at the old one takes a coded 400, which
-        // protocol/README.md §4.3 makes a TERMINAL verdict — the durable writes are
-        // discarded rather than retried. Every SDK now reads it from here too, via
-        // `batch_entry_cap_matches_protocol` in protocol/conformance-cases.json.
+        // The cap is hand-duplicated in ten places. A server cap lower than a client's chunk size draws a
+        // coded 400, which protocol/README.md §4.3 makes TERMINAL: durable writes are discarded.
         const offline = readFixture("offline-optimistic.json") as { offlineQueue: { batchReplay: { maxEntries: number } } };
 
         expect(MAX_BATCH_ENTRIES).toBe(offline.offlineQueue.batchReplay.maxEntries);
@@ -328,11 +297,8 @@ describe("rpc fixtures", () => {
         expect(thrown.message).toBe(testCase.message);
     });
 
-    // §4.2: a non-2xx carrying no readable `error` envelope is an INTERNAL
-    // transport error — the server reached no verdict, so a durable write on it
-    // is re-queued. The eight ports are held to this same section of the same
-    // file (`non_2xx_without_error_envelope_fails`); the reference that defines
-    // the contract was the one not checking it.
+    // §4.2: a non-2xx with no readable `error` envelope is an INTERNAL transport error (no verdict was
+    // reached), so a durable write on it is re-queued.
     it.each(
         table(
             "responseTransportError",
@@ -538,12 +504,8 @@ describe("ws-frames fixtures", () => {
         expect(encodeWire(values[0])).toStrictEqual(testCase.expect.valueWire);
     });
 
-    // `pageDeltaFrames`, not `serverFrames`: these apply ON TOP of a cached
-    // value instead of replacing it, and every SDK iterates `serverFrames`
-    // wholesale — putting a merge case there fails all seven of them. Only an
-    // SDK that announced `pageDelta` should run these. Each seeds `baseWire`
-    // via a `data` frame, then asserts the merged result; together they pin the
-    // insert PLACEMENT the server relies on every client sharing (README 5.1.1).
+    // `pageDeltaFrames`, not `serverFrames`: they merge on top of a cached value and only run in SDKs
+    // that announced `pageDelta`. They pin insert PLACEMENT (README 5.1.1).
     it.each(
         table(
             "ws page-delta frames",
@@ -614,11 +576,8 @@ describe("ws-frames fixtures", () => {
 
     const cancellingFrames = ws.serverFrames.filter((testCase) => testCase.expect.resendsAfterReconnect === true);
 
-    // `complete` addressed to a live SUBSCRIPTION cancels it WITHOUT dropping
-    // the registration — the eight ports removed it, and that takes the state
-    // out of the set the reconnect resubscribe loop walks, so the query froze
-    // for the life of the process. The fixture pins both halves; this is the
-    // reference held to the same file rather than to a rule restated beside it.
+    // `complete` on a live SUBSCRIPTION cancels it WITHOUT dropping the registration, so the
+    // reconnect resubscribe loop still walks it.
     it.each(
         table(
             "ws cancelling frames",
@@ -659,12 +618,8 @@ describe("ws-frames fixtures", () => {
     it("delivers a subscription's frame values in order", () => {
         expect.hasAssertions();
 
-        // The `watch` section: every port consumes a live query as its own PULL
-        // type (an async generator, a channel, an Enumerator) and must yield
-        // exactly what the callback form delivers, decoded. This reference has no
-        // pull type — a callback IS the JS idiom — so it asserts the other half of
-        // that equality, which is the half the ports are held to. All eight suites
-        // read this section and the reference read none of it.
+        // The `watch` section: ports yield it through a pull type. JS has only the callback form, so this
+        // checks that half.
         const client = makeWsClient();
         const values: unknown[] = [];
 

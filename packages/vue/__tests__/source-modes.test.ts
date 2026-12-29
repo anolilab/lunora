@@ -1,28 +1,10 @@
-import type { LunoraClient } from "@lunora/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createApp, effectScope } from "vue";
 
-import type { Mounted, SourceDriver } from "../../client/__tests__/lib/source-scenarios";
+import type { SourceDriver } from "../../client/__tests__/lib/source-scenarios";
 import { serverRenderScenario, sourceScenarios } from "../../client/__tests__/lib/source-scenarios";
-import { LUNORA_INJECTION_KEY } from "../src/lunora-provider";
 import { useQuery } from "../src/use-query";
 import { useSubscription } from "../src/use-subscription";
-
-const mount = <T>(client: unknown, setup: () => () => T): Mounted<T> => {
-    const app = createApp({});
-
-    app.provide(LUNORA_INJECTION_KEY, client as LunoraClient);
-
-    const scope = effectScope();
-    const read = app.runWithContext(() => scope.run(setup)) as () => T;
-
-    return {
-        current: read,
-        dispose: () => {
-            scope.stop();
-        },
-    };
-};
+import mount from "./mount";
 
 const driver = (binding: "query" | "subscription"): SourceDriver => {
     return {

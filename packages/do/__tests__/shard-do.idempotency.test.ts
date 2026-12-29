@@ -1,12 +1,11 @@
-import { AsyncLocalStorage } from "node:async_hooks";
-
 import { runShardMigrations } from "@lunora/shard-engine";
 import { describe, expect, it } from "vitest";
 
-import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import messagesSchema from "./_helpers/messages-schema";
 import createSqliteExec from "./_helpers/node-sqlite";
+import makeSerializedState from "./_helpers/serialized-gate";
+import makeState from "./_helpers/shard-state";
 
 /**
  * End-to-end mutation-replay dedup over the real dispatch path (`fetch` → read
@@ -17,8 +16,6 @@ import createSqliteExec from "./_helpers/node-sqlite";
  * stashed into `currentRequestMutationId` — so a replay actually short-circuits
  * instead of re-running the handler.
  */
-
-/* eslint-disable no-secrets/no-secrets -- doc comment names framework classes/methods, not credentials */
 
 /**
  * A shard whose handler bumps a counter INSIDE a transaction, so a second
@@ -33,8 +30,7 @@ import createSqliteExec from "./_helpers/node-sqlite";
  * time), but the concurrent-dispatch tests do: they exist to prove the row is
  * durable by the time a second dispatch's read can observe it, which only
  * holds if the write happens on the production code path, not the
- * `recordPostDispatchBookkeeping` post-`handleRpc` fallback that exists for
- * actions/queries.
+ * post-`handleRpc` bookkeeping fallback that exists for actions/queries.
  */
 class CountingMutationShard extends ShardDO {
     public runs = 0;
@@ -157,66 +153,6 @@ class ConnectHookShard extends ParkingActionShard {
         return event === "connect" ? ["hooks:onJoin"] : [];
     }
 }
-
-const makeState = (database: ReturnType<typeof createSqliteExec>): ShardDOState => {
-    return {
-        acceptWebSocket() {},
-        getWebSockets() {
-            return [];
-        },
-        storage: { sql: database.sql as unknown as ShardDOState["storage"]["sql"] },
-    };
-};
-
-/**
- * `blockConcurrencyWhile` double that ACTUALLY serializes — a FIFO queue, not
- * the bare passthrough `ShardHost.runSerialized` falls back to when the state
- * omits the hook entirely (see `createShardHost` in
- * `@lunora/platform-cloudflare`). The concurrent-dispatch tests below need the
- * real thing: without it, two `Promise.all`-driven `fetch()` calls interleave
- * identically whether or not the widened serialized span from Step 1 is
- * applied, and the race assertion would pass unconditionally either way.
- *
- * Workerd's real gate does NOT queue "events that were not explicitly
- * initiated as part of the callback itself" behind the callback — i.e. a
- * nested `blockConcurrencyWhile` call made from code the running callback
- * itself calls (`handleRpc` → `runInTransaction` → `ShardHost.runSerialized`
- * again) runs in place rather than deadlocking on the still-held outer gate.
- * A bare FIFO mutex double gets this wrong — it can't distinguish "nested
- * call on the same causal chain" from "a second, unrelated top-level
- * dispatch" and deadlocks on the former. `AsyncLocalStorage` tracks exactly
- * that distinction: its store follows one call's own await chain (including
- * through `Promise.all`-driven concurrent branches) without leaking into a
- * sibling branch, so only a genuinely nested call bypasses the queue.
- */
-const makeSerializedState = (database: ReturnType<typeof createSqliteExec>): ShardDOState => {
-    let queue: Promise<void> = Promise.resolve();
-    const insideGate = new AsyncLocalStorage<true>();
-
-    return {
-        ...makeState(database),
-        blockConcurrencyWhile: async <T>(callback: () => Promise<T>): Promise<T> => {
-            if (insideGate.getStore() === true) {
-                return callback();
-            }
-
-            const previous = queue;
-            let release: () => void = () => {};
-
-            queue = new Promise<void>((resolve) => {
-                release = resolve;
-            });
-
-            await previous;
-
-            try {
-                return await insideGate.run(true, callback);
-            } finally {
-                release();
-            }
-        },
-    };
-};
 
 const mutationRequest = (mutationId?: string, userId?: string, clientId?: string): Request =>
     new Request("https://shard.internal/rpc", {
@@ -580,7 +516,7 @@ describe("shardDO mutation-replay dedup (dispatch path)", () => {
             // An ordinary client retry of an unacked write: the same request,
             // in flight twice at once. Both must observe the SAME cache state —
             // one sees the miss and runs the handler, the other must not also
-            // miss and re-run it (packages/do/src/shard-do.ts:4673-4715).
+            // miss and re-run it.
             const [first, second] = await Promise.all([shard.fetch(mutationRequest("m-1", "u1")), shard.fetch(mutationRequest("m-1", "u1"))]);
 
             expect(shard.runs).toBe(1);
@@ -601,7 +537,7 @@ describe("shardDO mutation-replay dedup (dispatch path)", () => {
 
             const shard = new CountingMutationShard(makeSerializedState(database), {});
 
-            // The widened span in Step 1 is keyed on "has a mutation id", not on
+            // The serialized span is keyed on "has a mutation id", not on
             // its value — two DIFFERENT ids must not collide or dedupe against
             // each other, and dispatching them concurrently must not deadlock.
             const [a, b] = await Promise.all([shard.fetch(mutationRequest("m-1", "u1")), shard.fetch(mutationRequest("m-2", "u1"))]);

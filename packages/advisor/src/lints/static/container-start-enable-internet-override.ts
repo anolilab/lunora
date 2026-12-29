@@ -25,7 +25,7 @@ const containerStartEnableInternetOverride: Lint = {
                 emit(containerStartEnableInternetOverride, {
                     cacheKey: `container_start_enable_internet_override:${override.file}:${override.line.toString()}`,
                     detail: `${callSiteDescription(override.scope)} calls \`.start({ enableInternet: true })\`, overriding the container's static egress posture.`,
-                    metadata: { ...callSiteFields(override) },
+                    metadata: callSiteFields(override),
                 }),
             );
     },

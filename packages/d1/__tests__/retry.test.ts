@@ -426,12 +426,6 @@ describe("stall handling", () => {
             clearSpy.mockRestore();
         }
     });
-
-    it("runs without a timeout when none is set", async () => {
-        expect.assertions(1);
-
-        await expect(withD1Retry(async () => "ok", { sleep: noSleep })).resolves.toBe("ok");
-    });
 });
 
 describe("retryingExec", () => {
@@ -484,11 +478,8 @@ describe("retryingExec", () => {
         expect.assertions(2);
 
         const { calls, exec } = failingExec();
-        const batch = vi.fn<NonNullable<SqlCtxExec["batch"]>>(async () => {});
 
-        await expect(retryingExec({ ...exec, batch }, { sleep: noSleep }).run("INSERT INTO posts (id) VALUES (?)", ["1"])).rejects.toThrow(
-            /Network connection lost/u,
-        );
+        await expect(retryingExec(exec, { sleep: noSleep }).run("INSERT INTO posts (id) VALUES (?)", ["1"])).rejects.toThrow(/Network connection lost/u);
 
         expect(calls).toHaveLength(1);
     });

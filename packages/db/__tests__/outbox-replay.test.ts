@@ -616,20 +616,16 @@ describe("durable outbox lifecycle (unified outbox)", () => {
         // Both attempts replayed under the SAME idempotency key — and the same
         // pinned baseline, so a retry that lands minutes later is still judged
         // against what the write's author could see.
-        expect(mutation.mock.calls[0]?.[2]).toStrictEqual({
+        const expected = {
             mutationId: "c1:1",
             replayBaseline: null,
             replayClientId: "c1",
             replayCredential: { judged: "user-a" },
             shardKey: undefined,
-        });
-        expect(mutation.mock.calls[1]?.[2]).toStrictEqual({
-            mutationId: "c1:1",
-            replayBaseline: null,
-            replayClientId: "c1",
-            replayCredential: { judged: "user-a" },
-            shardKey: undefined,
-        });
+        };
+
+        expect(mutation.mock.calls[0]?.[2]).toStrictEqual(expected);
+        expect(mutation.mock.calls[1]?.[2]).toStrictEqual(expected);
 
         await vi.waitFor(() => {
             expect(database.pendingCount()).toBe(0);
@@ -1010,23 +1006,23 @@ describe("durable outbox lifecycle (unified outbox)", () => {
         expect(mutation.mock.calls[0]![2]).toMatchObject({ shardKey: "acme" });
     });
 
-    it("replays a scoped write queued with no shard (by an older build) to its row's shard, unpinned", { timeout: 10_000 }, async () => {
-        const scopedDefinition = {
-            temp: {
-                insert: {
-                    mutation: temporarySend,
-                    optimistic: (input: { roomId: string; text: string }, id: string) => {
-                        return { _creationTime: 0, _id: id, roomId: input.roomId, text: input.text };
-                    },
-                    toArgs: (row: Record<string, unknown> & { _id: string }) => {
-                        return { id: row._id, roomId: row.roomId, text: row.text };
-                    },
+    const scopedDefinition = {
+        temp: {
+            insert: {
+                mutation: temporarySend,
+                optimistic: (input: { roomId: string; text: string }, id: string) => {
+                    return { _creationTime: 0, _id: id, roomId: input.roomId, text: input.text };
                 },
-                list: temporaryList,
-                scopeBy: "roomId",
+                toArgs: (row: Record<string, unknown> & { _id: string }) => {
+                    return { id: row._id, roomId: row.roomId, text: row.text };
+                },
             },
-        };
+            list: temporaryList,
+            scopeBy: "roomId",
+        },
+    };
 
+    it("replays a scoped write queued with no shard (by an older build) to its row's shard, unpinned", { timeout: 10_000 }, async () => {
         // An older build stamped the write with no shard, and a baseline read off
         // the default shard's cursor — then the tab died before it landed.
         const { client: oldClient } = makeClient({
@@ -1078,22 +1074,6 @@ describe("durable outbox lifecycle (unified outbox)", () => {
     });
 
     it("replays an offline-queued scoped write to its own shard, not the scope the app reloads into", { timeout: 10_000 }, async () => {
-        const scopedDefinition = {
-            temp: {
-                insert: {
-                    mutation: temporarySend,
-                    optimistic: (input: { roomId: string; text: string }, id: string) => {
-                        return { _creationTime: 0, _id: id, roomId: input.roomId, text: input.text };
-                    },
-                    toArgs: (row: Record<string, unknown> & { _id: string }) => {
-                        return { id: row._id, roomId: row.roomId, text: row.text };
-                    },
-                },
-                list: temporaryList,
-                scopeBy: "roomId",
-            },
-        };
-
         // Queued while pointed at room-1, never lands, and the tab dies.
         const { client: oldClient } = makeClient({
             mutation: () =>
@@ -1786,67 +1766,16 @@ describe("durable replay while the connection is down", () => {
     // retried in place, never be handed back to the outbox as a new write behind
     // newer ones.
     it("keeps the original entries, in order, until the socket is back, then commits each once", async () => {
-        const sent: unknown[] = [];
-        const requeued = vi.fn<(mutation: OutboxMutation) => void>();
         let sink: ReturnType<typeof createExecutorOutboxSink> | undefined;
-        const client = new LunoraClient({
-            fetch: async (input, init) => {
-                if (input !== RPC_URL) {
-                    return new Response("{}", { status: 404 });
-                }
-
-                const { args, functionPath } = JSON.parse(init?.body as string) as { args: { text?: string }; functionPath: string };
-
-                if (functionPath === "messages:send") {
-                    sent.push(args.text);
-                }
-
-                return Response.json({ result: "ok" });
-            },
-            offlineQueue: { queueBeforeFirstConnect: true },
-            outbox: {
-                enqueue: async (mutation) => {
-                    requeued(mutation);
-
-                    return (sink as NonNullable<typeof sink>).enqueue(mutation);
-                },
-                pending: () => sink?.pending?.() ?? false,
-            },
-            url: "https://app.example",
-            WebSocket: heldWebSocket(),
-        });
-
-        clients.push(client);
-        client.setAuthToken("token-a", "user-a");
-
+        const { client, sent } = offlineClient({ outbox: () => sink as ReturnType<typeof createExecutorOutboxSink> });
         const rejected = vi.fn<(event: WriteRejectedEvent) => void>();
-        const database = defineCollections(
-            client,
-            {
-                notes: {
-                    insert: {
-                        mutation: ref("messages:send"),
-                        optimistic: (input: { text: string }, id) => {
-                            return { _id: id, text: input.text };
-                        },
-                        toArgs: (row) => {
-                            return { text: row.text };
-                        },
-                    },
-                    list: ref("messages:list"),
-                },
-            },
-            { onWriteRejected: rejected },
-        ) as unknown as { actions: { notes: (input: { text: string }) => unknown }; executor: OfflineExecutor; pendingCount: () => number };
+        const database = notesDatabase(client, { onWriteRejected: rejected });
 
-        executors.push(database.executor);
-
-        const ready = database.executor.waitForInit();
-
-        await vi.advanceTimersByTimeAsync(0);
-        await ready;
+        await awaitInit(database.executor);
 
         sink = createExecutorOutboxSink(database.executor);
+
+        const requeued = vi.spyOn(sink, "enqueue");
         client.subscribe(ref("messages:list"), {} as never, () => undefined);
 
         const mutation = vi.spyOn(client, "mutation");

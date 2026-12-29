@@ -1,44 +1,16 @@
 /**
- * The dispatch claim is a LEASE, not a deletion.
- *
- * `drainRecordGuarded` claims a due record before `dispatch()`'s outbound
- * fetch. When that claim simply deleted the `t:` index entry, an instance lost
- * mid-dispatch left an `id:` header with no index — and the successor's
- * `reindexOrphanedRecords` re-armed it and dispatched it again IMMEDIATELY,
- * while the first attempt may still have been running at the origin. For a
- * mutation or workflow target the receiver's dedup absorbed that; for an ACTION
- * it did not, because `@lunora/do` writes the dedup row only after the handler
- * returns (and deliberately takes no single-writer gate for a non-mutation), so
- * a long action re-fired mid-flight ran a second time CONCURRENTLY with the
- * first. (The receiver now declines such a delivery outright — see
- * `packages/do/__tests__/shard-do.dispatch-claim.test.ts` — but the lease is still what keeps
- * the two from being minted in the first place, which is what this file pins.)
- *
- * The claim now re-arms the record at `now + DISPATCH_LEASE_MS` instead. The
- * record is never unindexed, so it is never an orphan, so a successor does not
- * re-fire it on sight — it re-fires it when the lease expires, by which point
- * no dispatch this scheduler started can still be open (the 15-minute alarm
- * wall clock bounds the invocation that owns the fetch).
- *
- * These tests drive the real race: abandon a drain mid-dispatch and build a
- * successor over the SAME storage, exactly as an eviction does.
+ * The dispatch claim is a LEASE: `drainRecordGuarded` re-arms a due record at `now + DISPATCH_LEASE_MS`
+ * instead of deleting its `t:` entry. It is never an orphan, so a successor cannot re-fire it beside a
+ * dispatch still running at the origin, only once the lease expires. These tests abandon a drain
+ * mid-dispatch and build a successor over the SAME storage, as an eviction does.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DISPATCH_LEASE_MS, MAX_CONCURRENT_DISPATCHES } from "../src/scheduler-do";
-import { BlockingScheduler, indexedAt, indexKeysFor, isIndexed, post, scheduleDue, settle } from "./blocking-scheduler";
+import { BlockingScheduler, indexedAt, indexKeysFor, isIndexed, pinClock, post, scheduleDue, settle } from "./blocking-scheduler";
 import { createFakeState } from "./fake-state";
 
 const env = { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" };
-
-/** Pin `Date.now()` so lease arithmetic is exact. `setTimeout` is left real, so `settle()` still works. */
-const pinClock = (at: number): ((to: number) => void) => {
-    const now = vi.spyOn(Date, "now").mockReturnValue(at);
-
-    return (to: number) => {
-        now.mockReturnValue(to);
-    };
-};
 
 describe("schedulerDO dispatch lease", () => {
     afterEach(() => {
@@ -92,9 +64,7 @@ describe("schedulerDO dispatch lease", () => {
         // leaves the DO with no clock at all.
         state.alarm = null;
 
-        const abandoned = lost.alarm();
-
-        expect(abandoned).toBeInstanceOf(Promise);
+        lost.alarm().catch(() => undefined);
 
         await settle();
 
@@ -108,17 +78,14 @@ describe("schedulerDO dispatch lease", () => {
         // The abandoned drain never reached its `rescheduleAlarm()`, so this
         // instance woke with pending rows and no clock. Recovery re-derives one
         // from the lease — without it the horizon would never come due and the
-        // job would be stranded, which is the shape the old orphan re-index
-        // happened to mask.
+        // job would be stranded.
         expect(state.alarm).toBe(at + DISPATCH_LEASE_MS);
 
         const redrain = successor.alarm();
 
         await settle();
 
-        // THE DEFECT, before the lease: the successor re-armed the orphan and
-        // dispatched it on sight, concurrently with the attempt still running at
-        // the origin. Now it waits — the claim is still live.
+        // The claim is still live, so the successor waits.
         expect(successor.started).toStrictEqual([]);
         expect(indexedAt(state.storageMap, "job-0")).toBe(at + DISPATCH_LEASE_MS);
 
@@ -215,9 +182,7 @@ describe("schedulerDO dispatch lease", () => {
 
         await scheduleDue(lost, 3);
 
-        const abandoned = lost.alarm();
-
-        expect(abandoned).toBeInstanceOf(Promise);
+        lost.alarm().catch(() => undefined);
 
         await settle();
 
@@ -352,9 +317,8 @@ describe("schedulerDO dispatch lease", () => {
  * A `/cancel` that lands while the job's dispatch is in flight.
  *
  * The cancel answers `{ cancelled: true }` and deletes the job's rows, but the
- * attempt is already running, and whatever it settles to used to write the job
- * back: a failed attempt re-armed it through the retry path, so the job came
- * back (with `attempts: 1`) and fired again.
+ * attempt is already running: whatever it settles to must not write the job back
+ * (a failed attempt must not re-arm it through the retry path).
  */
 describe("schedulerDO dispatch lease — cancelled mid-dispatch", () => {
     afterEach(() => {
@@ -529,8 +493,7 @@ describe("schedulerDO dispatch lease — cancelled mid-dispatch", () => {
  * dispatched twice, which is the exact double-run the lease exists to close.
  *
  * Every assertion here COUNTS index entries. Asking whether the record has "an"
- * entry is satisfied by two, which is why the original lease suite went green
- * while the expiry path double-indexed.
+ * entry is satisfied by two.
  */
 describe("schedulerDO dispatch lease — claiming an already-leased record", () => {
     afterEach(() => {
@@ -557,9 +520,7 @@ describe("schedulerDO dispatch lease — claiming an already-leased record", () 
 
         // Deliberately never awaited and never released: a lost instance's
         // in-flight dispatches simply stop existing.
-        const abandoned = lost.alarm();
-
-        expect(abandoned).toBeInstanceOf(Promise);
+        lost.alarm().catch(() => undefined);
 
         await settle();
 
@@ -587,9 +548,8 @@ describe("schedulerDO dispatch lease — claiming an already-leased record", () 
         await settle();
 
         expect(successor.started).toStrictEqual(["job-0"]);
-        // THE DEFECT: the second claim reconstructed its key from the header's
-        // untouched `scheduledFor`, so the delete was a no-op and the new lease
-        // was a SECOND entry. One record, two index rows, two future dispatches.
+        // The second claim must delete the live lease key, not one rebuilt from the header's untouched
+        // `scheduledFor`, or the record ends up indexed, and dispatched, twice.
         expect(indexKeysFor(state.storageMap, "job-0")).toHaveLength(1);
 
         successor.releaseAll();

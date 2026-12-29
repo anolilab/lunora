@@ -140,22 +140,16 @@ describe("defineAgent with skills", () => {
     it("throws on a tool-name collision, naming the skill and tool", () => {
         const skill = defineSkill({ name: "billing", tools: { lookup: tool("Skill lookup.") } });
 
-        expect(() =>
+        const define = () =>
             defineAgent({
                 model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
                 skills: [skill],
                 tools: { lookup: tool("Agent lookup.") },
-            }),
-        ).toThrow(COLLIDES_PATTERN);
+            });
 
+        expect(define).toThrow(COLLIDES_PATTERN);
         // The message names the offending skill and tool.
-        expect(() =>
-            defineAgent({
-                model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-                skills: [skill],
-                tools: { lookup: tool("Agent lookup.") },
-            }),
-        ).toThrow(COLLISION_NAMES_PATTERN);
+        expect(define).toThrow(COLLISION_NAMES_PATTERN);
     });
 
     it("throws when two skills contribute the same tool name", () => {
@@ -179,10 +173,11 @@ describe("defineAgent with skills", () => {
         const a = defineSkill({ knowledge: { source: "rag:billingA" }, name: "billing" });
         const b = defineSkill({ knowledge: { source: "rag:billingB" }, name: "billing" });
 
-        expect(() => defineAgent({ model: "m", skills: [a, b] })).toThrow(DUPLICATE_SKILL_PATTERN);
+        const define = () => defineAgent({ model: "m", skills: [a, b] });
 
+        expect(define).toThrow(DUPLICATE_SKILL_PATTERN);
         // The message names the offending skill.
-        expect(() => defineAgent({ model: "m", skills: [a, b] })).toThrow(DUPLICATE_SKILL_NAME_PATTERN);
+        expect(define).toThrow(DUPLICATE_SKILL_NAME_PATTERN);
     });
 
     it("throws on duplicate skill names that carry no knowledge or tools at all", () => {

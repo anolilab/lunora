@@ -113,21 +113,8 @@ const detailLines = (entry: ProcedureScore): string[] => {
 };
 
 /** Group the map's rows by source file. */
-const groupByFile = (entries: ReadonlyArray<ProcedureScore>): [string, ProcedureScore[]][] => {
-    const byFile = new Map<string, ProcedureScore[]>();
-
-    for (const entry of entries) {
-        const bucket = byFile.get(entry.file);
-
-        if (bucket === undefined) {
-            byFile.set(entry.file, [entry]);
-        } else {
-            bucket.push(entry);
-        }
-    }
-
-    return [...byFile].toSorted(([a], [b]) => byCodepoint(a, b));
-};
+const groupByFile = (entries: ReadonlyArray<ProcedureScore>): [string, ProcedureScore[]][] =>
+    [...Map.groupBy(entries, (entry) => entry.file)].toSorted(([a], [b]) => byCodepoint(a, b));
 
 /** `--all`: every procedure, grouped by file. */
 const formatMatrix = (map: AdvisorMap): string => {

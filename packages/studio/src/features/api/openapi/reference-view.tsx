@@ -12,7 +12,7 @@ import OperationView from "./operation-view";
 import ResponsePanel from "./response-panel";
 import { OperationRunProvider } from "./run-context";
 
-/** Narrow the model's groups to operations whose summary/id matches `query` (empty groups dropped). */
+/** Narrow the model's groups to operations whose title/id matches `query` (empty groups dropped). */
 const filterGroups = (groups: ApiTagGroup[], query: string): ApiTagGroup[] => {
     const needle = query.trim().toLowerCase();
 
@@ -25,7 +25,7 @@ const filterGroups = (groups: ApiTagGroup[], query: string): ApiTagGroup[] => {
         .map((group): ApiTagGroup => {
             return {
                 ...group,
-                operations: group.operations.filter((operation) => `${operation.summary} ${operation.operationId}`.toLowerCase().includes(needle)),
+                operations: group.operations.filter((operation) => `${operation.title} ${operation.operationId}`.toLowerCase().includes(needle)),
             };
         })
         .filter((group) => group.operations.length > 0);
@@ -40,10 +40,7 @@ interface ReferenceViewProps {
  * filterable, tag-grouped operation sidebar; the selected operation's
  * documentation + request console; and a right rail pairing copy-paste request
  * samples with the live response. It renders any {@link ApiModel}, so both the
- * OpenAPI and OpenRPC panels drive the *same* UI through their parsers —
- * replacing the embedded Scalar reference (and the old bespoke OpenRPC viewer)
- * with one native, overlay-free surface that themes to the studio and ships no
- * extra bundle.
+ * OpenAPI and OpenRPC panels drive the *same* UI through their parsers.
  */
 const ReferenceView = ({ model }: ReferenceViewProps): ReactElement => {
     const t = useT();
@@ -106,7 +103,7 @@ const ReferenceView = ({ model }: ReferenceViewProps): ReactElement => {
                                         onClick={onSelect}
                                         type="button"
                                     >
-                                        <span className="truncate">{operation.summary}</span>
+                                        <span className="truncate">{operation.title}</span>
                                         <MethodBadge kind={operation.kind} method={operation.method} />
                                     </button>
                                 );

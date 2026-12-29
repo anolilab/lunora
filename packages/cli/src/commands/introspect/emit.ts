@@ -17,7 +17,7 @@
  */
 import literal from "../../util/js-literal";
 import type { IntrospectedColumn, IntrospectedDatabase, IntrospectedTable, SqlDialect } from "./model";
-import { RESERVED_COLUMNS, validatorForColumn } from "./model";
+import { IDENTIFIER, RESERVED_COLUMNS, validatorForColumn } from "./model";
 
 /** A file the command is about to write. */
 interface EmittedFile {
@@ -39,8 +39,6 @@ interface EmitOptions {
     /** Import specifier for the server surface — `lunorash/server` or `@lunora/server`. */
     readonly serverImport: string;
 }
-
-const IDENTIFIER = /^[A-Z_$][\w$]*$/i;
 
 /** Separator runs in a SQL identifier, consumed while camelCasing (`order_items` → `orderItems`). */
 const SEPARATOR_RUN = /[^\dA-Z]+(.)?/gi;
@@ -227,13 +225,7 @@ ${tables}
  * is a decision the developer makes per endpoint, after they've added whatever
  * auth or RLS the table needs.
  */
-const procedureSource = (
-    table: IntrospectedTable,
-    dialect: SqlDialect,
-    options: EmitOptions,
-    present: ReadonlySet<string> = new Set([table.name]),
-    warnings: string[] = [],
-): string => {
+const procedureSource = (table: IntrospectedTable, dialect: SqlDialect, options: EmitOptions, present: ReadonlySet<string>, warnings: string[]): string => {
     const name = identifierFor(table.name);
     const filterable = indexedColumns(table);
     const columns = new Map(usableColumns(table).map((column) => [column.name, column]));

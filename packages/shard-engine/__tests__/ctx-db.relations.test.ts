@@ -19,6 +19,22 @@ const makeWriter = (schema: SchemaLike): DatabaseWriterLike => {
     return createShardContextDatabase({ clock: () => 1_700_000_000_000, schema, sql: harness.sql });
 };
 
+/** Like {@link makeWriter}, recording every SQL statement in `seen`. */
+const makeRecordingWriter = (schema: SchemaLike): { seen: string[]; writer: DatabaseWriterLike } => {
+    const seen: string[] = [];
+    const recording: SqlExec = {
+        exec: (query: string, ...parameters: unknown[]) => {
+            seen.push(query);
+
+            return harness.sql.exec(query, ...parameters);
+        },
+    };
+
+    runShardMigrations(recording, schema);
+
+    return { seen, writer: createShardContextDatabase({ clock: () => 1_700_000_000_000, schema, sql: recording }) };
+};
+
 const ids = (docs: Record<string, unknown>[]): unknown[] => docs.map((document_) => document_["_id"]);
 
 describe("ctx-db relations", () => {
@@ -222,26 +238,9 @@ describe("ctx-db relations", () => {
         it("bounds the FETCH by a nested limit, and still gives every parent its own n", async () => {
             expect.assertions(3);
 
-            // `nested.limit` used to be a post-fetch `slice`: a page of parents
-            // asking for n children each read EVERY child of ALL of them and threw
-            // the rest away — unbounded in exactly the way a `limit` reads as
-            // preventing. It is now one bounded read per parent key.
-            //
-            // Fanning out is what makes the bound possible at all: a single
-            // batched `IN (...)` read has no per-parent `LIMIT`, so one parent's
+            // One bounded read per parent key: a batched `IN (...)` read has no per-parent `LIMIT`, so one parent's
             // children would eat the budget and the rest would come back empty.
-            const seen: string[] = [];
-            const recording: SqlExec = {
-                exec: (query: string, ...parameters: unknown[]) => {
-                    seen.push(query);
-
-                    return harness.sql.exec(query, ...parameters);
-                },
-            };
-
-            runShardMigrations(recording, schema);
-
-            const writer = createShardContextDatabase({ clock: () => 1_700_000_000_000, schema, sql: recording });
+            const { seen, writer } = makeRecordingWriter(schema);
 
             await seed(writer);
             seen.length = 0;
@@ -257,8 +256,7 @@ describe("ctx-db relations", () => {
             expect(ids(page[0]!["reactions"] as Record<string, unknown>[])).toEqual(["r2"]);
             expect(ids(page[1]!["reactions"] as Record<string, unknown>[])).toEqual(["r3"]);
 
-            // The bound in the emitted SQL. Every read of the child table is
-            // limited; before, the one child read had no LIMIT at all.
+            // The bound in the emitted SQL: every read of the child table is limited.
             const childReads = seen.filter((query) => query.includes(`FROM "reactions"`) && query.includes("ORDER BY"));
 
             expect(childReads.every((query) => /\bLIMIT\b/u.test(query))).toBe(true);
@@ -272,18 +270,7 @@ describe("ctx-db relations", () => {
             // against a hard per-request cap. Past `MAX_FANOUT_READS` parents the
             // loader goes back to one batched read plus the post-fetch slice, so
             // a wide page runs at all rather than failing on the budget.
-            const seen: string[] = [];
-            const recording: SqlExec = {
-                exec: (query: string, ...parameters: unknown[]) => {
-                    seen.push(query);
-
-                    return harness.sql.exec(query, ...parameters);
-                },
-            };
-
-            runShardMigrations(recording, schema);
-
-            const writer = createShardContextDatabase({ clock: () => 1_700_000_000_000, schema, sql: recording });
+            const { seen, writer } = makeRecordingWriter(schema);
 
             // 40 parents — comfortably over the 32-read budget — each with two
             // children, so the cap is doing real work in both branches.
@@ -321,25 +308,14 @@ describe("ctx-db relations", () => {
         });
 
         it("spends the fan-out budget across nested levels, not per level", async () => {
-            expect.assertions(3);
+            expect.assertions(2);
 
             // A per-LEVEL cap bounds nothing. Each level-1 fan-out read resolves
             // its own nested `with` inside its own fetcher call, seeing only its
             // own `cap` parents — under any per-level threshold — so the levels
             // multiply instead of falling back. The budget is therefore a total,
             // shared by reference across every level of one read.
-            const seen: string[] = [];
-            const recording: SqlExec = {
-                exec: (query: string, ...parameters: unknown[]) => {
-                    seen.push(query);
-
-                    return harness.sql.exec(query, ...parameters);
-                },
-            };
-
-            runShardMigrations(recording, schema);
-
-            const writer = createShardContextDatabase({ clock: () => 1_700_000_000_000, schema, sql: recording });
+            const { seen, writer } = makeRecordingWriter(schema);
 
             // 20 users, each with 3 messages, each message with 3 reactions.
             // Level 1 spends 20 of the 32, leaving 12 — far fewer than the 60
@@ -382,7 +358,6 @@ describe("ctx-db relations", () => {
             // back. Bounded per level instead, level 2 alone would fan out 40
             // more (2 per level-1 read) and nothing would stop a third level.
             expect(fannedOut).toBe(32);
-            expect(fannedOut).toBeLessThanOrEqual(32);
 
             // And the caps still hold in the batched branch.
             const messages = page[0]!["messages"] as Record<string, unknown>[];
@@ -397,18 +372,7 @@ describe("ctx-db relations", () => {
             // shared budget for it lets a zero-limit relation exhaust the
             // allowance and push a LATER capped relation onto the unbounded
             // batched path — the exact over-fetch the budget exists to prevent.
-            const seen: string[] = [];
-            const recording: SqlExec = {
-                exec: (query: string, ...parameters: unknown[]) => {
-                    seen.push(query);
-
-                    return harness.sql.exec(query, ...parameters);
-                },
-            };
-
-            runShardMigrations(recording, schema);
-
-            const writer = createShardContextDatabase({ clock: () => 1_700_000_000_000, schema, sql: recording });
+            const { seen, writer } = makeRecordingWriter(schema);
 
             await seed(writer);
             seen.length = 0;
@@ -463,10 +427,6 @@ describe("ctx-db relations", () => {
         });
 
         it("_count with a relation-predicate read policy returns correct counts (not zeroed)", async () => {
-            // CORRECTNESS FIX: policyWhere from relationBaseWhere may be a relation
-            // predicate (e.g. {author:{is:{name:"Ada"}}}). Without resolveAggregateRelations
-            // the predicate is compiled as scalar equality → always false → every _count = 0.
-            // This test FAILS without the fix and passes with it.
             expect.assertions(2);
 
             // Extend the schema: reactions gain a userId FK + relation to users.
@@ -1176,17 +1136,5 @@ describe("ctx-db relations", () => {
 
             await expect(writer.delete("groups", "g1")).rejects.toThrow(/cross-backend cascade.*globalDb/u);
         });
-    });
-
-    describe("cross-backend onDelete rejected (D1 parent → shardBy holder)", () => {
-        /**
-         * The reverse direction (global → shardBy) genuinely can't be supported
-         * without Query Coordinator fan-out across DOs. The D1 writer's cascade
-         * pre-flights and throws when it would have to reach into a shardBy
-         * table. Tested in `@lunora/d1`; this comment-only stub documents the
-         * symmetry from the DO side so a future Coordinator implementation
-         * has a clear home.
-         */
-        it.todo("global → shardBy cascade is documented as unsupported; covered in @lunora/d1 tests");
     });
 });

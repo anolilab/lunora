@@ -4,19 +4,7 @@ import { availableAt, enforcedCapacity, retentionMs } from "../src/algorithms";
 import { RateLimiter } from "../src/rate-limiter";
 import { createMemoryStore } from "../src/store";
 import type { RateLimitConfig, RateLimitStore, RateLimitValue } from "../src/types";
-
-/** Park-Miller generator: a fixed seed makes any failure reproducible. */
-const seeded = (seed: number): (() => number) => {
-    let state = seed;
-
-    return () => {
-        state = (state * 48_271) % 2_147_483_647;
-
-        return state / 2_147_483_647;
-    };
-};
-
-const between = (random: () => number, low: number, high: number): number => low + Math.floor(random() * (high - low + 1));
+import { between, seeded } from "./_helpers/random";
 
 const randomConfig = (random: () => number): RateLimitConfig => {
     const kinds = ["token bucket", "fixed window", "sliding window"] as const;

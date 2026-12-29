@@ -34,4 +34,3 @@ const testWorker = {
 };
 
 export default testWorker;
-export { chargeConfig };

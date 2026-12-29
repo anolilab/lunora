@@ -63,9 +63,7 @@ const MAX_GROUNDED_COLUMNS = 25;
  * the boundary.
  *
  * That alone is not enough — an injected END would still close early — so
- * {@link capped} neutralises BOTH markers in every caller-supplied field. This
- * used to lean on length caps instead, which was never true: a field capped at
- * 2,000 characters has ample room for a 33-character marker.
+ * {@link capped} neutralises BOTH markers in every caller-supplied field.
  */
 const UNTRUSTED_BEGIN = "-----BEGIN UNTRUSTED DATA-----";
 
@@ -453,7 +451,6 @@ export {
     attempt,
     capped,
     COLUMN_NAME_CAP,
-    DEFAULT_SQL_ASSISTANT_MODEL,
     degraded,
     extractJson,
     groundingBlock,

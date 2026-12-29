@@ -46,37 +46,22 @@ interface StudioLink {
     readonly to: string;
 }
 
-/** The studio page each node kind opens: a table opens its rows, the rest open the tab that lists them. */
-const NODE_LINKS: Readonly<Record<ArchitectureNodeKind, (node: ArchitectureNode) => StudioLink>> = {
-    cron: () => {
-        return { to: "/schedule" };
-    },
-    function: () => {
-        return { to: "/functions" };
-    },
-    http: () => {
-        return { to: "/api" };
-    },
-    queue: () => {
-        return { to: "/queues" };
-    },
+/** The studio tab each node kind opens: a table opens its rows, the rest open the tab that lists them. */
+const NODE_PATHS: Readonly<Record<ArchitectureNodeKind, string>> = {
+    cron: "/schedule",
+    function: "/functions",
+    http: "/api",
+    queue: "/queues",
     // A service is a sibling Worker with no Studio page of its own; open the actions that call it.
-    service: () => {
-        return { to: "/functions" };
-    },
-    table: (node) => {
-        return { search: { table: node.name }, to: "/data" };
-    },
-    topic: () => {
-        return { to: "/queues" };
-    },
-    workflow: () => {
-        return { to: "/workflows" };
-    },
+    service: "/functions",
+    table: "/data",
+    topic: "/queues",
+    workflow: "/workflows",
 };
 
 /** The studio page a diagram node opens when clicked. */
-const linkFor = (node: ArchitectureNode): StudioLink => NODE_LINKS[node.kind](node);
+const linkFor = (node: ArchitectureNode): StudioLink =>
+    node.kind === "table" ? { search: { table: node.name }, to: NODE_PATHS.table } : { to: NODE_PATHS[node.kind] };
 
 /** The lane a node is drawn in: its module, or the app lane. */
 const laneOf = (node: ArchitectureNode): string => node.module ?? APP_LANE;

@@ -1,9 +1,9 @@
-import type { Node as TsNode, Project } from "ts-morph";
+import type { Node as TsNode, Project, VariableDeclaration } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import { isArgumentDerived } from "../argument-taint";
 import type { SoftDeleteReadIR } from "../ir";
-import { descendantsOfKind, findObjectProperty, listLunoraSourceFiles, lunoraRelativePath, propertyInitializer } from "./ast";
+import { descendantsOfKind, findObjectProperty, flatMapLunoraSources, propertyInitializer } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { readTargetOf } from "./database-calls";
 import { classifyProcedureCall } from "./functions/classify-procedure-call";
@@ -35,11 +35,7 @@ const includeDeletedValueOf = (options: TsNode | undefined): TsNode | undefined 
  * server-trusted/`ctx`-scoped value is a deliberate, non-spoofable choice and is
  * skipped, so the lint never fires on a benign read.
  */
-const softDeleteReadsInDeclaration = (declaration: TsNode, relativePath: string): SoftDeleteReadIR[] => {
-    if (!Node.isVariableDeclaration(declaration)) {
-        return [];
-    }
-
+const softDeleteReadsInDeclaration = (declaration: VariableDeclaration, relativePath: string): SoftDeleteReadIR[] => {
     const initializer = declaration.getInitializer();
     const classified = initializer && Node.isCallExpression(initializer) ? classifyProcedureCall(initializer) : undefined;
 
@@ -92,19 +88,9 @@ const softDeleteReadsInDeclaration = (declaration: TsNode, relativePath: string)
  * so this feeder stays table-agnostic and records every classified procedure's
  * `includeDeleted` reads regardless of kind.
  */
-const discoverSoftDeleteReads = (project: Project, lunoraDirectory: string): SoftDeleteReadIR[] => {
-    const rows: SoftDeleteReadIR[] = [];
-
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-        const relativePath = lunoraRelativePath(lunoraDirectory, filePath);
-
-        for (const declaration of exportedVariableDeclarationsOf(sourceFile)) {
-            rows.push(...softDeleteReadsInDeclaration(declaration, relativePath));
-        }
-    }
-
-    return rows;
-};
+const discoverSoftDeleteReads = (project: Project, lunoraDirectory: string): SoftDeleteReadIR[] =>
+    flatMapLunoraSources(project, lunoraDirectory, (sourceFile, relativePath) =>
+        exportedVariableDeclarationsOf(sourceFile).flatMap((declaration) => softDeleteReadsInDeclaration(declaration, relativePath)),
+    );
 
 export default discoverSoftDeleteReads;

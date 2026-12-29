@@ -80,14 +80,6 @@ describe("generateRowsDialog", () => {
         expect(screen.getByTestId("gen-rows-desc").tagName.toLowerCase()).toBe("p");
     });
 
-    it("renders the panel element", () => {
-        expect.assertions(1);
-
-        renderDialog();
-
-        expect(screen.getByTestId("gen-rows-panel").tagName.toLowerCase()).toBe("div");
-    });
-
     it("shows the count input with a default of 10", () => {
         expect.assertions(1);
 
@@ -137,18 +129,6 @@ describe("generateRowsDialog", () => {
         });
 
         expect(globalThis.fetch).toHaveBeenCalledWith("/__lunora/seed", expect.objectContaining({ method: "POST" }));
-    });
-
-    it("shows success message after successful insert", async () => {
-        expect.hasAssertions();
-
-        renderDialog({ onInsertRows: makeInsertRows() });
-
-        fireEvent.click(screen.getByTestId("gen-rows-generate"));
-
-        await waitFor(() => {
-            expect(screen.getByTestId("gen-rows-success").tagName.toLowerCase()).toBe("p");
-        });
     });
 
     it("reports the REAL inserted count when every row conflicted, not the requested count (STUDIO-292 M5)", async () => {

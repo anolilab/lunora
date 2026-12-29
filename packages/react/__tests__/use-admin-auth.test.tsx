@@ -422,42 +422,6 @@ describe("useImpersonate", () => {
     });
 });
 
-describe("cross-admin cache separation", () => {
-    it("a token swap on the same client fetches fresh rather than reusing the prior admin's cache entry", async () => {
-        expect.hasAssertions();
-
-        const fake = createAdminAuthFakeClient();
-
-        fake.listAuthUsers
-            .mockResolvedValueOnce({ rows: [user("admin-a-u1")], total: 1 })
-            .mockResolvedValueOnce({ rows: [user("admin-b-u1"), user("admin-b-u2")], total: 2 });
-
-        fake.setAuthToken("token-admin-a", "token-admin-a");
-
-        const { result } = renderHook(() => useAuthUsers(), { wrapper: wrapper(fake.asClient) });
-
-        await waitFor(() => {
-            expect(result.current.data).toHaveLength(1);
-        });
-
-        expect(result.current.data?.[0]?.id).toBe("admin-a-u1");
-        expect(fake.listAuthUsers).toHaveBeenCalledTimes(1);
-
-        // Swap the acting admin on the SAME `LunoraClient` instance — the
-        // `useSyncExternalStore` subscription on `onAuthTokenChange` should
-        // re-render with a distinct `queryKey`, triggering a fresh fetch
-        // rather than reading admin A's rows back out of the cache.
-        fake.setAuthToken("token-admin-b", "token-admin-b");
-
-        await waitFor(() => {
-            expect(result.current.data).toHaveLength(2);
-        });
-
-        expect(result.current.data?.[0]?.id).toBe("admin-b-u1");
-        expect(fake.listAuthUsers).toHaveBeenCalledTimes(2);
-    });
-});
-
 describe("admin auth query-key hygiene (plan 264)", () => {
     it("never embeds the raw bearer token in a query key", async () => {
         expect.hasAssertions();

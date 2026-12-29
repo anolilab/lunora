@@ -390,181 +390,7 @@ describe("ctx.containers.<name>.get() lifecycle controls", () => {
     });
 });
 
-/** A namespace whose every `fetch` runs the next scripted step (response or throw). */
-const scriptedNamespace = (steps: ReadonlyArray<() => Promise<Response>>): { calls: number; namespace: ContainerNamespaceLike } => {
-    const state = { calls: 0 };
-
-    return {
-        get calls() {
-            return state.calls;
-        },
-        namespace: {
-            get: () => {
-                return {
-                    fetch: async () => {
-                        const step = steps[Math.min(state.calls, steps.length - 1)]!;
-
-                        state.calls += 1;
-
-                        return step();
-                    },
-                };
-            },
-            idFromName: (name: string) => name,
-        },
-    };
-};
-
-describe("ctx.containers.<name>.pool()", () => {
-    const ok = async (): Promise<Response> => new Response("ok");
-    const serverError = async (): Promise<Response> => new Response("boom", { status: 503 });
-    const thrown = (): Promise<Response> => Promise.reject(new Error("container start failed"));
-
-    it("returns the first healthy response without retrying", async () => {
-        expect.assertions(2);
-
-        const scripted = scriptedNamespace([ok]);
-        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [
-            { binding: "CONTAINER_TRANSCODER", exportName: "transcoder" },
-        ]);
-
-        const response = await containers.transcoder!.pool({ backoffMs: 0 }).fetch("/probe");
-
-        await expect(response.text()).resolves.toBe("ok");
-        expect(scripted.calls).toBe(1);
-    });
-
-    it("retries a 5xx on another instance and returns the eventual success", async () => {
-        expect.assertions(2);
-
-        const scripted = scriptedNamespace([serverError, serverError, ok]);
-        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [
-            { binding: "CONTAINER_TRANSCODER", exportName: "transcoder" },
-        ]);
-
-        const response = await containers.transcoder!.pool({ attempts: 3, backoffMs: 0 }).fetch("/probe");
-
-        await expect(response.text()).resolves.toBe("ok");
-        expect(scripted.calls).toBe(3);
-    });
-
-    it("retries a thrown error and recovers", async () => {
-        expect.assertions(2);
-
-        const scripted = scriptedNamespace([thrown, ok]);
-        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [
-            { binding: "CONTAINER_TRANSCODER", exportName: "transcoder" },
-        ]);
-
-        const response = await containers.transcoder!.pool({ attempts: 2, backoffMs: 0 }).fetch("/probe");
-
-        await expect(response.text()).resolves.toBe("ok");
-        expect(scripted.calls).toBe(2);
-    });
-
-    it("returns the last 5xx response when attempts are exhausted", async () => {
-        expect.assertions(2);
-
-        const scripted = scriptedNamespace([serverError]);
-        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [
-            { binding: "CONTAINER_TRANSCODER", exportName: "transcoder" },
-        ]);
-
-        const response = await containers.transcoder!.pool({ attempts: 2, backoffMs: 0 }).fetch("/probe");
-
-        expect(response.status).toBe(503);
-        expect(scripted.calls).toBe(2);
-    });
-
-    it("propagates the error when every attempt throws", async () => {
-        expect.assertions(1);
-
-        const scripted = scriptedNamespace([thrown]);
-        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [
-            { binding: "CONTAINER_TRANSCODER", exportName: "transcoder" },
-        ]);
-
-        await expect(containers.transcoder!.pool({ attempts: 2, backoffMs: 0 }).fetch("/probe")).rejects.toThrow("container start failed");
-    });
-
-    it("does not retry a 5xx when attempts is 1", async () => {
-        expect.assertions(2);
-
-        const scripted = scriptedNamespace([serverError, ok]);
-        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [
-            { binding: "CONTAINER_TRANSCODER", exportName: "transcoder" },
-        ]);
-
-        const response = await containers.transcoder!.pool({ attempts: 1, backoffMs: 0 }).fetch("/probe");
-
-        expect(response.status).toBe(503);
-        expect(scripted.calls).toBe(1);
-    });
-
-    it("clamps the exponential backoff to the ceiling for large attempt indices", async () => {
-        expect.assertions(1);
-
-        // Capture every backoff sleep without actually waiting: each scheduled
-        // timer fires immediately while recording its requested delay.
-        const delays: number[] = [];
-        const timeoutSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((handler: () => void, ms?: number) => {
-            delays.push(ms ?? 0);
-            handler();
-
-            return 0 as unknown as ReturnType<typeof setTimeout>;
-        }) as typeof setTimeout);
-
-        try {
-            // Always 5xx so every attempt retries: with base 1000ms and a 5s cap,
-            // the raw doubling (1000, 2000, 4000, 8000, 16000, 32000) is clamped.
-            const scripted = scriptedNamespace([serverError]);
-            const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [
-                { binding: "CONTAINER_TRANSCODER", exportName: "transcoder" },
-            ]);
-
-            await containers.transcoder!.pool({ attempts: 7, backoffMs: 1000, maxBackoffMs: 5000 }).fetch("/probe");
-
-            expect(delays).toStrictEqual([1000, 2000, 4000, 5000, 5000, 5000]);
-        } finally {
-            timeoutSpy.mockRestore();
-        }
-    });
-
-    it("sends a pre-built body-carrying Request exactly once instead of re-building it on retry", async () => {
-        expect.assertions(2);
-
-        // A Request with a body can be consumed only once; re-building it for a
-        // retry would throw "Body has already been used". The pool must clamp to
-        // a single attempt for non-string input (mirroring the cold-start path),
-        // so a 503 is returned as-is rather than masked by that TypeError.
-        const scripted = scriptedNamespace([serverError, ok]);
-        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [
-            { binding: "CONTAINER_TRANSCODER", exportName: "transcoder" },
-        ]);
-
-        const request = new Request("https://container/upload", { body: "payload", method: "POST" });
-        const response = await containers.transcoder!.pool({ attempts: 3, backoffMs: 0 }).fetch(request);
-
-        expect(response.status).toBe(503);
-        expect(scripted.calls).toBe(1);
-    });
-
-    it("honors a custom retryOn predicate", async () => {
-        expect.assertions(2);
-
-        const scripted = scriptedNamespace([async () => new Response("rate limited", { status: 429 }), ok]);
-        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [
-            { binding: "CONTAINER_TRANSCODER", exportName: "transcoder" },
-        ]);
-
-        const response = await containers.transcoder!.pool({ attempts: 2, backoffMs: 0, retryOn: (r) => r.status === 429 }).fetch("/probe");
-
-        await expect(response.text()).resolves.toBe("ok");
-        expect(scripted.calls).toBe(2);
-    });
-});
-
-/** A namespace that records targeted instance names and plays scripted steps, for the cold-start retry. */
+/** A namespace that records targeted instance names; each `fetch` runs the next scripted step (response or throw). */
 const coldStartNamespace = (steps: ReadonlyArray<() => Promise<Response>>): { calls: number; names: string[]; namespace: ContainerNamespaceLike } => {
     const state = { calls: 0 };
     const names: string[] = [];
@@ -594,6 +420,155 @@ const coldStartNamespace = (steps: ReadonlyArray<() => Promise<Response>>): { ca
         },
     };
 };
+
+describe("ctx.containers.<name>.pool()", () => {
+    const ok = async (): Promise<Response> => new Response("ok");
+    const serverError = async (): Promise<Response> => new Response("boom", { status: 503 });
+    const thrown = (): Promise<Response> => Promise.reject(new Error("container start failed"));
+
+    it("returns the first healthy response without retrying", async () => {
+        expect.assertions(2);
+
+        const scripted = coldStartNamespace([ok]);
+        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [
+            { binding: "CONTAINER_TRANSCODER", exportName: "transcoder" },
+        ]);
+
+        const response = await containers.transcoder!.pool({ backoffMs: 0 }).fetch("/probe");
+
+        await expect(response.text()).resolves.toBe("ok");
+        expect(scripted.calls).toBe(1);
+    });
+
+    it("retries a 5xx on another instance and returns the eventual success", async () => {
+        expect.assertions(2);
+
+        const scripted = coldStartNamespace([serverError, serverError, ok]);
+        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [
+            { binding: "CONTAINER_TRANSCODER", exportName: "transcoder" },
+        ]);
+
+        const response = await containers.transcoder!.pool({ attempts: 3, backoffMs: 0 }).fetch("/probe");
+
+        await expect(response.text()).resolves.toBe("ok");
+        expect(scripted.calls).toBe(3);
+    });
+
+    it("retries a thrown error and recovers", async () => {
+        expect.assertions(2);
+
+        const scripted = coldStartNamespace([thrown, ok]);
+        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [
+            { binding: "CONTAINER_TRANSCODER", exportName: "transcoder" },
+        ]);
+
+        const response = await containers.transcoder!.pool({ attempts: 2, backoffMs: 0 }).fetch("/probe");
+
+        await expect(response.text()).resolves.toBe("ok");
+        expect(scripted.calls).toBe(2);
+    });
+
+    it("returns the last 5xx response when attempts are exhausted", async () => {
+        expect.assertions(2);
+
+        const scripted = coldStartNamespace([serverError]);
+        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [
+            { binding: "CONTAINER_TRANSCODER", exportName: "transcoder" },
+        ]);
+
+        const response = await containers.transcoder!.pool({ attempts: 2, backoffMs: 0 }).fetch("/probe");
+
+        expect(response.status).toBe(503);
+        expect(scripted.calls).toBe(2);
+    });
+
+    it("propagates the error when every attempt throws", async () => {
+        expect.assertions(1);
+
+        const scripted = coldStartNamespace([thrown]);
+        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [
+            { binding: "CONTAINER_TRANSCODER", exportName: "transcoder" },
+        ]);
+
+        await expect(containers.transcoder!.pool({ attempts: 2, backoffMs: 0 }).fetch("/probe")).rejects.toThrow("container start failed");
+    });
+
+    it("does not retry a 5xx when attempts is 1", async () => {
+        expect.assertions(2);
+
+        const scripted = coldStartNamespace([serverError, ok]);
+        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [
+            { binding: "CONTAINER_TRANSCODER", exportName: "transcoder" },
+        ]);
+
+        const response = await containers.transcoder!.pool({ attempts: 1, backoffMs: 0 }).fetch("/probe");
+
+        expect(response.status).toBe(503);
+        expect(scripted.calls).toBe(1);
+    });
+
+    it("clamps the exponential backoff to the ceiling for large attempt indices", async () => {
+        expect.assertions(1);
+
+        // Capture every backoff sleep without actually waiting: each scheduled
+        // timer fires immediately while recording its requested delay.
+        const delays: number[] = [];
+        const timeoutSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((handler: () => void, ms?: number) => {
+            delays.push(ms ?? 0);
+            handler();
+
+            return 0 as unknown as ReturnType<typeof setTimeout>;
+        }) as typeof setTimeout);
+
+        try {
+            // Always 5xx so every attempt retries: with base 1000ms and a 5s cap,
+            // the raw doubling (1000, 2000, 4000, 8000, 16000, 32000) is clamped.
+            const scripted = coldStartNamespace([serverError]);
+            const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [
+                { binding: "CONTAINER_TRANSCODER", exportName: "transcoder" },
+            ]);
+
+            await containers.transcoder!.pool({ attempts: 7, backoffMs: 1000, maxBackoffMs: 5000 }).fetch("/probe");
+
+            expect(delays).toStrictEqual([1000, 2000, 4000, 5000, 5000, 5000]);
+        } finally {
+            timeoutSpy.mockRestore();
+        }
+    });
+
+    it("sends a pre-built body-carrying Request exactly once instead of re-building it on retry", async () => {
+        expect.assertions(2);
+
+        // A Request with a body can be consumed only once; re-building it for a
+        // retry would throw "Body has already been used". The pool must clamp to
+        // a single attempt for non-string input (mirroring the cold-start path),
+        // so a 503 is returned as-is rather than masked by that TypeError.
+        const scripted = coldStartNamespace([serverError, ok]);
+        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [
+            { binding: "CONTAINER_TRANSCODER", exportName: "transcoder" },
+        ]);
+
+        const request = new Request("https://container/upload", { body: "payload", method: "POST" });
+        const response = await containers.transcoder!.pool({ attempts: 3, backoffMs: 0 }).fetch(request);
+
+        expect(response.status).toBe(503);
+        expect(scripted.calls).toBe(1);
+    });
+
+    it("honors a custom retryOn predicate", async () => {
+        expect.assertions(2);
+
+        const scripted = coldStartNamespace([async () => new Response("rate limited", { status: 429 }), ok]);
+        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [
+            { binding: "CONTAINER_TRANSCODER", exportName: "transcoder" },
+        ]);
+
+        const response = await containers.transcoder!.pool({ attempts: 2, backoffMs: 0, retryOn: (r) => r.status === 429 }).fetch("/probe");
+
+        await expect(response.text()).resolves.toBe("ok");
+        expect(scripted.calls).toBe(2);
+    });
+});
 
 describe("ctx.containers.<name>.get()/.any() cold-start retry", () => {
     const ok = async (): Promise<Response> => new Response("ok");
@@ -744,10 +719,7 @@ describe(createContainerTestContext, () => {
     it(".any() spreads across the pool exactly as the real accessor does", async () => {
         expect.assertions(1);
 
-        // The double used to pin `.any()` to `pool-0`, which is MORE permissive
-        // than production: a stateful multi-step test (write a file, then read
-        // it back) passed here and failed live, where each `.any()` re-picks a
-        // random instance with its own disk.
+        // Production re-picks a random instance, with its own disk, on each `.any()`; a pinned double is more permissive.
         const seen = new Set<string>();
         const containers = createContainerTestContext({
             transcoder: (_request, instance) => new Response(instance.name),
@@ -767,12 +739,8 @@ describe(createContainerTestContext, () => {
     it("re-picks the instance inside each request on a pooled handle, as production does", async () => {
         expect.assertions(1);
 
-        // `.any()` and `.pool()` do NOT pick the same way, and the difference is
-        // exactly what this covers: `.any()` fixes one instance for the life of
-        // the handle, while production's `.pool()` picks inside every request.
-        // Reusing ONE handle is what separates them — the `.any()` test above
-        // takes a fresh handle per call, so it passes against a double that
-        // pins per handle, which is what this one did.
+        // `.any()` fixes one instance per handle while `.pool()` picks inside every request. Only reusing
+        // ONE handle catches a double that pins per handle; the `.any()` test above takes a fresh one per call.
         const seen = new Set<string>();
         const containers = createContainerTestContext({
             transcoder: (_request, instance) => new Response(instance.name),

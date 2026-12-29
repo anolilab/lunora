@@ -243,19 +243,13 @@ describe("backfillVectors admin RPC", () => {
             shard.ordered = async (read, work) => work(read());
         }
 
-        let release = (): void => undefined;
-        const held = new Promise<void>((resolve) => {
-            release = resolve;
-        });
-        let reached = (): void => undefined;
-        const embedding = new Promise<void>((resolve) => {
-            reached = resolve;
-        });
+        const held = Promise.withResolvers<undefined>();
+        const embedding = Promise.withResolvers<undefined>();
 
         embedder = async (text) => {
             if (text.startsWith("old ")) {
-                reached();
-                await held;
+                embedding.resolve(undefined);
+                await held.promise;
             }
 
             return [text.length];
@@ -263,7 +257,7 @@ describe("backfillVectors admin RPC", () => {
 
         const backfill = shard.fetch(adminRequest({}));
 
-        await embedding;
+        await embedding.promise;
 
         const write = via === "action" ? shard.act.bind(shard) : shard.mutate.bind(shard);
         const patch = write(async (db) => db.patch("posts", "p_0001", { body: "new body" }));
@@ -289,7 +283,7 @@ describe("backfillVectors admin RPC", () => {
             throw new Error(`the writes had not committed before the page was released: ${JSON.stringify(bodies)}`);
         }
 
-        release();
+        held.resolve(undefined);
         await Promise.all([backfill, patch, remove]);
 
         return { deletedRowHasVector: shard.vectors.store.has("p_0002"), patched: shard.vectors.store.get("p_0001") };
@@ -341,32 +335,26 @@ describe("backfillVectors admin RPC", () => {
 
         const shard = new VectorShard(makeState());
         let embeds = 0;
-        let release = (): void => undefined;
-        const held = new Promise<void>((resolve) => {
-            release = resolve;
-        });
-        let reached = (): void => undefined;
-        const embedding = new Promise<void>((resolve) => {
-            reached = resolve;
-        });
+        const held = Promise.withResolvers<undefined>();
+        const embedding = Promise.withResolvers<undefined>();
 
         embedder = async (text) => {
             embeds += 1;
-            reached();
-            await held;
+            embedding.resolve(undefined);
+            await held.promise;
 
             return [text.length];
         };
 
         const first = shard.fetch(adminRequest({}));
 
-        await embedding;
+        await embedding.promise;
 
         // Answered while the first call is still held on its embeds: a call that
         // queued behind it instead would never settle, as nothing releases it first.
         const second = await shard.fetch(adminRequest({})).then((response) => response.status);
 
-        release();
+        held.resolve(undefined);
 
         expect(second).toBe(409);
         await expect(first.then((response) => response.status)).resolves.toBe(200);
@@ -381,14 +369,11 @@ describe("backfillVectors admin RPC", () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
         const shard = new VectorShard(makeState());
-        let release = (): void => undefined;
-        const held = new Promise<void>((resolve) => {
-            release = resolve;
-        });
+        const held = Promise.withResolvers<undefined>();
 
         embedder = async (text) => {
             if (text === "stuck") {
-                await held;
+                await held.promise;
             }
 
             return [text.length];
@@ -414,7 +399,7 @@ describe("backfillVectors admin RPC", () => {
 
             await backfill;
         } finally {
-            release();
+            held.resolve(undefined);
             vi.useRealTimers();
         }
 

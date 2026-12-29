@@ -215,6 +215,7 @@ export const leave = mutation
         if (lobby.guestId === ctx.auth.userId) {
             ctx.log.info("guest left the lobby", { lobbyId });
             // `null`, not `undefined`: `patch` refuses an explicit undefined.
-            await ctx.db.patch("lobbies", lobbyId, { guestId: null, isOpen: true });
+            // A lobby that already started a game stays closed: reopening it would let a third player join a seat the game never frees.
+            await ctx.db.patch("lobbies", lobbyId, { guestId: null, isOpen: lobby.gameId === undefined });
         }
     });

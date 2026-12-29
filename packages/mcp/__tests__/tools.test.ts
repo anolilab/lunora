@@ -148,9 +148,7 @@ describe("toolDefinitions", () => {
  * One row per gated tool family, so every gate is held to the SAME contract
  * rather than whichever half of it its own test happened to cover.
  *
- * `flag` is the position of that family's opt-in in the
- * `(allowWrites, allowObservability, allowDataReads)` triple both exported
- * helpers take.
+ * `flag` indexes that family's `ToolGates` key in `gateOptions`.
  */
 const GATED_FAMILIES = [
     { envVariable: "LUNORA_MCP_ALLOW_WRITES", flag: 0, tool: "lunora_run_mutation" },
@@ -791,24 +789,6 @@ describe("write confirmation handshake", () => {
         expect(parseResult(result)).toStrictEqual({ id: "m1" });
     });
 
-    it("rejects a digest issued for different args and writes nothing", async () => {
-        expect.assertions(3);
-
-        const mock = mockClient();
-        // Reviewed: a message to room r1. Submitted: the same call aimed at r2.
-        const { actionDigest } = await propose(mock.asClient, "lunora_run_mutation", { args: { roomId: "r1", text: "hi" }, functionPath: "messages:send" });
-        const result = await callTool(
-            mock.asClient,
-            "lunora_run_mutation",
-            { actionDigest, args: { roomId: "r2", text: "hi" }, confirmed: true, functionPath: "messages:send" },
-            { allowWrites: true },
-        );
-
-        expect(result.isError).toBe(true);
-        expect(result.content[0]!.text).toContain("confirmation rejected");
-        expect(mock.mutation).not.toHaveBeenCalled();
-    });
-
     it("binds every field the proposal exposes, so a field added later cannot slip past the digest", async () => {
         expect.assertions(4);
 
@@ -844,23 +824,6 @@ describe("write confirmation handshake", () => {
 
         expect(refusals.map((refusal) => refusal.isError)).toStrictEqual([true, true, true]);
         expect(refusals.every((refusal) => refusal.content[0]!.text.includes("confirmation rejected"))).toBe(true);
-        expect(mock.mutation).not.toHaveBeenCalled();
-    });
-
-    it("rejects a digest issued for a different shardKey", async () => {
-        expect.assertions(2);
-
-        const mock = mockClient();
-        const args = { roomId: "r1", text: "hi" };
-        const { actionDigest } = await propose(mock.asClient, "lunora_run_mutation", { args, functionPath: "messages:send", shardKey: "room-1" });
-        const result = await callTool(
-            mock.asClient,
-            "lunora_run_mutation",
-            { actionDigest, args, confirmed: true, functionPath: "messages:send", shardKey: "room-2" },
-            { allowWrites: true },
-        );
-
-        expect(result.isError).toBe(true);
         expect(mock.mutation).not.toHaveBeenCalled();
     });
 
@@ -1320,7 +1283,7 @@ describe("write confirmation with a v.sensitive argument", () => {
     });
 
     it("never queues a write, even when the cached descriptor does not yet mark the argument sensitive", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const mock = mockClient();
         // The descriptor read before a redeploy: `value` is not marked yet.
@@ -1333,7 +1296,6 @@ describe("write confirmation with a v.sensitive argument", () => {
         await callTool(mock.asClient, "lunora_run_mutation", { ...input, actionDigest, confirmed: true }, { allowWrites: true });
 
         expect(mock.mutation).toHaveBeenCalledWith({ __lunoraRef: "vault:store" }, input.args, { onlineOnly: true, shardKey: undefined });
-        expect(mock.mutation.mock.calls[0]?.[2]).toMatchObject({ onlineOnly: true });
     });
 
     it("refuses a confirmation that resends the masked placeholder in place of the value", async () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { RAY_ID_HEADER } from "../../../shared/ray-id";
-import { beginDispatchTrace, extractTraceContext, injectTraceContext, isSampled, SAMPLED_FLAG, sanitizeTraceState, UNSAMPLED_FLAG } from "../src/otel-trace";
+import { beginDispatchTrace, extractTraceContext, injectTraceContext, SAMPLED_FLAG, sanitizeTraceState, UNSAMPLED_FLAG } from "../src/otel-trace";
 
 /** A well-formed, sampled inbound traceparent. */
 const UPSTREAM_TRACE_ID = "0af7651916cd43dd8448eb211c80319c";
@@ -144,8 +144,7 @@ describe("otel-trace", () => {
             expect(trace.traceFlags).toBe(UNSAMPLED_FLAG);
         });
 
-        // `traceFlags` is what the OTLP span reports and `sampled` is what goes on
-        // the wire; these were two independent values before and could disagree.
+        // `traceFlags` is what the OTLP span reports, `sampled` is what goes on the wire.
         it("keeps the span flags and the propagated header in agreement", () => {
             expect.assertions(2);
 
@@ -154,7 +153,7 @@ describe("otel-trace", () => {
 
             injectTraceContext(trace, headers);
 
-            expect(isSampled(trace.traceFlags)).toBe(false);
+            expect(trace.traceFlags).toBe(UNSAMPLED_FLAG);
             expect(headers.traceparent).toMatch(/-00$/);
         });
 

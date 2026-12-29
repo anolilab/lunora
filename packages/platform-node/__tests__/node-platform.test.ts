@@ -109,13 +109,9 @@ describe("createNodePlatform", () => {
 
             using platform = createNodePlatform({ globalTablesPath: join(workdir, "global.sqlite3") });
 
-            // The fourth member of the same set as queues / workflows / object
-            // storage: `globalTables` is rated `emulated`, so codegen emits the
-            // whole `.global()` surface for this target with no diagnostic, and
-            // this root had no store to offer a caller at all. What it offers is
-            // a building block — the round-trip below is over the very `writer`
-            // a caller hands to `createShardDO` as `globalDb`; nothing here can
-            // make that hop for them, because nothing here builds a shard DO.
+            // `globalTables` is rated `emulated`, so codegen emits `.global()` for
+            // this target and the root must offer a store. It is a building block:
+            // the caller hands `writer` to `createShardDO` as `globalDb`.
             expect(platform.capabilities.features.globalTables?.level).toBe("emulated");
 
             const store = platform.globalTables!;
@@ -137,13 +133,9 @@ describe("createNodePlatform", () => {
         }
     });
 
-    // Construction is not atomic without help: the shard connection, the registry
-    // and the scheduler are built before queues, object storage and global tables,
-    // and a throw from any of the later steps returns no platform at all — so
-    // there is nothing left to call `close()` on and the sqlite handle stays open
-    // for the life of the process. The `-wal`/`-shm` sidecars are the observable:
-    // the shard host opens its database in WAL mode, and sqlite removes them when
-    // the connection closes.
+    // A later step that throws returns no platform, so nothing is left to
+    // `close()` the already-open shard handle. The `-wal`/`-shm` sidecars are the
+    // observable: sqlite removes them when the connection closes.
     it.each([
         [
             "a queue names a dead-letter queue nothing declares",
@@ -180,16 +172,11 @@ describe("createNodePlatform", () => {
     });
 
     it("composes every contract over one in-memory database", async () => {
-        expect.assertions(7);
+        expect.assertions(2);
 
         const platform = createNodePlatform();
 
         expect(platform.capabilities.id).toBe("node");
-        expect(platform.shard).toBeDefined();
-        expect(platform.kv).toBeDefined();
-        expect(platform.directory).toBeDefined();
-        expect(platform.sockets).toBeDefined();
-        expect(platform.scheduler).toBeDefined();
 
         // The four contracts share real state, not four disconnected doubles:
         // a value written through `kv` is readable back, proving `kv` is wired
@@ -206,12 +193,10 @@ describe("createNodePlatform", () => {
 
         const handle = platform.sockets.accept({});
 
-        // `SocketHandle.bufferedAmount` reads as "assume drained" when ABSENT
-        // and as a positive claim of an empty queue when present. This host has
-        // no outbound queue to measure — `send` appends to an in-process array —
-        // so the `0` it used to snapshot at construction told the engine
-        // backpressure never applies, which is the one wrong answer it cannot
-        // detect as missing.
+        // `SocketHandle.bufferedAmount` reads as "assume drained" when ABSENT and
+        // as a positive claim of an empty queue when present. This host has no
+        // outbound queue to measure, so a `0` would tell the engine backpressure
+        // never applies.
         expect("bufferedAmount" in handle).toBe(false);
     });
 
@@ -311,7 +296,7 @@ describe("createNodePlatform", () => {
         });
 
         it("leaves delivery to an embedder's onDispatch and does not also dispatch the job", async () => {
-            expect.assertions(2);
+            expect.assertions(1);
 
             const delivered = received();
             let shardCalls = 0;
@@ -330,7 +315,6 @@ describe("createNodePlatform", () => {
             await platform.scheduler.schedule("jobs:run", {}, { delayMs: 0 });
             await delivered.promise;
 
-            expect(delivered).toBeDefined();
             expect(shardCalls).toBe(0);
         });
     });

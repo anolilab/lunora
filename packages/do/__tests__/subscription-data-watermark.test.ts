@@ -1,15 +1,10 @@
 /**
- * Plan 266 S4 — a plain `{type:"data"}` subscription frame now carries the
- * SAME per-client `lastMutationId` stamp the sibling `{type:"settled"}` frame
- * already carried (see `pushSubscriptionData` in `shard-do.ts`), closing the
- * gap where the client had no per-frame watermark to trust and instead
- * compensated with a provisional, frame-independent signal.
+ * Plain `{type:"data"}` and `{type:"delta"}` subscription frames carry the
+ * per-client `lastMutationId` stamp, like the `{type:"settled"}` frame.
  *
- * Unlike `subscription-refresh.integration.test.ts`'s fake `sql.exec()` (which
- * always returns empty rows, so `socketClientWatermark` reads `0` for every
- * clientId), this suite drives the REAL `node:sqlite` harness so the announced
- * client's `__client_watermark` genuinely advances via the custom-mutator
- * dispatch path — the only way to observe a non-zero stamped value.
+ * This suite drives the real `node:sqlite` harness: a fake `sql.exec()` returns
+ * no rows, so `socketClientWatermark` would read `0` for every clientId and a
+ * non-zero stamp could not be observed.
  */
 import type { SocketAttachment, SubscriptionEnvelope } from "@lunora/shard-engine";
 import { runShardMigrations } from "@lunora/shard-engine";
@@ -17,41 +12,10 @@ import { describe, expect, it } from "vitest";
 
 import type { ShardDOState, SubscriptionOutcome } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
+import type { FakeWebSocket } from "./_helpers/fake-websocket";
+import { createFakeWebSocket } from "./_helpers/fake-websocket";
 import messagesSchema from "./_helpers/messages-schema";
 import createSqliteExec from "./_helpers/node-sqlite";
-
-// ---------------------------------------------------------------------------
-// Fake WebSocket — mirrors the shape in subscription-refresh.integration.test.ts.
-// ---------------------------------------------------------------------------
-interface FakeWebSocket {
-    attachment: SocketAttachment | undefined;
-    close: (code?: number, reason?: string) => void;
-    closed: boolean;
-    deserializeAttachment: () => unknown;
-    send: (data: string) => void;
-    sent: string[];
-    serializeAttachment: (value: unknown) => void;
-}
-
-const createFakeWebSocket = (): FakeWebSocket => {
-    return {
-        attachment: undefined,
-        close() {
-            this.closed = true;
-        },
-        closed: false,
-        deserializeAttachment() {
-            return this.attachment;
-        },
-        send(data: string) {
-            this.sent.push(data);
-        },
-        sent: [],
-        serializeAttachment(value: unknown) {
-            this.attachment = value as SocketAttachment | undefined;
-        },
-    };
-};
 
 const makeState = (database: ReturnType<typeof createSqliteExec>): ShardDOState & { sockets: FakeWebSocket[] } => {
     const sockets: FakeWebSocket[] = [];
@@ -68,6 +32,23 @@ const makeState = (database: ReturnType<typeof createSqliteExec>): ShardDOState 
     };
 };
 
+/** The socket plumbing and custom-mutator classification both fixtures below share. */
+abstract class DriveableShard extends ShardDO {
+    public registerSocket(ws: FakeWebSocket, attachment?: SocketAttachment): void {
+        this.state.acceptWebSocket(ws as unknown as WebSocket);
+        ws.serializeAttachment(attachment ?? { subs: {} });
+    }
+
+    public driveMessage(ws: FakeWebSocket, envelope: SubscriptionEnvelope): Promise<void> {
+        return this.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(envelope));
+    }
+
+    // eslint-disable-next-line class-methods-use-this -- test stub override: classifies by `functionPath` alone, no instance state.
+    protected override isCustomMutator(functionPath: string): boolean {
+        return functionPath === "messages:sendMutator";
+    }
+}
+
 /**
  * A shard whose `messages:list` subscription returns a NEW result (a fresh
  * row) on every call — so a refresh always takes the plain `data` frame path,
@@ -78,7 +59,7 @@ const makeState = (database: ReturnType<typeof createSqliteExec>): ShardDOState 
  * also recording `messages` as changed so the write triggers the
  * subscription-refresh pipeline.
  */
-class DataWatermarkShard extends ShardDO {
+class DataWatermarkShard extends DriveableShard {
     private nextRow = 0;
 
     public override handleRpc(functionPath: string): Promise<unknown> {
@@ -93,20 +74,6 @@ class DataWatermarkShard extends ShardDO {
         });
     }
 
-    public registerSocket(ws: FakeWebSocket, attachment?: SocketAttachment): void {
-        this.state.acceptWebSocket(ws as unknown as WebSocket);
-        ws.serializeAttachment(attachment ?? { subs: {} });
-    }
-
-    public driveMessage(ws: FakeWebSocket, envelope: SubscriptionEnvelope): Promise<void> {
-        return this.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(envelope));
-    }
-
-    // eslint-disable-next-line class-methods-use-this -- test stub override: classifies by `functionPath` alone, no instance state.
-    protected override isCustomMutator(functionPath: string): boolean {
-        return functionPath === "messages:sendMutator";
-    }
-
     protected override executeSubscription(_functionPath: string, _args: Record<string, unknown>): Promise<SubscriptionOutcome | null> {
         this.nextRow += 1;
 
@@ -117,11 +84,6 @@ class DataWatermarkShard extends ShardDO {
 
         return Promise.resolve(outcome);
     }
-}
-
-/** A shard exposing `driveMessage` (both fixtures below implement this). */
-interface DriveableShard {
-    driveMessage: (ws: FakeWebSocket, envelope: SubscriptionEnvelope) => Promise<void>;
 }
 
 /** Push a custom-mutator write (advances `__client_watermark` for `clientId`) and touches "messages" — shared by both shard fixtures below. */
@@ -150,7 +112,7 @@ const lastRawDataFrame = (ws: FakeWebSocket, subId: string): Record<string, unkn
 const subscribeSocket = (shard: DriveableShard, ws: FakeWebSocket, subId: string, functionPath: string): Promise<void> =>
     shard.driveMessage(ws, { id: subId, query: { args: {}, functionPath }, type: "subscribe" });
 
-describe("shardDO: plain data frame carries the per-client lastMutationId (plan 266 S4)", () => {
+describe("shardDO: plain data frame carries the per-client lastMutationId", () => {
     it("stamps lastMutationId on a data frame for a clientId socket with an advanced watermark; omits it for a socket with no clientId", async () => {
         expect.assertions(4);
 
@@ -206,16 +168,11 @@ describe("shardDO: plain data frame carries the per-client lastMutationId (plan 
 });
 
 /**
- * Thermos H1 — the snapshot-only stamp above left the DELTA path (the
- * `{type:"delta"}` frames `subscriptionFrames` renders) unstamped, and a
- * `@lunora/db` list collection is exactly the id-keyed, order-preserving
- * shape `subscriptionListDeltas` accepts — so after the first snapshot,
- * EVERY subsequent write for it goes out as deltas. Growing the row set by
- * one id per write (keeping every prior row as a survivor) keeps the change
- * both expressible as deltas and cheaper than a snapshot, which is what puts
- * a delta frame on the wire for the assertions to read.
+ * A `@lunora/db` list collection is id-keyed and order-preserving, so every write after the first
+ * snapshot goes out as `{type:"delta"}` frames. Growing the row set by one id per write keeps the
+ * change expressible as deltas and cheaper than a snapshot, which puts a delta frame on the wire.
  */
-class GrowingListShard extends ShardDO {
+class GrowingListShard extends DriveableShard {
     private readonly rows: { _id: string; text: string }[] = [];
 
     private nextRow = 0;
@@ -223,7 +180,7 @@ class GrowingListShard extends ShardDO {
     public override handleRpc(functionPath: string): Promise<unknown> {
         return this.runInTransaction(() => {
             this.appendRow();
-            this.recordChangedTable("messages"); // GrowingListShard
+            this.recordChangedTable("messages");
 
             const result = { ok: true, path: functionPath };
 
@@ -231,15 +188,6 @@ class GrowingListShard extends ShardDO {
 
             return result;
         });
-    }
-
-    public registerSocket(ws: FakeWebSocket, attachment?: SocketAttachment): void {
-        this.state.acceptWebSocket(ws as unknown as WebSocket);
-        ws.serializeAttachment(attachment ?? { subs: {} });
-    }
-
-    public driveMessage(ws: FakeWebSocket, envelope: SubscriptionEnvelope): Promise<void> {
-        return this.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(envelope));
     }
 
     /**
@@ -259,11 +207,6 @@ class GrowingListShard extends ShardDO {
         for (let index = 0; index < count; index += 1) {
             this.appendRow();
         }
-    }
-
-    // eslint-disable-next-line class-methods-use-this -- test stub override: classifies by `functionPath` alone, no instance state.
-    protected override isCustomMutator(functionPath: string): boolean {
-        return functionPath === "messages:sendMutator";
     }
 
     protected override executeSubscription(_functionPath: string, _args: Record<string, unknown>): Promise<SubscriptionOutcome | null> {
@@ -289,7 +232,7 @@ const deltaFrames = (ws: FakeWebSocket, subId: string): { delta?: unknown; lastM
             return { delta: frame.delta, lastMutationId: frame.lastMutationId };
         });
 
-describe("shardDO: delta frames also carry the per-client lastMutationId (thermos H1)", () => {
+describe("shardDO: delta frames also carry the per-client lastMutationId", () => {
     it("stamps lastMutationId on delta frames, not just the first snapshot", async () => {
         expect.assertions(3);
 
@@ -325,11 +268,9 @@ describe("shardDO: delta frames also carry the per-client lastMutationId (thermo
             const deltas = deltaFrames(ws, "sub-A");
 
             expect(deltas.length).toBeGreaterThan(0);
-            // The delta frame carries client-A's NOW-advanced watermark (2) —
-            // before this fix, only the snapshot branch ever stamped
-            // `lastMutationId`, so a `@lunora/db` list collection (which is
-            // in delta mode for every write after the first) would never see
-            // a per-frame watermark again after its initial subscribe.
+            // The delta frame carries client-A's now-advanced watermark (2). A list collection is
+            // in delta mode for every write after the first, so a snapshot-only stamp would never
+            // reach it again after its initial subscribe.
             expect(deltas.at(-1)?.lastMutationId).toBe(2);
         } finally {
             database.close();

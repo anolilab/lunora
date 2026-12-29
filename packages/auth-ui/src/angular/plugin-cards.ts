@@ -85,7 +85,6 @@ class MultiSessionCardComponent {
     /** Delegates to the shared helper — Angular templates can only call members. */
     protected readonly userLabel = userLabel;
 
-    /** Delegates to the shared helper — Angular templates can only call members. */
     protected readonly rowActionLabel = rowActionLabel;
     private readonly context = injectAuthUIContext();
     protected readonly enabled = computed(() => isFlowEnabled(this.context(), "multiSession", "MultiSessionCard"));
@@ -183,7 +182,6 @@ class MultiSessionCardComponent {
     `,
 })
 class AdminUsersCardComponent {
-    /** Delegates to the shared helper — Angular templates can only call members. */
     protected readonly rowActionLabel = rowActionLabel;
     private readonly context = injectAuthUIContext();
     protected readonly enabled = computed(() => isFlowEnabled(this.context(), "admin", "AdminUsersCard"));
@@ -338,7 +336,6 @@ class DeviceAuthorizationCardComponent implements OnInit {
     `,
 })
 class TeamsCardComponent {
-    /** Delegates to the shared helper — Angular templates can only call members. */
     protected readonly rowActionLabel = rowActionLabel;
     private readonly context = injectAuthUIContext();
     /*
@@ -362,10 +359,12 @@ class TeamsCardComponent {
             return;
         }
 
-        void this.actions.create(name).then(() => {
-            this.name.set("");
+        void this.actions.create(name).then((ok) => {
+            if (ok) {
+                this.name.set("");
+            }
 
-            return true;
+            return ok;
         });
     }
 

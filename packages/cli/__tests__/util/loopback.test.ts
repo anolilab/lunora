@@ -2,7 +2,7 @@ import type { networkInterfaces } from "node:os";
 
 import { describe, expect, it } from "vitest";
 
-import { hasIpv6Loopback } from "../../src/util/loopback";
+import hasIpv6Loopback from "../../src/util/loopback";
 
 type Interfaces = ReturnType<typeof networkInterfaces>;
 type Address = NonNullable<Interfaces[string]>[number];

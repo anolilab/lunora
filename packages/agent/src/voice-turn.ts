@@ -1,5 +1,4 @@
 import { fromBase64 } from "../../../shared/base64";
-import { decodeIdentityHeader } from "../../../shared/identity-header";
 import { compactHistory } from "./agent-loop";
 import { readHistoryWindow } from "./history-window";
 import { buildModelMessages } from "./model-messages";
@@ -18,14 +17,9 @@ const PCM_BITS_PER_SAMPLE = 16;
  * momentarily ends at punctuation isn't cut mid-sentence before the next delta
  * arrives; the incomplete trailing remainder is flushed once at end-of-turn.
  *
- * Two fixed-width atoms, so the scan is linear. The previous spelling led with
- * `[^.!?]*`, and the disjoint-classes argument for it was about the wrong hazard:
- * disjoint classes rule out CATASTROPHIC (exponential) backtracking, but the
- * engine still retries the failing `[.!?]+` at every position the star gives back,
- * at every start offset — quadratic per call. {@link takeSentences} runs on the
- * whole accumulated buffer once per streamed delta, so a reply with no terminator
- * (a code block, a URL list, a table — ordinary model output) made the turn
- * cubic: a 20k-character reply measured 156 SECONDS of CPU, inside the DO.
+ * Keep both atoms fixed-width so the scan is linear: a leading `[^.!?]*` is quadratic per call, and
+ * {@link takeSentences} rescans the whole buffer on every delta, so a reply with no terminator
+ * (code block, URL list, table) makes the turn cubic.
  */
 const SENTENCE_TERMINATOR = /[.!?]\s/u;
 
@@ -239,13 +233,8 @@ const takeSentences = (buffer: string): { rest: string; sentences: string[] } =>
     let match = SENTENCE_TERMINATOR.exec(rest);
 
     while (match) {
-        // Cut through the terminator and the whitespace run after it. Sliced by
-        // the match's END OFFSET, not by its length: the old code used
-        // `rest.slice(consumed.length)` while the match could begin past 0 — any
-        // `.` not followed by whitespace (a decimal, a version, a filename, an
-        // `e.g.`) pushed the match right, so the text before it was dropped from
-        // the sentence and the tail was spoken twice. "See v1.2 here. Next one."
-        // came out as "2 here. here. Next one."
+        // Cut through the terminator and the whitespace run after it. Slice by the match's END offset,
+        // not its length: the match can begin past 0 (a `.` inside "v1.2" is not a terminator).
         let end = match.index + 1;
 
         while (end < rest.length && WHITESPACE.test(rest[end] ?? "")) {
@@ -331,12 +320,9 @@ const runVoiceTurn = async (options: RunVoiceTurnOptions): Promise<VoiceTurnResu
         ...(owner === undefined ? {} : { owner }),
     });
 
-    // From here on the thread is marked live, so EVERY exit — the silent-utterance
-    // short-circuit, a failed history read, a throwing `instructions` thunk, a
-    // provider error — must release it. `agentEnsureThread` treats
-    // "running" as a live run, so one uncaught failure here rejected every later
-    // voice turn AND every durable text run on this thread for ABANDONED_RUN_MS
-    // (13 hours). The previous shape opened this `try` three statements too late.
+    // The thread is now marked live, so EVERY exit after `ensureThread` must release it:
+    // `agentEnsureThread` treats "running" as a live run, and an unreleased one rejects every later
+    // voice turn and durable text run on the thread for ABANDONED_RUN_MS (13 hours).
     try {
         const userText = (text ?? (pcm ? await transcribe(pcm) : "")).trim();
 
@@ -358,10 +344,7 @@ const runVoiceTurn = async (options: RunVoiceTurnOptions): Promise<VoiceTurnResu
         // Bounded like the durable loop's read. Compaction needs the whole thread,
         // because it summarizes what falls outside the rows it keeps.
         const rawHistory = agent.compaction === undefined ? await readHistoryWindow(async (limit) => readMessages({ limit })) : await readMessages({});
-        // The SAME compaction the durable loop applies. Voice and text turns share
-        // one thread by design, so an agent configured with `compaction` was
-        // getting it on text turns and silently losing it on voice — a long shared
-        // conversation sent its entire history to the model on every spoken turn.
+        // Voice and text turns share one thread, so both must apply the same compaction.
         const { history, summary } = await compactHistory({ agent, compact, env }, rawHistory);
         const messages = buildModelMessages({
             history,
@@ -479,13 +462,6 @@ const runVoiceTurn = async (options: RunVoiceTurnOptions): Promise<VoiceTurnResu
     }
 };
 
-/**
- * Parse the identity envelope forwarded on the `x-lunora-identity` upgrade
- * header. Delegates to {@link decodeIdentityHeader} (base64url-encoded, with a
- * fail-soft sniffing fallback for a legacy raw-JSON header value).
- */
-const parseIdentity = (raw: string | null): Record<string, unknown> | undefined => decodeIdentityHeader(raw);
-
 /** Read the `.text` field off a Workers AI transcription result, tolerating shape drift. */
 const readTranscriptionText = (result: unknown): string => {
     if (typeof result === "object" && result !== null && "text" in result) {
@@ -535,4 +511,4 @@ export type {
     VoiceTranscribe,
     VoiceTurnResult,
 };
-export { parseIdentity, pcmToWav, readSynthesisAudio, readTranscriptionText, runVoiceTurn, toByteIterable };
+export { pcmToWav, readSynthesisAudio, readTranscriptionText, runVoiceTurn, toByteIterable };

@@ -3,7 +3,7 @@ import { act, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useSqlDiagnostics } from "../../../src/features/sql/hooks/use-sql-diagnostics";
+import useSqlDiagnostics from "../../../src/features/sql/hooks/use-sql-diagnostics";
 import type { SqlSchema } from "../../../src/features/sql/sql-autocomplete";
 import { createMockClient } from "../../mock-client";
 
@@ -99,6 +99,42 @@ describe("useSqlDiagnostics", () => {
         // The mock client rejects the unknown RPC; that must degrade to
         // client-only diagnostics, not to an error banner or an empty list.
         expect(screen.getAllByTestId("diag-schema")).toHaveLength(1);
+        expect(screen.queryByTestId("diag-syntax")).toBeNull();
+    });
+
+    it("drops the previous server reply once the draft settles, until the new reply lands", async () => {
+        expect.assertions(3);
+
+        const pending: ((value: unknown) => void)[] = [];
+        const mock = createMockClient({
+            query: async (): Promise<unknown> =>
+                new Promise((resolve) => {
+                    pending.push(resolve);
+                }),
+        });
+        const tree = (draft: string): ReactElement => (
+            <LunoraProvider client={mock.asClient}>
+                <Probe draft={draft} />
+            </LunoraProvider>
+        );
+        const { rerender } = render(tree("SELECT 1"));
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1000);
+        });
+        await act(async () => {
+            pending[0]?.({ diagnostics: [{ end: 8, message: "old", severity: "error", source: "syntax", start: 0 }] });
+        });
+
+        expect(screen.getAllByTestId("diag-syntax")).toHaveLength(1);
+
+        rerender(tree("SELECT 12345"));
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1000);
+        });
+
+        // The debounce has settled and the second lint is still in flight.
+        expect(pending).toHaveLength(2);
         expect(screen.queryByTestId("diag-syntax")).toBeNull();
     });
 });

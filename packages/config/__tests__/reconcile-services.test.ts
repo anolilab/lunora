@@ -9,60 +9,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { applyWranglerBindings, reconcileWranglerBindings } from "../src/cloudflare/apply-bindings";
 import { planWranglerBindings } from "../src/cloudflare/reconcile-bindings";
 import type { InferredBindings } from "../src/infer-bindings";
+import baseInferred from "./base-inferred";
 
-const inferred = (services: ServiceBindingIR[] | undefined): InferredBindings => {
-    return {
-        agents: [],
-        containers: [],
-        durableObjects: [{ binding: "SHARD", className: "ShardDO" }],
-        namedD1Databases: [],
-        needsD1: false,
-        queues: [],
-        services,
-        signals: [],
-        usesAi: false,
-        usesAiSearch: false,
-        usesAnalytics: false,
-        usesAnalyticsSql: false,
-        usesArtifacts: false,
-        usesAuth: false,
-        usesBrowser: false,
-        usesCimdWorkers: false,
-        usesFlags: false,
-        usesHyperdrive: false,
-        usesImages: false,
-        usesKv: false,
-        usesMail: false,
-        usesNotify: false,
-        usesNotifyFcm: false,
-        usesNotifyFcmTokenSource: false,
-        usesNotifyWebPush: false,
-        usesRequestSecretTool: false,
-        acceptsServiceCalls: false,
-        callsWithIdentity: false,
-        usesResend: false,
-        usesPaymentAutumn: false,
-        usesPaymentCreem: false,
-        usesPaymentDev: false,
-        usesPaymentDodopayments: false,
-        usesPaymentPolar: false,
-        usesPayments: false,
-        usesPaymentStripe: false,
-        usesPipelines: false,
-        usesR2sql: false,
-        usesScheduler: false,
-        hostsEventLog: false,
-        usesEventLogClient: false,
-        hostsShardRegistry: false,
-        usesLiveStreams: false,
-        usesStorage: false,
-        usesWorkerLoader: false,
-        usesX402Charge: false,
-        usesX402: false,
-        workerRoutes: [],
-        workflows: [],
-    };
-};
+const inferred = (services: ServiceBindingIR[] | undefined): InferredBindings => baseInferred({ services });
 
 describe("reconcileServices", () => {
     let root: string;

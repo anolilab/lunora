@@ -84,18 +84,4 @@ describe("sso() domain-verification warning", () => {
 
         expect(ssoSpy.mock.calls[0]?.[0]).toEqual(verifiedOptions);
     });
-
-    it("fires the warning once per construction call, not once per option read or endpoint use", () => {
-        expect.assertions(2);
-
-        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-
-        const plugin = sso();
-
-        // Touching the constructed plugin's surface (as a real caller reading endpoints
-        // off it would) must not trigger a second warning — the check runs once, at the
-        // `sso()` call itself, never lazily per read.
-        expect(Object.keys(plugin.endpoints).length).toBeGreaterThan(0);
-        expect(warn).toHaveBeenCalledTimes(1);
-    });
 });

@@ -1,7 +1,4 @@
-import { DatabaseSync } from "node:sqlite";
-
 import { LunoraError } from "@lunora/errors";
-import type { SqlExec } from "@lunora/shard-engine";
 import { v } from "@lunora/values";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -9,6 +6,7 @@ import type { ActionCacheContext } from "../src/action-cache";
 import { ACTION_CACHE_TABLE, cacheKeyFor, defineActionCache } from "../src/action-cache";
 import { createInProcessRuntime, resolveInProcessIdentity } from "../src/in-process";
 import { defineSchema, defineTable } from "../src/schema";
+import nodeSqlExec from "./_helpers/node-sqlite";
 
 /**
  * Minimal in-memory `db` matching the slice the action cache uses:
@@ -518,14 +516,7 @@ describe('defineActionCache — under .rls("required")', () => {
     it("stores and serves entries through the guarded writer with no policy on the cache table", async () => {
         expect.assertions(2);
 
-        const database = new DatabaseSync(":memory:");
-        const sql: SqlExec = {
-            exec: <Row>(query: string, ...params: unknown[]) => {
-                const rows = database.prepare(query).all(...(params as never[])) as Row[];
-
-                return { one: () => rows[0] as Row, [Symbol.iterator]: () => rows[Symbol.iterator](), toArray: () => rows };
-            },
-        };
+        const sql = nodeSqlExec();
         const cache = defineActionCache();
         const schema = defineSchema({ notes: defineTable({ body: v.string() }) })
             .extend(cache.extension)

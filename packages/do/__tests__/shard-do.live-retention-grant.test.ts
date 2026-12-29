@@ -6,6 +6,7 @@ import type { ShardDO, ShardDOState } from "../src/shard-do";
 import {
     connect,
     eventsOf,
+    GrantSocket,
     KEEP,
     LazyRetainingShard,
     makeShard,
@@ -166,26 +167,8 @@ describe("retained live topics: the retention a subscribe carries", () => {
     });
 
     describe("a WebSocket grant", () => {
-        class Socket {
-            public attachment: unknown = { connectionId: "ws-a", subs: {}, userId: "user-a" };
-
-            // eslint-disable-next-line class-methods-use-this -- stub socket: the grant path never closes it
-            public close(): void {}
-
-            public deserializeAttachment(): unknown {
-                return this.attachment;
-            }
-
-            // eslint-disable-next-line class-methods-use-this -- stub socket: a control call sends it nothing
-            public send(): void {}
-
-            public serializeAttachment(value: unknown): void {
-                this.attachment = value;
-            }
-        }
-
         const withSocket = <Shard extends RetainingShard>(Type: new (state: ShardDOState, env: unknown) => Shard): Shard => {
-            const socket = new Socket();
+            const socket = new GrantSocket();
             const state = { acceptWebSocket() {}, getWebSockets: () => [socket], storage: { sql: sqlDatabase().sql } } as unknown as ShardDOState;
 
             return new Type(state, LIVE_ENV);

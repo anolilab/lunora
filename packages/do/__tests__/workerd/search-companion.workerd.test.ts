@@ -90,9 +90,6 @@ describe("durable object fts5 search companion on workerd", () => {
         const small = await cost(100);
         const large = await cost(2000);
 
-        // eslint-disable-next-line no-console -- the measurement is the point of this test
-        console.info(`DO companion rowsRead for one patch + one delete: 100 rows -> ${String(small)}, 2000 rows -> ${String(large)}`);
-
         expect(small).toBeGreaterThan(0);
         expect(large).toBeLessThan(50);
         expect(large).toBe(small);

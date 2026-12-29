@@ -1,21 +1,22 @@
 import type { FunctionReference, SubscriptionError, SubscriptionErrorCallback, Unsubscribe } from "@lunora/client";
 import type { Page, PaginationResult, PaginationStatus } from "@lunora/client/pagination";
-import { applyLoadMore, classifyPageFailure, derivePaginationStatus, headPage, initialPages, isHeadPage, rebalance } from "@lunora/client/pagination";
+import {
+    applyLoadMore,
+    buildPageArgs,
+    buildPageKey,
+    classifyPageFailure,
+    derivePaginationStatus,
+    headPage,
+    initialPages,
+    isHeadPage,
+    rebalance,
+} from "@lunora/client/pagination";
 import { stableWireKey } from "@lunora/wire";
 import type { MaybeRefOrGetter, ShallowRef } from "vue";
 import { onScopeDispose, shallowRef, toValue, watch } from "vue";
 
 import { isBrowser } from "../../../shared/is-browser";
 import { useLunora } from "./lunora-provider";
-
-const buildPageKey = (functionPath: string, pageArgs: Record<string, unknown>): string => `${functionPath}::${stableWireKey(pageArgs)}`;
-
-const buildPageArgs = (page: Page, baseArgs: Record<string, unknown>): Record<string, unknown> => {
-    return {
-        ...baseArgs,
-        paginationOpts: { cursor: page.lower, endCursor: page.upper, numItems: page.numItems },
-    };
-};
 
 interface PaginatedCoreVueResult<T> {
     /** The last page subscription error; cleared by the next successful frame, `loadMore`, or an args change. */

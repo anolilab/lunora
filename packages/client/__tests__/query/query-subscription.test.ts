@@ -26,7 +26,8 @@ const makeRef = (ref: string): FunctionReference => {
     return { __lunoraRef: ref };
 };
 
-const createMockClient = (subscribeImpl?: () => Unsubscribe): MockClient => {
+/** `detach: false` keeps the entry after unsubscribe, so a late push reaches the subscription's own guard. */
+const createMockClient = (subscribeImpl?: () => Unsubscribe, { detach = true }: { detach?: boolean } = {}): MockClient => {
     const subs = new Set<SubEntry>();
 
     const subscribe = vi.fn<
@@ -41,7 +42,9 @@ const createMockClient = (subscribeImpl?: () => Unsubscribe): MockClient => {
         subs.add(entry);
 
         return () => {
-            subs.delete(entry);
+            if (detach) {
+                subs.delete(entry);
+            }
         };
     });
 
@@ -124,7 +127,7 @@ describe("createQuerySubscription", () => {
     it("cancellation-guards onData: pushes after teardown do not reach the sink", () => {
         expect.hasAssertions();
 
-        const mock = createMockClient();
+        const mock = createMockClient(undefined, { detach: false });
         const onData = vi.fn<(value: unknown) => void>();
 
         const unsubscribe = createQuerySubscription(mock.asClient, makeRef("messages:list"), {}, { onData });
@@ -133,9 +136,7 @@ describe("createQuerySubscription", () => {
 
         expect(onData).toHaveBeenCalledTimes(1);
 
-        // A delivery that races teardown — the underlying mock removes the entry on
-        // unsubscribe, but we assert the guard directly by emitting against a captured
-        // entry is unnecessary: instead emit, then tear down, then re-emit.
+        // A delivery that races teardown.
         unsubscribe();
         mock.emitValue("messages:list", { count: 2 });
 
@@ -161,7 +162,7 @@ describe("createQuerySubscription", () => {
     it("does not deliver server errors after teardown", () => {
         expect.hasAssertions();
 
-        const mock = createMockClient();
+        const mock = createMockClient(undefined, { detach: false });
         const onError = vi.fn<(error: SubscriptionError) => void>();
 
         const unsubscribe = createQuerySubscription(mock.asClient, makeRef("admin:list"), {}, { onData: vi.fn<(value: unknown) => void>(), onError });

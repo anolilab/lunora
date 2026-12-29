@@ -360,22 +360,6 @@ describe(useVoiceAgent, () => {
         expect(openedUrls).toStrictEqual(["ws://localhost:8787/_lunora/voice/support?threadKey=t1"]);
     });
 
-    it("builds the voice endpoint from the agent name, the threadKey, and the client's socket origin", async () => {
-        expect.hasAssertions();
-
-        const { openedUrls, result, unmount } = renderVoice();
-
-        await act(async () => {
-            await result.current.startCall();
-        });
-
-        // The whole derivation — `agents:` strip, `Voice` strip, ws(s) scheme,
-        // path, encoded threadKey — is only ever observable here.
-        expect(openedUrls).toStrictEqual(["ws://localhost:8787/_lunora/voice/support?threadKey=t1"]);
-
-        unmount();
-    });
-
     it("opens voice on the client's configured wsUrl host, not its HTTP host", async () => {
         expect.hasAssertions();
 
@@ -603,12 +587,10 @@ describe(useVoiceAgent, () => {
         });
 
         await act(async () => {
-            await (async () => {
-                micGates[0]?.reject(new Error("microphone permission denied"));
-                await abandoned;
-                micGates[1]?.resolve();
-                await live;
-            })();
+            micGates[0]?.reject(new Error("microphone permission denied"));
+            await abandoned;
+            micGates[1]?.resolve();
+            await live;
         });
 
         expect(sockets).toHaveLength(2);
@@ -639,10 +621,8 @@ describe(useVoiceAgent, () => {
         expect(result.current.status).toBe("speaking");
 
         await act(async () => {
-            await (async () => {
-                micGates[0]?.resolve();
-                await pending;
-            })();
+            micGates[0]?.resolve();
+            await pending;
         });
 
         expect(result.current.status).toBe("speaking");

@@ -49,14 +49,21 @@ const POSTGRES_PRIMARY_KEYS = `
     WHERE tc.table_schema = $1 AND tc.constraint_type = 'PRIMARY KEY'
     ORDER BY tc.table_name, kcu.ordinal_position`;
 
+// Read from `pg_constraint`, not `information_schema`: the views join on
+// `constraint_name`, which Postgres only keeps unique per table, so same-named
+// foreign keys on two tables cross-match. `conkey`/`confkey` unnest in step, so a
+// composite key pairs each column with its own referenced column.
 const POSTGRES_FOREIGN_KEYS = `
-    SELECT tc.table_name, kcu.column_name, ccu.table_name AS foreign_table, ccu.column_name AS foreign_column
-    FROM information_schema.table_constraints tc
-    JOIN information_schema.key_column_usage kcu
-      ON kcu.constraint_name = tc.constraint_name AND kcu.table_schema = tc.table_schema
-    JOIN information_schema.constraint_column_usage ccu
-      ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
-    WHERE tc.table_schema = $1 AND tc.constraint_type = 'FOREIGN KEY'`;
+    SELECT src.relname AS table_name, sa.attname AS column_name, dst.relname AS foreign_table, da.attname AS foreign_column
+    FROM pg_constraint con
+    JOIN pg_class src ON src.oid = con.conrelid
+    JOIN pg_namespace n ON n.oid = src.relnamespace
+    JOIN pg_class dst ON dst.oid = con.confrelid
+    CROSS JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS k(src_attnum, dst_attnum, ord)
+    JOIN pg_attribute sa ON sa.attrelid = con.conrelid AND sa.attnum = k.src_attnum
+    JOIN pg_attribute da ON da.attrelid = con.confrelid AND da.attnum = k.dst_attnum
+    WHERE n.nspname = $1 AND con.contype = 'f'
+    ORDER BY src.relname, con.conname, k.ord`;
 
 // `pg_index.indkey` is an ordered attribute-number vector; unnesting it WITH
 // ORDINALITY is the only way to recover multi-column index order faithfully.
@@ -99,23 +106,8 @@ const MYSQL_INDEXES = `
     WHERE TABLE_SCHEMA = ? AND INDEX_NAME <> 'PRIMARY'
     ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX`;
 
-/** Group rows by their table name, preserving row order within each group. */
-const groupByTable = (rows: ReadonlyArray<Record<string, unknown>>): Map<string, Record<string, unknown>[]> => {
-    const grouped = new Map<string, Record<string, unknown>[]>();
-
-    for (const row of rows) {
-        const table = field(row, "table_name");
-        const bucket = grouped.get(table);
-
-        if (bucket === undefined) {
-            grouped.set(table, [row]);
-        } else {
-            bucket.push(row);
-        }
-    }
-
-    return grouped;
-};
+const groupByTable = (rows: ReadonlyArray<Record<string, unknown>>): Map<string, Record<string, unknown>[]> =>
+    Map.groupBy(rows, (row) => field(row, "table_name"));
 
 /**
  * Resolve a column's native type name and array depth. Postgres reports an array

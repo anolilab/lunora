@@ -14,6 +14,7 @@ import { isAdminTokenScope } from "../../../shared/admin-token-scope";
 import { ADMIN_TOKEN_TABLE } from "../../../shared/admin-token-table";
 import { constantTimeEqual } from "../../../shared/constant-time-equal";
 import type { SqlExec } from "./ctx-db";
+import { addMissingColumns } from "./do-exec";
 import runSql from "./run-sql";
 
 /** A used token rewrites `last_used_at` at most this often, so a busy CI token costs one write a minute rather than one per request. */
@@ -57,12 +58,7 @@ const ensureAdminTokenTable = (sql: SqlExec): void => {
         return;
     }
 
-    // A table created before scopes existed has no column, and `CREATE TABLE IF NOT EXISTS` never adds one.
-    const columns = runSql<{ name: string }>(sql, `PRAGMA table_info("${ADMIN_TOKEN_TABLE}")`).toArray();
-
-    if (!columns.some((column) => column.name === "scopes")) {
-        runSql(sql, `ALTER TABLE "${ADMIN_TOKEN_TABLE}" ADD COLUMN scopes TEXT`);
-    }
+    addMissingColumns(sql, ADMIN_TOKEN_TABLE, { scopes: "TEXT" });
 
     scopeColumnChecked.add(sql);
 };

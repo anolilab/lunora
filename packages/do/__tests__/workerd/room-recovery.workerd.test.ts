@@ -1,6 +1,8 @@
 import { env, evictDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+import waitFor from "./wait-for";
+
 /**
  * Room data survives a shard restart over real workerd SQLite.
  *
@@ -14,23 +16,6 @@ interface OpenSocket {
     frames: { data?: unknown; type: string }[];
     ws: WebSocket;
 }
-
-const waitFor = async (predicate: () => boolean, attempts = 200, intervalMs = 10): Promise<void> => {
-    for (let index = 0; index < attempts; index += 1) {
-        if (predicate()) {
-            return;
-        }
-
-        // eslint-disable-next-line no-await-in-loop -- polling loop must wait between predicate checks
-        await new Promise((resolve) => {
-            setTimeout(resolve, intervalMs);
-        });
-    }
-
-    if (!predicate()) {
-        throw new Error("waitFor: predicate never became true");
-    }
-};
 
 const open = async (stub: DurableObjectStub): Promise<OpenSocket> => {
     const upgrade = await stub.fetch("https://room-recovery.internal/_ws", { headers: { Upgrade: "websocket" } });

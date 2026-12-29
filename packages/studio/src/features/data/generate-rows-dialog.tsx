@@ -12,8 +12,8 @@ import type { InsertBatchOutcome } from "./hooks/use-generate-rows";
 const BTN =
     "rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground outline-none transition-colors hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-50";
 
-/** Destructive action button class. */
-const BTN_DESTRUCTIVE =
+/** Primary action button class. */
+const BTN_PRIMARY =
     "rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground outline-none transition-colors hover:bg-primary/90 focus-visible:bg-primary/90 disabled:pointer-events-none disabled:opacity-50";
 
 /** Props for the generate-rows dialog. */
@@ -221,7 +221,7 @@ const GenerateRowsDialog = ({ columns, fkPools, loadError, onClose, onInsertRows
                     {t("Cancel")}
                 </button>
                 <button
-                    className={BTN_DESTRUCTIVE}
+                    className={BTN_PRIMARY}
                     data-testid="gen-rows-generate"
                     disabled={inserting || loadError !== undefined || blockedFkColumns.length > 0}
                     onClick={onGenerate}

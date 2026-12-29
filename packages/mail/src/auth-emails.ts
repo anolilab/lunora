@@ -1,6 +1,7 @@
+import { isPlainObject } from "../../../shared/is-plain-object";
 import DE_AUTH_EMAIL_LOCALIZATION from "./auth-emails-de";
 import type { EmailTemplate } from "./localize";
-import { defineEmailTemplate, isPlainObject } from "./localize";
+import { defineEmailTemplate } from "./localize";
 
 /**
  * The strings of the auth emails — what better-auth sends: verify an address,

@@ -6,6 +6,7 @@ import StatCard from "../../components/stat-card";
 import { Badge } from "../../components/ui/badge";
 import { Card } from "../../components/ui/card";
 import { EmptyState } from "../../components/ui/empty-state";
+import { Icon } from "../../components/ui/icon";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import { useAdminQuery } from "../../hooks/use-admin-query";
 import { useAutoRefresh } from "../../hooks/use-auto-refresh";
@@ -24,21 +25,10 @@ interface FanoutPanelProps {
 const formatMs = (ms: number): string => `${ms.toString()} ms`;
 
 /**
- * True once a result has loaded and the shard has no connections and has recorded
- * no work at all on any counted path.
- *
- * Every counter the panel renders has to appear here: the probe and global-poll
- * tallies outlive the sockets that produced them (they reset on hibernation, not
- * on disconnect), so a predicate that ignored one would replace a shard's whole
- * recorded history with an empty state the moment its last socket dropped —
- * exactly when someone is looking at the panel to find out what it just did.
- *
- * Spelled out rather than scanned over the counter objects. A scan cannot fall
- * behind the fields it scans, but it also cannot tell a WORK count from a
- * derived one: `maxMs` and `peakSocketsIterated` are dimensions of the passes,
- * not passes, and a scan reads either as activity. One `passes`/`run`/`drains`
- * per path is the honest test, and a path added without a term here is a visible
- * omission rather than a silent over-reach.
+ * True when the shard has no connections and no recorded work. Every rendered counter needs a term:
+ * the probe and global-poll tallies outlive their sockets (they reset on hibernation, not disconnect).
+ * Spelled out, not scanned over the counter objects: `maxMs` and `peakSocketsIterated` are dimensions
+ * of passes, not work counts, and a scan would read them as activity.
  */
 const isFanoutIdle = (result: FanoutMetricsResult): boolean =>
     result.totalConnections === 0 &&
@@ -104,16 +94,7 @@ const ProbeCounters = ({ counters, t }: { counters: ShapeProbeCounters; t: TFunc
     </section>
 );
 
-/**
- * The `.global()` poll tallies, as their own section rather than another
- * {@link ProbeCounters} with different labels.
- *
- * The two are two numbers each and mean different things: a membership probe is
- * one question asked of the shard's own storage and answered from cache or not,
- * a global poll is a whole membership drain over the network against the
- * `(socket, shape)` pairs a tick never had to ask about. Rendering them through
- * one component made the captions the only thing keeping them apart.
- */
+/** The `.global()` poll tallies: whole membership drains over the network, and the pairs they skipped. */
 const GlobalPollCountersSection = ({ counters, t }: { counters: GlobalPollCounters; t: TFunction }): ReactElement => (
     <section className="flex flex-col gap-2" data-testid="fanout-global-poll-section">
         <h3 className="text-sm font-medium text-foreground">{t("Global shape polls")}</h3>
@@ -125,17 +106,8 @@ const GlobalPollCountersSection = ({ counters, t }: { counters: GlobalPollCounte
 );
 
 /**
- * Fan-out observability for one shard (plan 075 Phase 1): the current
- * per-topic/shape subscriber counts and the running per-flush fan-out cost of
- * the reactive shape-poke and whisper-broadcast paths. Reads the
- * `__lunora_admin__:getFanoutMetrics` RPC via {@link useAdminQuery} (gated by the
- * server's `LUNORA_ADMIN_TOKEN`).
- *
- * This makes the O(subscribers) fan-out cost visible — the "you can see it
- * scale" half of the auto-elastic relay tier, before any topology change exists.
- * Subscriber counts are a point-in-time read (no write-flush fires on a
- * connect/disconnect) and the cost counters reset when the DO hibernates, so the
- * panel polls on a fixed interval to stay current without a manual refresh.
+ * Fan-out subscriber counts and per-flush cost for one shard (`__lunora_admin__:getFanoutMetrics`,
+ * admin-token gated). Polls: no write-flush fires on connect/disconnect and counters reset on hibernation.
  */
 const FanoutPanel = ({ initialShardKey }: FanoutPanelProps): ReactElement => {
     const t = useT();
@@ -181,19 +153,7 @@ const FanoutPanel = ({ initialShardKey }: FanoutPanelProps): ReactElement => {
             {error === null && isIdle && (
                 <EmptyState
                     description={t("Realtime fan-out cost and per-topic subscriber counts for this shard.")}
-                    icon={
-                        <svg
-                            aria-hidden="true"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={1.6}
-                            viewBox="0 0 24 24"
-                        >
-                            <path d="M4 12h4l3 7 4-14 3 7h2" />
-                        </svg>
-                    }
+                    icon={<Icon d="M4 12h4l3 7 4-14 3 7h2" />}
                     testId="fanout-empty"
                     title={t("No fan-out activity yet.")}
                 />
@@ -243,4 +203,3 @@ const FanoutPanel = ({ initialShardKey }: FanoutPanelProps): ReactElement => {
 };
 
 export default FanoutPanel;
-export type { FanoutPanelProps };

@@ -7,18 +7,6 @@ import { ShardDO } from "../src/shard-do";
 import watchPendingWork from "../src/unawaited-work";
 import createSqliteExec from "./_helpers/node-sqlite";
 
-/** A promise the test settles by hand, so "still pending" is a state, not a timing. */
-const deferred = (): { promise: Promise<string>; resolve: () => void } => {
-    let settle!: () => void;
-    const promise = new Promise<string>((resolve) => {
-        settle = () => {
-            resolve("ok");
-        };
-    });
-
-    return { promise, resolve: settle };
-};
-
 class Bucket {
     readonly #written: string[] = [];
 
@@ -35,7 +23,7 @@ describe("watchPendingWork", () => {
     it("names every call still in flight and none that settled", async () => {
         expect.assertions(1);
 
-        const slow = deferred();
+        const slow = Promise.withResolvers<string>();
         const ctx: Record<string, unknown> = {
             fetch: async () => "fetched",
             runMutation: () => slow.promise,
@@ -49,7 +37,7 @@ describe("watchPendingWork", () => {
 
         expect(finish()).toStrictEqual(["ctx.runMutation ×2"]);
 
-        slow.resolve();
+        slow.resolve("ok");
         await Promise.all(running);
     });
 
@@ -89,7 +77,7 @@ describe("watchPendingWork", () => {
     it("names a call left running on a bucket sub-facade", async () => {
         expect.assertions(1);
 
-        const slow = deferred();
+        const slow = Promise.withResolvers<string>();
         const ctx: Record<string, unknown> = {
             storage: {
                 bucket: () => {
@@ -102,28 +90,28 @@ describe("watchPendingWork", () => {
 
         expect(finish()).toStrictEqual(["ctx.storage.bucket.put"]);
 
-        slow.resolve();
+        slow.resolve("ok");
         await write;
     });
 
     it("names a notification left running", async () => {
         expect.assertions(1);
 
-        const slow = deferred();
+        const slow = Promise.withResolvers<string>();
         const ctx: Record<string, unknown> = { notify: { send: async () => slow.promise } };
         const finish = watchPendingWork(ctx);
         const sending = (ctx.notify as { send: () => Promise<string> }).send();
 
         expect(finish()).toStrictEqual(["ctx.notify.send"]);
 
-        slow.resolve();
+        slow.resolve("ok");
         await sending;
     });
 
     it("names a push left running through the ctx.notify.push alias and keeps the alias identity", async () => {
         expect.assertions(3);
 
-        const slow = deferred();
+        const slow = Promise.withResolvers<string>();
         const push = { send: async () => slow.promise };
         const ctx: Record<string, unknown> = { notify: { push }, push };
         const finish = watchPendingWork(ctx);
@@ -134,7 +122,7 @@ describe("watchPendingWork", () => {
 
         expect(finish()).toStrictEqual(["ctx.push.send"]);
 
-        slow.resolve();
+        slow.resolve("ok");
         await sending;
 
         expect(ctx.push).toBe(push);
@@ -143,14 +131,14 @@ describe("watchPendingWork", () => {
     it.each(["ai", "live"])("names a call left running on ctx.%s", async (facade) => {
         expect.assertions(1);
 
-        const slow = deferred();
+        const slow = Promise.withResolvers<string>();
         const ctx: Record<string, unknown> = { [facade]: { run: async () => slow.promise } };
         const finish = watchPendingWork(ctx);
         const running = (ctx[facade] as { run: () => Promise<string> }).run();
 
         expect(finish()).toStrictEqual([`ctx.${facade}.run`]);
 
-        slow.resolve();
+        slow.resolve("ok");
         await running;
     });
 
@@ -160,7 +148,7 @@ describe("watchPendingWork", () => {
     ])("names a call left running on a named ctx.%s producer", async (facade, name, method) => {
         expect.assertions(2);
 
-        const slow = deferred();
+        const slow = Promise.withResolvers<string>();
         const producer = { [method]: async () => slow.promise };
         const ctx: Record<string, unknown> = { [facade]: { [name]: producer } };
         const finish = watchPendingWork(ctx);
@@ -169,7 +157,7 @@ describe("watchPendingWork", () => {
         expect(finish()).toStrictEqual([`ctx.${facade}.${name}.${method}`]);
         expect((ctx[facade] as Record<string, unknown>)[name]).toBe(producer);
 
-        slow.resolve();
+        slow.resolve("ok");
         await running;
     });
 
@@ -194,7 +182,7 @@ interface LoggedLine {
 }
 
 class ActionShard extends ShardDO {
-    public readonly slow = deferred();
+    public readonly slow = Promise.withResolvers<string>();
 
     /** The call `jobs:leaky` starts and never awaits. */
     public leaked: Promise<string> | undefined;
@@ -310,7 +298,7 @@ describe("shardDO.watchActionWork", () => {
 
         const shard = createShard();
 
-        shard.slow.resolve();
+        shard.slow.resolve("ok");
         await rpc(shard, "jobs:tidy");
 
         expect(shard.loggedLines().filter((line) => line.level === "warn")).toHaveLength(0);

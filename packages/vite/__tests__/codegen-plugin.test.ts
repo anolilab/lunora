@@ -143,6 +143,16 @@ describe("codegen-plugin", () => {
         rmSync(workdir, { force: true, recursive: true });
     });
 
+    /** A build-mode hook context: Vite runs a build's hooks within an environment. */
+    const contextFor = (name = "client") => {
+        return {
+            environment: { name },
+            error: (message: string): never => {
+                throw new Error(message);
+            },
+        };
+    };
+
     describe("codegenPlugin", () => {
         it("emits lazy function modules when the resolved option opts in", () => {
             expect.assertions(3);
@@ -378,13 +388,7 @@ describe("codegen-plugin", () => {
 
             (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command: "build" });
 
-            const buildContext = {
-                // Vite runs a build's hooks within an environment.
-                environment: { name: "client" },
-                error: (message: string): never => {
-                    throw new Error(message);
-                },
-            };
+            const buildContext = contextFor();
 
             await expect((plugin.buildStart as (this: typeof buildContext) => Promise<void>).call(buildContext)).rejects.toThrow(
                 /ERROR-level.*index_references_unknown_field/u,
@@ -414,13 +418,7 @@ describe("codegen-plugin", () => {
             // `vite dev` inside `buildStart`, which fires for both.
             (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command: "build" });
 
-            const buildContext = {
-                // Vite runs a build's hooks within an environment.
-                environment: { name: "client" },
-                error: (message: string): never => {
-                    throw new Error(message);
-                },
-            };
+            const buildContext = contextFor();
 
             await expect((plugin.buildStart as (this: typeof buildContext) => Promise<void>).call(buildContext)).rejects.toThrow(
                 /ERROR-level.*index_references_unknown_field/u,
@@ -442,13 +440,7 @@ describe("codegen-plugin", () => {
 
             (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command: "build" });
 
-            const buildContext = {
-                // Vite runs a build's hooks within an environment.
-                environment: { name: "client" },
-                error: (message: string): never => {
-                    throw new Error(message);
-                },
-            };
+            const buildContext = contextFor();
 
             await expect((plugin.buildStart as (this: typeof buildContext) => Promise<void>).call(buildContext)).rejects.toThrow(
                 /could not write the API spec marker/u,
@@ -467,13 +459,7 @@ describe("codegen-plugin", () => {
 
             (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command: "serve" });
 
-            const buildContext = {
-                // Vite runs a build's hooks within an environment.
-                environment: { name: "client" },
-                error: (message: string): never => {
-                    throw new Error(message);
-                },
-            };
+            const buildContext = contextFor();
 
             await expect((plugin.buildStart as (this: typeof buildContext) => Promise<void>).call(buildContext)).resolves.toBeUndefined();
             expect(runPostCodegenHook).toHaveBeenCalledTimes(1);
@@ -580,6 +566,21 @@ describe("codegen-plugin", () => {
             expectTypeOf(plugin.configureServer).not.toBeUndefined();
         });
     });
+
+    /** The watcher's first `change` listener: the schema-dir codegen one, which schedules the debounced regeneration. */
+    const listenerForChange = (server: import("vite").ViteDevServer): ((file: string) => void) =>
+        (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls.find((args) => args[0] === "change")?.[1] as (file: string) => void;
+
+    /** Fire every watcher listener registered for `kind`, then drain the debounce. */
+    const dispatch = async (server: import("vite").ViteDevServer, kind: string, file: string): Promise<void> => {
+        for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (path: string) => void][]) {
+            if (event === kind) {
+                listener(file);
+            }
+        }
+
+        await vi.runAllTimersAsync();
+    };
 
     /**
      * Build a minimal stub dev server whose hot channels are Vitest spies.
@@ -892,10 +893,6 @@ export const schema = defineSchema({
             expect(send.mock.calls.some((call) => (call[0] as { type?: string }).type === "full-reload")).toBe(false);
         });
 
-        /** The codegen watcher's `change` listener: the first one the plugin registers. */
-        const codegenChangeListener = (server: import("vite").ViteDevServer): ((file: string) => void) =>
-            (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls.find((args) => args[0] === "change")?.[1] as (file: string) => void;
-
         /** Seed the worker graph with one generated module, so a test can see whether it was invalidated. */
         const trackGeneratedModule = (server: import("vite").ViteDevServer): ReturnType<typeof vi.fn> => {
             const graph = server.environments.worker!.moduleGraph as unknown as {
@@ -921,7 +918,7 @@ export const schema = defineSchema({
 
             wireServer(plugin, server);
 
-            const changeListener = codegenChangeListener(server);
+            const changeListener = listenerForChange(server);
 
             changeListener(schemaPath);
             await vi.runAllTimersAsync();
@@ -953,7 +950,7 @@ export const schema = defineSchema({
 
             wireServer(plugin, server);
 
-            const changeListener = codegenChangeListener(server);
+            const changeListener = listenerForChange(server);
 
             changeListener(schemaPath);
             await vi.runAllTimersAsync();
@@ -987,7 +984,7 @@ export const schema = defineSchema({
 
             wireServer(plugin, server);
 
-            const changeListener = codegenChangeListener(server);
+            const changeListener = listenerForChange(server);
 
             changeListener(schemaPath);
             await vi.runAllTimersAsync();
@@ -1030,7 +1027,7 @@ export const schema = defineSchema({
 
             wireServer(plugin, server);
 
-            const changeListener = codegenChangeListener(server);
+            const changeListener = listenerForChange(server);
 
             vi.mocked(runPostCodegenHook).mockImplementationOnce(async () => {
                 utimesSync(generatedFile, pinnedMtime, pinnedMtime);
@@ -1075,7 +1072,7 @@ export const schema = defineSchema({
 
             wireServer(plugin, server);
 
-            const changeListener = codegenChangeListener(server);
+            const changeListener = listenerForChange(server);
 
             changeListener(schemaPath);
             await vi.runAllTimersAsync();
@@ -1124,7 +1121,7 @@ export const schema = defineSchema({
             // and the worker first evaluates what it left on disk.
             await settleConfigBaseline(plugin);
 
-            codegenChangeListener(server)(schemaPath);
+            listenerForChange(server)(schemaPath);
             await vi.runAllTimersAsync();
 
             expect(workerSend).not.toHaveBeenCalled();
@@ -1146,7 +1143,7 @@ export const schema = defineSchema({
 
             wireServer(plugin, server);
 
-            const changeListener = codegenChangeListener(server);
+            const changeListener = listenerForChange(server);
 
             changeListener(schemaPath);
             await vi.runAllTimersAsync();
@@ -1214,13 +1211,7 @@ export const schema = defineSchema({
 
             wireServer(plugin, server);
 
-            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (file: string) => void][]) {
-                if (event === "change") {
-                    listener(schemaPath);
-                }
-            }
-
-            await vi.runAllTimersAsync();
+            await dispatch(server, "change", schemaPath);
 
             expect(clientSend).not.toHaveBeenCalled();
             expect(existsSync(join(workdir, "lunora", "_generated"))).toBe(false);
@@ -1241,13 +1232,7 @@ export const schema = defineSchema({
 
             wireServer(plugin, server);
 
-            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (file: string) => void][]) {
-                if (event === "change") {
-                    listener(join(workdir, "src", "worker.ts"));
-                }
-            }
-
-            await vi.runAllTimersAsync();
+            await dispatch(server, "change", join(workdir, "src", "worker.ts"));
 
             expect(clientSend).not.toHaveBeenCalled();
             expect(warn).toHaveBeenCalledWith(expect.stringContaining("DB (D1 database) — not in the running worker yet"));
@@ -1267,13 +1252,7 @@ export const schema = defineSchema({
 
             wireServer(plugin, server);
 
-            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (file: string) => void][]) {
-                if (event === "change") {
-                    listener(join(workdir, "lunora", "helpers.js"));
-                }
-            }
-
-            await vi.runAllTimersAsync();
+            await dispatch(server, "change", join(workdir, "lunora", "helpers.js"));
 
             expect(clientSend).not.toHaveBeenCalled();
             expect(warn).toHaveBeenCalledWith(expect.stringContaining("DB (D1 database) — not in the running worker yet"));
@@ -1295,13 +1274,7 @@ export const schema = defineSchema({
 
             wireServer(plugin, server);
 
-            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (file: string) => void][]) {
-                if (event === "change") {
-                    listener(join(workdir, "src", "worker.ts"));
-                }
-            }
-
-            await vi.runAllTimersAsync();
+            await dispatch(server, "change", join(workdir, "src", "worker.ts"));
 
             expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("not in the running worker yet"));
         });
@@ -1326,13 +1299,7 @@ export const schema = defineSchema({
             });
             wireServer(plugin, server);
 
-            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (file: string) => void][]) {
-                if (event === "change") {
-                    listener(join(workdir, "src", "worker.ts"));
-                }
-            }
-
-            await vi.runAllTimersAsync();
+            await dispatch(server, "change", join(workdir, "src", "worker.ts"));
 
             expect(warn).toHaveBeenCalledWith(expect.stringContaining("DB (D1 database) — not in the running worker yet"));
         });
@@ -1353,13 +1320,7 @@ export const schema = defineSchema({
 
             wireServer(plugin, server);
 
-            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (file: string) => void][]) {
-                if (event === "change") {
-                    listener(join(workdir, "src", "worker.ts"));
-                }
-            }
-
-            await vi.runAllTimersAsync();
+            await dispatch(server, "change", join(workdir, "src", "worker.ts"));
 
             expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("not in the running worker yet"));
         });
@@ -1380,13 +1341,7 @@ export const schema = defineSchema({
 
             wireServer(plugin, server);
 
-            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (file: string) => void][]) {
-                if (event === "change") {
-                    listener(join(workdir, "src", "worker.ts"));
-                }
-            }
-
-            await vi.runAllTimersAsync();
+            await dispatch(server, "change", join(workdir, "src", "worker.ts"));
 
             expect(warn).toHaveBeenCalledWith(expect.stringContaining("DB (D1 database) — not in the running worker yet"));
         });
@@ -1409,13 +1364,7 @@ export const schema = defineSchema({
 
             wireServer(plugin, server);
 
-            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (file: string) => void][]) {
-                if (event === "change") {
-                    listener(join(workdir, "src", "worker.ts"));
-                }
-            }
-
-            await vi.runAllTimersAsync();
+            await dispatch(server, "change", join(workdir, "src", "worker.ts"));
 
             expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("not in the running worker yet"));
         });
@@ -1438,13 +1387,7 @@ export const schema = defineSchema({
 
             wireServer(plugin, server);
 
-            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (file: string) => void][]) {
-                if (event === "change") {
-                    listener(join(workdir, "src", "worker.ts"));
-                }
-            }
-
-            await vi.runAllTimersAsync();
+            await dispatch(server, "change", join(workdir, "src", "worker.ts"));
 
             expect(warn).toHaveBeenCalledWith(expect.stringContaining("DB (D1 database) — not in the running worker yet"));
         });
@@ -1476,13 +1419,7 @@ export const schema = defineSchema({
 
             wireServer(plugin, server);
 
-            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (file: string) => void][]) {
-                if (event === "change") {
-                    listener(join(nested, "src", "worker.ts"));
-                }
-            }
-
-            await vi.runAllTimersAsync();
+            await dispatch(server, "change", join(nested, "src", "worker.ts"));
 
             expect(warn).toHaveBeenCalledWith(expect.stringContaining("DB (D1 database) — not in the running worker yet"));
         });
@@ -1510,26 +1447,16 @@ export const schema = defineSchema({
             writeFileSync(join(workdir, "wrangler.json"), readFileSync(join(workdir, "wrangler.jsonc"), "utf8"), "utf8");
             await settleConfigBaseline(plugin);
 
-            const dispatch = async (kind: string, file: string): Promise<void> => {
-                for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (path: string) => void][]) {
-                    if (event === kind) {
-                        listener(file);
-                    }
-                }
-
-                await vi.runAllTimersAsync();
-            };
-
-            await dispatch("change", join(workdir, "src", "worker.ts"));
+            await dispatch(server, "change", join(workdir, "src", "worker.ts"));
 
             expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("not in the running worker yet"));
 
             rmSync(join(workdir, "wrangler.jsonc"));
-            await dispatch("unlink", join(workdir, "wrangler.jsonc"));
+            await dispatch(server, "unlink", join(workdir, "wrangler.jsonc"));
 
             expect(restart).not.toHaveBeenCalled();
 
-            await dispatch("change", join(workdir, "src", "worker.ts"));
+            await dispatch(server, "change", join(workdir, "src", "worker.ts"));
 
             expect(warn).toHaveBeenCalledWith(expect.stringContaining("DB (D1 database) — not in the running worker yet"));
         });
@@ -1554,13 +1481,7 @@ export const schema = defineSchema({
 
             writeFileSync(named, '{ "name": "app", "queues": { "producers": [{ "binding": "Q", "queue": "jobs-renamed" }] } }\n', "utf8");
 
-            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (path: string) => void][]) {
-                if (event === "change") {
-                    listener(named);
-                }
-            }
-
-            await vi.runAllTimersAsync();
+            await dispatch(server, "change", named);
 
             expect(restart).toHaveBeenCalledTimes(1);
         });
@@ -1681,13 +1602,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
             // Do NOT call configureServer — simulates `vite build` where no dev server exists.
             (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command: "build" });
 
-            const buildContext = {
-                // Vite runs a build's hooks within an environment.
-                environment: { name: "client" },
-                error: (message: string): never => {
-                    throw new Error(message);
-                },
-            };
+            const buildContext = contextFor();
 
             const errors: string[] = [];
             // eslint-disable-next-line no-console -- capturing to assert no overlay call
@@ -1696,15 +1611,8 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
             console.error = (message: string) => errors.push(message);
 
             try {
-                // This test used to assert only that the build "doesn't crash and
-                // logs the error". That expectation was wrong: a codegen failure is
-                // the HARDEST signal the plugin has — the schema could not be parsed
-                // at all — and log-only meant Rollup went on to resolve whatever
-                // `_generated/*` the last good run left on disk. A schema typo in CI
-                // exited 0 and shipped types and routes for a schema that no longer
-                // exists, while the same hook already fails the build on the much
-                // SOFTER signal three lines below (an ERROR-level advisory, i.e. a
-                // call known to throw at runtime).
+                // Log-only would let Rollup resolve the last good run's `_generated/*`, so a schema
+                // typo in CI would exit 0 and ship types for a schema that no longer exists.
                 await expect((plugin.buildStart as (this: typeof buildContext) => Promise<void>).call(buildContext)).rejects.toThrow(/codegen failed/u);
             } finally {
                 // eslint-disable-next-line no-console -- the test captures what the plugin writes to the console
@@ -2077,10 +1985,6 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
             vi.useRealTimers();
         });
 
-        /** The watcher's `change` listener, which schedules the debounced regeneration. */
-        const changeListenerOf = (server: import("vite").ViteDevServer): ((file: string) => void) =>
-            (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls.find((args) => args[0] === "change")?.[1] as (file: string) => void;
-
         /** `SCHEMA_SOURCE` with one more table declared ahead of `users`. */
         const schemaWithTable = (table: string): string => SCHEMA_SOURCE.replace("    users: defineTable(", `    ${table}\n\n    users: defineTable(`);
 
@@ -2094,7 +1998,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
 
             wireServer(plugin, server);
 
-            const changeListener = changeListenerOf(server);
+            const changeListener = listenerForChange(server);
             const createCalls = createCodegenProject as ReturnType<typeof vi.fn>;
             const before = createCalls.mock.calls.length;
             const schemaPath = join(workdir, "lunora", "schema.ts");
@@ -2129,7 +2033,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
 
             wireServer(plugin, server);
 
-            const changeListener = changeListenerOf(server);
+            const changeListener = listenerForChange(server);
             const createCalls = createCodegenProject as ReturnType<typeof vi.fn>;
             const before = createCalls.mock.calls.length;
 
@@ -2445,14 +2349,6 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
 
             const plugin = codegenPlugin(makeOptions(workdir));
             const buildStart = plugin.buildStart as (this: object) => Promise<void>;
-            const contextFor = (name: string) => {
-                return {
-                    environment: { name },
-                    error: (message: string): never => {
-                        throw new Error(message);
-                    },
-                };
-            };
 
             (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command: "build" });
             await (plugin.configResolved as (this: unknown, config: { root: string }) => Promise<void>).call(undefined, { root: workdir });
@@ -2507,12 +2403,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
 
             (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command: "build" });
             await (plugin.configResolved as (this: unknown, config: { root: string }) => Promise<void>).call(undefined, { root: workdir });
-            await (plugin.buildStart as (this: object) => Promise<void>).call({
-                environment: { name: "client" },
-                error: (message: string): never => {
-                    throw new Error(message);
-                },
-            });
+            await (plugin.buildStart as (this: object) => Promise<void>).call(contextFor());
 
             const afterHook = events.slice(events.indexOf("hook") + 1);
 
@@ -2532,26 +2423,17 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
             vi.useRealTimers();
         });
 
-        /** Wire a server and hand back its `change` listener. */
-        const changeListenerFor = (server: import("vite").ViteDevServer): ((file: string) => void) => {
-            const { calls } = (server.watcher.on as ReturnType<typeof vi.fn>).mock;
-
-            return calls.find((arguments_) => arguments_[0] === "change")?.[1] as (file: string) => void;
-        };
-
         it("runs the project's postcodegen after a watch regeneration", async () => {
             expect.assertions(2);
 
-            // Before this, a Vite or meta-framework project — the more common
-            // shape — had no post-generation hook at all: `lunora dev` delegates
-            // regeneration to this plugin, so the CLI's own hook never applied.
+            // `lunora dev` delegates regeneration to this plugin, so the CLI's own hook does not apply here.
             writeFixture(workdir);
 
             const plugin = codegenPlugin(makeOptions(workdir));
             const { server } = makeStubServer();
 
             wireServer(plugin, server);
-            changeListenerFor(server)(join(workdir, "lunora", "messages.ts"));
+            listenerForChange(server)(join(workdir, "lunora", "messages.ts"));
             await vi.runAllTimersAsync();
 
             expect(runPostCodegenHook).toHaveBeenCalledTimes(1);
@@ -2571,7 +2453,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
 
             wireServer(plugin, server);
 
-            const onChange = changeListenerFor(server);
+            const onChange = listenerForChange(server);
 
             onChange(join(workdir, "lunora", "messages.ts"));
             await vi.runAllTimersAsync();
@@ -2584,10 +2466,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
         it("ignores a change the hook itself wrote, so regeneration cannot retrigger itself", async () => {
             expect.assertions(2);
 
-            // `runCodegen` only writes `_generated/`, which `onChange` skips, so
-            // this loop was structurally impossible before the hook. A
-            // `postcodegen` is arbitrary project code, and anything it writes
-            // under the schema directory looks exactly like a developer's save.
+            // A `postcodegen` is arbitrary project code: what it writes under the schema directory looks like a save.
             writeFixture(workdir);
             vi.mocked(runPostCodegenHook).mockResolvedValue({ ran: true });
 
@@ -2596,7 +2475,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
 
             wireServer(plugin, server);
 
-            const onChange = changeListenerFor(server);
+            const onChange = listenerForChange(server);
 
             // Advance only past the debounce, NOT `runAllTimersAsync`: draining
             // every pending timer also drains the settle recheck armed at the end
@@ -2627,7 +2506,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
             const { server, workerSend } = makeStubServer();
 
             wireServer(plugin, server);
-            changeListenerFor(server)(join(workdir, "lunora", "messages.ts"));
+            listenerForChange(server)(join(workdir, "lunora", "messages.ts"));
             await vi.runAllTimersAsync();
 
             expect(runPostCodegenHook).toHaveBeenCalledTimes(1);
@@ -2637,12 +2516,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
         it("regenerates a developer save that landed while `postcodegen` was running", async () => {
             expect.assertions(3);
 
-            // A real `postcodegen` (prettier/eslint/tsc over the generated output)
-            // runs for seconds. Every save in that window used to be discarded
-            // outright — no log, no rerun — so `_generated/` stayed behind
-            // `schema.ts` until the developer happened to save again. The window
-            // exists to filter the HOOK's own writes; it must not eat the
-            // developer's, and the two are only distinguishable by content.
+            // The settle window filters the hook's own writes but must not drop a save made while the hook runs.
             writeFixture(workdir);
             const hookGate = Promise.withResolvers<undefined>();
 
@@ -2657,7 +2531,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
 
             wireServer(plugin, server);
 
-            const onChange = changeListenerFor(server);
+            const onChange = listenerForChange(server);
             const messagesPath = join(workdir, "lunora", "messages.ts");
 
             onChange(messagesPath);
@@ -2713,7 +2587,7 @@ export const archive = mutation({
 
             wireServer(plugin, server);
 
-            const onChange = changeListenerFor(server);
+            const onChange = listenerForChange(server);
 
             onChange(join(workdir, "lunora", "messages.ts"));
             await vi.advanceTimersByTimeAsync(150);
@@ -2754,7 +2628,7 @@ export const archive = mutation({
             const { server } = makeStubServer();
 
             wireServer(plugin, server);
-            changeListenerFor(server)(join(workdir, "lunora", "messages.ts"));
+            listenerForChange(server)(join(workdir, "lunora", "messages.ts"));
             await vi.runAllTimersAsync();
 
             expect(runPostCodegenHook).toHaveBeenCalledTimes(3);
@@ -2781,7 +2655,7 @@ export const archive = mutation({
             wireServer(plugin, server);
             vi.mocked(runCodegen).mockClear();
 
-            changeListenerFor(server)(join(workdir, "lunora", "schema.ts"));
+            listenerForChange(server)(join(workdir, "lunora", "schema.ts"));
             await vi.runAllTimersAsync();
 
             expect(runCodegen).not.toHaveBeenCalled();
@@ -2803,7 +2677,7 @@ export const archive = mutation({
             wireServer(plugin, server);
             vi.mocked(runCodegen).mockClear();
 
-            const onChange = changeListenerFor(server);
+            const onChange = listenerForChange(server);
 
             onChange(join(workdir, "lunora", "messages.ts"));
             onChange(join(workdir, "lunora", "schema.ts"));
@@ -2826,7 +2700,7 @@ export const archive = mutation({
 
             wireServer(plugin, server);
 
-            const onChange = changeListenerFor(server);
+            const onChange = listenerForChange(server);
 
             onChange(join(workdir, "lunora", "messages.ts"));
             await vi.runAllTimersAsync();

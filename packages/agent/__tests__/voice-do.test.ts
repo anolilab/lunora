@@ -162,21 +162,38 @@ class TestVoiceDO extends VoiceSessionDO {
     }
 }
 
+/** A `waitUntil`-capturing state double, for the `fetch()` paths that schedule a greeting. */
+const waitingState = (): { state: VoiceSessionStateDouble; waited: Promise<unknown>[] } => {
+    const waited: Promise<unknown>[] = [];
+
+    return {
+        state: {
+            acceptWebSocket: () => {
+                /* no-op: the fake socket needs no host-side registration */
+            },
+            getWebSockets: () => [],
+            waitUntil: (promise: Promise<unknown>) => {
+                waited.push(promise);
+            },
+        },
+        waited,
+    };
+};
+
 /** Upgrade `instance` and capture the stamped hibernation attachment (mirrors `shard-do.admin-subscription.test.ts`'s pattern for the same Node/workerd gap). */
 const upgradeAndCaptureAttachment = async (
     instance: VoiceSessionDO,
     url: string,
     headers?: Record<string, string>,
-    onFrame?: (frame: unknown) => void,
+    serverOverrides?: Record<string, unknown>,
 ): Promise<Record<string, unknown> | undefined> => {
     let captured: Record<string, unknown> | undefined;
     const server = {
-        send: (frame: unknown) => {
-            onFrame?.(frame);
-        },
+        send: () => {},
         serializeAttachment: (value: unknown) => {
             captured = value as Record<string, unknown>;
         },
+        ...serverOverrides,
     };
 
     const globalWithPair = globalThis as { WebSocketPair?: unknown };
@@ -259,63 +276,35 @@ describe("voice session credential expiry", () => {
 
             vi.setSystemTime(now);
 
-            // A greeting is configured, so — pre-fix — `fetch()` would
-            // unconditionally schedule `speakGreeting` via `waitUntil` after
-            // sending `ready`, running a full LLM+TTS turn under an already-lapsed
-            // credential.
+            // With a greeting configured, an expired credential must not schedule it.
             const greetingAgent = defineAgent({
                 instructions: "Be brief.",
                 model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
                 voice: { greeting: "Hello! How can I help you today?" },
             });
 
-            const waited: Promise<unknown>[] = [];
-            const state = {
-                acceptWebSocket: () => {
-                    /* no-op: the fake socket needs no host-side registration */
-                },
-                getWebSockets: () => [],
-                waitUntil: (promise: Promise<unknown>) => {
-                    waited.push(promise);
-                },
-            };
-
+            const { state, waited } = waitingState();
             const instance = new TestVoiceDO(state, env, greetingAgent, "support");
 
             const sent: unknown[] = [];
             let closed: { code?: number; reason?: string } | undefined;
-            const server = {
-                close: (code?: number, reason?: string) => {
-                    closed = { code, reason };
-                },
-                send: (data: unknown) => {
-                    sent.push(data);
-                },
-                serializeAttachment: () => {
-                    throw new Error("must not stamp an attachment for a credential already expired at upgrade");
-                },
-            };
 
-            const globalWithPair = globalThis as { WebSocketPair?: unknown };
-            const original = globalWithPair.WebSocketPair;
-
-            globalWithPair.WebSocketPair = function WebSocketPair() {
-                return { 0: {}, 1: server } as unknown;
-            };
-
-            try {
-                instance.fetch(
-                    new Request("https://do.internal/?threadKey=t1", {
-                        headers: new Headers({ Upgrade: "websocket", "x-lunora-identity-exp": String(now - 1) }),
-                    }),
-                );
-            } catch (error) {
-                if (!(error instanceof RangeError)) {
-                    throw error;
-                }
-            } finally {
-                globalWithPair.WebSocketPair = original;
-            }
+            await upgradeAndCaptureAttachment(
+                instance,
+                "https://do.internal/?threadKey=t1",
+                { "x-lunora-identity-exp": String(now - 1) },
+                {
+                    close: (code?: number, reason?: string) => {
+                        closed = { code, reason };
+                    },
+                    send: (data: unknown) => {
+                        sent.push(data);
+                    },
+                    serializeAttachment: () => {
+                        throw new Error("must not stamp an attachment for a credential already expired at upgrade");
+                    },
+                },
+            );
 
             // Only the TOKEN_EXPIRED frame was sent — never `ready`, never a greeting frame.
             expect(sent).toHaveLength(1);
@@ -348,52 +337,21 @@ describe("voice session credential expiry", () => {
                 voice: { greeting: "Hello! How can I help you today?" },
             });
 
-            const waited: Promise<unknown>[] = [];
-            const state = {
-                acceptWebSocket: () => {
-                    /* no-op: the fake socket needs no host-side registration */
-                },
-                getWebSockets: () => [],
-                waitUntil: (promise: Promise<unknown>) => {
-                    waited.push(promise);
-                },
-            };
-
+            const { state, waited } = waitingState();
             const instance = new TestVoiceDO(state, env, greetingAgent, "support");
 
             const sent: unknown[] = [];
-            const server = {
-                close: () => {
-                    /* not expected to be called */
-                },
-                send: (data: unknown) => {
-                    sent.push(data);
-                },
-                serializeAttachment: () => {
-                    /* stamped — irrelevant to this assertion */
-                },
-            };
 
-            const globalWithPair = globalThis as { WebSocketPair?: unknown };
-            const original = globalWithPair.WebSocketPair;
-
-            globalWithPair.WebSocketPair = function WebSocketPair() {
-                return { 0: {}, 1: server } as unknown;
-            };
-
-            try {
-                instance.fetch(
-                    new Request("https://do.internal/?threadKey=t1", {
-                        headers: new Headers({ Upgrade: "websocket", "x-lunora-identity-exp": String(now + 60_000) }),
-                    }),
-                );
-            } catch (error) {
-                if (!(error instanceof RangeError)) {
-                    throw error;
-                }
-            } finally {
-                globalWithPair.WebSocketPair = original;
-            }
+            await upgradeAndCaptureAttachment(
+                instance,
+                "https://do.internal/?threadKey=t1",
+                { "x-lunora-identity-exp": String(now + 60_000) },
+                {
+                    send: (data: unknown) => {
+                        sent.push(data);
+                    },
+                },
+            );
 
             expect(sent).toHaveLength(1);
             expect(JSON.parse(sent[0] as string)).toMatchObject({ type: "ready" });
@@ -521,24 +479,6 @@ describe("voice session credential expiry", () => {
 
 /** How many turns actually reached the shared thread (one `ensureThread` per turn). */
 const turnsRun = (instance: TestVoiceDO): number => instance.dispatched.filter((path) => path === DEFAULT_AGENT_FUNCTION_PATHS.ensureThread).length;
-
-/** A `waitUntil`-capturing state double, for the `fetch()` paths that schedule a greeting. */
-const waitingState = (): { state: VoiceSessionStateDouble; waited: Promise<unknown>[] } => {
-    const waited: Promise<unknown>[] = [];
-
-    return {
-        state: {
-            acceptWebSocket: () => {
-                /* no-op: the fake socket needs no host-side registration */
-            },
-            getWebSockets: () => [],
-            waitUntil: (promise: Promise<unknown>) => {
-                waited.push(promise);
-            },
-        },
-        waited,
-    };
-};
 
 describe("voice session resource bounds", () => {
     it("caps how many turns one socket may run, then closes it", async () => {
@@ -714,7 +654,8 @@ describe("voice greeting thread hold", () => {
         return {
             dispatch,
             complete: async (instanceId: string) => call("agentCompleteRun", { instanceId, key: "t1", status: "idle" }),
-            connect: async (onFrame?: (frame: unknown) => void) => upgradeAndCaptureAttachment(instance, "https://do.internal/?threadKey=t1", {}, onFrame),
+            connect: async (onFrame?: (frame: unknown) => void) =>
+                upgradeAndCaptureAttachment(instance, "https://do.internal/?threadKey=t1", {}, onFrame && { send: onFrame }),
             dispatched,
             greeted: async () => Promise.all(waited),
             instance,

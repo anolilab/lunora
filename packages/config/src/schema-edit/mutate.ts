@@ -1,30 +1,21 @@
 /**
- * ts-morph mutation core for the visual schema editor (plan 024). Pure
- * string-in / string-out over an in-memory ts-morph project — no I/O, no
- * codegen (Item 3 wires those). Extends `.vis/templates/_helpers/insert-table.ts`
- * (which only adds a table) to also add an **optional** column and an index,
- * all formatting-preserving.
+ * ts-morph mutation core for the visual schema editor. Pure string-in /
+ * string-out over an in-memory ts-morph project — no I/O, no codegen.
  *
  * Safety boundary: only **additive** edits apply directly. {@link classifyEdit}
  * labels every request additive or destructive; destructive edits
  * (rename/drop/type-change/required) change the DO's persisted SQLite shape and
  * MUST route through the migrations handoff — {@link applyAdditiveEdit} refuses
- * them. A rename is the one that has a declaration of its own, `.renamedFrom("old")`
- * (see `@lunora/values` / `defineTable`), which the migration generator and the
- * runtime read to move the data in place; the editor refuses it with that guidance
- * rather than rewriting the source, because a rename also changes every reference
- * to the old name.
+ * them.
  */
-import type { CallExpression, Node, ObjectLiteralExpression, PropertyAssignment } from "ts-morph";
+import type { Node, ObjectLiteralExpression, PropertyAssignment } from "ts-morph";
 import { Project, SyntaxKind } from "ts-morph";
 
-import { collectCalls } from "./parse";
+import { collectCalls, findTablesObject } from "./parse";
 
 /**
- * A JS identifier, so a table/column/index name lands in the generated source as
- * a bare property/string key and can't break out to inject arbitrary text.
- * Mirrors the sibling RLS scaffolder's `IDENTIFIER_PATTERN`
- * ({@link ./policy-scaffold}); kept in lockstep deliberately.
+ * A JS identifier, so a name lands in the generated source as a bare property/string key and can't break out to inject
+ * arbitrary text. {@link isIdentifier} is shared with the RLS scaffolder ({@link ./policy-scaffold}).
  */
 const IDENTIFIER_PATTERN = /^[A-Za-z_$][\w$]*$/u;
 
@@ -130,6 +121,11 @@ const isValidatorArgument = (node: Node): boolean => {
             .getProperties()
             .every((property) => {
                 if (property.getKind() !== SyntaxKind.PropertyAssignment) {
+                    return false;
+                }
+
+                // A computed key is an arbitrary expression evaluated when the schema loads.
+                if ((property as PropertyAssignment).getNameNode().getKind() === SyntaxKind.ComputedPropertyName) {
                     return false;
                 }
 
@@ -321,41 +317,6 @@ const validateAdditiveEdit = (edit: AdditiveEdit): ApplyFailureReason | undefine
 /** Tagged result of applying an additive edit. */
 type ApplyEditResult = { ok: false; reason: ApplyFailureReason } | { ok: true; text: string };
 
-/** Find the `defineSchema({ ... })` tables object literal, or a failure reason. */
-const findTablesObject = (
-    source: string,
-):
-    | { object: ObjectLiteralExpression; sourceFile: ReturnType<Project["createSourceFile"]> }
-    | { reason: Exclude<ApplyFailureReason, "destructive" | "duplicate-column" | "duplicate-index" | "duplicate-table" | "unknown-table"> } => {
-    const project = new Project({ compilerOptions: { allowJs: true }, useInMemoryFileSystem: true });
-    const sourceFile = project.createSourceFile("schema.ts", source, { overwrite: true });
-
-    let defineSchemaCall: CallExpression | undefined;
-
-    for (const call of sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)) {
-        if (call.getExpression().getText() === "defineSchema") {
-            defineSchemaCall = call;
-            break;
-        }
-    }
-
-    if (defineSchemaCall === undefined) {
-        const aliased = sourceFile
-            .getImportDeclarations()
-            .some((declaration) => declaration.getNamedImports().some((named) => named.getName() === "defineSchema" && named.getAliasNode() !== undefined));
-
-        return { reason: aliased ? "aliased-define-schema" : "no-define-schema" };
-    }
-
-    const tablesArgument = defineSchemaCall.getArguments()[0];
-
-    if (tablesArgument?.getKind() !== SyntaxKind.ObjectLiteralExpression) {
-        return { reason: "non-object-argument" };
-    }
-
-    return { object: tablesArgument.asKindOrThrow(SyntaxKind.ObjectLiteralExpression), sourceFile };
-};
-
 /** Look up a table's property assignment in the tables object, if present. */
 const findTableProperty = (tablesObject: ObjectLiteralExpression, table: string): PropertyAssignment | undefined => {
     for (const property of tablesObject.getProperties()) {
@@ -531,4 +492,4 @@ export type {
     GlobalBackend,
     SchemaEdit,
 };
-export { applyAdditiveEdit, classifyEdit };
+export { applyAdditiveEdit, classifyEdit, isIdentifier };

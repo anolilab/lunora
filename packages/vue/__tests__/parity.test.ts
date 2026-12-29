@@ -1,35 +1,16 @@
-import type { LunoraClient } from "@lunora/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createApp, effectScope, nextTick, ref as vueRef } from "vue";
+import { nextTick, ref as vueRef } from "vue";
 
-import type { AdapterDriver, Mounted } from "../../client/__tests__/lib/adapter-scenarios";
+import type { AdapterDriver } from "../../client/__tests__/lib/adapter-scenarios";
 import { PRESENCE, scenarios } from "../../client/__tests__/lib/adapter-scenarios";
 import { createProvenanceFixture, QUERY } from "../../client/__tests__/lib/provenance-fixture";
 import { hydratePreloaded } from "../src/hydrate-preloaded";
-import { LUNORA_INJECTION_KEY } from "../src/lunora-provider";
 import { useMutation } from "../src/use-mutation";
 import { usePresence } from "../src/use-presence";
 import { useQuery } from "../src/use-query";
 import useQueryProvenance from "../src/use-query-provenance";
 import { useSubscription } from "../src/use-subscription";
-
-// Same harness as `fake-client.ts`: a throwaway app supplies `runWithContext` so `useLunora()` resolves without a DOM,
-// and an effect scope stands in for the component lifetime.
-const mount = <T>(client: unknown, setup: () => () => T): Mounted<T> => {
-    const app = createApp({});
-
-    app.provide(LUNORA_INJECTION_KEY, client as LunoraClient);
-
-    const scope = effectScope();
-    const read = app.runWithContext(() => scope.run(setup)) as () => T;
-
-    return {
-        current: read,
-        dispose: () => {
-            scope.stop();
-        },
-    };
-};
+import mount from "./mount";
 
 const driver: AdapterDriver = {
     act: async (fn) => {

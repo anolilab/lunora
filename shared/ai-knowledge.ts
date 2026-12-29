@@ -31,7 +31,7 @@ import { DOC_TOPICS } from "./ai-knowledge-data";
 type DocTopic = (typeof DOC_TOPICS)[number];
 
 /** One page as the model receives it — the digest entry plus the URL it should cite. */
-export interface KnowledgeEntry extends DocTopic {
+interface KnowledgeEntry extends DocTopic {
     readonly url: string;
 }
 
@@ -99,18 +99,16 @@ const score = (topic: DocTopic, wanted: ReadonlyArray<string>): number => {
 };
 
 /**
- * The documentation pages best answering `topic`.
+ * The excerpts a chat turn carries for `message`: one string per page best answering it. Rendered here so the
+ * worker, which only caps and fences them, needs no knowledge of the digest's shape.
  *
- * A topic matching nothing returns the TABLE OF CONTENTS — every page's slug,
- * and nothing else — rather than an empty list. An empty result is a dead end
- * the model can only answer from memory, which is the exact failure this tool
- * exists to prevent, whereas the slugs let it ask again in a word the digest
- * actually uses. Bare strings, not the entry objects: the objects' own keys cost
- * more than the ids do, and `fitToBudget` trims from the END, so the fatter shape
- * bought a contents page that stopped at the letter C.
+ * A message matching nothing yields one TABLE OF CONTENTS line — every page's slug, and nothing else — rather
+ * than an empty list. An empty result is a dead end the model can only answer from memory, which is the exact
+ * failure this tool exists to prevent, whereas the slugs let it ask again in a word the digest actually uses.
+ * Slugs only: `fitToBudget` trims from the END, so fatter entries stop the contents page partway through.
  */
-const searchKnowledge = (topic: unknown): { readonly entries: ReadonlyArray<KnowledgeEntry | string> } => {
-    const wanted = terms(typeof topic === "string" ? topic : "");
+export const knowledgeExcerpts = (message: string): string[] => {
+    const wanted = terms(message);
 
     const ranked =
         wanted.length === 0
@@ -127,22 +125,7 @@ const searchKnowledge = (topic: unknown): { readonly entries: ReadonlyArray<Know
                       return { ...scored.candidate, url: `${DOCS_ORIGIN}${scored.candidate.id}` };
                   });
 
-    return { entries: ranked.length === 0 ? DOC_TOPICS.map((candidate) => candidate.id) : ranked };
-};
-
-/**
- * The excerpts a chat turn carries for `message`, one string per page — or one
- * contents line when nothing matched. Rendered here so the worker, which only caps
- * and fences them, needs no knowledge of the digest's shape.
- */
-export const knowledgeExcerpts = (message: string): string[] => {
-    const { entries } = searchKnowledge(message);
-
-    return entries.every((entry) => typeof entry === "string")
-        ? [`Documentation pages under ${DOCS_ORIGIN}: ${entries.join(", ")}`]
-        : entries.map((entry) => {
-              const page = entry as KnowledgeEntry;
-
-              return `${page.title} (${page.url}): ${page.summary} Sections: ${page.headings.join(", ")}`;
-          });
+    return ranked.length === 0
+        ? [`Documentation pages under ${DOCS_ORIGIN}: ${DOC_TOPICS.map((candidate) => candidate.id).join(", ")}`]
+        : ranked.map((page) => `${page.title} (${page.url}): ${page.summary} Sections: ${page.headings.join(", ")}`);
 };

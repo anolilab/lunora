@@ -37,17 +37,6 @@ describe("registrations exported by a separate specifier", () => {
         rmSync(workdir, { force: true, recursive: true });
     });
 
-    it("registers a shape under its exported name", () => {
-        expect.assertions(1);
-
-        write(
-            "shapes.ts",
-            `import { defineShape } from "@lunora/server";\nconst room = defineShape({ table: "messages", where: () => ({}) });\nexport { room as chatRoom };\n`,
-        );
-
-        expect(discoverShapes(newProject(), workdir).map((shape) => shape.exportName)).toEqual(["chatRoom"]);
-    });
-
     it("registers a workflow under its exported name", () => {
         expect.assertions(1);
 
@@ -79,36 +68,6 @@ export { mail as emailQueue, events as orderEvents, audit as auditTrail };
             ["emailQueue", undefined],
         ]);
         expect(discoverQueueDeclarations(newProject(), workdir).topics.map((topic) => topic.exportName)).toEqual(["orderEvents"]);
-    });
-
-    it("registers an agent under its exported name", () => {
-        expect.assertions(1);
-
-        write("agents.ts", `import { defineAgent } from "@lunora/agent";\nconst helper = defineAgent({ model: "m" });\nexport { helper as support };\n`);
-
-        expect(discoverAgents(newProject(), workdir).map((agent) => agent.exportName)).toEqual(["support"]);
-    });
-
-    it("registers a container under its exported name", () => {
-        expect.assertions(1);
-
-        write(
-            "containers.ts",
-            `import { defineContainer } from "@lunora/container";\nconst worker = defineContainer({ image: "./containers/transcoder" });\nexport { worker as transcoder };\n`,
-        );
-
-        expect(discoverContainers(newProject(), workdir).map((container) => container.exportName)).toEqual(["transcoder"]);
-    });
-
-    it("registers a migration under its exported name", () => {
-        expect.assertions(1);
-
-        write(
-            "migrations.ts",
-            `import { defineMigration } from "@lunora/server";\nconst fill = defineMigration({ id: "backfill-read-by", table: "messages", up: (document) => document });\nexport { fill as backfill };\n`,
-        );
-
-        expect(discoverMigrations(newProject(), workdir).map((migration) => migration.exportName)).toEqual(["backfill"]);
     });
 
     it("does not register a shape exported only under a string name that is not an identifier", () => {

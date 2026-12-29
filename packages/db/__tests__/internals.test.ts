@@ -354,6 +354,13 @@ describe(runOutboxMutation, () => {
         await expect(runOutboxMutation(() => Promise.reject(rejected))).rejects.toBeInstanceOf(NonRetriableError);
     });
 
+    it.each([undefined, null])("rethrows a bare %s rejection as-is instead of a TypeError", async (rejected) => {
+        expect.assertions(1);
+
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- the case under test is a non-Error rejection
+        await expect(runOutboxMutation(() => Promise.reject(rejected))).rejects.toBe(rejected);
+    });
+
     it("resolves quietly on success", async () => {
         await expect(runOutboxMutation(() => Promise.resolve("ok"))).resolves.toBeUndefined();
     });

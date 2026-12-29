@@ -1,44 +1,4 @@
-/**
- * Canonical provider-neutral binding projections. These mirror the existing
- * per-package `*Like` types; in later phases each package's copy becomes a
- * type-only re-export of these canonical definitions.
- *
- * For now, this module is additive: existing packages keep their local copies
- * unchanged, so Phase 0 carries zero runtime or type-breaking risk.
- */
-
-// ---------------------------------------------------------------------------
-// KV
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// R2 / Object storage
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Queues
-// ---------------------------------------------------------------------------
-
-/** Per-message send options. */
-export interface QueueSendOptionsLike {
-    delaySeconds?: number;
-}
-
-/** One message in a batch send. */
-export interface QueueSendRequestLike<Body = unknown> {
-    body: Body;
-    delaySeconds?: number;
-}
-
-/** One delivered queue message (consumer side). */
-export interface QueueMessageLike<Body = unknown> {
-    ack: () => void;
-    readonly attempts: number;
-    readonly body: Body;
-    readonly id: string;
-    retry: (options?: { delaySeconds?: number }) => void;
-    readonly timestamp: Date;
-}
+/** Canonical provider-neutral binding projections. */
 
 // ---------------------------------------------------------------------------
 // HTTP cache (Web Cache API)
@@ -75,50 +35,10 @@ export interface HttpCacheLike {
     put: (request: Request | string, response: Response) => Promise<void>;
 }
 
-// ---------------------------------------------------------------------------
-// D1 / relational database
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Vectorize
-// ---------------------------------------------------------------------------
-
-/** A single vector match. */
-export interface VectorMatchLike {
-    id: string;
-    metadata?: Record<string, unknown>;
-    score: number;
-}
-
-/** Vector query/upsert record. */
-export interface VectorRecordLike {
-    id: string;
-    metadata?: Record<string, unknown>;
-    values: number[];
-}
-
-// ---------------------------------------------------------------------------
-// Analytics Engine
-// ---------------------------------------------------------------------------
-
-/** A single analytics data point. */
-export interface AnalyticsEngineDataPointLike {
-    blobs?: string[];
-    doubles?: number[];
-    indexes?: string[];
-}
-
 export interface D1PreparedStatementLike {
     // T lets callers type result rows (e.g. `.all<{ id: string }>()`); it flows
     // from the call site into the return, so it is intentionally caller-supplied.
-    //
-    // `meta` carries D1's per-query accounting — `rows_read`, `rows_written`,
-    // `duration`. It is the only place the SCANNED row count is observable, and
-    // scanned is what D1 bills and what a missing index inflates: a query
-    // filtering on an unindexed column reads the whole table to return three
-    // rows, so the result-set size says 3 while the cost says 200k. Projected
-    // here (the real `D1Result` has always carried it) so the exec layer can
-    // record it instead of discarding it.
+    // `meta` holds D1's `rows_read`/`rows_written`/`duration`, the only place the billed SCANNED row count shows.
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- the caller names the row type, as the D1 binding's own signature lets it
     all: <T = unknown>() => Promise<{ meta?: Record<string, unknown>; results: T[]; success: boolean }>;
     bind: (...values: unknown[]) => D1PreparedStatementLike;
@@ -393,16 +313,8 @@ export interface R2BucketLike {
      * need metadata fall back to a 0-length ranged `get()` when `head` is absent.
      */
     head?: (key: string) => Promise<R2ObjectLike | null>;
-    // `startAfter` is in the real `R2Bucket.list` signature and was missing here
-    // — the same projection drift this file's `put` comments call out. It is what
-    // lets a caller resume a key-ordered scan from a known position instead of
-    // paging from the start and discarding the prefix, so its absence turns an
-    // indexed seek into a walk over every key ever written.
-    // `include` is in the real `R2Bucket.list` signature and its absence here
-    // meant nothing COULD ask for it: under `r2_list_honor_include` R2 leaves
-    // `httpMetadata`/`customMetadata` off every list entry unless the option
-    // names them, so a caller reading them off a list got empty objects while
-    // `head()` on the same key returned them.
+    // `startAfter` is on the real `R2Bucket.list`: it resumes a key-ordered scan without paging through the prefix.
+    // `include` is too: under `r2_list_honor_include`, list entries carry `httpMetadata`/`customMetadata` only when named.
     list: (options?: {
         cursor?: string;
         delimiter?: string;
@@ -414,11 +326,7 @@ export interface R2BucketLike {
         startAfter?: string;
     }) => Promise<{
         cursor?: string;
-        // The common-prefix roll-up R2 returns when `delimiter` is set. Without
-        // it a delimited list is lossy in the one case it exists for: every key
-        // under the delimiter lands here rather than in `objects`, so a caller
-        // that only reads `objects` sees an empty, untruncated page and renders
-        // an empty folder over a full bucket.
+        // With `delimiter`, keys under it land here, not in `objects`; ignoring it makes a full folder look empty.
         delimitedPrefixes?: string[];
         objects: R2ObjectLike[];
         truncated?: boolean;

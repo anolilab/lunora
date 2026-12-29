@@ -176,7 +176,6 @@ const buildWorker = (env: Env): ReturnType<typeof createWorker> =>
 
             return session?.user.id ? { userId: session.user.id } : null;
         },
-        routes: {},
         adminRevocations: env.ADMIN_REVOCATIONS,
         shardDO: env.SHARD,
     });
@@ -194,10 +193,18 @@ export default {
         // a second request could see `auth` truthy while the first request's
         // migration is still in flight.
         authReady ??= (async () => {
-            auth = buildAuth(env);
-            await ensureMigrated(buildMigrationAuth(env));
+            try {
+                auth = buildAuth(env);
+                await ensureMigrated(buildMigrationAuth(env));
 
-            return auth;
+                return auth;
+            } catch (error) {
+                // A memoised rejection would fail every later request in this isolate.
+                auth = undefined;
+                authReady = undefined;
+
+                throw error;
+            }
         })();
         const readyAuth = await authReady;
 

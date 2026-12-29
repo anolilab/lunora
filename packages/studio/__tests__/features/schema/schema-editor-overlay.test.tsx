@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SchemaEditorOverlay } from "../../../src/features/schema/schema-editor-overlay";
 import type { SchemaEditTable } from "../../../src/lib/schema-edit";
@@ -28,8 +28,8 @@ const NO_TABLES: ReadonlyArray<string> = [];
 
 /** Stub `fetch` with a single JSON response. */
 const stubFetch = (status: number, body: unknown): ReturnType<typeof vi.fn> => {
-    const mock = vi.fn<() => Promise<{ json: () => Promise<unknown>; ok: boolean; status: number }>>(async () => {
-        return { json: async () => body, ok: status >= 200 && status < 300, status };
+    const mock = vi.fn<() => Promise<{ ok: boolean; status: number; text: () => Promise<string> }>>(async () => {
+        return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(body) };
     });
 
     vi.stubGlobal("fetch", mock);
@@ -38,10 +38,6 @@ const stubFetch = (status: number, body: unknown): ReturnType<typeof vi.fn> => {
 };
 
 describe("schemaEditorOverlay", () => {
-    beforeEach(() => {
-        vi.unstubAllGlobals();
-    });
-
     afterEach(() => {
         vi.unstubAllGlobals();
     });

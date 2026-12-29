@@ -18,7 +18,7 @@
  * object with guessed metadata. `head` reads the trailer only (two small
  * positioned reads); `get` holds that one handle and streams the requested
  * range through it, so neither reopens the path and neither materialises the
- * object. (The sidecar layout this replaced, and why, is in `plans/234`.)
+ * object.
  *
  * Because `get` holds a descriptor, the object it returns is **read once** and
  * reading closes it — `arrayBuffer()`, `text()` and draining or cancelling
@@ -136,14 +136,8 @@ const encodeSegment = (segment: string): string => {
 };
 
 /**
- * Inverse of {@link encodeSegment}, or `undefined` when the name is not
- * something this bucket wrote.
- *
- * `decodeURIComponent` throws `URIError` on a stray `%` — and a bucket directory
- * is a directory, so a hand-dropped file called `100%` is entirely possible.
- * Throwing there took down the whole of `list()`, which contradicts the design
- * one function over: `readTrailer` returns `undefined` for unrelated files
- * precisely so they drop out of the page instead of failing it.
+ * Inverse of {@link encodeSegment}, or `undefined` for names this bucket did not
+ * write (hand-dropped files): `decodeURIComponent` throws on a stray `%`.
  */
 const decodeSegment = (segment: string): string | undefined => {
     try {
@@ -170,10 +164,8 @@ const encodeKey = (key: string): string =>
 const R2_KEY_ENCODER = new TextEncoder();
 
 /**
- * UTF-8 byte length of a key. R2's ceiling is documented in **bytes**, and this
- * emulator states that it applies "the same ceiling and control-character rule
- * `@lunora/storage` applies, so a key accepted on one target is accepted on the
- * other" — which only holds if both measure the same way.
+ * UTF-8 byte length of a key. R2's ceiling is in **bytes**, and `@lunora/storage`
+ * measures it the same way, so a key accepted on one target is accepted on the other.
  */
 const r2ByteLength = (value: string): number => R2_KEY_ENCODER.encode(value).length;
 
@@ -189,20 +181,11 @@ const validateKey = (key: string): void => {
         throw new LunoraError("VALIDATION_ERROR", "@lunora/platform-node: R2 key must be a non-empty string");
     }
 
-    // The same ceiling and control-character rule `@lunora/storage` applies, so a
-    // key accepted on one target is accepted on the other. Divergent key grammar
-    // per host is the thing the platform-parity convention exists to prevent —
-    // and without the ceiling an over-long key surfaces as a raw `ENAMETOOLONG`.
+    // Without the ceiling an over-long key surfaces as a raw `ENAMETOOLONG`.
     if (r2ByteLength(key) > MAX_KEY_LENGTH) {
         throw new LunoraError("VALIDATION_ERROR", `@lunora/platform-node: R2 key exceeds ${String(MAX_KEY_LENGTH)}-byte limit`);
     }
 
-    if (key.includes("\0")) {
-        throw new LunoraError("VALIDATION_ERROR", "@lunora/platform-node: R2 key contains a NUL byte");
-    }
-
-    // `hasControlChar` is the canonical detector in `shared/hmac-url.ts`, shared
-    // with `@lunora/storage`'s `validateKey` rather than re-derived here.
     if (hasControlChar(key)) {
         throw new LunoraError("VALIDATION_ERROR", "@lunora/platform-node: R2 key contains a control character (including CR/LF)");
     }
@@ -607,8 +590,8 @@ const toChunks = async function* (body: ReadableStream | ArrayBuffer | ArrayBuff
     throw new LunoraError("VALIDATION_ERROR", "@lunora/platform-node: unsupported R2 put body");
 };
 
-/** Codepoint order, the order R2 lists in. `localeCompare` would interleave case differently. */
-const byCodepoint = (a: string, b: string): number => (a < b ? -1 : Number(a > b));
+/** UTF-8 byte order, which is codepoint order and the order R2 lists in. `<` on strings orders by UTF-16 unit, which puts astral keys before U+E000..U+FFFF. */
+const byCodepoint = (a: string, b: string): number => Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"));
 
 /** The entries of one bucket directory as decoded names, in key order; unrelated and staging names drop out. */
 const readSegments = async (path: string, root: string): Promise<{ isDirectory: boolean; name: string; sortKey: string }[]> => {
@@ -691,11 +674,12 @@ const walkUnder = async (
 
     // Whether a directory (`full` ends in `/`) can hold anything this listing wants.
     const wanted = (full: string): boolean =>
-        (full.startsWith(prefix) || prefix.startsWith(full)) && (delimiter !== undefined || after === undefined || full > after || after.startsWith(full));
+        (full.startsWith(prefix) || prefix.startsWith(full)) &&
+        (delimiter !== undefined || after === undefined || byCodepoint(full, after) > 0 || after.startsWith(full));
 
     // Without a delimiter nothing past the page can change the answer.
     const pageIsFull = (): boolean => delimiter === undefined && keys.length > limit;
-    const wantsKey = (key: string): boolean => key.startsWith(prefix) && keys.length <= limit && (after === undefined || key > after);
+    const wantsKey = (key: string): boolean => key.startsWith(prefix) && keys.length <= limit && (after === undefined || byCodepoint(key, after) > 0);
 
     const walk = async (path: string, relative: string): Promise<void> => {
         for (const segment of await readSegments(path, directory)) {
@@ -764,15 +748,10 @@ const walkUnder = async (
 };
 
 /**
- * Errors `unlinkIfPresent` reads as "no object at this path".
- *
- * `ENOENT` is the obvious one. The rest are what `unlink` says about a
- * DIRECTORY — `EPERM` on macOS, `EISDIR` on Linux, `ENOTDIR` when a parent of
- * the path is a file — and a directory is never an object: it is the prefix
- * holding other keys, or the husk one left behind. R2 answers a delete of a key
- * it does not hold by doing nothing, so letting a raw `fs` code out here made
- * `delete("a")` after `put("a/b")` throw where R2 succeeds, and made
- * `flushDeferredDeletes` log "object leaked" for an object that never existed.
+ * Errors `unlinkIfPresent` reads as "no object at this path": `ENOENT`, plus what
+ * `unlink` says about a DIRECTORY (`EPERM` on macOS, `EISDIR` on Linux, `ENOTDIR`
+ * when a parent is a file). A directory is a prefix, never an object, and R2
+ * treats deleting a missing key as a no-op.
  */
 const ABSENT_UNLINK_CODES = new Set(["EISDIR", "ENOENT", "ENOTDIR", "EPERM"]);
 
@@ -1035,7 +1014,7 @@ const createNodeR2Bucket = (options: NodeR2BucketOptions): R2BucketLike => {
             // never appear at all.
             let after = listOptions.cursor;
 
-            if (listOptions.startAfter !== undefined && (after === undefined || listOptions.startAfter > after)) {
+            if (listOptions.startAfter !== undefined && (after === undefined || byCodepoint(listOptions.startAfter, after) > 0)) {
                 after = listOptions.startAfter;
             }
 

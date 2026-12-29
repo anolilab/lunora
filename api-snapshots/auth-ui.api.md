@@ -365,10 +365,6 @@ class AuthCardComponent {
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
-### `AuthDeviceRequest` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
 ### `AuthDeviceSession` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -387,7 +383,7 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
     `,
 })
 class AuthDividerComponent {
-    readonly label = input("or");
+    readonly label = input(injectAuthUI().localization.or);
 }
 ```
 
@@ -410,9 +406,9 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
                 [id]="id"
                 [attr.name]="name()"
                 [type]="type()"
-                [attr.autocomplete]="autoComplete() ?? null"
-                [attr.inputmode]="inputMode() ?? null"
-                [attr.placeholder]="placeholder() ?? null"
+                [attr.autocomplete]="autoComplete()"
+                [attr.inputmode]="inputMode()"
+                [attr.placeholder]="placeholder()"
                 [attr.aria-invalid]="showError()"
                 [attr.aria-describedby]="showError() ? errorId : null"
                 [value]="field().value"
@@ -1656,10 +1652,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
-### `MIN_PASSWORD_LENGTH` (const)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
 ### `MagicLinkCardComponent` (class)
 
 ```ts
@@ -1819,13 +1811,14 @@ class MembersCardComponent {
     protected readonly roleOptions = ROLE_OPTIONS;
     protected readonly email = signal("");
     protected readonly role = signal<string>("member");
-    protected invite(): void {
+    protected async invite(): Promise<void> {
         const email = this.email().trim();
         if (email === "") {
             return;
         }
-        void this.actions.invite(email, this.role());
-        this.email.set("");
+        if (await this.actions.invite(email, this.role())) {
+            this.email.set("");
+        }
     }
 }
 ```
@@ -1993,7 +1986,7 @@ class OneTapComponent {
     `,
 })
 class OrganizationLogoCardComponent implements OnInit {
-    protected readonly pickerId = nextId("lunora-auth-picker-");
+    protected readonly pickerId = nextId("lunora-auth-logo-picker-");
     readonly organizationId = input<string>();
     private readonly context = injectAuthUIContext();
     private readonly injector = inject(Injector);
@@ -2284,9 +2277,11 @@ class PasskeysCardComponent {
     protected readonly actions = this.bridge.actions;
     protected passkeyLabel = passkeyLabel;
     protected add(): void {
-        void this.actions.add(this.name()).then(() => {
-            this.name.set("");
-            return true;
+        void this.actions.add(this.name()).then((ok) => {
+            if (ok) {
+                this.name.set("");
+            }
+            return ok;
         });
     }
     protected remove(id: string): void {
@@ -2813,9 +2808,8 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
                 <lunora-auth-divider />
             }
             <!--
-              An OAuth-only deployment has no password form to show. Discovery
-              reports that as emailAndPassword: false; without discovery it
-              defaults to true, which is the pre-existing behaviour.
+              OAuth-only deployments hide the password form: discovery reports
+              emailAndPassword: false; without discovery it defaults to true.
             -->
             @if (credentials()) {
                 <form class="lunora-auth-form" novalidate (submit)="$event.preventDefault(); actions.submit()">
@@ -3163,9 +3157,11 @@ class TeamsCardComponent {
         if (name === "") {
             return;
         }
-        void this.actions.create(name).then(() => {
-            this.name.set("");
-            return true;
+        void this.actions.create(name).then((ok) => {
+            if (ok) {
+                this.name.set("");
+            }
+            return ok;
         });
     }
     protected remove(teamId: string): void {
@@ -4808,16 +4804,6 @@ interface AuthClient {
 }
 ```
 
-### `AuthDeviceRequest` (interface)
-
-```ts
-interface AuthDeviceRequest {
-    clientId?: string;
-    scope?: string;
-    userCode?: string;
-}
-```
-
 ### `AuthDeviceSession` (interface)
 
 ```ts
@@ -5606,6 +5592,7 @@ interface Localization {
     newPasswordLabel: string;
     noAccount: string;
     noOrganizations: string;
+    or: string;
     organizationCreateDisallowed: string;
     organizationLimitReached: string;
     organizationLogo: string;
@@ -5732,12 +5719,6 @@ interface LogoUploadState {
 }
 ```
 
-### `MIN_PASSWORD_LENGTH` (const)
-
-```ts
-const MIN_PASSWORD_LENGTH: 8;
-```
-
 ### `MagicLinkField` (type)
 
 ```ts
@@ -5749,7 +5730,7 @@ type MagicLinkField = "email";
 ```ts
 interface MembersActions {
     cancelInvitation: (invitationId: string) => Promise<void>;
-    invite: (email: string, role: string) => Promise<void>;
+    invite: (email: string, role: string) => Promise<boolean>;
     refetch: () => Promise<void>;
     removeMember: (memberIdOrEmail: string) => Promise<void>;
     updateRole: (memberId: string, role: string) => Promise<void>;
@@ -5862,7 +5843,7 @@ const PREFILLABLE: Set<string>;
 
 ```ts
 interface PasskeysActions {
-    add: (name?: string) => Promise<void>;
+    add: (name?: string) => Promise<boolean>;
     refetch: () => Promise<void>;
     remove: (id: string) => Promise<void>;
     rename: (id: string, name: string) => Promise<void>;
@@ -6182,7 +6163,7 @@ const TOAST_DURATION_MS: 6000;
 
 ```ts
 interface TeamsActions {
-    create: (name: string) => Promise<void>;
+    create: (name: string) => Promise<boolean>;
     refetch: () => Promise<void>;
     remove: (teamId: string) => Promise<void>;
     rename: (teamId: string, name: string) => Promise<void>;
@@ -7202,10 +7183,6 @@ interface AuthCardProps {
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
-### `AuthDeviceRequest` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
 ### `AuthDeviceSession` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -7719,10 +7696,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `LogoUploadState` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
-### `MIN_PASSWORD_LENGTH` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -8924,10 +8897,6 @@ interface AuthCardProps {
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
-### `AuthDeviceRequest` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
 ### `AuthDeviceSession` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -9447,10 +9416,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `LogoUploadState` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
-### `MIN_PASSWORD_LENGTH` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -10652,10 +10617,6 @@ interface AuthCardProps {
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
-### `AuthDeviceRequest` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
 ### `AuthDeviceSession` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -11175,10 +11136,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `LogoUploadState` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
-### `MIN_PASSWORD_LENGTH` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -12350,10 +12307,6 @@ Re-exported from `svelte` — signature tracked at its source.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
-### `AuthDeviceRequest` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
 ### `AuthDeviceSession` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -12783,10 +12736,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `LogoUploadState` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
-### `MIN_PASSWORD_LENGTH` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -13800,10 +13749,6 @@ default as AuthCard
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
-### `AuthDeviceRequest` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
 ### `AuthDeviceSession` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -14281,10 +14226,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `LogoUploadState` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
-### `MIN_PASSWORD_LENGTH` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 

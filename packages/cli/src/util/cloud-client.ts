@@ -12,13 +12,14 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 // The platform's own path module for the asset walk: `@visulima/path` reads `\` as a separator, so it
 // cannot name a POSIX file whose name holds one (`logo\dark.svg`).
-import { isAbsolute, join as joinNative, relative } from "node:path";
+import { isAbsolute, join as joinNative, relative, sep } from "node:path";
 
 import type { BindingRequirement } from "@lunora/config/cloudflare";
 import { matcher } from "@visulima/fs";
 import { dirname, join, resolve } from "@visulima/path";
 
 import { displaySafe } from "../../../../shared/display-safe";
+import { trimTrailingSlashes } from "../../../../shared/trim-trailing-slashes";
 
 type DeployEvent = Record<string, unknown>;
 
@@ -113,21 +114,11 @@ interface RollbackOptions {
     organizationId: string;
 }
 
-const stripTrailingSlashes = (value: string): string => {
-    let result = value;
-
-    while (result.endsWith("/")) {
-        result = result.slice(0, -1);
-    }
-
-    return result;
-};
-
 /** `POST /v1/deployments/rollback` — re-provision a retained release onto the project's Worker. */
 const rollbackDeployment = async (options: RollbackOptions): Promise<{ scriptName: string; version?: number }> => {
     const fetchImpl = options.fetch ?? globalThis.fetch;
 
-    const response = await fetchImpl(`${stripTrailingSlashes(options.apiUrl)}/v1/deployments/rollback`, {
+    const response = await fetchImpl(`${trimTrailingSlashes(options.apiUrl)}/v1/deployments/rollback`, {
         body: JSON.stringify({ deploymentId: options.deploymentId, organizationId: options.organizationId }),
         headers: { authorization: `Bearer ${options.deployKey}`, "content-type": "application/json" },
         method: "POST",
@@ -195,7 +186,7 @@ const EJECT_HEADERS = {
 const fetchEjectPackage = async (options: EjectOptions): Promise<EjectPackage> => {
     const fetchImpl = options.fetch ?? globalThis.fetch;
 
-    const response = await fetchImpl(`${stripTrailingSlashes(options.apiUrl)}/v1/eject`, {
+    const response = await fetchImpl(`${trimTrailingSlashes(options.apiUrl)}/v1/eject`, {
         body: JSON.stringify({ deploymentId: options.deploymentId }),
         headers: { authorization: `Bearer ${options.deployKey}`, "content-type": "application/json" },
         method: "POST",
@@ -243,7 +234,7 @@ const deployRequestBody = (options: DeployRequestOptions): DeployRequestBody => 
 const deployToCloud = async (options: DeployToCloudOptions, onEvent: (event: DeployEvent) => void): Promise<DeployResult> => {
     const fetchImpl = options.fetch ?? globalThis.fetch;
 
-    const response = await fetchImpl(`${stripTrailingSlashes(options.apiUrl)}/v1/deploy`, {
+    const response = await fetchImpl(`${trimTrailingSlashes(options.apiUrl)}/v1/deploy`, {
         body: JSON.stringify(deployRequestBody(options)),
         headers: { authorization: `Bearer ${options.deployKey}`, "content-type": "application/json" },
         method: "POST",
@@ -517,7 +508,7 @@ const assetFilesOf = (root: string): { file: string; path: string }[] => {
             const real = realpathSync(full);
             const inside = relative(realRoot, real);
 
-            if (inside.startsWith("..") || isAbsolute(inside)) {
+            if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
                 throw new Error(`asset "/${path}" is a symlink that leads outside the assets directory`);
             }
 

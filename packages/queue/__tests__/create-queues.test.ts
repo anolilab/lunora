@@ -43,7 +43,7 @@ describe("createQueues", () => {
         expect(email.batches[0]).toEqual({ messages: [{ body: 1 }, { body: 2 }], options: undefined });
     });
 
-    it("refuses a delaySeconds over the 12-hour Cloudflare ceiling on send, sendBatch and a batch entry", async () => {
+    it("refuses a delaySeconds over the 24-hour Cloudflare ceiling on send, sendBatch and a batch entry", async () => {
         expect.assertions(4);
 
         const email = fakeBinding();

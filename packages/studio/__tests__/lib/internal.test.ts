@@ -2,7 +2,6 @@ import type { FunctionReference, LunoraClient } from "@lunora/client";
 import { describe, expect, it, vi } from "vitest";
 
 import {
-    adminRef,
     dispatchByKind,
     errorDocumentationUrl,
     errorHint,
@@ -294,13 +293,5 @@ describe("formatTimestamp", () => {
 
         expect(formatTimestamp("not a date")).toBe("not a date");
         expect(formatTimestamp(Number.NaN)).toBe("NaN");
-    });
-});
-
-describe("adminRef", () => {
-    it("wraps a path as a client FunctionReference", () => {
-        expect.assertions(1);
-
-        expect(adminRef("__lunora_admin__:listTables")).toStrictEqual({ __lunoraRef: "__lunora_admin__:listTables" });
     });
 });

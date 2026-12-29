@@ -7,7 +7,9 @@ import { patchSubjectInputSchema, subjectCookieBannerInputSchema, subjectIdSchem
 import type { BaseIssue } from "valibot";
 import { minLength, object, pipe, safeParse } from "valibot";
 
+import { onCloudflareEdge } from "../../../shared/on-cloudflare-edge";
 import { readBodyTextCapped } from "../../../shared/read-body-text-capped";
+import { trimTrailingSlashes } from "../../../shared/trim-trailing-slashes";
 import type { Refusal } from "./consent-decision";
 import { checkDecision, checkTimestamp, isRefusal } from "./consent-decision";
 import type { IdentityVerifier } from "./consent-identity";
@@ -208,7 +210,8 @@ const postSubject = async (request: Request, deps: RouteDeps): Promise<Response>
         store,
         {
             host: input.domain,
-            ipAddress: kept(request.headers.get("cf-connecting-ip"), proof.storeIp),
+            // Off the edge nothing overwrites the header, so a caller could write any address into the consent record.
+            ipAddress: kept(onCloudflareEdge() ? request.headers.get("cf-connecting-ip") : undefined, proof.storeIp),
             policyId,
             preferences,
             subjectId: input.subjectId,
@@ -593,19 +596,8 @@ const collectionRoute = async (request: Request, path: string, searchParams: URL
     return notFound();
 };
 
-/** The prefix without trailing slashes. A trailing slash would make every route need `//`. */
-const withoutTrailingSlashes = (prefix: string): string => {
-    let end = prefix.length;
-
-    while (end > 0 && prefix.charAt(end - 1) === "/") {
-        end -= 1;
-    }
-
-    return prefix.slice(0, end);
-};
-
 const createConsentApi = (options: ConsentApiOptions): Handler => {
-    const base = withoutTrailingSlashes(options.basePath ?? "/c15t");
+    const base = trimTrailingSlashes(options.basePath ?? "/c15t");
     const deps: RouteDeps = {
         apiKey: options.apiKey,
         cookiePath: base === "" ? "/" : base,

@@ -1,5 +1,5 @@
 import type { AsyncStorageLike } from "./async-storage-persistence";
-import { assertMaxEntries } from "./query-cache";
+import { assertMaxEntries, evictOldestByTimestamp } from "./query-cache";
 import { singleBlobStore } from "./single-blob-store";
 import type { QueryCacheAdapter, StoredQuery } from "./types";
 
@@ -58,25 +58,6 @@ const createAsyncStorageQueryCache = (options: AsyncStorageQueryCacheOptions): Q
 
     const writeAll = (entries: Map<string, StoredQuery>): Promise<void> => blob.write(Object.fromEntries(entries));
 
-    /** Drop oldest rows by `ts` until the cache is back under the cap. */
-    const evict = (entries: Map<string, StoredQuery>): void => {
-        if (entries.size <= maxEntries) {
-            return;
-        }
-
-        // Oldest-first by `ts`; insertion order is a good-enough tiebreak for
-        // equal timestamps — same policy as the sibling adapters.
-        const ordered = [...entries.values()].toSorted((a, b) => a.ts - b.ts);
-
-        for (const stale of ordered) {
-            if (entries.size <= maxEntries) {
-                break;
-            }
-
-            entries.delete(stale.key);
-        }
-    };
-
     return {
         clear: blob.clear,
         load: () =>
@@ -90,7 +71,7 @@ const createAsyncStorageQueryCache = (options: AsyncStorageQueryCacheOptions): Q
                 const entries = await readAll();
 
                 entries.set(entryKey, { ...entry, key: entryKey });
-                evict(entries);
+                evictOldestByTimestamp(entries, maxEntries);
 
                 await writeAll(entries);
             }),

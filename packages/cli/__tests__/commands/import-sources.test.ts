@@ -200,7 +200,7 @@ describe("lunora import --from supabase", () => {
             _id: "e1",
             at: Date.parse("2024-01-02T03:04:05+00:00"),
             big: "9007199254740993",
-            blob: Buffer.from("4869 0a".replace(" ", ""), "hex").toString("base64"),
+            blob: "SGkK",
             ok: true,
             payload: { k: 1 },
             tags: ["a", "b"],
@@ -241,6 +241,19 @@ describe("lunora import --from supabase", () => {
         const { logs } = await runImport(bad, "supabase");
 
         expect(logs.error.join("\n")).toContain("column `at`");
+    });
+
+    it("reads a date-only value as UTC midnight for both timestamp kinds", async () => {
+        expect.assertions(2);
+
+        const root = writeDump({ "t.csv": "id,at,iso\nx1,2024-01-02,2024-01-02\n" });
+
+        writeMapping("supabase", { tables: { t: { types: { at: "timestamp-ms", iso: "timestamp-iso" } } } });
+
+        const { imported } = await runImport(root, "supabase");
+
+        expect(imported[0]?.doc["at"]).toBe(Date.UTC(2024, 0, 2));
+        expect(imported[0]?.doc["iso"]).toBe("2024-01-02T00:00:00Z");
     });
 
     describe("the reshape rule — lossy conversions error, they never truncate", () => {
@@ -310,9 +323,7 @@ describe("lunora import --from supabase", () => {
     it("never imports an `auth.` dump as a table, even with no mapping file at all", async () => {
         expect.assertions(3);
 
-        // The exclusion used to be built only from the mapping's `auth` block, so
-        // a dump imported without one sent every hash and live reset token over
-        // the wire as an ordinary row.
+        // With no mapping file, hashes and live reset tokens must still not go over the wire as ordinary rows.
         // eslint-disable-next-line no-secrets/no-secrets -- a CSV header naming credential columns, which is the point of the fixture
         const authDump = "id,email,encrypted_password,recovery_token\nu1,a@b.com,$2a$10$SECRET,RESETTOKEN\n";
         const root = writeDump({ "auth.users.csv": authDump, "posts.csv": "id,title\np1,hello\n" });
@@ -673,6 +684,25 @@ describe("storage transfer with a resumable checkpoint", () => {
         };
     };
 
+    const runTransfer = async (
+        worker: ReturnType<typeof storageWorker>,
+        root: string,
+        storageDirectory: string,
+        extra: Partial<Parameters<typeof runImportCommand>[0]> = {},
+    ) =>
+        runImportCommand({
+            cwd: workDir,
+            fetchImpl: worker.fetchImpl,
+            file: root,
+            from: "firebase",
+            logger: capturingLogger().logger,
+            storageDir: storageDirectory,
+            token: "t",
+            url: "http://localhost:8787",
+            withStorage: true,
+            ...extra,
+        });
+
     it("uploads a local bucket dir and rewrites the mapped path column to the R2 key", async () => {
         expect.assertions(3);
 
@@ -686,17 +716,7 @@ describe("storage transfer with a resumable checkpoint", () => {
 
         const worker = storageWorker();
 
-        const result = await runImportCommand({
-            cwd: workDir,
-            fetchImpl: worker.fetchImpl,
-            file: root,
-            from: "firebase",
-            logger: capturingLogger().logger,
-            storageDir: storage,
-            token: "t",
-            url: "http://localhost:8787",
-            withStorage: true,
-        });
+        const result = await runTransfer(worker, root, storage);
 
         expect(result.code).toBe(0);
         expect(worker.uploads).toStrictEqual([sha256Hex("image-bytes")]);
@@ -720,17 +740,7 @@ describe("storage transfer with a resumable checkpoint", () => {
         // Kill the run on the second object: the first is checkpointed, the rest are not.
         first.failAfter(1);
 
-        const failed = await runImportCommand({
-            cwd: workDir,
-            fetchImpl: first.fetchImpl,
-            file: root,
-            from: "firebase",
-            logger: capturingLogger().logger,
-            storageDir: storage,
-            token: "t",
-            url: "http://localhost:8787",
-            withStorage: true,
-        });
+        const failed = await runTransfer(first, root, storage);
 
         expect(failed.code).toBe(1);
         expect(existsSync(join(workDir, "lunora", ".import-storage-firebase.ndjson"))).toBe(true);
@@ -743,17 +753,7 @@ describe("storage transfer with a resumable checkpoint", () => {
             second.bucket.set(key, value);
         }
 
-        await runImportCommand({
-            cwd: workDir,
-            fetchImpl: second.fetchImpl,
-            file: root,
-            from: "firebase",
-            logger: capturingLogger().logger,
-            storageDir: storage,
-            token: "t",
-            url: "http://localhost:8787",
-            withStorage: true,
-        });
+        await runTransfer(second, root, storage);
 
         const checkpoint = readFileSync(join(workDir, "lunora", ".import-storage-firebase.ndjson"), "utf8")
             .split("\n")
@@ -779,34 +779,14 @@ describe("storage transfer with a resumable checkpoint", () => {
 
         const first = storageWorker();
 
-        await runImportCommand({
-            cwd: workDir,
-            fetchImpl: first.fetchImpl,
-            file: root,
-            from: "firebase",
-            logger: capturingLogger().logger,
-            storageDir: storage,
-            token: "t",
-            url: "http://localhost:8787",
-            withStorage: true,
-        });
+        await runTransfer(first, root, storage);
 
         // A different deployment, a wiped bucket, or a changed keyPrefix: the
         // checkpoint says "moved", the target says otherwise. Trusting the
         // checkpoint alone rewrote documents to keys that do not exist.
         const fresh = storageWorker();
 
-        await runImportCommand({
-            cwd: workDir,
-            fetchImpl: fresh.fetchImpl,
-            file: root,
-            from: "firebase",
-            logger: capturingLogger().logger,
-            storageDir: storage,
-            token: "t",
-            url: "http://localhost:8787",
-            withStorage: true,
-        });
+        await runTransfer(fresh, root, storage);
 
         expect(fresh.uploads).toStrictEqual([sha256Hex("content")]);
         expect(fresh.bucket.has(sha256Hex("content"))).toBe(true);
@@ -826,17 +806,7 @@ describe("storage transfer with a resumable checkpoint", () => {
 
         const worker = storageWorker();
 
-        const result = await runImportCommand({
-            cwd: workDir,
-            fetchImpl: worker.fetchImpl,
-            file: root,
-            from: "firebase",
-            logger: capturingLogger().logger,
-            storageDir: storage,
-            token: "t",
-            url: "http://localhost:8787",
-            withStorage: true,
-        });
+        const result = await runTransfer(worker, root, storage);
 
         expect(result.code).toBe(0);
         expect(worker.uploads).toStrictEqual([sha256Hex("only")]);
@@ -855,17 +825,7 @@ describe("storage transfer with a resumable checkpoint", () => {
 
         const worker = storageWorker();
 
-        await runImportCommand({
-            cwd: workDir,
-            fetchImpl: worker.fetchImpl,
-            file: root,
-            from: "firebase",
-            logger: capturingLogger().logger,
-            storageDir: storage,
-            token: "t",
-            url: "http://localhost:8787",
-            withStorage: true,
-        });
+        await runTransfer(worker, root, storage);
 
         // Whether it is skipped or refused, the bytes outside the directory must
         // never reach the bucket.
@@ -883,30 +843,20 @@ describe("storage transfer with a resumable checkpoint", () => {
             rmSync(outsideDirectory, { force: true, recursive: true });
         });
 
-        const runTransfer = async (worker: ReturnType<typeof storageWorker>) => {
+        const runOneFileTransfer = async (worker: ReturnType<typeof storageWorker>) => {
             const root = writeDump({ "t.json": JSON.stringify({ x1: {} }) });
             const storage = join(workDir, "bucket");
 
             mkdirSync(storage, { recursive: true });
             writeFileSync(join(storage, "a.txt"), "content", "utf8");
 
-            return runImportCommand({
-                cwd: workDir,
-                fetchImpl: worker.fetchImpl,
-                file: root,
-                from: "firebase",
-                logger: capturingLogger().logger,
-                storageDir: storage,
-                token: "t",
-                url: "http://localhost:8787",
-                withStorage: true,
-            });
+            return runTransfer(worker, root, storage);
         };
 
         it("writes a real checkpoint file when nothing is linked", async () => {
             expect.assertions(2);
 
-            const result = await runTransfer(storageWorker());
+            const result = await runOneFileTransfer(storageWorker());
 
             expect(result.code).toBe(0);
             expect(readFileSync(join(workDir, "lunora", ".import-storage-firebase.ndjson"), "utf8")).toContain('"path":"a.txt"');
@@ -922,7 +872,7 @@ describe("storage transfer with a resumable checkpoint", () => {
             symlinkSync(victim, join(workDir, "lunora", ".import-storage-firebase.ndjson"));
 
             const worker = storageWorker();
-            const result = await runTransfer(worker);
+            const result = await runOneFileTransfer(worker);
 
             expect(result.code).not.toBe(0);
             expect(readFileSync(victim, "utf8")).toBe("keep\n");
@@ -934,7 +884,7 @@ describe("storage transfer with a resumable checkpoint", () => {
 
             symlinkSync(outsideDirectory, join(workDir, "lunora"), "dir");
 
-            const result = await runTransfer(storageWorker());
+            const result = await runOneFileTransfer(storageWorker());
 
             expect(result.code).not.toBe(0);
             expect(existsSync(join(outsideDirectory, ".import-storage-firebase.ndjson"))).toBe(false);
@@ -955,18 +905,7 @@ describe("storage transfer with a resumable checkpoint", () => {
         const worker = storageWorker();
         const { logger, logs } = capturingLogger();
 
-        const result = await runImportCommand({
-            cwd: workDir,
-            fetchImpl: worker.fetchImpl,
-            file: root,
-            from: "firebase",
-            logger,
-            storageDir: storage,
-            token: "t",
-            url: "http://localhost:8787",
-            verify: true,
-            withStorage: true,
-        });
+        const result = await runTransfer(worker, root, storage, { logger, verify: true });
 
         expect(result.code).toBe(1);
         expect(worker.imported[0]?.doc["avatar"]).toBe("avatars/missing.png");
@@ -1017,8 +956,25 @@ describe("auth import", () => {
         expect(JSON.stringify(imported)).not.toContain("$2a$10$");
     });
 
-    it("keeps two identities at the same provider distinct", async () => {
+    it("reads an offset-less or date-only auth timestamp as UTC, never local time or NaN", async () => {
         expect.assertions(2);
+
+        const root = writeDump({
+            "auth.users.csv": "id,email,created_at,updated_at\nu1,a@b.com,2024-01-02 03:04:05,2024-01-02\n",
+            "posts.csv": "id,title\np1,hello\n",
+        });
+
+        writeMapping("supabase", { auth: { file: "auth.users.csv" } });
+
+        const { imported } = await runImport(root, "supabase");
+        const user = imported.find((row) => row.table === "user")?.doc as { createdAt?: number; updatedAt?: number };
+
+        expect(user.createdAt).toBe(Date.UTC(2024, 0, 2, 3, 4, 5));
+        expect(user.updatedAt).toBe(Date.UTC(2024, 0, 2));
+    });
+
+    it("keeps two identities at the same provider distinct", async () => {
+        expect.assertions(1);
 
         // Keying an account on `user:provider` alone collapses these two into
         // one id — the second silently replacing the first, or the import
@@ -1035,7 +991,6 @@ describe("auth import", () => {
         const accountIds = imported.filter((row) => row.table === "account").map((row) => (row.doc as { _id: string })._id);
 
         expect(accountIds).toStrictEqual(["u1:github:gh-99", "u1:github:gh-100"]);
-        expect(new Set(accountIds).size).toBe(2);
     });
 
     it("maps a Firebase auth:export dump, dropping the password provider", async () => {

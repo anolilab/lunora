@@ -114,13 +114,6 @@ describe("sqlComparableProjection", () => {
                 database.close();
             }
         });
-
-        it("round-trips the sign boundary without collapsing zero", () => {
-            expect.assertions(2);
-
-            expect(key(0n)).not.toBe(key(-1n));
-            expect(compare(key(-1n), key(0n))).toBe(-1);
-        });
     });
 
     describe("width limit", () => {

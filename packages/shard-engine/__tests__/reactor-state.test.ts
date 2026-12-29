@@ -221,7 +221,6 @@ describe("reactor state", () => {
             // A row written by an older build, or corrupted: "unknown" must mean
             // "assume touched", never "touches nothing" — the latter would stop the
             // reactor forever with no error anywhere.
-            harness.sql.exec("UPDATE __reactor_state SET tables = ? WHERE path = ?", "not json", "reactors:dispatch");
             writeReactorState(harness.sql, "reactors:dispatch", { digest: "d", now: 1_700_000_000_000, result: "ran", tables: ["orders"] });
             harness.sql.exec("UPDATE __reactor_state SET tables = ? WHERE path = ?", "not json", "reactors:dispatch");
 

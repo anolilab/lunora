@@ -116,7 +116,7 @@ describe("devVariablesPlugin", () => {
     });
 
     it("fills an empty feature-scaffolded secret + the admin token on dev (no prompt)", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         // What `lunora add auth` writes into .dev.vars directly: a blank secret, no admin token.
         writeFileSync(join(dir, ".dev.vars"), "BETTER_AUTH_SECRET=\n", "utf8");
@@ -129,7 +129,6 @@ describe("devVariablesPlugin", () => {
         expect(content).toMatch(/BETTER_AUTH_SECRET="[a-f0-9]{64}"/u);
         // The Studio admin token is appended + generated.
         expect(content).toMatch(/LUNORA_ADMIN_TOKEN="[a-f0-9]{64}"/u);
-        expect(content).toContain("BETTER_AUTH_SECRET=");
     });
 
     it("scaffolds, fills and marks the .dev.vars beside a worker config in a subdirectory, where wrangler reads it", async () => {

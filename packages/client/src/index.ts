@@ -1,5 +1,25 @@
 export type { OptimisticMessage, ReconcileDurableMessage } from "./agent-chat-reconcile";
-export { maxSeq, reconcileOptimistic, RETIRE_AFTER_DURABLE_SEQ_ADVANCE } from "./agent-chat-reconcile";
+export { maxSeq, mergeOptimistic, reconcileOptimistic, RETIRE_AFTER_DURABLE_SEQ_ADVANCE } from "./agent-chat-reconcile";
+export type {
+    AgentApprovalGrant,
+    AgentApprovalGrantsReference,
+    AgentApprovalReference,
+    AgentApprovalTarget,
+    AgentChatMessage,
+    AgentDeclineSecretReference,
+    AgentLiveEvent,
+    AgentMessagesReference,
+    AgentProgressEvent,
+    AgentRevokeApprovalGrantReference,
+    AgentSupplySecretReference,
+    AgentThreadRecord,
+    AgentThreadReference,
+    AgentThreadStatus,
+    AgentTokenDelta,
+    AgentTokenStreamReference,
+} from "./agent-chat-types";
+export type { AgentToolEvent } from "./agent-tool-events";
+export { deriveToolEvents } from "./agent-tool-events";
 export type { AsyncStorageLike, AsyncStoragePersistenceOptions } from "./async-storage-persistence";
 export { createAsyncStoragePersistence } from "./async-storage-persistence";
 export type { AsyncStorageQueryCacheOptions } from "./async-storage-query-cache";
@@ -31,8 +51,8 @@ export type { HttpStreamOptions } from "./http-stream";
 export { httpStream } from "./http-stream";
 export type { ConnectLiveStreamOptions, LiveStream, LiveStreamEvent, LiveStreamGap, LiveStreamSubscribeError, LiveStreamSubscribeOptions } from "./live-stream";
 export { connectLiveStream } from "./live-stream";
-export type { LiveTopicOptions, LiveTopicRef, SubscribeLiveTopicOptions } from "./live-topic";
-export { liveTopicSubscription, subscribeLiveTopic } from "./live-topic";
+export type { LiveTopicConnection, LiveTopicOptions, LiveTopicRef, SubscribeLiveTopicOptions } from "./live-topic";
+export { connectionOf, liveTopicSubscription, subscribeLiveTopic } from "./live-topic";
 export type { OptimisticLocalStore, OptimisticUpdate } from "./local-store";
 export { createLocalStore } from "./local-store";
 export type {

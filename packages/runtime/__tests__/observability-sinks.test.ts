@@ -678,7 +678,7 @@ describe("observability-sinks", () => {
 
     describe("analyticsEngineSink", () => {
         it("writes a data point with index, blob dimensions, and numeric metrics", () => {
-            expect.assertions(3);
+            expect.assertions(2);
 
             const points: AnalyticsEngineDataPointLike[] = [];
             const sink = analyticsEngineSink({
@@ -697,8 +697,6 @@ describe("observability-sinks", () => {
                 doubles: [5, 0, 0, 0],
                 indexes: ["messages:list"],
             });
-            // The error counter (double[1]) is 0 for a successful event.
-            expect(points[0]?.doubles?.[1]).toBe(0);
         });
 
         it("records error code and a 1 error-count for failed events", () => {
@@ -941,11 +939,6 @@ describe("observability-sinks", () => {
             expect(attrValue(record.attributes, "lunora.user_id")).toStrictEqual({ stringValue: "user-1" });
         });
 
-        // `maxItems` is operator config, and both bad shapes are unrecoverable at
-        // runtime rather than merely wrong: a negative cap makes the batcher's
-        // drop-oldest `while` spin forever on the first buffered event (the
-        // isolate hangs on its first `ctx.log`), and `0`/`0.5` empty the buffer
-        // before the drain reads it, so every signal is discarded in silence.
         it.each([-1, 0, 0.5])("refuses to construct with batch.maxItems %p", (maxItems) => {
             expect.assertions(2);
 
@@ -1350,9 +1343,7 @@ describe("observability-sinks", () => {
             expect(attrValue(metric.sum!.dataPoints[0]!.attributes, "plan")).toStrictEqual({ stringValue: "pro" });
         });
 
-        // `otlpMetricBody` wraps the resource at three separate return sites (gauge,
-        // histogram, sum); only the sum branch was covered, so a resource dropped
-        // from either of the others would have shipped silently.
+        // `otlpMetricBody` wraps the resource at three separate return sites (gauge, histogram, sum).
         it.each(["counter", "gauge", "histogram"] as const)("attaches the resource to a %s metric export", async (kind) => {
             expect.assertions(2);
 
@@ -2232,8 +2223,7 @@ describe("observability-sinks", () => {
 
             const plain = spanFrom(fetchMock.mock.calls[1]![1] as RequestInit).span as ParsedSpan & { events?: unknown; links?: unknown };
 
-            // Omitted, not `[]`: an ordinary span stays byte-identical to what
-            // this encoder produced before events and links existed.
+            // Omitted, not `[]`.
             expect(plain.events).toBeUndefined();
             expect(plain.links).toBeUndefined();
         });

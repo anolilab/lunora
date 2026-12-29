@@ -1,7 +1,5 @@
 import { createConfig } from "@anolilab/eslint-config";
 
-// Self-contained flat config for @lunora/flags. Each package owns its own
-// setup (no shared local preset); rules build on @anolilab/eslint-config.
 export default createConfig(
     {
         // Enable type-aware linting and let @anolilab read the tsconfig. This gates
@@ -52,33 +50,6 @@ export default createConfig(
                     // Web-platform globals used by the browser push helper (`@lunora/notify/web`)
                     // and the edge runtime; eslint-plugin-n flags them against Node's version data.
                     ignores: ["crypto", "CryptoKey", "SubtleCrypto", "Storage", "sessionStorage", "localStorage", "navigator", "atob"],
-                },
-            ],
-            // Leading-underscore identifiers that are framework API by design: _id /
-            // _creationTime are the public document fields; __lunora* are internal markers;
-            // _meta/__doc__ are data-model internals; __name is a bundler helper. Accidental
-            // dangles (and the trailing-underscore variety) are still flagged.
-            "no-underscore-dangle": [
-                "error",
-                {
-                    allow: [
-                        "_id",
-                        "_creationTime",
-                        "_meta",
-                        "_parse",
-                        "_count",
-                        "_checks",
-                        "_chunk",
-                        "__doc__",
-                        "__name",
-                        "__lunoraRef",
-                        "__lunoraVisibility",
-                        "__lunoraProcedure",
-                        "__lunoraCtx",
-                        "__lunoraTable",
-                        "__lunoraPreloaded",
-                        "__lunoraBody",
-                    ],
                 },
             ],
         },

@@ -14,12 +14,11 @@
  * The checks that consume them stay next to the wrangler config types they also read.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, dirname, extname } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 
 import type { Node, SourceFile } from "ts-morph";
 import { Node as TsNode, Project } from "ts-morph";
 
-import join from "../path";
 import {
     COMPOSED_ENTRY_DURABLE_OBJECTS,
     COMPOSED_WORKER_ENTRY,
@@ -219,10 +218,7 @@ const collectClauseExports = (sourceFile: SourceFile, names: Set<string>): strin
             const namespaceExport = declaration.getNamespaceExport();
 
             if (namespaceExport === undefined) {
-                // `export *` cannot be written without `from`, so the fallback is
-                // unreachable — and it fails open if it ever is not: `""` is not
-                // a relative specifier, so `resolveRelativeModule` rejects it and
-                // the module reads as opaque.
+                // `export *` always has `from`; `""` would fail open (the module reads as opaque).
                 stars.push(declaration.getModuleSpecifierValue() ?? "");
             } else {
                 // `export * as ns from "…"` binds only `ns`, so it forwards
@@ -306,12 +302,8 @@ interface WorkerEntry {
 /**
  * Parse one source in memory, or `undefined` when it does not parse.
  *
- * Parsed with ts-morph rather than scanned with regexes, because both callers
- * BLOCK a deploy on what they find. The scanner this replaces had to stay
- * advisory precisely because every form it did not know failed CLOSED —
- * reporting a correctly-wired project as broken — and two such forms (a
- * prettier-wrapped export clause, and the app builder's own
- * `export const { ShardDO } = app`) turned up in a single review pass.
+ * Parsed with ts-morph, not regexes: both callers BLOCK a deploy, and a scanner
+ * fails closed on every form it does not know.
  *
  * A file that does not parse FAILS OPEN: ts-morph error-RECOVERS rather than
  * throwing, and a recovered parse silently drops statements, so a half-typed

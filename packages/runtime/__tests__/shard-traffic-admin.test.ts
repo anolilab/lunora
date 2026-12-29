@@ -3,8 +3,7 @@
  * The coordinator's `orchestrateShardTraffic` is unit-tested separately
  * (`query-coordinator.shard-traffic.test.ts`); this exercises the worker route
  * itself — the admin gate, the `queryCoordinator`-required guard, the method
- * guard, and that the inbound admin bearer is forwarded to each shard — so the
- * handler is protected before/through the admin-route extraction refactor.
+ * guard, and that the inbound admin bearer is forwarded to each shard.
  */
 import { describe, expect, it } from "vitest";
 
@@ -86,7 +85,7 @@ describe("createWorker — admin shard-traffic endpoint", () => {
         const response = await worker.fetch(trafficRequest("wrong-token"), {}, fakeContext);
 
         expect(response.status).toBe(403);
-        await expect(response.json()).resolves.toMatchObject({ error: { code: "FORBIDDEN" } });
+        await expect(response.json()).resolves.toMatchObject({ error: { code: "ADMIN_FORBIDDEN" } });
     });
 
     it("400s when no queryCoordinator is configured", async () => {

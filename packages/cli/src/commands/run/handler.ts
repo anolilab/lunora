@@ -1,13 +1,12 @@
 import { LunoraError } from "@lunora/errors";
 
 import { displaySafeJson } from "../../../../../shared/display-safe";
-import { describeAdminTokenSource, resolveAdminBearer } from "../../util/admin-token";
+import { describeAdminTokenSource, resolveAdminCredential } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl, resolveDefaultAdminUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { EXIT_CODE, exitCodeForStatus } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
-import type { OutputFormat } from "../../util/output-format";
 import { resolveWorkerUrl } from "../../util/resolve-target";
 import type { RunRpcOptions } from "./index";
 
@@ -29,8 +28,6 @@ interface RunCommandOptions {
     claims?: string;
     cwd?: string;
     fetchImpl?: FetchLike;
-    /** Output format: `pretty` (default) or `json`. */
-    format?: OutputFormat;
     functionPath: string;
     /** Run as the system, so an `internal` function is reachable (dispatches through the admin-gated `runInternal` op). */
     internal?: boolean;
@@ -276,9 +273,7 @@ const resolveRunMode = ({ as, claims, functionPath, internal }: RunCommandOption
 
 const runRpcCommand = async (options: RunCommandOptions): Promise<RunCommandResult> => {
     const cwd = options.cwd ?? process.cwd();
-    // In `--format json` mode every human line — the POST echo, the pretty-printed
-    // body `readAndLogBody` logs, the denial hint — moves to stderr so
-    // stdout carries only the result document.
+    // Under `--format json` this logger writes to stderr: stdout carries only the result document.
     const { logger } = options;
     const resolved = resolveRunMode(options);
 
@@ -311,10 +306,11 @@ const runRpcCommand = async (options: RunCommandOptions): Promise<RunCommandResu
         return { body: undefined, code: EXIT_CODE.USAGE, error: "could not parse --args / --claims as JSON", requestUrl };
     }
 
-    const { source, token } = needsBearer ? resolveAdminBearer({ cwd, token: options.token, url: baseUrl }) : {};
+    const { source, token } = needsBearer ? await resolveAdminCredential({ cwd, token: options.token, url: baseUrl }) : {};
 
     if (needsBearer && token === undefined) {
-        const message = "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only)";
+        const message =
+            "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only); behind Cloudflare Access, `lunora access login <url> --client-id <id>`";
 
         logger.error(message);
 
@@ -357,7 +353,7 @@ const runRpcCommand = async (options: RunCommandOptions): Promise<RunCommandResu
 };
 
 /** `lunora run <functionPath>` handler (lazy-loaded via the command's `loader`). */
-const execute: CommandHandler<RunRpcOptions> = defineHandler<RunRpcOptions, RunCommandData>(async ({ argument, cwd, format, logger, options }) => {
+const execute: CommandHandler<RunRpcOptions> = defineHandler<RunRpcOptions, RunCommandData>(async ({ argument, cwd, logger, options }) => {
     const functionPath = argument[0];
 
     if (!functionPath) {
@@ -373,7 +369,6 @@ const execute: CommandHandler<RunRpcOptions> = defineHandler<RunRpcOptions, RunC
         as: options.as,
         claims: options.claims,
         cwd,
-        format,
         functionPath,
         internal: options.internal,
         logger,

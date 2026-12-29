@@ -256,10 +256,6 @@ const streamContainerLogs = (options: ContainerLogStreamOptions): ContainerLogSt
     };
 
     const poll = async (): Promise<void> => {
-        if (closed) {
-            return;
-        }
-
         const running = await listRunning();
 
         if (running === undefined) {

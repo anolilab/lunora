@@ -175,6 +175,35 @@ describe("pumpRelayStream", () => {
         await expect(settled).resolves.toBe(true);
         expect(opened).toHaveLength(2);
     });
+
+    it("does not wait out the pause when the client already cancelled", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers();
+
+        const controller = new AbortController();
+        const opened: RelayStreamOpen[] = [];
+        const settled = pumpRelayStream({
+            controller,
+            dropIfLapsed: () => false,
+            open: async (message) => {
+                opened.push(message);
+
+                if (opened.length === 2) {
+                    controller.abort();
+                }
+
+                return undefined;
+            },
+            request: { ...request, generation: 9, sinceChunk: 2 },
+            ws: { send: () => {} },
+        });
+
+        await vi.advanceTimersByTimeAsync(0);
+
+        await expect(settled).resolves.toBe(true);
+        expect(opened).toHaveLength(2);
+    });
 });
 
 describe("pumpRelayStream on a slow socket", () => {

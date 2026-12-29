@@ -41,7 +41,7 @@
 import nitro from "./.output/server/index.mjs";
 import type { ExecutionContextLike, ScheduledControllerLike } from "lunorash/runtime";
 
-import app, { ShardDO } from "./lunora/server";
+import app from "./lunora/server";
 
 /**
  * The composed module worker. Nitro keeps `fetch` (Nuxt SSR owns every route,
@@ -67,7 +67,5 @@ const worker = {
     },
 };
 
-export { ShardDO };
-export { ShardRegistryDO } from "./lunora/server";
-export { AdminRevocationDO } from "./lunora/server";
+export { AdminRevocationDO, ShardDO, ShardRegistryDO } from "./lunora/server";
 export default worker;

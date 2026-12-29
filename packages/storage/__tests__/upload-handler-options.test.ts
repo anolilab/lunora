@@ -39,7 +39,7 @@ describe("createUploadHandler's protocol handler options", () => {
     it.each(["tus", "chunked-rest", "multipart"] as const)("builds the %s handler with method overrides off and a 16 MiB checksum buffer", (protocol) => {
         expect.hasAssertions();
 
-        createUploadHandler({ protocol, silent: true, storage: new MemoryStorage({ path: "/upload" }) });
+        createUploadHandler({ protocol, public: true, storage: new MemoryStorage({ path: "/upload" }) });
 
         expect(built).toHaveLength(1);
         expect(built[0]?.protocol).toBe(protocol);

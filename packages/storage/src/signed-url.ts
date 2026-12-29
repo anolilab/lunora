@@ -34,13 +34,10 @@ import {
     validateTtlSeconds,
     verifyCanonical,
 } from "../../../shared/hmac-url";
-import { assertNoDotSegment, trimTrailingSlashes } from "./internal";
+import { trimTrailingSlashes } from "../../../shared/trim-trailing-slashes";
+import assertNoDotSegment from "./internal";
 import type { SignedUrlOptions } from "./types";
 
-// Hoisted to module scope so the literal isn't recompiled on every call. The
-// base64url codec, bounded key cache, host extraction, sign/verify, and the
-// TTL/base-path validators live in `shared/hmac-url.ts` (shared byte-for-byte
-// with `@lunora/bindings` images).
 const LEADING_SLASH_RE = /^\//;
 
 // Host is lowercased so a signature minted for `Example.com` verifies against

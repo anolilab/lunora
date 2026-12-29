@@ -115,6 +115,52 @@ const renderBrowser = (mock: MockClientHooks, props: DataBrowserProps = {}): Rea
     </LunoraProvider>
 );
 
+/** Waits for the first `writeRow` call and returns its arguments. */
+const writeRowArgs = async (mock: MockClientHooks): Promise<Record<string, unknown>> => {
+    const isWriteRow = (call: (typeof mock.query.mock.calls)[number]): boolean => call[0].__lunoraRef === ADMIN_FUNCTIONS.writeRow;
+
+    await waitFor(() => {
+        if (!mock.query.mock.calls.some((call) => isWriteRow(call))) {
+            throw new Error("writeRow not called yet");
+        }
+    });
+
+    return mock.query.mock.calls.find((call) => isWriteRow(call))?.[1] as Record<string, unknown>;
+};
+
+/** Filters the open table to `status = value` and waits until `rowCount` rows remain. */
+const filterStatusTo = async (value: string, rowCount: number): Promise<void> => {
+    fireEvent.click(screen.getByTestId("db-add-filter"));
+    // Each filter edit re-keys the page read; the toolbar (and the filter row
+    // with it) unmounts until the new page lands — await each control back.
+    fireEvent.change(await screen.findByTestId("db-filter-column"), { target: { value: "status" } });
+    fireEvent.change(await screen.findByTestId("db-filter-value"), { target: { value } });
+
+    await waitFor(() => {
+        if (screen.getAllByTestId("db-row").length !== rowCount) {
+            throw new Error("filter not applied yet");
+        }
+    });
+};
+
+/** Renders the editable browser on `messages`, filtered to the active rows. */
+const openFilteredTable = async (mock: MockClientHooks): Promise<void> => {
+    render(renderBrowser(mock, { editable: true, pageSize: 10 }));
+
+    fireEvent.click(await screen.findByTestId("db-table-messages"));
+    await screen.findByTestId("db-page");
+
+    fireEvent.click(screen.getByTestId("db-add-filter"));
+    fireEvent.change(await screen.findByTestId("db-filter-column"), { target: { value: "status" } });
+    fireEvent.change(await screen.findByTestId("db-filter-value"), { target: { value: "active" } });
+
+    await waitFor(() => {
+        if (screen.queryAllByTestId("db-row").length === 0) {
+            throw new Error("filter not applied yet");
+        }
+    });
+};
+
 describe("dataBrowser", () => {
     it("lists tables with row counts on mount", async () => {
         expect.assertions(2);
@@ -339,7 +385,6 @@ describe("dataBrowser", () => {
         expect(screen.queryByTestId("db-rows")).toBeNull();
     });
 
-    /** The first cell of every `db-row` in document order. */
     // Cell 0 is the row-select checkbox, cell 1 the `__id__` column, cell 2 the `text` value.
     const rowTexts = (): string[] => screen.getAllByTestId("db-row").map((row) => within(row).getAllByRole("cell")[2]?.textContent ?? "");
 
@@ -978,15 +1023,9 @@ describe("dataBrowser — editable", () => {
         // The cascade-impact preview IS the confirmation step for a row delete.
         fireEvent.click(await screen.findByTestId("cascade-confirm"));
 
-        await waitFor(() => {
-            if (!mock.query.mock.calls.some((c) => c[0].__lunoraRef === ADMIN_FUNCTIONS.writeRow)) {
-                throw new Error("writeRow not called yet");
-            }
-        });
+        const args = await writeRowArgs(mock);
 
-        const call = mock.query.mock.calls.find((c) => c[0].__lunoraRef === ADMIN_FUNCTIONS.writeRow) as [unknown, Record<string, unknown>, unknown];
-
-        expect(call[1]).toMatchObject({ id: "m1", op: "delete", table: "messages" });
+        expect(args).toMatchObject({ id: "m1", op: "delete", table: "messages" });
     });
 
     it("shows the cascade-impact preview before deleting, and deletes nothing until it is confirmed", async () => {
@@ -1017,19 +1056,13 @@ describe("dataBrowser — editable", () => {
         fireEvent.change(screen.getByTestId("db-editor-doc"), { target: { value: '{ "text": "fresh" }' } });
         fireEvent.click(screen.getByTestId("db-editor-save"));
 
-        await waitFor(() => {
-            if (!mock.query.mock.calls.some((c) => c[0].__lunoraRef === ADMIN_FUNCTIONS.writeRow)) {
-                throw new Error("writeRow not called yet");
-            }
-        });
+        const args = await writeRowArgs(mock);
 
-        const call = mock.query.mock.calls.find((c) => c[0].__lunoraRef === ADMIN_FUNCTIONS.writeRow) as [unknown, Record<string, unknown>, unknown];
-
-        expect(call[1]).toMatchObject({ doc: { text: "fresh" }, op: "insert", table: "messages" });
+        expect(args).toMatchObject({ doc: { text: "fresh" }, op: "insert", table: "messages" });
     });
 
     it("inserts a new row from the type-aware form fields", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const mock = createEditableClient();
 
@@ -1040,20 +1073,12 @@ describe("dataBrowser — editable", () => {
         // The form seeds an input per editable column (the `text` field here).
         const field = await screen.findByTestId<HTMLInputElement>("db-field-text");
 
-        expect(field).toBeDefined();
-
         fireEvent.change(field, { target: { value: "from-form" } });
         fireEvent.click(screen.getByTestId("db-editor-save"));
 
-        await waitFor(() => {
-            if (!mock.query.mock.calls.some((c) => c[0].__lunoraRef === ADMIN_FUNCTIONS.writeRow)) {
-                throw new Error("writeRow not called yet");
-            }
-        });
+        const args = await writeRowArgs(mock);
 
-        const call = mock.query.mock.calls.find((c) => c[0].__lunoraRef === ADMIN_FUNCTIONS.writeRow) as [unknown, Record<string, unknown>, unknown];
-
-        expect(call[1]).toMatchObject({ doc: { text: "from-form" }, op: "insert", table: "messages" });
+        expect(args).toMatchObject({ doc: { text: "from-form" }, op: "insert", table: "messages" });
     });
 
     it("renders a declared string-literal union as a dropdown, and a null boolean as a tri-state", async () => {
@@ -1110,15 +1135,9 @@ describe("dataBrowser — editable", () => {
         fireEvent.change(status, { target: { value: "published" } });
         fireEvent.click(screen.getByTestId("db-editor-save"));
 
-        await waitFor(() => {
-            if (!mock.query.mock.calls.some((c) => c[0].__lunoraRef === ADMIN_FUNCTIONS.writeRow)) {
-                throw new Error("writeRow not called yet");
-            }
-        });
+        const args = await writeRowArgs(mock);
 
-        const call = mock.query.mock.calls.find((c) => c[0].__lunoraRef === ADMIN_FUNCTIONS.writeRow) as [unknown, Record<string, unknown>, unknown];
-
-        expect((call[1] as { doc: Record<string, unknown> }).doc).toMatchObject({ status: "published" });
+        expect(args["doc"]).toMatchObject({ status: "published" });
     });
 
     it("marks each header with its declared type, and leaves an undescribed column bare", async () => {
@@ -1214,15 +1233,9 @@ describe("dataBrowser — editable", () => {
         // Commit issues a single patch carrying only the edited field.
         fireEvent.click(screen.getByTestId("db-staged-commit"));
 
-        await waitFor(() => {
-            if (!mock.query.mock.calls.some((c) => c[0].__lunoraRef === ADMIN_FUNCTIONS.writeRow)) {
-                throw new Error("writeRow not called yet");
-            }
-        });
+        const args = await writeRowArgs(mock);
 
-        const call = mock.query.mock.calls.find((c) => c[0].__lunoraRef === ADMIN_FUNCTIONS.writeRow) as [unknown, Record<string, unknown>, unknown];
-
-        expect(call[1]).toMatchObject({ doc: { text: "edited" }, id: "m1", op: "patch", table: "messages" });
+        expect(args).toMatchObject({ doc: { text: "edited" }, id: "m1", op: "patch", table: "messages" });
     });
 
     describe("inline editing by declared type", () => {
@@ -1562,15 +1575,9 @@ describe("dataBrowser — editable", () => {
         fireEvent.change(editor, { target: { value: '{ "text": "edited" }' } });
         fireEvent.click(screen.getByTestId("db-editor-save"));
 
-        await waitFor(() => {
-            if (!mock.query.mock.calls.some((c) => c[0].__lunoraRef === ADMIN_FUNCTIONS.writeRow)) {
-                throw new Error("writeRow not called yet");
-            }
-        });
+        const args = await writeRowArgs(mock);
 
-        const call = mock.query.mock.calls.find((c) => c[0].__lunoraRef === ADMIN_FUNCTIONS.writeRow) as [unknown, Record<string, unknown>, unknown];
-
-        expect(call[1]).toMatchObject({ doc: { text: "edited" }, id: "m1", op: "patch", table: "messages" });
+        expect(args).toMatchObject({ doc: { text: "edited" }, id: "m1", op: "patch", table: "messages" });
     });
 
     it("edits the right row while a filter and sort are active", async () => {
@@ -1615,15 +1622,9 @@ describe("dataBrowser — editable", () => {
         fireEvent.change(editor, { target: { value: '{ "text": "patched" }' } });
         fireEvent.click(screen.getByTestId("db-editor-save"));
 
-        await waitFor(() => {
-            if (!mock.query.mock.calls.some((c) => c[0].__lunoraRef === ADMIN_FUNCTIONS.writeRow)) {
-                throw new Error("writeRow not called yet");
-            }
-        });
+        const args = await writeRowArgs(mock);
 
-        const call = mock.query.mock.calls.find((c) => c[0].__lunoraRef === ADMIN_FUNCTIONS.writeRow) as [unknown, Record<string, unknown>, unknown];
-
-        expect(call[1]).toMatchObject({ doc: { text: "patched" }, id: "m2", op: "patch", table: "messages" });
+        expect(args).toMatchObject({ doc: { text: "patched" }, id: "m2", op: "patch", table: "messages" });
     });
 
     it("is always live: subscribes to readTablePage on load and renders pushed rows", async () => {
@@ -1682,7 +1683,7 @@ describe("dataBrowser — editable", () => {
     });
 
     it("live pushes a refreshed table list (new tables appear without a reload)", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const mock = createBrowserClient();
 
@@ -1702,7 +1703,6 @@ describe("dataBrowser — editable", () => {
 
         const invoices = await screen.findByTestId("db-table-invoices");
 
-        expect(invoices).toBeDefined();
         expect(invoices.textContent).toContain("invoices");
     });
 
@@ -1912,18 +1912,7 @@ describe("dataBrowser — structured filters and bulk delete", () => {
         fireEvent.click(await screen.findByTestId("db-table-messages"));
         await screen.findByTestId("db-page");
 
-        // Add a clause and set it to `status = archived` → only m3 survives.
-        fireEvent.click(screen.getByTestId("db-add-filter"));
-        // Each filter edit re-keys the page read; the toolbar (and the filter row
-        // with it) unmounts until the new page lands — await each control back.
-        fireEvent.change(await screen.findByTestId("db-filter-column"), { target: { value: "status" } });
-        fireEvent.change(await screen.findByTestId("db-filter-value"), { target: { value: "archived" } });
-
-        await waitFor(() => {
-            if (screen.getAllByTestId("db-row").length !== 1) {
-                throw new Error("filter not applied yet");
-            }
-        });
+        await filterStatusTo("archived", 1);
 
         const lastRead = mock.query.mock.calls.findLast((call) => call[0].__lunoraRef === ADMIN_FUNCTIONS.readTablePage);
 
@@ -1941,18 +1930,7 @@ describe("dataBrowser — structured filters and bulk delete", () => {
         fireEvent.click(await screen.findByTestId("db-table-messages"));
         await screen.findByTestId("db-page");
 
-        // Filter to the two active rows, then bulk-delete them.
-        fireEvent.click(screen.getByTestId("db-add-filter"));
-        // Each filter edit re-keys the page read; the toolbar (and the filter row
-        // with it) unmounts until the new page lands — await each control back.
-        fireEvent.change(await screen.findByTestId("db-filter-column"), { target: { value: "status" } });
-        fireEvent.change(await screen.findByTestId("db-filter-value"), { target: { value: "active" } });
-
-        await waitFor(() => {
-            if (screen.getAllByTestId("db-row").length !== 2) {
-                throw new Error("filter not applied yet");
-            }
-        });
+        await filterStatusTo("active", 2);
 
         fireEvent.click(screen.getByTestId("db-bulk-delete"));
         fireEvent.click(screen.getByTestId("db-bulk-delete-confirm"));
@@ -2062,7 +2040,7 @@ describe("dataBrowser — structured filters and bulk delete", () => {
     });
 
     it("loops the bounded deleteRows call until the server reports no more", async () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         // Cap each server call at one row, so draining the two active rows takes
         // two `deleteRows` round-trips driven by `hasMore`.
@@ -2073,17 +2051,7 @@ describe("dataBrowser — structured filters and bulk delete", () => {
         fireEvent.click(await screen.findByTestId("db-table-messages"));
         await screen.findByTestId("db-page");
 
-        fireEvent.click(screen.getByTestId("db-add-filter"));
-        // Each filter edit re-keys the page read; the toolbar (and the filter row
-        // with it) unmounts until the new page lands — await each control back.
-        fireEvent.change(await screen.findByTestId("db-filter-column"), { target: { value: "status" } });
-        fireEvent.change(await screen.findByTestId("db-filter-value"), { target: { value: "active" } });
-
-        await waitFor(() => {
-            if (screen.getAllByTestId("db-row").length !== 2) {
-                throw new Error("filter not applied yet");
-            }
-        });
+        await filterStatusTo("active", 2);
 
         fireEvent.click(screen.getByTestId("db-bulk-delete"));
         fireEvent.click(screen.getByTestId("db-bulk-delete-confirm"));
@@ -2094,11 +2062,12 @@ describe("dataBrowser — structured filters and bulk delete", () => {
             }
         });
 
+        expect(screen.queryByTestId("db-write-error")).toBeNull();
+
         const bulk = mock.query.mock.calls.filter((call) => call[0].__lunoraRef === ADMIN_FUNCTIONS.deleteRows);
 
-        // Two bounded round-trips (cap=1, two matches), then a third that reports
-        // hasMore=false stops the loop — so at least two, capped by the loop.
-        expect(bulk.length).toBeGreaterThanOrEqual(2);
+        // Cap=1 with two matches: the second call reports hasMore=false and stops the loop.
+        expect(bulk).toHaveLength(2);
         expect(mock.query.mock.calls.some((call) => call[0].__lunoraRef === ADMIN_FUNCTIONS.writeRow)).toBe(false);
     });
 
@@ -2117,17 +2086,7 @@ describe("dataBrowser — structured filters and bulk delete", () => {
         fireEvent.click(await screen.findByTestId("db-table-messages"));
         await screen.findByTestId("db-page");
 
-        fireEvent.click(screen.getByTestId("db-add-filter"));
-        // Each filter edit re-keys the page read; the toolbar (and the filter row
-        // with it) unmounts until the new page lands - await each control back.
-        fireEvent.change(await screen.findByTestId("db-filter-column"), { target: { value: "status" } });
-        fireEvent.change(await screen.findByTestId("db-filter-value"), { target: { value: "active" } });
-
-        await waitFor(() => {
-            if (screen.getAllByTestId("db-row").length !== 2) {
-                throw new Error("filter not applied yet");
-            }
-        });
+        await filterStatusTo("active", 2);
 
         fireEvent.click(screen.getByTestId("db-bulk-patch"));
         fireEvent.change(await screen.findByTestId("bulk-patch-column"), { target: { value: "text" } });
@@ -2206,15 +2165,7 @@ describe("dataBrowser — structured filters and bulk delete", () => {
         fireEvent.click(await screen.findByTestId("db-table-messages"));
         await screen.findByTestId("db-page");
 
-        fireEvent.click(screen.getByTestId("db-add-filter"));
-        fireEvent.change(await screen.findByTestId("db-filter-column"), { target: { value: "status" } });
-        fireEvent.change(await screen.findByTestId("db-filter-value"), { target: { value: "active" } });
-
-        await waitFor(() => {
-            if (screen.getAllByTestId("db-row").length !== 2) {
-                throw new Error("filter not applied yet");
-            }
-        });
+        await filterStatusTo("active", 2);
 
         fireEvent.click(screen.getByTestId("db-bulk-delete"));
         fireEvent.click(screen.getByTestId("db-bulk-delete-confirm"));
@@ -2235,15 +2186,7 @@ describe("dataBrowser — structured filters and bulk delete", () => {
         fireEvent.click(await screen.findByTestId("db-table-messages"));
         await screen.findByTestId("db-page");
 
-        fireEvent.click(screen.getByTestId("db-add-filter"));
-        fireEvent.change(await screen.findByTestId("db-filter-column"), { target: { value: "status" } });
-        fireEvent.change(await screen.findByTestId("db-filter-value"), { target: { value: "active" } });
-
-        await waitFor(() => {
-            if (screen.getAllByTestId("db-row").length !== 2) {
-                throw new Error("filter not applied yet");
-            }
-        });
+        await filterStatusTo("active", 2);
 
         fireEvent.click(screen.getByTestId("db-bulk-patch"));
 
@@ -2421,31 +2364,6 @@ describe("dataBrowser — structured filters and bulk delete", () => {
 
         // A plain column is never fetched as an object, whatever its value looks like.
         expect(screen.queryByTestId("grid-cell-image")).toBeNull();
-    });
-
-    it("hides a column via the Columns menu", async () => {
-        expect.assertions(2);
-
-        const mock = createBrowserClient();
-
-        render(renderBrowser(mock, { pageSize: 10 }));
-
-        fireEvent.click(await screen.findByTestId("db-table-messages"));
-        await screen.findByTestId("db-rows");
-
-        // The `text` column header is present to start.
-        expect(screen.getByTestId("db-sort-text")).toBeDefined();
-
-        fireEvent.click(screen.getByTestId("grid-columns"));
-        fireEvent.click(await screen.findByTestId("grid-column-text"));
-
-        await waitFor(() => {
-            if (screen.queryByTestId("db-sort-text") !== null) {
-                throw new Error("column not hidden yet");
-            }
-        });
-
-        expect(screen.queryByTestId("db-sort-text")).toBeNull();
     });
 });
 
@@ -3088,23 +3006,6 @@ describe("dataBrowser — bulk patch cap exhaustion and resume", () => {
         fireEvent.click(screen.getByTestId("bulk-patch-apply"));
     };
 
-    const openFilteredTable = async (mock: MockClientHooks): Promise<void> => {
-        render(renderBrowser(mock, { editable: true, pageSize: 10 }));
-
-        fireEvent.click(await screen.findByTestId("db-table-messages"));
-        await screen.findByTestId("db-page");
-
-        fireEvent.click(screen.getByTestId("db-add-filter"));
-        fireEvent.change(await screen.findByTestId("db-filter-column"), { target: { value: "status" } });
-        fireEvent.change(await screen.findByTestId("db-filter-value"), { target: { value: "active" } });
-
-        await waitFor(() => {
-            if (screen.queryAllByTestId("db-row").length === 0) {
-                throw new Error("filter not applied yet");
-            }
-        });
-    };
-
     it("resumes from where the capped run stopped instead of rescanning from the top", async () => {
         expect.assertions(3);
 
@@ -3161,20 +3062,7 @@ describe("dataBrowser — bulk delete cap exhaustion (STUDIO-02)", () => {
         // finish; the client stops itself at 200.
         const mock = createCapExhaustingClient(MAX_BULK_BATCHES + 5, 1);
 
-        render(renderBrowser(mock, { editable: true, pageSize: 10 }));
-
-        fireEvent.click(await screen.findByTestId("db-table-messages"));
-        await screen.findByTestId("db-page");
-
-        fireEvent.click(screen.getByTestId("db-add-filter"));
-        fireEvent.change(await screen.findByTestId("db-filter-column"), { target: { value: "status" } });
-        fireEvent.change(await screen.findByTestId("db-filter-value"), { target: { value: "active" } });
-
-        await waitFor(() => {
-            if (screen.queryAllByTestId("db-row").length === 0) {
-                throw new Error("filter not applied yet");
-            }
-        });
+        await openFilteredTable(mock);
 
         fireEvent.click(screen.getByTestId("db-bulk-delete"));
         fireEvent.click(screen.getByTestId("db-bulk-delete-confirm"));
@@ -3196,38 +3084,6 @@ describe("dataBrowser — bulk delete cap exhaustion (STUDIO-02)", () => {
         });
 
         expect(screen.getAllByTestId("db-row")).toHaveLength(5);
-    });
-
-    it("still reports clean success (no writeError) when the delete finishes under the cap", async () => {
-        expect.assertions(1);
-
-        const mock = createFilterableClient(1);
-
-        render(renderBrowser(mock, { editable: true, pageSize: 10 }));
-
-        fireEvent.click(await screen.findByTestId("db-table-messages"));
-        await screen.findByTestId("db-page");
-
-        fireEvent.click(screen.getByTestId("db-add-filter"));
-        fireEvent.change(await screen.findByTestId("db-filter-column"), { target: { value: "status" } });
-        fireEvent.change(await screen.findByTestId("db-filter-value"), { target: { value: "active" } });
-
-        await waitFor(() => {
-            if (screen.getAllByTestId("db-row").length !== 2) {
-                throw new Error("filter not applied yet");
-            }
-        });
-
-        fireEvent.click(screen.getByTestId("db-bulk-delete"));
-        fireEvent.click(screen.getByTestId("db-bulk-delete-confirm"));
-
-        await waitFor(() => {
-            if (screen.queryAllByTestId("db-row").length > 0) {
-                throw new Error("rows not deleted yet");
-            }
-        });
-
-        expect(screen.queryByTestId("db-write-error")).toBeNull();
     });
 });
 

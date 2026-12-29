@@ -39,7 +39,7 @@ import { createServiceClient } from "lunorash/client/service";
 import { unstable_startWorker as startWorker } from "wrangler";
 
 import { appDirectory, domainKey, OFFLINE_CALLS, shapeOf, sizeFromArgs } from "./generate.mjs";
-import { benchDirectory, buildMode, countArg, parseModes, sizeLabel, withSizedApp } from "./sized-app.mjs";
+import { benchDirectory, buildMode, countArg, parseModes, printTable, sizeLabel, withSizedApp } from "./sized-app.mjs";
 
 const { values } = parseArgs({
     options: {
@@ -410,11 +410,9 @@ const rows = metrics.map(([label, key]) => [
     }),
 ]);
 const header = ["ms p50 / p95 / p99", ...modes];
-const widths = header.map((title, index) => Math.max(title.length, ...rows.map((row) => row[index].length)));
-const line = (cells) => cells.map((cell, index) => cell.padEnd(widths[index])).join("  ");
 
 process.stdout.write(
     `\ncold start — ${presetName} (${String(samples)} isolates per mode, ${String(calls.length)} functions, ${String(warmCalls)} warm rounds, load ${loadBefore[0].toFixed(1)} → ${loadavg()[0].toFixed(1)}, ${gitSha})\n`,
 );
-process.stdout.write(`${line(header)}\n${line(widths.map((width) => "-".repeat(width)))}\n${rows.map((row) => line(row)).join("\n")}\n`);
+printTable(header, rows);
 process.stdout.write(`failures: ${modes.map((mode) => `${mode} ${String(summary[mode].failures)}`).join(", ")}\n\n${file}\n`);

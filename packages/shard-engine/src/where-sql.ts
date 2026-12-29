@@ -118,8 +118,19 @@ interface WhereSqlStrategy<T = SQL> {
     serialize: SerializeValue;
 }
 
-/** Placeholder budget for an `in` list when the tree holds only one — the whole statement's share. */
-const IN_LIST_DEFAULT_BUDGET = WORKERD_SQLITE_LIMITS.boundParams / 2;
+/**
+ * Placeholders every `in` / `notIn` list in one `where` may spend between them.
+ *
+ * Half of Workerd's per-statement parameter cap, leaving the other half for the
+ * rest of the statement — the comparators, the cursor, the limit. It is a
+ * whole-statement budget rather than a per-list one because three 40-item `in`
+ * filters are ordinary app code and would otherwise bind 120 placeholders while
+ * each list sat "within budget" on its own.
+ *
+ * The cap is SQLite's, and so is the default `inList` it feeds; a dialect that
+ * overrides the hook is free to ignore the budget it is handed.
+ */
+const WHERE_LIST_PARAM_BUDGET = WORKERD_SQLITE_LIMITS.boundParams / 2;
 
 /** How a malformed operand reads in an error message: `null` and arrays by name, the rest by `typeof`. */
 const describeOperand = (value: unknown): string => {
@@ -196,21 +207,13 @@ const compileComparator = <T>(
     fragments: WhereFragments<T>,
     seek: boolean,
 ): T => {
-    // user's `where: { col: { eq: undefined } }` still fails loudly at the driver instead of quietly matching every null row.
     if (value === null) {
         // `= NULL` / `<> NULL` never match, so THOSE two map to IS [NOT] NULL.
         if (operator === "eq" || operator === "ne") {
             return fragments.nullCheck(reference, operator === "ne");
         }
 
-        // Every other comparator is UNKNOWN against NULL — `x > NULL` matches
-        // nothing — and that is what this emits. It used to fold the range
-        // comparators into `IS NULL` too, which is not a weaker answer but the
-        // OPPOSITE one: `col > NULL` matched every null row instead of none. A
-        // keyset seek over a nullable ordered column (`buildSeekWhere` emits
-        // `{ gt: <cursor value> }`, and a nullable column puts `null` there) then
-        // produced a page-2 predicate subsumed by its own first disjunct, so page
-        // 2 repeated page 1 forever and every non-null row was unreachable.
+        // Every other comparator is UNKNOWN against NULL: a keyset seek over a nullable column relies on this false.
         return fragments.constant(false);
     }
 
@@ -223,23 +226,10 @@ const compileComparator = <T>(
 /**
  * Compile `in` / `notIn`, refusing anything that is not a list.
  *
- * A non-array used to fall back to the empty list, and the two directions then
- * failed in OPPOSITE ways: `in` matched nothing, `notIn` matched everything. The
- * second is the dangerous one — an RLS policy `{ role: { notIn: deniedRoles } }`
- * whose `deniedRoles` arrived as a single string (a scalar from a config file, a
- * one-element list collapsed by a caller, a JSON body that wasn't validated)
- * compiled to `1 = 1` and dropped the restriction entirely, with nothing to
- * signal it.
- *
- * Refused rather than widened to a one-element list, which would also have
- * matched the "correct" rows here: `WhereInput` types both operators as arrays,
- * so a scalar reaching this point is a mistake upstream, and quietly repairing
- * it leaves the caller a predicate whose meaning depends on a coercion they
- * never asked for. `BAD_REQUEST`, not `INTERNAL` — the value usually originates
- * with the caller, and the runtime renders it as a 400 they can act on.
- *
- * An explicitly EMPTY list is untouched. It is a real predicate that says
- * something, and it says it in both directions.
+ * A non-array is refused, never read as empty or widened to one element: read as empty, `notIn` matches
+ * everything, so an RLS `{ role: { notIn: deniedRoles } }` given a scalar would drop its restriction.
+ * `BAD_REQUEST`, not `INTERNAL`: the value usually comes from the caller. An explicitly empty list is a
+ * real predicate.
  */
 const compileInList = <T>(
     field: string,
@@ -268,22 +258,8 @@ const compileInList = <T>(
 
     const comparable = comparableReference(field, reference, serialized, strategy);
 
-    return strategy.inList ? strategy.inList(comparable, serialized, negated) : fragments.inList(comparable, serialized, negated, IN_LIST_DEFAULT_BUDGET);
+    return strategy.inList ? strategy.inList(comparable, serialized, negated) : fragments.inList(comparable, serialized, negated, WHERE_LIST_PARAM_BUDGET);
 };
-
-/**
- * Placeholders every `in` / `notIn` list in one `where` may spend between them.
- *
- * Half of Workerd's per-statement parameter cap, leaving the other half for the
- * rest of the statement — the comparators, the cursor, the limit. It is a
- * whole-statement budget rather than a per-list one because three 40-item `in`
- * filters are ordinary app code and would otherwise bind 120 placeholders while
- * each list sat "within budget" on its own.
- *
- * The cap is SQLite's, and so is the default `inList` it feeds; a dialect that
- * overrides the hook is free to ignore the budget it is handed.
- */
-const WHERE_LIST_PARAM_BUDGET = WORKERD_SQLITE_LIMITS.boundParams / 2;
 
 /**
  * Placeholders every literal `IN (?, ?, …)` list in one Postgres or MySQL
@@ -523,7 +499,7 @@ const joinClauses = <T>(clauses: T[], connector: "AND" | "OR", fragments: WhereF
 };
 
 const compileGroup = <T>(value: unknown, connector: "AND" | "OR", strategy: WhereSqlStrategy<T>, fragments: WhereFragments<T>): T | undefined => {
-    // A group that is not a list used to compile as an empty one: an `AND` then constrained nothing (allow-all).
+    // Refused, not read as empty: an empty `AND` constrains nothing (allow-all).
     if (!Array.isArray(value)) {
         throw new LunoraError("BAD_REQUEST", `\`${connector}\` expects a list of predicates, received ${describeOperand(value)}`);
     }
@@ -557,9 +533,8 @@ const compileGroup = <T>(value: unknown, connector: "AND" | "OR", strategy: Wher
 const STRUCTURAL_KEYS = new Set<string>(["AND", "NOT", "OR"]);
 
 /**
- * Refuse the key the relation marker used to be written under. The marker is a symbol now, so a string key of
- * this name is a caller's attempt to forge one (or a column that happens to share the name, which a field-name
- * rule is the place to catch); either way it must not be read as a field.
+ * Refuse the reserved string key of the relation marker. The marker itself is a symbol, so a string key of this
+ * name is a forgery attempt (or a column sharing the name) and must not be read as a field.
  */
 const refuseForgedMarker = (): never => {
     throw new LunoraError("BAD_REQUEST", `where: "${FORGED_RELATION_EXISTS_FIELD}" is reserved and cannot be used as a field name`);

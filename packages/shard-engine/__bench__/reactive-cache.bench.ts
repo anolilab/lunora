@@ -1,33 +1,17 @@
-import { createDependencyTracker } from "@lunora/shard-engine";
 import { beforeAll, describe, test } from "vitest";
 
+import { createDependencyTracker } from "../src/dependency-tracker";
 import { ReactiveCache, reactiveCacheKey } from "../src/reactive-cache";
 
 /**
- * The reactive cache earns its keep when query handlers are non-trivial: a
- * memoized return collapses N ms of work into a single Map lookup + ref. The
- * bench measures three paths so the win and the miss-overhead are both
- * visible:
- *
- * - **hit** — `cache.run(key, deps, handler)` returns the stored result
- * without invoking `handler`. The cost is the key lookup + LRU touch.
- * - **miss** — same call when the key isn't cached: `handler` runs, the
- * result is stored, the dep set is committed. This is the cost users
- * pay on the first call (and every call when the cache is OFF).
- * - **baseline (no cache)** — running `handler` directly so the cache
- * overhead is visible in absolute terms. Subtract this from `miss` to
- * see what the wrapper itself costs.
- *
- * `handler` is a small async work-unit (an awaited Promise that walks a
- * 100-element array) — enough that the cache hit / miss difference is
- * measurable but not so heavy that the miss path dominates the readout.
+ * `miss` minus `baseline` is what the cache wrapper itself costs; `hit` skips the handler. The handler is a
+ * small work-unit so hit and miss differ measurably without the handler dominating the miss path.
  */
 
 const SYNTHETIC_WORK_SIZE = 100;
 
 const syntheticHandler = async (): Promise<number> => {
-    // A tiny await + map keeps the JIT honest and mirrors the shape of a
-    // small query handler (loop over result rows, sum a field).
+    // A tiny await + loop keeps the JIT honest and mirrors a small query handler.
     await Promise.resolve();
 
     let sum = 0;

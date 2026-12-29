@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createSqlCtxDb } from "../src/ctx-db";
 import type { SqlCtxExec } from "../src/sql-exec";
-import { createSqliteBatchHarness, createSqliteHarness, makeSqliteDialect } from "./_helpers/sqlite";
+import col from "./_helpers/col";
+import type { Harness } from "./_helpers/sqlite";
+import { makeSqliteDialect, routes } from "./_helpers/sqlite";
 
 /**
  * A `.global()` table or column the schema DECLARES renamed (`.renamedFrom("old")`) is renamed in place, so its rows come
@@ -15,10 +17,6 @@ import { createSqliteBatchHarness, createSqliteHarness, makeSqliteDialect } from
  */
 const dialect = makeSqliteDialect();
 
-const column = (kind: string, extra: Record<string, unknown> = {}): ValidatorLike => {
-    return { _meta: { column: { notNull: true, ...extra } }, kind };
-};
-
 const table = (
     name: string,
     shape: Record<string, ValidatorLike>,
@@ -26,25 +24,15 @@ const table = (
     indexes: { fields: string[]; name: string }[] = [],
 ): SchemaLike => ({ tables: { [name]: { indexes, shape, shardMode: { kind: "global" }, ...extra } } }) as never;
 
-const before = table("notes", { body: column("string"), score: column("number") }, {}, [{ fields: ["body"], name: "by_body" }]);
+const before = table("notes", { body: col("string"), score: col("number") }, {}, [{ fields: ["body"], name: "by_body" }]);
 
-const afterColumn = table("notes", { score: column("number"), text: column("string", { renamedFrom: "body" }) }, {}, [{ fields: ["text"], name: "by_text" }]);
+const afterColumn = table("notes", { score: col("number"), text: col("string", { renamedFrom: "body" }) }, {}, [{ fields: ["text"], name: "by_text" }]);
 
-const afterTable = table("memos", { score: column("number"), text: column("string", { renamedFrom: "body" }) }, { renamedFromTable: "notes" }, [
+const afterTable = table("memos", { score: col("number"), text: col("string", { renamedFrom: "body" }) }, { renamedFromTable: "notes" }, [
     { fields: ["text"], name: "by_text" },
 ]);
 
-const afterUndeclared = table("memos", { score: column("number"), text: column("string") }, {}, [{ fields: ["text"], name: "by_text" }]);
-
-interface Harness {
-    close: () => void;
-    exec: SqlCtxExec;
-}
-
-const routes: [string, () => Harness][] = [
-    ["statement by statement", createSqliteHarness],
-    ["batched", createSqliteBatchHarness],
-];
+const afterUndeclared = table("memos", { score: col("number"), text: col("string") }, {}, [{ fields: ["text"], name: "by_text" }]);
 
 let harness: Harness;
 

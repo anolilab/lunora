@@ -3,8 +3,7 @@
  * function from a server-initiated context (workflow body / queue handler /
  * scheduled job). It POSTs to the worker's `/_lunora/scheduler/dispatch`
  * endpoint, authenticated with the admin bearer, and resolves the function's
- * return value. Previously each consumer (`@lunora/workflow`, `@lunora/queue`)
- * carried a byte-identical copy of this logic; they now share this one.
+ * return value.
  *
  * Node-safe (structural types, injectable `fetch`) so it's unit-testable.
  */
@@ -14,6 +13,7 @@ import { decodeWire, encodeArgsOrThrow } from "@lunora/wire";
 import { abortDeadline } from "../../../shared/abort-deadline";
 import { DISPATCH_CLAIM_CEILING_MS, DISPATCH_DECLINED_HEADER, DISPATCH_IN_PROGRESS } from "../../../shared/dispatch-claim";
 import { encodeIdentityHeader, encodeUserIdHeader } from "../../../shared/identity-header";
+import { trimTrailingSlashes } from "../../../shared/trim-trailing-slashes";
 import type { ArgsOf, DispatchRunFunction, FunctionReference, RunFunctionOptions } from "./types";
 
 /** The reserved worker endpoint that re-dispatches a server-initiated function call to its shard. */
@@ -29,17 +29,6 @@ const SCHEDULER_DISPATCH_PATH = "/_lunora/scheduler/dispatch";
  * is for a side-channel write, this is a real function call.
  */
 const DEFAULT_DISPATCH_TIMEOUT_MS = 30_000;
-
-/** Strip trailing slashes from an origin so the dispatch path joins cleanly. */
-const trimTrailingSlashes = (value: string): string => {
-    let end = value.length;
-
-    while (end > 0 && value[end - 1] === "/") {
-        end -= 1;
-    }
-
-    return value.slice(0, end);
-};
 
 /**
  * Non-enumerable brand stamped on an error {@link toDispatchError} reconstructed
@@ -460,16 +449,9 @@ const createDispatchRunner = (options: DispatchRunnerOptions): DispatchRunFuncti
 
         assertTimeoutMs(label, timeoutMs);
 
-        // Bound the WHOLE dispatch — response headers AND body. One signal,
-        // held in scope for the initial fetch below AND the response.text()
-        // body reads further down: a slow/hanging origin can stall AFTER
-        // headers arrive (so the outer `await fetchImpl` already resolved),
-        // and the deadline must still fire on the pending body read, not
-        // reset a fresh window for it. `shared/abort-deadline.ts` (explicit
-        // controller + timer, strongly held) rather than the weakly-held
-        // `AbortSignal.timeout` — see its docstring for why the built-in can
-        // silently never fire. Disposed in the `finally` below, AFTER the body
-        // reads, so a fast response leaves no pending timer.
+        // One deadline for headers AND body (an origin can stall after headers), so
+        // dispose it only after the body reads. `abortDeadline`, not the weakly-held
+        // `AbortSignal.timeout`, which can silently never fire.
         const deadline = abortDeadline(undefined, timeoutMs, () => new DOMException(`dispatch timed out after ${String(timeoutMs)}ms`, "TimeoutError"));
 
         // A fired deadline rejects (or, for a body read, makes the stream

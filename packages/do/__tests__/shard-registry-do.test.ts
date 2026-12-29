@@ -175,8 +175,6 @@ describe("shardRegistryDO", () => {
 
         const state = createFakeState();
         const registry = new ShardRegistryDO(state, ENV);
-        // construction kicks off blockConcurrencyWhile; the fake awaits it synchronously
-        // but the fetch path still works either way.
 
         const response = await registry.fetch(await get("/list?table=messages"));
 
@@ -328,15 +326,8 @@ describe("shardRegistryDO", () => {
     });
 
     /**
-     * The registry used to persist the whole `table → [keys]` map as ONE storage
-     * value, which capped it at the per-value limit — 128 KiB on a KV-backed
-     * Durable Object, 2 MB on a SQLite-backed one. Around 3,300 UUID-shaped keys
-     * on the first, ~50k on the second: inside the "one shard per user-created
-     * channel/organisation/project" workload this DO exists for.
-     *
-     * The guard below is the smaller of the two documented limits, so the old
-     * single-value shape fails this on either backend's arithmetic while the
-     * per-key shape is bounded by nothing.
+     * The guard is the smaller of the two per-value storage limits (128 KiB on a KV-backed Durable
+     * Object, 2 MB on a SQLite-backed one), so one value holding the whole snapshot fails on either.
      */
     it("registers past the per-value storage limit — no key holds the whole snapshot", async () => {
         expect.assertions(2);
@@ -370,12 +361,7 @@ describe("shardRegistryDO", () => {
         expect(state.storage.entries.size).toBe(5000);
     });
 
-    /**
-     * The in-memory set used to be mutated BEFORE the persist, so a `put` the
-     * platform refused left the registry serving a shard key it had not stored —
-     * until the next eviction dropped it, and the query coordinator's fan-out
-     * quietly stopped including that shard.
-     */
+    /** The in-memory set must not admit a key whose `put` was refused: eviction would silently drop it from fan-out. */
     it("does not admit a shard key whose write was refused", async () => {
         expect.assertions(2);
 
@@ -419,9 +405,6 @@ describe("shardRegistryDO", () => {
 
         // Same storage, new instance — mirrors a DO restart.
         const second = new ShardRegistryDO(state, ENV);
-
-        // Give the blockConcurrencyWhile callback a microtask to complete.
-        await Promise.resolve();
 
         const listResponse = await second.fetch(await get("/list?table=messages"));
         const list = await listResponse.json();

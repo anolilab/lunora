@@ -145,7 +145,10 @@ describe("@lunora/browser (workerd)", () => {
             expect(launchDouble.browsers[0]!.closed).toBe(1);
         });
 
-        it("refuses a public name that resolves to a private address, before launching", async () => {
+        it.each([
+            ["refuses a public name that resolves to a private address", "rebind.example", /resolves to a private\/internal address \(10\.0\.0\.7\)/u],
+            ["refuses a name whose lookup answers SERVFAIL", "servfail.example", /did not resolve to any address/u],
+        ])("%s, before launching", async (_title, host, message) => {
             expect.hasAssertions();
 
             const launchSpy = vi.fn<BrowserLaunchLike>();
@@ -156,27 +159,9 @@ describe("@lunora/browser (workerd)", () => {
                 },
             });
 
-            await expect(browser.content("https://rebind.example")).rejects.toMatchObject({
+            await expect(browser.content(`https://${host}`)).rejects.toMatchObject({
                 code: "FORBIDDEN",
-                message: expect.stringMatching(/resolves to a private\/internal address \(10\.0\.0\.7\)/u),
-            });
-            expect(launchSpy).not.toHaveBeenCalled();
-        });
-
-        it("refuses a name whose lookup answers SERVFAIL", async () => {
-            expect.hasAssertions();
-
-            const launchSpy = vi.fn<BrowserLaunchLike>();
-            const browser = createBrowser({
-                binding,
-                playwright: () => {
-                    return { launch: launchSpy };
-                },
-            });
-
-            await expect(browser.content("https://servfail.example")).rejects.toMatchObject({
-                code: "FORBIDDEN",
-                message: expect.stringMatching(/did not resolve to any address/u),
+                message: expect.stringMatching(message),
             });
             expect(launchSpy).not.toHaveBeenCalled();
         });
@@ -217,20 +202,13 @@ describe("@lunora/browser (workerd)", () => {
                 },
             }).content("https://example.com");
 
-            const started = Date.now();
-
             for (let index = 0; index < 100; index += 1) {
                 // eslint-disable-next-line no-await-in-loop -- one request at a time, as a page issues them
                 await launchDouble.dispatch(`https://assets.example.net/${String(index)}.png`, { navigation: false });
             }
 
-            const elapsed = Date.now() - started;
-
             // One A and one AAAA query for the host, not two hundred.
             await expect(lookupsFor("assets.example.net")).resolves.toBe(2);
-
-            // eslint-disable-next-line no-console -- the measurement the PR reports
-            console.info(`[measure] 100 sub-resources on one host: ${String(elapsed)}ms, DoH queries: 2`);
         });
 
         it("surfaces a /crawl API failure as BROWSER_RUN_ERROR with the upstream status", async () => {

@@ -56,7 +56,7 @@ export const list = query
 
 export const get = query
     .input({ id: v.id("feedback") })
-    .query(async ({ args: { id }, ctx }): Promise<Document_<"feedback"> | null> => (await ctx.db.get("feedback", id)) ?? null);
+    .query(async ({ args: { id }, ctx }): Promise<Document_<"feedback"> | null> => ctx.db.get("feedback", id));
 
 export const comments = query.input({ feedbackId: v.id("feedback") }).query(async ({ args: { feedbackId }, ctx }): Promise<Document_<"comments">[]> => {
     const rows = await ctx.db

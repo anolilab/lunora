@@ -1,6 +1,5 @@
 /**
- * Tiny client for the studio's local policy-scaffold endpoint (plan 025
- * Item 3) — the RLS sibling of {@link ./schema-edit}. Like the schema editor it
+ * Tiny client for the studio's local policy-scaffold endpoint — the RLS sibling of {@link ./schema-edit}. Like the schema editor it
  * is NOT a worker admin RPC: it talks to the dev host (the `@lunora/vite`
  * middleware or the `lunora dev` studio server) over a same-origin `fetch`, and
  * the host writes a new policy stub (or appends `.use(rls(...))` to a procedure)
@@ -67,7 +66,8 @@ const applyPolicyScaffold = async (request: PolicyScaffoldRequest): Promise<Poli
         headers: { "Content-Type": "application/json" },
         method: "POST",
     });
-    const body = (await response.json()) as {
+    const text = await response.text();
+    let body: {
         diagnostics?: ReadonlyArray<string>;
         error?: string;
         exportName?: string;
@@ -75,6 +75,13 @@ const applyPolicyScaffold = async (request: PolicyScaffoldRequest): Promise<Poli
         message?: string;
         needsManualEdit?: boolean;
     };
+
+    try {
+        body = JSON.parse(text) as typeof body;
+    } catch {
+        // The host's refusals (non-loopback, CSRF) are plain text, not JSON.
+        return { kind: "error", message: text.trim() === "" ? `policy scaffold failed (${String(response.status)})` : text.trim() };
+    }
 
     if (body.needsManualEdit === true) {
         return { kind: "needs-manual-edit", message: body.message ?? "This change must be made by hand." };

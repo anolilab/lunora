@@ -3,7 +3,6 @@
  * after the engine reads its relevance window. The window must grow until the caller's matches are found or the
  * source is spent: rows of other identities that outrank the caller's own must not empty the caller's search.
  */
-import { DatabaseSync } from "node:sqlite";
 
 import type { SqlExec } from "@lunora/shard-engine";
 import { createShardCtxDb, runShardMigrations } from "@lunora/shard-engine";
@@ -13,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import type { Middleware, Policy } from "../src/index";
 import { definePolicy, initLunora, mask, rls } from "../src/index";
 import { defineSchema, defineTable } from "../src/schema";
+import nodeSqlExec from "./_helpers/node-sqlite";
 
 interface TestContext {
     auth: { getIdentity: () => Promise<Record<string, unknown>>; userId: string };
@@ -23,18 +23,6 @@ const lunora = initLunora.dataModel<Record<string, never>>().create();
 
 const rlsForTest = (policies: ReadonlyArray<Policy<TestContext>>): Middleware<any, any> =>
     (rls as unknown as (p: ReadonlyArray<Policy<TestContext>>) => Middleware<any, any>)(policies);
-
-const nodeSqlExec = (): SqlExec => {
-    const database = new DatabaseSync(":memory:");
-
-    return {
-        exec: <Row>(query: string, ...params: unknown[]) => {
-            const rows = database.prepare(query).all(...(params as never[])) as Row[];
-
-            return { one: () => rows[0] as Row, [Symbol.iterator]: () => rows[Symbol.iterator](), toArray: () => rows };
-        },
-    };
-};
 
 const asUser = async <T>(
     writer: unknown,

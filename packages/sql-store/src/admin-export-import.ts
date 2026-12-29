@@ -10,7 +10,7 @@
 
 import { toErrorBody } from "@lunora/errors";
 import type { DatabaseWriterLike, ImportConflictMode, SchemaLike } from "@lunora/shard-engine";
-import { DEFAULT_GLOBAL_DATABASE, holdsGlobalRows, nullMeansAbsent } from "@lunora/shard-engine";
+import { DEFAULT_GLOBAL_DATABASE, holdsGlobalRows, nullMeansAbsent, validateAgainstShape } from "@lunora/shard-engine";
 import { decodeWire, encodeWire, needsWireEncoding } from "@lunora/wire";
 import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
@@ -165,17 +165,9 @@ const exportSqlGlobalRows = async function* (
 };
 
 /**
- * Drop `null`s that mean "this optional field was never set".
- *
- * A `.global()` table stores real columns, so an unset `v.optional(...)` field is
- * a SQL NULL. Snapshots taken before the export decoder learned that (see
- * `nullMeansAbsent` in `@lunora/shard-engine`) carry `"field": null` on the wire —
- * and `optional(string).parse(null)` throws, so every row that simply had no
- * value for an optional column was rejected on restore and silently missing from
- * the restored table. Normalised once, here, so both the validation below and the
- * writer see the field as absent, which is what it was.
- *
- * A column whose type accepts `null` keeps it: there it is a value, not an absence.
+ * Drop `null`s that mean "this optional field was never set". Older snapshots carry `"field": null` for an unset
+ * `v.optional(...)` column, which `optional(string).parse` rejects. A column whose type accepts `null` keeps it: there
+ * it is a value, not an absence.
  */
 const normalizeUnsetOptionals = (definition: SchemaLike["tables"][string], document: Record<string, unknown>): Record<string, unknown> => {
     const unset = new Set<string>();
@@ -195,19 +187,9 @@ const FRAMEWORK_FIELDS = new Set(["_creationTime", "_id"]);
 /**
  * The first key in `document` the table does not declare, or `undefined`.
  *
- * Reject rather than ignore, exactly as the shard twin does
- * (`@lunora/shard-engine`'s `validateImportRow`). Validation below iterates only
- * `definition.shape` and never looks at an undeclared key, and a `.global()`
- * table stores real columns — so the writer dropped it on the floor and the
- * import still answered 200 with `errors: []`. A snapshot taken before a
- * `title → heading` rename restored as `{"heading": null}` and reported success:
- * the column was gone and nothing said so.
- *
- * `Object.hasOwn` rather than `in`: `in` walks the prototype chain, so a snapshot
- * key named `constructor`/`toString`/`valueOf` read as declared. The validation
- * loop below iterates `Object.entries(definition.shape)` and never sees such a
- * key, so it reached `writer.insert` unvalidated — the exact case this guard
- * exists to close.
+ * Rejected rather than dropped, as the shard twin does: a `.global()` table has real columns, so the writer would
+ * silently discard it. `Object.hasOwn`, not `in`: `in` walks the prototype chain, so `constructor` or `toString`
+ * would read as declared and reach `writer.insert` unvalidated.
  */
 const undeclaredField = (definition: SchemaLike["tables"][string], document: Record<string, unknown>): string | undefined =>
     Object.keys(document).find((key) => !FRAMEWORK_FIELDS.has(key) && !Object.hasOwn(definition.shape, key));
@@ -250,33 +232,7 @@ const validateRow = (schema: SchemaLike, table: string, document: Record<string,
         return systemField;
     }
 
-    // Only declared schema fields are validated; `definition.shape` never
-    // contains the system fields (`_id`, `_creationTime`), so reading straight
-    // off `document` already skips them.
-    for (const [field, validator] of Object.entries(definition.shape)) {
-        const candidate = document[field];
-        const optional = validator.kind === "optional";
-
-        if (candidate === undefined && optional) {
-            continue;
-        }
-
-        const parser = (validator as { parse?: (value: unknown) => unknown }).parse;
-
-        if (typeof parser !== "function") {
-            continue;
-        }
-
-        try {
-            parser(candidate);
-        } catch (error: unknown) {
-            const message = error instanceof Error ? error.message : String(error);
-
-            return `field "${field}": ${message}`;
-        }
-    }
-
-    return undefined;
+    return validateAgainstShape(definition, document);
 };
 
 interface ImportGlobalArgs {
@@ -522,11 +478,7 @@ const writeRow = async (
 
         return { inserted: table, kind: "inserted" };
     } catch (error: unknown) {
-        // Routed through `toErrorBody` (mirrors `@lunora/do`'s twin) rather than
-        // the naked `error.message`/`.code`: a recognized `LunoraError` still
-        // surfaces its real code/message, but an internal-coded or unrecognized
-        // throw is redacted instead of leaking raw error text into the admin
-        // import response.
+        // An internal or unrecognised throw is redacted, so raw error text does not leak into the admin response.
         const { body } = toErrorBody(error, { fallbackCode: existingId === undefined ? "INSERT_FAILED" : "REPLACE_FAILED" });
 
         // A failure after the base row committed leaves it stored: the caller must not read a unique violation from
@@ -560,19 +512,11 @@ type PreparedRow = ReadyRow | { kind: "delete"; line: number; row: ExportRow } |
 const prepareRow = (schema: SchemaLike, dryRun: boolean, row: ExportRow, line: number, database: string | undefined): PreparedRow => {
     const { doc, table } = row;
 
-    // A row with no usable `table` is CORRUPT, not "someone else's" — check it
-    // before the global/shard routing below. Without this,
-    // `schema.tables[undefined]` is `undefined`, `?.shardMode?.kind` is
-    // `undefined`, and the row fell into the skip branch: the import reported
-    // success with zero errors and the operator could not tell a malformed line
-    // from a legitimately shard-local one. The shard-engine twin reports
-    // `BAD_ROW` for the identical input.
+    // A row with no usable `table` is corrupt, not another plane's: check before routing, or it is skipped silently.
     if (typeof table !== "string" || table.length === 0) {
         return { kind: "settled", outcome: { committed: false, error: { code: "BAD_ROW", line, message: "row is missing `table`", table }, kind: "error" } };
     }
 
-    // Only process globals here; shard-local rows are someone else's
-    // responsibility (the DO importers handle those).
     const definition = declaredTable(schema, table);
 
     if (!holdsGlobalRows(definition, database ?? DEFAULT_GLOBAL_DATABASE)) {

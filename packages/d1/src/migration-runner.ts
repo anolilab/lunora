@@ -2,6 +2,7 @@ import { LunoraError } from "@lunora/errors";
 import { sql } from "drizzle-orm";
 
 import { ALLOW_DESTRUCTIVE_MARKER } from "../../../shared/allow-destructive-marker";
+import { sha256Hex } from "../../../shared/hex";
 import type { D1DatabaseLike } from "./d1-client";
 import { D1Client } from "./d1-client";
 import { d1Batch, d1Drizzle } from "./drizzle";
@@ -402,17 +403,6 @@ const assertAllowedStatement = (label: string, scan: StatementScan): void => {
     }
 };
 
-/**
- * SHA-256 of `text`, hex-encoded. Available natively in both the Workers runtime
- * (`crypto.subtle`) and Node 22+, so no platform shim needed.
- */
-const sha256Hex = async (text: string): Promise<string> => {
-    const bytes = new TextEncoder().encode(text);
-    const digest = await crypto.subtle.digest("SHA-256", bytes);
-
-    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-};
-
 /** A leading byte-order mark. */
 const BOM_RE = /^\uFEFF/u;
 
@@ -426,16 +416,6 @@ const trimTrailingNewlines = (text: string): string => {
 
     return text.slice(0, end);
 };
-
-/**
- * The hashes a migration's SQL is recognised by.
- *
- * `normalized` is what a run records: the text with a byte-order mark removed,
- * CRLF folded to LF and trailing newlines dropped. The raw text differs across a
- * Windows and a Unix checkout of the same file, so hashing it raw made every
- * cross-OS deploy refuse an unchanged migration as drift. `raw` is still
- * accepted when reading, because an earlier build recorded that form.
- */
 
 /**
  * The form of a migration's SQL that is hashed and compared: no byte-order mark,
@@ -454,7 +434,7 @@ const hashMigration = async (text: string): Promise<{ normalized: string; raw: s
     return { normalized: await sha256Hex(normalizeMigrationText(text)), raw: await sha256Hex(text) };
 };
 
-/** Does a recorded hash identify this migration's text, in either form? */
+/** Does a recorded hash identify this migration's text? The `raw` form is accepted because earlier builds recorded it. */
 const recognises = (recorded: string, hashes: { normalized: string; raw: string } | undefined): boolean =>
     recorded === hashes?.normalized || recorded === hashes?.raw;
 
@@ -718,7 +698,7 @@ class MigrationRunner {
     }
 }
 
-export { firstDestructive, isTransactionControl, MigrationRunner, normalizeMigrationText, scanStatement, sha256Hex, TRACKING_TABLE_NAME };
+export { firstDestructive, isTransactionControl, MigrationRunner, normalizeMigrationText, scanStatement, TRACKING_TABLE_NAME };
 export type { Migration, MigrationRunnerResult };
 
 export { ALLOW_DESTRUCTIVE_MARKER } from "../../../shared/allow-destructive-marker";

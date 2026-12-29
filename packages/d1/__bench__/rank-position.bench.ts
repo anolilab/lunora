@@ -1,7 +1,7 @@
-import type { DatabaseWriterLike, RankIndexDefinitionLike, SchemaLike, ValidatorLike } from "@lunora/do";
+import type { DatabaseWriterLike, RankIndexDefinitionLike, SchemaLike } from "@lunora/do";
 import { beforeAll, describe, test } from "vitest";
 
-import { createD1Exec } from "../__tests__/_helpers/node-sqlite-d1";
+import { col, createD1Exec } from "../__tests__/_helpers/node-sqlite-d1";
 import { createD1CtxDb as createD1ContextDatabase, runD1RankMigrations } from "../src/d1-ctx-db";
 
 /**
@@ -16,10 +16,6 @@ import { createD1CtxDb as createD1ContextDatabase, runD1RankMigrations } from ".
 const ROWS_PER_CHANNEL = 1000;
 const CHANNEL_COUNT = 10;
 const CLOCK = 1_700_000_000_000;
-
-const col = (kind: string): ValidatorLike => {
-    return { _meta: { column: { notNull: true } }, kind };
-};
 
 const byChannel: RankIndexDefinitionLike = {
     name: "byChannel",
@@ -113,8 +109,6 @@ describe("d1 rank() — indexed vs emulated scan", () => {
 
     test("emulated: findMany(channel) + JS index-of", async ({ bench }) => {
         await bench("emulated: findMany(channel) + JS index-of", async () => {
-            const scan = scanWriter;
-
             let cursor: null | string = null;
             let position: null | number = null;
             let total = 0;
@@ -122,7 +116,7 @@ describe("d1 rank() — indexed vs emulated scan", () => {
 
             while (true) {
                 // eslint-disable-next-line no-await-in-loop -- cursor walk: each page depends on the prior page's continueCursor, so it must be sequential
-                const page = await scan.findMany("messages", {
+                const page = await scanWriter.findMany("messages", {
                     cursor,
                     limit: 200,
                     orderBy: [{ seq: "asc" }],

@@ -1,5 +1,5 @@
+import { fnv1a64Hex } from "../../../shared/fnv1a";
 import { randomId } from "../../../shared/uuid";
-import { fnv1a64Hex } from "./apply-diff";
 
 /**
  * Row-level change kind within a TableDiff.

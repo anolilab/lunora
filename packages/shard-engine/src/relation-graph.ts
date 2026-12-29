@@ -5,10 +5,7 @@
  *
  * A `v.id("customers")` column is a foreign key: it names the table the value
  * points at, and `@lunora/values` keeps that name on the validator's metadata
- * bag. Until now nothing read it at runtime, so "give me this customer's
- * tickets, and those tickets' messages" had to be spelled out as a hand-written
- * chain of `findMany` calls with the join columns typed in by hand — the exact
- * expansion the schema already fully determines.
+ * bag; this module derives the edges from it.
  *
  * **This module holds no SQL.** Every hop goes back through the caller's own
  * writer — one batched `findMany(… WHERE _id IN (…))` per out-edge, one
@@ -30,11 +27,7 @@
  * question the runtime cannot — whether the app declares a relation graph AT
  * ALL, the `PlatformSignals` input gating the `relationGraph` capability — but
  * it answers only that, off the static schema IR, as a boolean
- * (`schemaDeclaresRelationGraph`). It used to derive a whole parallel edge set
- * and discard everything but `.length > 0`; two derivations of one fact, pinned
- * by independent fixtures, drift silently. Codegen's own
- * `relation-graph.test.ts` now cross-pins its boolean against this function over
- * a shared fixture.
+ * (`schemaDeclaresRelationGraph`), which its `relation-graph.test.ts` cross-pins against this function.
  */
 import { LunoraError } from "@lunora/errors";
 
@@ -281,7 +274,7 @@ const readHop = async (reader: RelationGraphReader, table: string, where: WhereI
  * How ONE direction of an edge is walked — the four things an out-hop and an
  * in-hop disagree about, and nothing else. Everything around them (the parent
  * map, the single batched read, the dedupe, the `FrontierNode` built) is
- * identical, which is why the two used to be thirty duplicated lines.
+ * identical.
  */
 interface EdgeDirectionPlan {
     /**
@@ -548,5 +541,60 @@ const findRelated = async (
     };
 };
 
-export { deriveRelationEdges, findRelated, RELATED_DEFAULT_LIMIT, RELATED_DEPTH_DECAY, RELATED_MAX_DEPTH, RELATED_MAX_LIMIT, RELATED_MAX_OFFSET };
+/** The narrowing options of a `findRelated` admin payload, once their shape is checked. */
+interface FindRelatedPayloadOptions {
+    cursor: string | undefined;
+    depth: number | undefined;
+    direction: "both" | "in" | "out" | undefined;
+    edges: string[] | undefined;
+    limit: number | undefined;
+}
+
+/**
+ * Check the SHAPE of a `findRelated` payload's narrowing options. Shared by `@lunora/do`'s admin-RPC parser and
+ * `@lunora/mcp`'s pre-check, so the two cannot disagree about which payloads are well-formed.
+ *
+ * Every default of this op is its WIDEST setting, so a malformed narrowing option is refused rather than dropped:
+ * `direction: "sideways"` falling back to `"both"` walks both directions, and `edges: "orders.customerId"` (a string)
+ * falling back to EVERY edge. The traversal reads through the ADMIN writer with RLS and column masks bypassed, and
+ * its caller is typically an AI agent composing JSON. Ranges (`depth`, `limit`) and edge names are the traversal's to
+ * enforce, with the message that names the cap.
+ * @throws LunoraError `BAD_REQUEST` on a malformed option
+ */
+const parseFindRelatedOptions = (input: Record<string, unknown>): FindRelatedPayloadOptions => {
+    const { cursor, depth, direction, edges, limit } = input;
+
+    if (cursor !== undefined && cursor !== null && typeof cursor !== "string") {
+        throw new LunoraError("BAD_REQUEST", "findRelated: `cursor` must be a string");
+    }
+
+    if (depth !== undefined && typeof depth !== "number") {
+        throw new LunoraError("BAD_REQUEST", "findRelated: `depth` must be a number");
+    }
+
+    if (direction !== undefined && direction !== "both" && direction !== "in" && direction !== "out") {
+        throw new LunoraError("BAD_REQUEST", 'findRelated: `direction` must be one of "in", "out" or "both"');
+    }
+
+    if (limit !== undefined && typeof limit !== "number") {
+        throw new LunoraError("BAD_REQUEST", "findRelated: `limit` must be a number");
+    }
+
+    if (edges !== undefined && (!Array.isArray(edges) || !edges.every((entry): entry is string => typeof entry === "string"))) {
+        throw new LunoraError("BAD_REQUEST", "findRelated: `edges` must be an array of edge-name strings");
+    }
+
+    return { cursor: typeof cursor === "string" ? cursor : undefined, depth, direction, edges, limit };
+};
+
+export {
+    deriveRelationEdges,
+    findRelated,
+    parseFindRelatedOptions,
+    RELATED_DEFAULT_LIMIT,
+    RELATED_DEPTH_DECAY,
+    RELATED_MAX_DEPTH,
+    RELATED_MAX_LIMIT,
+    RELATED_MAX_OFFSET,
+};
 export type { RelationGraphReader };

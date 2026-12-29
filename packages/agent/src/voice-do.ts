@@ -3,14 +3,20 @@ import { createAi } from "@lunora/ai/create";
 import { createDispatchRunner } from "@lunora/dispatch";
 
 import { toBase64 } from "../../../shared/base64";
-import { decodeIdentityExpiryHeader, decodeUserIdHeader, dropExpiredCredentialSocket, isIdentityExpired } from "../../../shared/identity-header";
+import {
+    decodeIdentityExpiryHeader,
+    decodeIdentityHeader,
+    decodeUserIdHeader,
+    dropExpiredCredentialSocket,
+    isIdentityExpired,
+} from "../../../shared/identity-header";
 import resolveAgentAi from "./agent-ai";
 import { createCompact, createStreamGenerate } from "./generate";
 import { DEFAULT_AGENT_FUNCTION_PATHS, toFunctionReference } from "./paths";
 import { releaseVoiceHold } from "./run-release";
 import type { AgentDefinition, AgentFunctionPaths, AgentRunFunction, AgentStreamGenerate } from "./types";
 import type { VoiceAudioSource, VoiceClientFrame, VoiceServerFrame } from "./voice-turn";
-import { parseIdentity, pcmToWav, readSynthesisAudio, readTranscriptionText, runVoiceTurn, toByteIterable } from "./voice-turn";
+import { pcmToWav, readSynthesisAudio, readTranscriptionText, runVoiceTurn, toByteIterable } from "./voice-turn";
 
 /** Default Workers AI speech-to-text model — batch per-utterance transcription. */
 const DEFAULT_STT_MODEL = "@cf/openai/whisper-large-v3-turbo";
@@ -35,12 +41,9 @@ const MAX_TEXT_FRAME_CHARS = 4000;
 /**
  * Cap on the RAW control frame, checked before `JSON.parse`.
  *
- * The `text` bound below is measured on the parsed frame, so a 32MiB string
- * message — Cloudflare's own delivery ceiling — was fully parsed before anything
- * looked at its size, once per frame, on the DO's single thread. The margin over
- * {@link MAX_TEXT_FRAME_CHARS} is the JSON envelope plus room for escaping: a
- * frame past it cannot carry an acceptable `text` under any encoding, so there is
- * nothing to answer and the socket is closed rather than left to repeat it.
+ * The {@link MAX_TEXT_FRAME_CHARS} bound needs a parsed frame, and parsing runs on the DO's single
+ * thread. The margin over it is the JSON envelope plus escaping: a longer frame cannot carry an
+ * acceptable `text`, so the socket is closed.
  */
 const MAX_CONTROL_FRAME_CHARS = MAX_TEXT_FRAME_CHARS * 4 + 1024;
 
@@ -106,11 +109,8 @@ interface HibernatableWebSocket {
 /**
  * True for a parsed control frame the session actually handles.
  *
- * `VoiceClientFrame` is a closed union, so a bare `as VoiceClientFrame` on
- * `JSON.parse` output is a lie the compiler then reasons from — and the
- * reasoning ran the wrong way: `handleControl` treats everything that is not
- * `interrupt` or `commit` as a text turn, so an unknown `type` bypassed the
- * `text` bound and a `{"type":"text"}` frame reached `.length` on `undefined`.
+ * A real check, not an `as VoiceClientFrame` cast on `JSON.parse` output: `handleControl` treats
+ * everything that is not `interrupt` or `commit` as a text turn.
  */
 const isVoiceClientFrame = (value: unknown): value is VoiceClientFrame => {
     if (value === null || typeof value !== "object") {
@@ -207,18 +207,13 @@ class VoiceSessionDO {
         this.state.acceptWebSocket(server);
 
         const connectionId = crypto.randomUUID();
-        const identity = parseIdentity(request.headers.get("x-lunora-identity"));
+        const identity = decodeIdentityHeader(request.headers.get("x-lunora-identity"));
         const userId = decodeUserIdHeader(request.headers.get("x-lunora-userid"));
         const expiresAt = decodeIdentityExpiryHeader(request.headers.get("x-lunora-identity-exp"));
 
-        // A credential that was ALREADY expired before the upgrade completed
-        // (the runtime forwards `x-lunora-identity-exp` but does not itself
-        // reject a lapsed one — enforcing `exp` is this DO's job) must never
-        // reach `ready`/a greeting: `webSocketMessage`'s check only gates
-        // frames the CLIENT sends, but `speakGreeting` below runs unconditionally
-        // from this handler, so without this check an already-expired socket
-        // still buys one full LLM+TTS greeting turn — billed, and written to
-        // the caller's thread — before any inbound frame could trip it.
+        // The runtime forwards `x-lunora-identity-exp` but does not enforce it, and `speakGreeting`
+        // below runs without any client frame: without this check an expired socket still buys a
+        // billed greeting turn written to the caller's thread.
         if (isIdentityExpired(expiresAt)) {
             dropExpiredCredentialSocket(server);
 
@@ -320,9 +315,7 @@ class VoiceSessionDO {
 
     /** Route a JSON control frame (`commit` / `interrupt` / `text`). */
     private async handleControl(ws: WebSocket, attachment: VoiceSocketAttachment, raw: string): Promise<void> {
-        // Before the parse, not after: the `text` bound further down is measured
-        // on the parsed frame, so the 32MiB message Cloudflare will deliver was
-        // parsed in full first.
+        // Before the parse, so an oversized message (Cloudflare delivers up to 32MiB) is never parsed.
         if (raw.length > MAX_CONTROL_FRAME_CHARS) {
             this.send(ws, { message: `control frame exceeds the maximum of ${String(MAX_CONTROL_FRAME_CHARS)} characters`, type: "error" });
             this.closeSocket(ws, CONTROL_FRAME_LIMIT_CLOSE_CODE, "control_frame_limit");
@@ -338,14 +331,9 @@ class VoiceSessionDO {
             return;
         }
 
-        // Narrowed by a real check, not by `as VoiceClientFrame`. The union is
-        // closed and the tail of this method treats whatever reaches it as a
-        // text turn, so the cast made an unrecognised `type` skip the bound
-        // below — which is keyed on `type === "text"` — and carry its `text` to
-        // the model measured only against the ~4x larger raw-frame limit, while
-        // `{"type":"text"}` reached `.length` on `undefined`. Refused here,
-        // before the thread round-trip and before the session-turn counter
-        // advances, which is what keeps the tail's reading true.
+        // Narrowed by a real check, not a cast: everything past here that is not `interrupt` or
+        // `commit` runs as a text turn, so an unknown `type` would skip the `text` bound. Refused
+        // before the thread round-trip and before the session-turn counter advances.
         if (!isVoiceClientFrame(parsed)) {
             this.send(ws, {
                 message: 'unsupported control frame — expected { type: "text", text }, { type: "commit" } or { type: "interrupt" }',
@@ -363,20 +351,16 @@ class VoiceSessionDO {
             return;
         }
 
-        // Input bound, checked before anything schedules work: an unmeasured
-        // `text` frame went straight to the model (a 500k-character one reached
-        // it). Refuse the frame; the socket stays usable for a sane next turn.
+        // Input bound, checked before anything schedules work. Refuse the frame only; the socket
+        // stays usable for the next turn.
         if (frame.type === "text" && frame.text.length > MAX_TEXT_FRAME_CHARS) {
             this.send(ws, { message: `text frame exceeds the maximum of ${String(MAX_TEXT_FRAME_CHARS)} characters`, type: "error" });
 
             return;
         }
 
-        // Session bound. `turn` is the socket's monotonic turn index (advanced in
-        // `runTurn`'s finally and stamped on the hibernation attachment, so it
-        // survives eviction). Without this the only guard was one-turn-in-flight,
-        // which bounds concurrency and not volume — an unattended socket could run
-        // paid LLM+TTS turns for as long as it stayed open.
+        // Session bound: the one-turn-in-flight guard limits concurrency, not paid volume. `turn` is
+        // stamped on the hibernation attachment (advanced in `runTurn`), so it survives eviction.
         if (attachment.turn >= this.maxSessionTurns) {
             this.send(ws, { message: `voice session reached its ${String(this.maxSessionTurns)}-turn limit — reconnect to continue`, type: "error" });
             this.closeSocket(ws, TURN_LIMIT_CLOSE_CODE, "turn_limit");
@@ -388,12 +372,8 @@ class VoiceSessionDO {
             // A turn is already in flight — the client must `interrupt` before the
             // next utterance. Drop the overlapping trigger rather than interleave.
             //
-            // Drop its AUDIO too, on a refused `commit`. The buffer holds whatever
-            // was captured since the in-flight turn was committed; leaving it
-            // means the next accepted `commit` drains it as a prefix and the
-            // transcript carries speech from a turn this socket explicitly
-            // refused. Nothing will ever transcribe it, so the only question is
-            // whether it corrupts the NEXT utterance.
+            // On a refused `commit`, drop the audio too: the next accepted `commit` would otherwise
+            // transcribe it as a prefix.
             if (frame.type === "commit") {
                 this.drainAudio(attachment.connectionId);
             }
@@ -422,12 +402,8 @@ class VoiceSessionDO {
             this.audioBuffers.delete(connectionId);
             this.bufferedBytes.delete(connectionId);
             this.send(ws, { message: "utterance exceeded the maximum buffer — send a commit sooner", type: "error" });
-            // Dropping the buffer alone reset the counter, so the cap bounded peak
-            // memory and NOT throughput: a client that never commits could push
-            // unlimited audio, one error frame per 8MB, forever. A client that
-            // overruns 8MB (~4 minutes) without a commit is not following the
-            // protocol — close the socket so the bound is on the stream, not the
-            // snapshot. It reconnects if it wants another utterance.
+            // Close too: dropping the buffer alone resets the counter, which caps peak memory but
+            // not throughput for a client that never commits.
             this.closeSocket(ws, UTTERANCE_LIMIT_CLOSE_CODE, "utterance_too_large");
 
             return;
@@ -549,12 +525,8 @@ class VoiceSessionDO {
 
             held = true;
 
-            // Greet once per THREAD, not once per upgrade. The greeting's append
-            // is already keyed per thread ("voice:greeting:assistant") so it never
-            // duplicated in history — but the SYNTHESIS ran unthrottled on every
-            // connect, so 20 reconnects bought 20 paid TTS calls of one line. A
-            // thread that already exists has been greeted (or has a history that
-            // makes an opening line wrong anyway).
+            // Greet once per THREAD, not once per upgrade: the append is keyed per thread, but
+            // synthesis is paid on every call, and a thread with history needs no opening line.
             if (ensured?.outcome !== "created") {
                 return;
             }

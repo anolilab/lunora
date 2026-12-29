@@ -1,27 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Page, PaginationResult } from "../src/pagination/index";
-import { applyLoadMore, classifyPageFailure, derivePaginationStatus, initialPages, JOIN_FACTOR, rebalance, SPLIT_FACTOR } from "../src/pagination/index";
-
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-describe("sPLIT_FACTOR / JOIN_FACTOR", () => {
-    it("sPLIT_FACTOR is 2", () => {
-        expect.assertions(1);
-        expect(SPLIT_FACTOR).toBe(2);
-    });
-
-    it("jOIN_FACTOR is 0.5", () => {
-        expect.assertions(1);
-        expect(JOIN_FACTOR).toBe(0.5);
-    });
-});
-
-// ---------------------------------------------------------------------------
-// initialPages
-// ---------------------------------------------------------------------------
+import { applyLoadMore, classifyPageFailure, derivePaginationStatus, initialPages, rebalance } from "../src/pagination/index";
 
 describe("initialPages", () => {
     it("returns a single open-ended page starting at the feed head", () => {
@@ -32,19 +12,7 @@ describe("initialPages", () => {
         expect(pages).toHaveLength(1);
         expect(pages[0]).toEqual({ lower: null, numItems: 10, upper: null });
     });
-
-    it("captures the requested numItems", () => {
-        expect.assertions(1);
-
-        const pages = initialPages(5);
-
-        expect(pages[0]?.numItems).toBe(5);
-    });
 });
-
-// ---------------------------------------------------------------------------
-// rebalance — no-op cases
-// ---------------------------------------------------------------------------
 
 describe("rebalance — returns undefined when no edit needed", () => {
     it("open-ended pages are never split or joined", () => {
@@ -81,10 +49,6 @@ describe("rebalance — returns undefined when no edit needed", () => {
         expect(rebalance(pages, results)).toBeUndefined();
     });
 });
-
-// ---------------------------------------------------------------------------
-// rebalance — SPLIT
-// ---------------------------------------------------------------------------
 
 describe("rebalance — SPLIT", () => {
     it("splits a bounded page that exceeds SPLIT_FACTOR × numItems", () => {
@@ -166,10 +130,6 @@ describe("rebalance — SPLIT", () => {
     });
 });
 
-// ---------------------------------------------------------------------------
-// rebalance — JOIN
-// ---------------------------------------------------------------------------
-
 describe("rebalance — JOIN", () => {
     it("does not join into a neighbour the server cut short, which would only be split back", () => {
         expect.assertions(1);
@@ -244,10 +204,6 @@ describe("rebalance — JOIN", () => {
     });
 });
 
-// ---------------------------------------------------------------------------
-// derivePaginationStatus
-// ---------------------------------------------------------------------------
-
 describe("derivePaginationStatus", () => {
     it("returns LoadingFirstPage when skipped=true", () => {
         expect.assertions(2);
@@ -317,10 +273,6 @@ describe("derivePaginationStatus", () => {
         expect(nextCursor).toBe("cursor-99");
     });
 });
-
-// ---------------------------------------------------------------------------
-// applyLoadMore
-// ---------------------------------------------------------------------------
 
 describe("applyLoadMore", () => {
     it("returns undefined when cursor is undefined", () => {

@@ -1,3 +1,4 @@
+import { compareCodeUnits } from "../../../shared/compare-code-units";
 import type { SchedulerDOState } from "../src/scheduler-do";
 
 export const createFakeState = (): SchedulerDOState & {
@@ -40,17 +41,7 @@ export const createFakeState = (): SchedulerDOState & {
             list: async <T = unknown>(options: { end?: string; limit?: number; prefix?: string; startAfter?: string } = {}) => {
                 const result = new Map<string, T>();
                 const prefix = options.prefix ?? "";
-                // Code-unit ordering (NOT locale-aware): the time index relies on
-                // lexical byte order matching numeric order, so keep the default
-                // string comparison rather than `localeCompare`.
-                const byteCompare = (left: string, right: string): number => {
-                    if (left < right) {
-                        return -1;
-                    }
-
-                    return left > right ? 1 : 0;
-                };
-                let keys = [...storageMap.keys()].filter((key) => key.startsWith(prefix)).toSorted(byteCompare);
+                let keys = [...storageMap.keys()].filter((key) => key.startsWith(prefix)).toSorted(compareCodeUnits);
 
                 // `startAfter` (a cursor pagination page's "resume after this key")
                 // mirrors the real Durable Object storage.list() option, used by
@@ -59,7 +50,7 @@ export const createFakeState = (): SchedulerDOState & {
                 if (options.startAfter !== undefined) {
                     const { startAfter } = options;
 
-                    keys = keys.filter((key) => byteCompare(key, startAfter) > 0);
+                    keys = keys.filter((key) => compareCodeUnits(key, startAfter) > 0);
                 }
 
                 // `end` is the EXCLUSIVE upper bound, matching the real Durable
@@ -71,7 +62,7 @@ export const createFakeState = (): SchedulerDOState & {
                 if (options.end !== undefined) {
                     const { end } = options;
 
-                    keys = keys.filter((key) => byteCompare(key, end) < 0);
+                    keys = keys.filter((key) => compareCodeUnits(key, end) < 0);
                 }
 
                 for (const key of keys.slice(0, options.limit ?? keys.length)) {

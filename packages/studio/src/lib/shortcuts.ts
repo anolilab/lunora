@@ -43,22 +43,12 @@ const validate = (stored: Partial<Shortcuts> | undefined): Shortcuts => {
     return toggle?.length === 1 && palette?.length === 1 && toggle !== palette ? { console: toggle, palette } : DEFAULT_SHORTCUTS;
 };
 
-let current: Shortcuts = DEFAULT_SHORTCUTS;
-
 /**
- * Hydrate from storage. `loadJsonArray` only proves the stored value is an array,
- * so a hand-edited or corrupted entry (`{"console": null}`, or both bindings the
- * same) would otherwise walk straight past every check `setShortcut` performs.
+ * Hydrated from storage through `validate`: `loadJsonArray` only proves the stored
+ * value is an array, so a hand-edited or corrupted entry (`{"console": null}`, or
+ * both bindings the same) would otherwise walk past every check `setShortcut` performs.
  */
-const hydrateShortcuts = (): void => {
-    current = validate(loadJsonArray<Partial<Shortcuts>>(STORAGE_KEY)[0]);
-
-    for (const listener of listeners) {
-        listener();
-    }
-};
-
-hydrateShortcuts();
+let current: Shortcuts = validate(loadJsonArray<Partial<Shortcuts>>(STORAGE_KEY)[0]);
 
 const subscribe = (listener: () => void): (() => void) => {
     listeners.add(listener);
@@ -112,5 +102,5 @@ const resetShortcuts = (): void => {
     }
 };
 
-export { DEFAULT_SHORTCUTS, hydrateShortcuts, resetShortcuts, setShortcut, useShortcuts };
+export { DEFAULT_SHORTCUTS, resetShortcuts, setShortcut, useShortcuts };
 export type { Shortcuts };

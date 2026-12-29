@@ -60,10 +60,6 @@ const NOTHING_SHOWN = { explanation: null, failure: null, invalid: [] as Readonl
 const ExplanationView = ({ explanation }: { readonly explanation: AccessExplanationResult }): ReactElement => {
     const t = useT();
     const label = { allow: t("Allowed"), deny: t("Denied"), filter: t("Filtered") }[explanation.decision];
-    // A write that stops early leaves out the steps it never ran, so each step carries its own place in the chain.
-    const numberedSteps = explanation.steps.map((step) => {
-        return { number: String(step.step), step };
-    });
 
     return (
         <div className="flex flex-col gap-2" data-testid="ae-result">
@@ -82,10 +78,11 @@ const ExplanationView = ({ explanation }: { readonly explanation: AccessExplanat
                     {JSON.stringify(encodeWire(explanation.filter), undefined, 2)}
                 </pre>
             )}
-            {numberedSteps.map(({ number, step }) => (
-                <div className="flex flex-col gap-1" data-testid={`ae-step-${number}`} key={number}>
+            {/* A write that stops early leaves out the steps it never ran, so each step carries its own place in the chain. */}
+            {explanation.steps.map((step) => (
+                <div className="flex flex-col gap-1" data-testid={`ae-step-${String(step.step)}`} key={String(step.step)}>
                     {explanation.steps.length > 1 && (
-                        <span className="font-mono text-[11px] text-muted-foreground uppercase">{t("rls() step {step}", { step: number })}</span>
+                        <span className="font-mono text-[11px] text-muted-foreground uppercase">{t("rls() step {step}", { step: String(step.step) })}</span>
                     )}
                     {step.evaluated.length === 0 ? (
                         <span className="text-xs text-muted-foreground">{t("No policy for this table and operation ran.")}</span>

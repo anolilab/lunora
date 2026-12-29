@@ -29,17 +29,20 @@ const highlightSegments = (text: string, needle: string): HighlightSegment[] => 
     }
 
     const segments: HighlightSegment[] = [];
-    const haystack = text.toLowerCase();
-    const lowered = needle.toLowerCase();
+    // Matched on the original text: lowercasing can change a string's length
+    // (`İ` becomes two code units), which would shift every later offset.
+    const pattern = new RegExp(needle.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`), "gi");
     let cursor = 0;
 
-    for (let at = haystack.indexOf(lowered); at !== -1; at = haystack.indexOf(lowered, cursor)) {
+    for (const hit of text.matchAll(pattern)) {
+        const at = hit.index;
+
         if (at > cursor) {
             segments.push({ match: false, offset: cursor, text: text.slice(cursor, at) });
         }
 
-        segments.push({ match: true, offset: at, text: text.slice(at, at + needle.length) });
-        cursor = at + needle.length;
+        segments.push({ match: true, offset: at, text: hit[0] });
+        cursor = at + hit[0].length;
     }
 
     if (cursor < text.length) {

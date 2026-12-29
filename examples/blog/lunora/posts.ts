@@ -57,11 +57,9 @@ export const get = query
 export const search = query
     .input({ text: v.string().max(1000), topK: v.optional(v.number()) })
     .query(async ({ args: { text, topK }, ctx }): Promise<{ id: Id<"posts">; score: number; title: string }[]> => {
-        // Bound user-supplied inputs: clamp `topK` to a sane ceiling and cap the
-        // query text length so a caller can't ask for unbounded work.
+        // Clamp `topK` so a caller can't ask for unbounded work.
         const boundedTopK = Math.min(Math.max(topK ?? 5, 1), 50);
-        const input = text.slice(0, 1000);
-        const result = await ctx.vectors.query("posts_search", { embed: embedText, input, topK: boundedTopK });
+        const result = await ctx.vectors.query("posts_search", { embed: embedText, input: text, topK: boundedTopK });
 
         return result.matches.map((match) => {
             return {

@@ -18,7 +18,7 @@
  * wrangler config's `vars` — wins and is never overwritten.
  */
 import { existsSync } from "node:fs";
-import { relative } from "node:path";
+import { join, relative } from "node:path";
 
 import { devVariablesFileFor } from "../../../shared/dev-vars-file";
 import type { WranglerConfig } from "./cloudflare/wrangler-config";
@@ -29,7 +29,6 @@ import { findWranglerFile, readWranglerJsonc } from "./cloudflare/wrangler-path"
 import { DEV_VARS_FILE, parseDevVariableEntries } from "./dev-variables-format";
 import type { WorkerEnvScope } from "./local-worker-env";
 import { activeScope, activeWranglerEnvironment, devVariablesFileName, localEnvDirectory } from "./local-worker-env";
-import join from "./path";
 import { inspectDevVariablesFile, writeDevVariablesFileAtomically } from "./scaffold-dev-variables";
 
 /**

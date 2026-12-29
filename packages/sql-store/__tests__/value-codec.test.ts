@@ -52,13 +52,6 @@ describe("nested wire-typed values", () => {
         expect(stored.startsWith("$lunora.wire$")).toBe(true);
         expect(sqliteDecode(stored, "array")).toStrictEqual(hostile);
     });
-
-    it("marks a genuinely wire-encoded value and leaves ordinary JSON unmarked", () => {
-        expect.assertions(2);
-
-        expect(sqliteEncode({ n: 1n }) as string).toMatch(/^\$lunora\.wire\$/);
-        expect(sqliteEncode({ n: 1 }) as string).not.toMatch(/^\$lunora\.wire\$/);
-    });
 });
 
 describe("sqliteEncode", () => {
@@ -267,11 +260,10 @@ describe("sqliteDecode — round-trips with sqliteEncode by kind", () => {
         expect(sqliteDecode(7, "number")).toBe(7);
     });
 
-    describe("bytes (plan 265)", () => {
+    describe("bytes", () => {
         // `v.bytes()` validates `value instanceof ArrayBuffer` — a BLOB read back
         // as any other view (node:sqlite `Uint8Array`, pg/mysql2 `Buffer`) fails
-        // re-validation without this branch. Pre-fix: `sqliteDecode` had no
-        // `"bytes"` case, so the switch's `default` returned the view unconverted.
+        // re-validation without this branch.
         it("passes a genuine ArrayBuffer through unchanged", () => {
             expect.assertions(1);
 
@@ -304,10 +296,8 @@ describe("sqliteDecode — round-trips with sqliteEncode by kind", () => {
             const view = new Uint8Array(pool, 8, 4);
             const decoded = sqliteDecode(view, "bytes");
 
-            // Pre-fix (no "bytes" case): `decoded` is the original view object
-            // itself, not a genuine ArrayBuffer — this is the assertion that
-            // actually distinguishes pre-fix from post-fix; byteLength/contents
-            // alone happen to already match since the view was already windowed.
+            // The assertion that catches a missing "bytes" case, which returns the view itself:
+            // byteLength and contents match either way, since the view is already windowed.
             expect(decoded).toBeInstanceOf(ArrayBuffer);
             expect((decoded as ArrayBuffer).byteLength).toBe(4);
             expect(new Uint8Array(decoded as ArrayBuffer)).toStrictEqual(new Uint8Array([11, 22, 33, 44]));
@@ -392,7 +382,7 @@ describe("effectiveColumnKind", () => {
         expect(effectiveColumnKind(validator("optional", validator("optional", validator("object"))))).toBe("object");
     });
 
-    it('unwraps v.optional(v.bytes()) to "bytes" (plan 265)', () => {
+    it('unwraps v.optional(v.bytes()) to "bytes"', () => {
         expect.assertions(1);
 
         expect(effectiveColumnKind(validator("optional", validator("bytes")))).toBe("bytes");

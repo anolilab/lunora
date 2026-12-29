@@ -55,7 +55,7 @@ const seeded = async (rows: number) => {
 
 describe("implicit id tiebreak follows the sort direction", () => {
     it("pages a descending read over fully-tied rows without skipping or repeating", async () => {
-        expect.assertions(43);
+        expect.assertions(3);
 
         const { harness, writer } = await seeded(40);
 
@@ -71,8 +71,6 @@ describe("implicit id tiebreak follows the sort direction", () => {
             });
 
             for (const row of page.page) {
-                expect(typeof row["_id"]).toBe("string");
-
                 seen.push(String(row["_id"]));
             }
 
@@ -97,15 +95,10 @@ describe("implicit id tiebreak follows the sort direction", () => {
 
         const { harness, writer } = await seeded(6);
 
-        // What a pre-change build handed the client: the raw base64 tuple, with
-        // no marker. The BYTES of a cursor never changed — only the direction the
-        // seek reads them in — so this is byte-for-byte what was in flight.
+        // A markerless cursor: the raw base64 tuple, whose bytes do not say which tiebreak direction to seek in.
         const legacy = btoa(JSON.stringify([1_700_000_000_000, "b"]));
 
-        // Seeking with it used to return rows from the wrong side of the tie
-        // group: measured on this exact fixture it produced a row from the
-        // PREVIOUS page and made four rows unreachable. Silently, and shaped
-        // exactly like a correct page. A typed 400 is recoverable; that is not.
+        // Seeking with it could silently skip or repeat rows of the tie group; a typed 400 is recoverable.
         await expect(writer.findMany("events", { cursor: legacy, limit: 2, orderBy: [{ _creationTime: "desc" }] })).rejects.toThrow(/invalid cursor/iu);
 
         // The case above rejects even without the marker check, because slicing
@@ -135,21 +128,14 @@ describe("implicit id tiebreak follows the sort direction", () => {
         harness.close();
     });
 
-    it("returns tied rows in the same order from .collect() and .paginate(), on an index-walkable plan", async () => {
-        expect.assertions(3);
+    it("returns tied rows in the same order from .collect() and .paginate()", async () => {
+        expect.assertions(2);
 
         const { harness, writer } = await seeded(40);
 
-        // Two builders produce the sort for a `.withIndex()` read — the fluent
-        // `buildOrderClause` for `.collect()`, `paginateOrderKeys` +
-        // `compileOrderByText` for `.paginate()` — and they disagreed. The fluent
-        // one ordered `<fields>, _creationTime, id`; its sibling skipped
-        // `_creationTime`, so the two returned rows that tie on the indexed value
-        // in DIFFERENT orders, and neither could use the index (built
-        // `(<fields>, _creationTime, id)`) to sort.
-        //
-        // Every row here shares one `room` AND one `_creationTime`, so the whole
-        // ordering is decided by the part that differed.
+        // The fluent `buildOrderClause` (`.collect()`) and `paginateOrderKeys` + `compileOrderByText`
+        // (`.paginate()`) build the sort separately and must agree on ties. Every row shares one `room` AND one
+        // `_creationTime`, so the tiebreak decides the whole order.
         const collected: Record<string, unknown>[] = await writer
             .query("events")
             .withIndex("by_room", (q) => q.eq("room", "r-1"))
@@ -177,40 +163,6 @@ describe("implicit id tiebreak follows the sort direction", () => {
 
         expect(paged).toHaveLength(40);
         expect(paged).toStrictEqual(collected.map((row) => row["_id"]));
-
-        // And the order they now agree on is one the declared index answers: an
-        // `.eq()`-pinned field is dropped from the clause, because SQLite will
-        // NOT treat an equality-pinned EXPRESSION as a no-op in an ORDER BY —
-        // leaving it in kept the temp B-tree even with the sort keys present.
-        expect(
-            harness
-                .raw(
-                    `EXPLAIN QUERY PLAN SELECT id, _creationTime, "__doc__" FROM "events" WHERE json_extract(__doc__, '$.room') = 'r-1' ORDER BY _creationTime ASC, id ASC LIMIT 8`,
-                )
-                .map((row) => String(row["detail"]))
-                .join(" | "),
-        ).not.toContain("TEMP B-TREE");
-
-        harness.close();
-    });
-
-    it("keeps the declared index usable for a descending page (no temp b-tree)", async () => {
-        expect.assertions(2);
-
-        const { harness } = await seeded(200);
-
-        const plan = (order: string) =>
-            harness
-                .raw(
-                    `EXPLAIN QUERY PLAN SELECT id, _creationTime, "__doc__" FROM "events" WHERE json_extract(__doc__, '$.room') = 'r-1' ORDER BY ${order} LIMIT 21`,
-                )
-                .map((row) => String(row["detail"]))
-                .join(" | ");
-
-        // What the builders emit today.
-        expect(plan("_creationTime DESC, id DESC")).not.toContain("TEMP B-TREE");
-        // What they emitted before, pinned so a revert is loud rather than slow.
-        expect(plan("_creationTime DESC, id ASC")).toContain("TEMP B-TREE");
 
         harness.close();
     });

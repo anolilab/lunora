@@ -173,7 +173,6 @@ interface DefineCollectionsOptions {
 ```ts
 interface ExecutorOutboxSinkOptions {
     maxItems?: number;
-    mutationFnName?: string;
 }
 ```
 

@@ -6,27 +6,15 @@ import { getIdentityStore } from "../src/auth";
 import { QUERY_CACHE_DEBOUNCE_MS } from "../src/client-tuning";
 import { LunoraClient } from "../src/lunora-client";
 import { createInMemoryQueryCache } from "../src/query-cache";
-import type { FunctionReference, QueryCacheAdapter } from "../src/types";
+import type { QueryCacheAdapter } from "../src/types";
+import type { HarnessSocket } from "./lib/harness";
+import { createSocketHarness, fnRef } from "./lib/harness";
 
 /**
- * The windows the cookie-session fix left open.
- *
- * Resolving a cookie session gave `identityFingerprint()` a real value and armed
- * the gates — but only for the span of a `/get-session` request. Before the
- * first one starts, and after one fails to produce an answer, the fingerprint is
- * `null` again with nothing marking it provisional, and `null === null` matches
- * the previous cookie user's cached rows and queued writes exactly as before.
- * The socket half has the same shape: a retired connection's already-queued
- * frame lands after the eviction that was supposed to end it.
- *
- * The control these must not break is an app with **no auth at all**: its `null`
- * fingerprint is settled forever and nobody else shares it, so its read cache
- * and its offline queue have to keep working.
+ * A `null` identity fingerprint outside a `/get-session` probe (before the first, or after one
+ * fails to answer) is provisional and must not match cached rows or queued writes. The control:
+ * an app with no auth has a settled `null`, so its read cache and offline queue keep working.
  */
-
-const fnRef = (ref: string): FunctionReference => {
-    return { __lunoraRef: ref };
-};
 
 /** Resolves once the identity store reports `status` — the milestone of a session probe's outcome. */
 const storeReaches = (store: IdentityStore, status: AuthStatus): Promise<void> =>
@@ -47,90 +35,22 @@ const flushReadCache = async (put: MockInstance<QueryCacheAdapter["put"]>): Prom
     await Promise.all(put.mock.results.map(async (result) => result.value));
 };
 
-interface MockSocket {
-    closed: boolean;
-    /** Fire the `close` event a deferred `close()` withheld. */
-    flushClose: () => void;
-    open: () => void;
-    receive: (payload: unknown) => void;
-    sent: Record<string, unknown>[];
-}
+let sockets: HarnessSocket[];
 
-const sockets: MockSocket[] = [];
-
-/** Set by a test that awaits the next socket; the mock calls it once that socket exists. */
+/** Set by a test that awaits the next socket; the harness calls it once that socket exists. */
 let onSocketCreated: (() => void) | undefined;
 
 /**
- * @param deferClose when true, `close()` marks the socket closed but withholds
- * the `close` event — what a real browser does, and the window in which a
- * frame already queued on a retired socket still arrives with
- * `conn.socket === socket`.
+ * A fresh harness per client; `sockets` follows the latest one.
+ * @param deferClose when true, `close()` withholds the `close` event — what a real browser does,
+ * and the window in which a frame already queued on a retired socket still arrives.
  */
 const createMockWebSocket = (deferClose = false): typeof WebSocket => {
-    class WS {
-        public readonly url: string;
+    const harness = createSocketHarness({ emitCloseOnClose: !deferClose, onSocket: () => onSocketCreated?.() });
 
-        public readyState = 0;
+    ({ sockets } = harness);
 
-        private readonly sent: Record<string, unknown>[] = [];
-
-        private readonly listeners = new Map<string, ((event?: unknown) => void)[]>();
-
-        private readonly record: MockSocket;
-
-        public constructor(url: string) {
-            this.url = url;
-            this.record = {
-                closed: false,
-                flushClose: () => {
-                    this.emit("close", { code: 1000 });
-                },
-                open: () => {
-                    this.readyState = 1;
-                    this.emit("open");
-                },
-                receive: (payload: unknown) => {
-                    this.emit("message", { data: JSON.stringify(payload) });
-                },
-                sent: this.sent,
-            };
-            sockets.push(this.record);
-            onSocketCreated?.();
-        }
-
-        public addEventListener(type: string, listener: (event?: unknown) => void): void {
-            const existing = this.listeners.get(type) ?? [];
-
-            existing.push(listener);
-            this.listeners.set(type, existing);
-        }
-
-        public close(): void {
-            this.readyState = 3;
-            this.record.closed = true;
-
-            if (!deferClose) {
-                this.emit("close", { code: 1000 });
-            }
-        }
-
-        public removeEventListener(type: string): void {
-            this.listeners.delete(type);
-        }
-
-        public send(raw: string): void {
-            this.sent.push(JSON.parse(raw) as Record<string, unknown>);
-        }
-
-        private emit(type: string, event?: unknown): void {
-            for (const listener of this.listeners.get(type) ?? []) {
-                listener(event);
-            }
-        }
-    }
-
-    return WS as unknown as typeof WebSocket;
+    return harness.WebSocket;
 };
 
 /** `/get-session` answering with a cookie-authenticated user, everything else OK. */
@@ -150,8 +70,6 @@ const isProbe = (call: unknown[]): boolean => String(call[0]).includes("get-sess
  * `identity: null` — the shape a cookie app wrote for every one of its users.
  */
 const seedNullStampedCache = async (queryCache: QueryCacheAdapter): Promise<void> => {
-    sockets.length = 0;
-
     const put = vi.spyOn(queryCache, "put");
     const writer = new LunoraClient({
         fetch: cookieSessionFetch({ email: "a@b.co", id: "user-a" }),
@@ -171,7 +89,7 @@ const seedNullStampedCache = async (queryCache: QueryCacheAdapter): Promise<void
 
     socket?.open();
 
-    const subscribeId = socket?.sent.find((message) => message.type === "subscribe")?.id;
+    const subscribeId = socket?.frames().find((message) => message.type === "subscribe")?.id;
 
     socket?.receive({ cursor: 5, data: [{ _id: "t1", text: "A's private message" }], id: subscribeId, type: "data" });
     await flushReadCache(put);
@@ -193,8 +111,6 @@ const seedNullStampedCache = async (queryCache: QueryCacheAdapter): Promise<void
 describe("f1 — a first probe that never answered", () => {
     it("is retried rather than answered from the absent token", async () => {
         expect.hasAssertions();
-
-        sockets.length = 0;
 
         let failNext = true;
         const fetchImpl = vi.fn<typeof fetch>(async (input: unknown) => {
@@ -244,8 +160,6 @@ describe("f1 — a first probe that never answered", () => {
 describe("f2 — two concurrent session probes", () => {
     it("never lets the older answer replace the subject the newer established", async () => {
         expect.hasAssertions();
-
-        sockets.length = 0;
 
         const gates: (() => void)[] = [];
         const users = [
@@ -320,8 +234,6 @@ describe("f3 — the fingerprint is provisional outside the probe too", () => {
 
         await seedNullStampedCache(queryCache);
 
-        sockets.length = 0;
-
         const client = new LunoraClient({
             fetch: cookieSessionFetch({ email: "b@b.co", id: "user-b" }),
             heartbeatIntervalMs: 0,
@@ -362,8 +274,6 @@ describe("f3 — the fingerprint is provisional outside the probe too", () => {
         const queryCache = createInMemoryQueryCache();
 
         await seedNullStampedCache(queryCache);
-
-        sockets.length = 0;
 
         const client = new LunoraClient({
             fetch: vi.fn<typeof fetch>(async (input: unknown) => {
@@ -415,8 +325,6 @@ describe("f3 — the fingerprint is provisional outside the probe too", () => {
 
         await seedNullStampedCache(queryCache);
 
-        sockets.length = 0;
-
         // The control the gate must not swallow: an app with no auth at all
         // never resolves an identity, and its `null` is nobody else's.
         const client = new LunoraClient({
@@ -447,8 +355,6 @@ describe("f3 — the fingerprint is provisional outside the probe too", () => {
     it("settles on a server answer of no session, reopening both gates", async () => {
         expect.hasAssertions();
 
-        sockets.length = 0;
-
         const client = new LunoraClient({
             fetch: cookieSessionFetch(null),
             heartbeatIntervalMs: 0,
@@ -473,8 +379,6 @@ describe("f4 — an identity eviction and shape subscriptions", () => {
     it("clears the previous user's rowset and its resume checkpoint", async () => {
         expect.hasAssertions();
 
-        sockets.length = 0;
-
         const client = new LunoraClient({
             fetch: cookieSessionFetch({ email: "a@b.co", id: "user-a" }),
             heartbeatIntervalMs: 0,
@@ -494,7 +398,7 @@ describe("f4 — an identity eviction and shape subscriptions", () => {
 
         socket?.open();
 
-        const shapeId = socket?.sent.find((message) => message.type === "shape_subscribe")?.id as string;
+        const shapeId = socket?.frames().find((message) => message.type === "shape_subscribe")?.id as string;
 
         socket?.receive({ epoch: "e1", pokeId: "p1", type: "pokeStart" });
         socket?.receive({
@@ -531,7 +435,7 @@ describe("f4 — an identity eviction and shape subscriptions", () => {
 
         reconnected?.open();
 
-        const resume = reconnected?.sent.find((message) => message.type === "shape_subscribe");
+        const resume = reconnected?.frames().find((message) => message.type === "shape_subscribe");
 
         expect(resume).toBeDefined();
         expect(resume).not.toHaveProperty("sinceCheckpoint");
@@ -560,8 +464,6 @@ describe("f5 — a frame already queued on a retired socket", () => {
     it("is not delivered to the identity that replaced it", () => {
         expect.assertions(3);
 
-        sockets.length = 0;
-
         const client = new LunoraClient({
             fetch: cookieSessionFetch({ email: "a@b.co", id: "user-a" }),
             heartbeatIntervalMs: 0,
@@ -582,7 +484,7 @@ describe("f5 — a frame already queued on a retired socket", () => {
 
         socket?.open();
 
-        const subscribeId = socket?.sent.find((message) => message.type === "subscribe")?.id;
+        const subscribeId = socket?.frames().find((message) => message.type === "subscribe")?.id;
 
         socket?.receive({ cursor: 4, data: [{ _id: "t1", text: "A's private row" }], id: subscribeId, type: "data" });
 
@@ -598,14 +500,12 @@ describe("f5 — a frame already queued on a retired socket", () => {
 
         expect(seen.at(-1)).toBeUndefined();
 
-        socket?.flushClose();
+        socket?.triggerClose({ code: 1000 });
         client.close();
     });
 
     it("reconnects cold when a bearer lands on an anonymous socket", async () => {
         expect.assertions(4);
-
-        sockets.length = 0;
 
         // The socket upgraded signed-out. A transport that carries the bearer on
         // the upgrade (React Native's `Authorization` header) only presents it on
@@ -630,13 +530,13 @@ describe("f5 — a frame already queued on a retired socket", () => {
 
         socket?.open();
 
-        const subscribeId = socket?.sent.find((message) => message.type === "subscribe")?.id;
+        const subscribeId = socket?.frames().find((message) => message.type === "subscribe")?.id;
 
         socket?.receive({ cursor: 1, data: [{ _id: "t1", text: "public row" }], id: subscribeId, type: "data" });
 
         client.setAuthToken("tok-a", "user-a");
 
-        expect(socket?.closed).toBe(true);
+        expect(socket?.readyState).toBe(3);
 
         // A frame the anonymous socket had already put on the wire is dropped.
         socket?.receive({ cursor: 2, data: [{ _id: "t2", text: "late anonymous row" }], id: subscribeId, type: "data" });
@@ -647,7 +547,7 @@ describe("f5 — a frame already queued on a retired socket", () => {
             onSocketCreated = resolve;
         });
 
-        socket?.flushClose();
+        socket?.triggerClose({ code: 1000 });
         await replaced;
         onSocketCreated = undefined;
 
@@ -655,7 +555,7 @@ describe("f5 — a frame already queued on a retired socket", () => {
 
         replacement?.open();
 
-        const resubscribe = replacement?.sent.find((message) => message.type === "subscribe");
+        const resubscribe = replacement?.frames().find((message) => message.type === "subscribe");
 
         expect(replacement).not.toBe(socket);
         // Cold: no resume point from the anonymous socket.
@@ -666,8 +566,6 @@ describe("f5 — a frame already queued on a retired socket", () => {
 
     it("reconnects a bearer-upgrade socket warm when the same subject's token rotates", async () => {
         expect.assertions(3);
-
-        sockets.length = 0;
 
         const client = new LunoraClient({
             authTokenOnUpgrade: true,
@@ -691,7 +589,7 @@ describe("f5 — a frame already queued on a retired socket", () => {
         });
 
         client.setAuthToken("tok-a", "user-a");
-        anonymous?.flushClose();
+        anonymous?.triggerClose({ code: 1000 });
         await replaced;
         onSocketCreated = undefined;
 
@@ -699,7 +597,7 @@ describe("f5 — a frame already queued on a retired socket", () => {
 
         signedIn?.open();
 
-        const subscribeId = signedIn?.sent.find((message) => message.type === "subscribe")?.id;
+        const subscribeId = signedIn?.frames().find((message) => message.type === "subscribe")?.id;
 
         signedIn?.receive({ cursor: 3, data: [{ _id: "t1", text: "row" }], id: subscribeId, type: "data" });
 
@@ -709,7 +607,7 @@ describe("f5 — a frame already queued on a retired socket", () => {
 
         // Same subject, new token: the open upgrade still carries "tok-a".
         client.setAuthToken("tok-b", "user-a");
-        signedIn?.flushClose();
+        signedIn?.triggerClose({ code: 1000 });
         await rotated;
         onSocketCreated = undefined;
 
@@ -717,9 +615,9 @@ describe("f5 — a frame already queued on a retired socket", () => {
 
         warm?.open();
 
-        const resubscribe = warm?.sent.find((message) => message.type === "subscribe");
+        const resubscribe = warm?.frames().find((message) => message.type === "subscribe");
 
-        expect(signedIn?.closed).toBe(true);
+        expect(signedIn?.readyState).toBe(3);
         expect(warm).not.toBe(signedIn);
         // Warm: the resubscribe resumes from the cursor the rotated socket had reached.
         expect(resubscribe).toHaveProperty("query.sinceSeq", 3);
@@ -729,8 +627,6 @@ describe("f5 — a frame already queued on a retired socket", () => {
 
     it("reconnects a bearer-upgrade socket cold on sign-out", async () => {
         expect.assertions(4);
-
-        sockets.length = 0;
 
         const client = new LunoraClient({
             authTokenOnUpgrade: true,
@@ -752,7 +648,7 @@ describe("f5 — a frame already queued on a retired socket", () => {
 
         signedIn?.open();
 
-        const subscribeId = signedIn?.sent.find((message) => message.type === "subscribe")?.id;
+        const subscribeId = signedIn?.frames().find((message) => message.type === "subscribe")?.id;
 
         signedIn?.receive({ cursor: 3, data: [{ _id: "t1", text: "A's private row" }], id: subscribeId, type: "data" });
 
@@ -763,10 +659,10 @@ describe("f5 — a frame already queued on a retired socket", () => {
         // The open upgrade still presents "tok-a"; it must not outlive the sign-out.
         client.setAuthToken(null, null);
 
-        expect(signedIn?.closed).toBe(true);
+        expect(signedIn?.readyState).toBe(3);
         expect(seen.at(-1)).toBeUndefined();
 
-        signedIn?.flushClose();
+        signedIn?.triggerClose({ code: 1000 });
         await replaced;
         onSocketCreated = undefined;
 
@@ -774,7 +670,7 @@ describe("f5 — a frame already queued on a retired socket", () => {
 
         anonymous?.open();
 
-        const resubscribe = anonymous?.sent.find((message) => message.type === "subscribe");
+        const resubscribe = anonymous?.frames().find((message) => message.type === "subscribe");
 
         expect(anonymous).not.toBe(signedIn);
         // Cold: no resume point from the signed-in socket.
@@ -785,8 +681,6 @@ describe("f5 — a frame already queued on a retired socket", () => {
 
     it("leaves a socket whose transport cannot carry the bearer alone on sign-in", () => {
         expect.assertions(2);
-
-        sockets.length = 0;
 
         // A browser socket never presents `setAuthToken`'s bearer, so reconnecting
         // it would only blank and re-seed views for the same server identity.
@@ -805,12 +699,12 @@ describe("f5 — a frame already queued on a retired socket", () => {
 
         socket?.open();
 
-        const subscribeId = socket?.sent.find((message) => message.type === "subscribe")?.id;
+        const subscribeId = socket?.frames().find((message) => message.type === "subscribe")?.id;
 
         socket?.receive({ cursor: 1, data: [{ _id: "t1", text: "public row" }], id: subscribeId, type: "data" });
         client.setAuthToken("tok-a", "user-a");
 
-        expect(socket?.closed).toBe(false);
+        expect(socket?.readyState).toBe(1);
         expect(seen.at(-1)).toStrictEqual([{ _id: "t1", text: "public row" }]);
 
         client.close();
@@ -818,8 +712,6 @@ describe("f5 — a frame already queued on a retired socket", () => {
 
     it("leaves the socket open when a cookie session names itself", () => {
         expect.assertions(1);
-
-        sockets.length = 0;
 
         const client = new LunoraClient({
             fetch: cookieSessionFetch(null),
@@ -839,7 +731,7 @@ describe("f5 — a frame already queued on a retired socket", () => {
         // the subject was resolved from, so there is nothing to reconnect for.
         client.setAuthToken(null, "user-a");
 
-        expect(socket?.closed).toBe(false);
+        expect(socket?.readyState).toBe(1);
 
         client.close();
     });

@@ -55,12 +55,6 @@ const smokeQueue: QueueDefinition<SmokeBody> = defineQueue<SmokeBody>({
 /** Every delivery of a `decline-queue` message the handler saw, with the broker's own attempt count and the body it read. */
 const declineDeliveries: { attempts: number; body: SmokeBody; id: string }[] = [];
 
-/**
- * The `decline-queue` dispatch origin: declines while `remaining` is above
- * zero (forever by default), and records the dedup id of every call it saw.
- */
-const declineOrigin = { dedupIds: [] as string[], remaining: Number.POSITIVE_INFINITY };
-
 /** Every copy the consumer re-enqueued onto `decline-queue`, as sent. */
 const requeuedSends: { body: unknown; options: unknown }[] = [];
 
@@ -81,18 +75,8 @@ const declineQueue: QueueDefinition<SmokeBody> = defineQueue<SmokeBody>({
     maxRetries: 2,
 });
 
-/** The dispatch hop for `decline-queue`: a call is declined the way `ShardDO` declines it, see {@link declineOrigin}. */
-const declineFetch = async (_url: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const { id } = JSON.parse(init?.body as string) as { id?: string };
-
-    declineOrigin.dedupIds.push(String(id));
-
-    if (declineOrigin.remaining <= 0) {
-        return Response.json({ result: "done" });
-    }
-
-    declineOrigin.remaining -= 1;
-
+/** The dispatch hop for `decline-queue`: every call is declined the way `ShardDO` declines it. */
+const declineFetch = async (): Promise<Response> => {
     const { body, status } = toErrorBody(new LunoraError("DISPATCH_IN_PROGRESS", "a dispatch carrying this idempotency id is already running"));
 
     // The header only the shard's claim path sets — what makes this a decline and not a handler error.
@@ -131,8 +115,6 @@ const testWorker = {
     async queue(batch: MessageBatch<SmokeBody>, env: Env): Promise<void> {
         // The generated worker `queue()` entry: route the real workerd batch
         // through the production dispatcher.
-        // Every dispatch here is declined: `smokeQueue` makes none, so only
-        // `declineQueue` ever reaches `declineFetch`.
         // The real `decline-queue` producer, recording what the consumer re-enqueues onto it.
         const declineProducer = {
             send: async (body: SmokeBody, options?: QueueSendOptions): Promise<void> => {
@@ -149,5 +131,5 @@ const testWorker = {
 };
 
 export default testWorker;
-export { declineDeliveries, declineOrigin, deliveries, registry, requeuedSends, smokeQueue, subscriptionDeliveries };
-export type { DeliveredMessage, Env, SmokeBody };
+export { declineDeliveries, deliveries, requeuedSends, subscriptionDeliveries };
+export type { Env, SmokeBody };

@@ -114,7 +114,6 @@ describe("applyAdditiveEdit", () => {
         const text = textOf(applyAdditiveEdit(SCHEMA, { global: { backend: "hyperdrive" }, kind: "addTable", table: "invoices" }));
 
         expect(text).toContain('.global({ backend: "hyperdrive" })');
-        // And the parser reads it back — `.global({ … })` used to look non-global.
         expect(parseSchema(text)).toMatchObject({ tables: expect.arrayContaining([expect.objectContaining({ global: true, name: "invoices" })]) });
     });
 
@@ -154,6 +153,21 @@ describe("applyAdditiveEdit", () => {
         expect(reasonOf(applyAdditiveEdit(SCHEMA, { column: "x", kind: "addOptionalColumn", table: "todos", validator: "v.string(" }))).toBe(
             "invalid-validator",
         );
+    });
+
+    it("rejects a computed property name in an object validator", () => {
+        expect.assertions(1);
+
+        expect(
+            reasonOf(
+                applyAdditiveEdit(SCHEMA, {
+                    column: "x",
+                    kind: "addOptionalColumn",
+                    table: "todos",
+                    validator: "v.object({ [globalThis.__p = 1]: v.string() })",
+                }),
+            ),
+        ).toBe("invalid-validator");
     });
 
     it("accepts nested v.* validators (array / object / union)", () => {

@@ -164,11 +164,6 @@ interface RegistryTransport {
 const isDurableObjectNamespace = (binding: ShardNamespaceLike | ShardRegistryRpc): binding is ShardNamespaceLike =>
     typeof (binding as Partial<ShardRegistryRpc>).register !== "function" && "idFromName" in binding && typeof binding.idFromName === "function";
 
-const decodeJson = async <T>(response: Response): Promise<T> =>
-    // Response.json() throws on non-JSON; the registry always returns JSON so this
-    // only surfaces if the registry route is misbehaving — let it bubble.
-    await response.json();
-
 /** The transport for a Durable Object namespace: the registry's routes, each signed with `LUNORA_RELAY_SECRET`. */
 const signedRegistry = (options: DynamicShardRegistryOptions & { namespace: ShardNamespaceLike }): RegistryTransport => {
     const instanceName = options.instanceName ?? SHARD_REGISTRY_DO_NAME;
@@ -213,7 +208,7 @@ const signedRegistry = (options: DynamicShardRegistryOptions & { namespace: Shar
                 throw new LunoraError(`shard registry /list returned ${String(response.status)}`);
             }
 
-            const { shardKeys } = await decodeJson<{ shardKeys: ReadonlyArray<string> }>(response);
+            const { shardKeys } = await response.json<{ shardKeys: ReadonlyArray<string> }>();
 
             return shardKeys;
         },
@@ -233,7 +228,7 @@ const signedRegistry = (options: DynamicShardRegistryOptions & { namespace: Shar
                 throw new LunoraError(`shard registry /snapshot returned ${String(response.status)}`);
             }
 
-            const { tables } = await decodeJson<{ tables: Record<string, ReadonlyArray<string>> }>(response);
+            const { tables } = await response.json<{ tables: Record<string, ReadonlyArray<string>> }>();
 
             return tables;
         },

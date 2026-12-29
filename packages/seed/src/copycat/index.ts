@@ -52,11 +52,6 @@ const resolveCount = (input: unknown, range: Range): number => {
  */
 const RESERVED_EMAIL_DOMAIN = "example.com";
 
-/** Character-class probes for {@link copycat.scramble}, hoisted to avoid per-call recompilation. */
-const LOWER_ALPHA = /[a-z]/;
-const UPPER_ALPHA = /[A-Z]/;
-const DIGIT = /\d/;
-
 const copycat = {
     bool(input: unknown): boolean {
         return seeded(input, () => faker.datatype.boolean());
@@ -117,37 +112,6 @@ const copycat = {
 
     phoneNumber(input: unknown): string {
         return seeded(input, () => faker.phone.number());
-    },
-
-    /**
-     * Scramble a string in place: letters become seeded letters (case
-     * preserved), digits become seeded digits, every other character is kept.
-     * Length is preserved. Characters listed in `preserve` pass through untouched.
-     */
-    scramble(input: string, options?: { preserve?: ReadonlyArray<string> }): string {
-        const preserve = new Set(options?.preserve);
-
-        return Array.from({ length: input.length }, (_unused, index) => {
-            const char = input.charAt(index);
-
-            if (preserve.has(char)) {
-                return char;
-            }
-
-            if (LOWER_ALPHA.test(char)) {
-                return seeded([input, index, "l"], () => faker.string.alpha({ casing: "lower", length: 1 }));
-            }
-
-            if (UPPER_ALPHA.test(char)) {
-                return seeded([input, index, "u"], () => faker.string.alpha({ casing: "upper", length: 1 }));
-            }
-
-            if (DIGIT.test(char)) {
-                return seeded([input, index, "d"], () => String(faker.number.int({ max: 9, min: 0 })));
-            }
-
-            return char;
-        }).join("");
     },
 
     sentence(input: unknown, options?: { max?: number; min?: number }): string {

@@ -13,6 +13,7 @@
  * too. The env is assembled as wrangler assembles it (see `local-worker-env.ts`).
  */
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 import { ENV_FILENAME } from "@lunora/codegen";
 
@@ -25,7 +26,6 @@ import { buildBindingManifest } from "./cloudflare/binding-manifest";
 import { readProjectWrangler, readWranglerJsonc } from "./cloudflare/wrangler-path";
 import type { LocalWorkerEnvOptions } from "./local-worker-env";
 import { activeScope, activeWranglerEnvironment, resolveLocalWorkerEnv } from "./local-worker-env";
-import join from "./path";
 
 /** What {@link checkDevEnv} found. */
 type DevEnvCheck =

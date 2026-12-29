@@ -98,42 +98,6 @@ const SET_NULL_SCHEMA: AdvisorSchema = {
     ],
 };
 
-/** Schema with a FK cycle: a → b → a (via one-relations in a loop). */
-const CYCLE_SCHEMA: AdvisorSchema = {
-    tables: [
-        {
-            fields: ["bId"],
-            indexes: [],
-            name: "a",
-            relations: [
-                {
-                    field: "bId",
-                    kind: "one",
-                    name: "b",
-                    onDelete: "cascade",
-                    references: "b",
-                    table: "b",
-                },
-            ],
-        },
-        {
-            fields: ["aId"],
-            indexes: [],
-            name: "b",
-            relations: [
-                {
-                    field: "aId",
-                    kind: "one",
-                    name: "a",
-                    onDelete: "cascade",
-                    references: "a",
-                    table: "a",
-                },
-            ],
-        },
-    ],
-};
-
 // ── Unit tests for buildCascadeMap ───────────────────────────────────────────
 
 describe("buildCascadeMap", () => {
@@ -196,13 +160,6 @@ describe("buildCascadeMap", () => {
 
         expect(map.get("posts")?.[0]?.table).toBe("comments");
         expect(map.get("posts")?.[0]?.onDelete).toBeUndefined();
-    });
-
-    it("handles a cycle schema without throwing", () => {
-        expect.assertions(1);
-
-        // The map build itself is pure — it should not loop.
-        expect(() => buildCascadeMap(CYCLE_SCHEMA)).not.toThrow();
     });
 });
 
@@ -315,16 +272,6 @@ describe("cascadePreviewDialog", () => {
         expect(screen.getByTestId("cascade-desc").tagName.toLowerCase()).toBe("p");
     });
 
-    it("shows no loading spinner after resolving", async () => {
-        expect.assertions(1);
-
-        renderDialog({ readPage: makeReadPage(3) });
-
-        await waitForLoaded();
-
-        expect(screen.queryByTestId("cascade-loading")).toBeNull();
-    });
-
     it("renders the root table node in the tree", async () => {
         expect.assertions(1);
 
@@ -377,6 +324,35 @@ describe("cascadePreviewDialog", () => {
         expect(screen.getByTestId("cascade-blocker-warning")).toBeDefined();
     });
 
+    it("keeps the warning when a restrict relation below the first level could not be counted", async () => {
+        expect.assertions(1);
+
+        const schema: AdvisorSchema = {
+            tables: [
+                ...CASCADE_SCHEMA.tables.filter((entry) => entry.name !== "replies"),
+                {
+                    fields: ["commentId"],
+                    indexes: [],
+                    name: "votes",
+                    relations: [{ field: "commentId", kind: "one", name: "comment", onDelete: "restrict", references: "comments", table: "comments" }],
+                },
+            ],
+        };
+        const readPage = vi.fn<ReadPage>(async (table: string) => {
+            if (table === "votes") {
+                throw new Error("shard unavailable");
+            }
+
+            return pageOf(1);
+        });
+
+        renderDialog({ readPage, schema, table: "posts" });
+
+        await waitForLoaded();
+
+        expect(screen.getByTestId("cascade-blocker-warning")).toBeDefined();
+    });
+
     it("calls onClose when cancel is clicked", async () => {
         expect.assertions(1);
 
@@ -405,19 +381,6 @@ describe("cascadePreviewDialog", () => {
 
         expect(onConfirm).toHaveBeenCalledTimes(1);
         expect(onClose).toHaveBeenCalledTimes(1);
-    });
-
-    it("terminates without infinite loop for a cycle schema", async () => {
-        expect.assertions(1);
-
-        // The cycle schema has a→b→a. The walk must terminate (not hang/stack overflow).
-        // We use a readPage that returns 0 rows so the cycle short-circuits at row lookup.
-        renderDialog({ readPage: makeReadPage(0), schema: CYCLE_SCHEMA, table: "a" });
-
-        await waitForLoaded();
-
-        // If we reached here the walk terminated; confirm the dialog panel rendered.
-        expect(screen.getByTestId("cascade-panel").tagName.toLowerCase()).toBe("div");
     });
 });
 

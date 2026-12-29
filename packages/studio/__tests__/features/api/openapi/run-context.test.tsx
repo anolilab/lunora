@@ -27,7 +27,6 @@ const REST_OPERATION: ApiOperation = {
     operationId: "health",
     parameters: [],
     responses: [],
-    summary: "health",
     tags: ["ops"],
     title: "health",
 };

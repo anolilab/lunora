@@ -1,7 +1,7 @@
 import type { FunctionReference } from "@lunora/client";
 import { decodeWire } from "@lunora/wire";
 import type { ChangeEvent, ReactElement } from "react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { ConfirmButton } from "../../components/confirm-button";
 import { ShardInput } from "../../components/shard-input";
@@ -10,6 +10,7 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { Textarea } from "../../components/ui/textarea";
+import useDiscoveredFunctions from "../../hooks/use-discovered-functions";
 import useStudioClient from "../../hooks/use-studio-client";
 import { useT } from "../../i18n/i18n-context";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
@@ -311,14 +312,7 @@ export const FunctionRunner = ({ functions: functionsProp, runAsIdentity = false
     const client = useStudioClient();
     const shardScope = useShardScope();
 
-    const [discovered, setDiscovered] = useState<FunctionDescriptor[] | null>(null);
-    const [discoverError, setDiscoverError] = useState<null | string>(null);
-
-    // When the host supplies a list we use it verbatim; otherwise fall back to
-    // whatever discovery has loaded so far (empty until the effect resolves).
-    // Memoised so it stays referentially stable across renders — otherwise the
-    // effects/memos below would re-run every render.
-    const functions = functionsProp ?? discovered ?? [];
+    const { discoverError, functions } = useDiscoveredFunctions(functionsProp);
 
     const [selectedPath, setSelectedPath] = useState<string>("");
     const [argsText, setArgsText] = useState<string>("{}");
@@ -331,40 +325,14 @@ export const FunctionRunner = ({ functions: functionsProp, runAsIdentity = false
     const [error, setError] = useState<null | string>(null);
     const [runs, setRuns] = useState<RunHistoryEntry[]>([]);
 
-    useEffect(() => {
-        // The host supplied the list — nothing to discover, no cleanup needed.
-        if (functionsProp !== undefined) {
-            return undefined;
-        }
-
-        let cancelled = false;
-
-        client
-            .listFunctions()
-            .then((list) => {
-                if (!cancelled) {
-                    setDiscovered(list);
-                }
-
-                return list;
-            })
-            .catch((error_: unknown) => {
-                if (!cancelled) {
-                    setDiscoverError(errorMessage(error_));
-                }
-            });
-
-        return () => {
-            cancelled = true;
-        };
-    }, [client, functionsProp]);
-
     // The selection defaults to the first function until the user picks one.
     // Derived (not synced via an effect) so there's no extra render and the
     // value is always consistent with the current list.
     const effectivePath = selectedPath === "" ? (functions[0]?.path ?? "") : selectedPath;
 
     const selected = functions.find((descriptor) => descriptor.path === effectivePath);
+
+    const forgingAs = runAsIdentity ? runAsUserId.trim() : "";
 
     const run = async (): Promise<void> => {
         if (!selected) {
@@ -393,7 +361,6 @@ export const FunctionRunner = ({ functions: functionsProp, runAsIdentity = false
         // per-request identity server-side so the function (and any RLS it uses)
         // observes that user. Empty userId (or the gate off) keeps the normal
         // path, running with the caller's own admin identity.
-        const forgedUserId = runAsIdentity ? runAsUserId.trim() : "";
         const sensitive = sensitiveNamesOf(selected.args);
 
         // Snapshot the inputs so a re-run from history replays what ran, except that a
@@ -411,9 +378,9 @@ export const FunctionRunner = ({ functions: functionsProp, runAsIdentity = false
             // through the DO's `handleRpc`, so a forged *action* runs inline), sent
             // over `client.query` like every admin RPC. An empty id runs normally.
             const value: unknown =
-                forgedUserId === ""
+                forgingAs === ""
                     ? await dispatchByKind(client, selected.kind, reference, parsedArgs, options)
-                    : await client.query(RUN_AS, { args: parsedArgs as Record<string, unknown>, functionPath: selected.path, userId: forgedUserId }, options);
+                    : await client.query(RUN_AS, { args: parsedArgs as Record<string, unknown>, functionPath: selected.path, userId: forgingAs }, options);
 
             recordShard(shardScope, shardKey);
             setResult(value);
@@ -460,7 +427,6 @@ export const FunctionRunner = ({ functions: functionsProp, runAsIdentity = false
         fireAndForget(run());
     };
 
-    const forgingAs = runAsIdentity ? runAsUserId.trim() : "";
     const runDisabled = status === "running" || selected === undefined;
 
     // Replace the args box with a minimal JSON template (required args only)
@@ -471,7 +437,7 @@ export const FunctionRunner = ({ functions: functionsProp, runAsIdentity = false
 
     return (
         <div className="flex flex-col gap-4" data-testid="lunora-function-runner">
-            {discoverError !== null && (
+            {discoverError !== undefined && (
                 <p className="text-sm text-destructive" data-testid="function-discover-error" role="alert">
                     {discoverError}
                 </p>
@@ -558,9 +524,9 @@ export const FunctionRunner = ({ functions: functionsProp, runAsIdentity = false
                         </Button>
                     )}
                     {selected !== undefined && <Badge variant="outline">{selected.kind}</Badge>}
-                    {runAsIdentity && runAsUserId.trim() !== "" && (
+                    {forgingAs !== "" && (
                         <Badge data-testid="run-as-badge" variant="secondary">
-                            {t("as {userId}", { userId: runAsUserId.trim() })}
+                            {t("as {userId}", { userId: forgingAs })}
                         </Badge>
                     )}
                 </div>

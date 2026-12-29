@@ -8,9 +8,8 @@
  * `lunora pull` refuses to replace rows through a session that reports one.
  */
 import { existsSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
-import join from "../path";
 import { LOCAL_CONNECTION_STRING_PREFIXES } from "./local-hyperdrive";
 import { readWranglerJsonc } from "./wrangler-path";
 

@@ -58,10 +58,10 @@ import daemonArguments from "./daemon-arguments";
 import pollDevServerState from "./dev-state-poll";
 import { answerExistingServer, printLifecycleHints, readLiveOrExited, reportNotRunning } from "./existing-server";
 import type { DevOptions } from "./index";
-import { LOG_TAIL_MAX_BYTES, readLogTail, resolveLogPath } from "./log-file";
+import { readLogTail, resolveLogPath } from "./log-file";
 import runDevStop from "./stop";
 
-/** Trailing log lines `dev logs` prints by default (0 = all, within {@link LOG_TAIL_MAX_BYTES}). */
+/** Trailing log lines `dev logs` prints by default (0 = all, within the last 256 KiB). */
 const DEFAULT_LOG_LINES = 100;
 /** Log lines surfaced when a background start fails before becoming ready. */
 const FAILURE_LOG_TAIL_LINES = 40;
@@ -692,7 +692,7 @@ const runDevStatus = (options: StatusCommandOptions): { code: number } => {
 
 interface LogsCommandOptions {
     cwd: string;
-    /** Trailing lines to print; 0 or negative = the whole log (bounded by {@link LOG_TAIL_MAX_BYTES}). */
+    /** Trailing lines to print; 0 or negative = the whole log (bounded to the last 256 KiB). */
     lines?: number;
     logger: Logger;
 }
@@ -725,7 +725,7 @@ const runDevLogs = (options: LogsCommandOptions): { code: number } => {
 /**
  * Route a `lunora dev <subcommand>` positional to its lifecycle command.
  * Returns `undefined` when no subcommand was given (→ the caller runs the
- * start path), a `{ code: 1 }` error for an unknown one.
+ * start path), a usage error (`EXIT_CODE.USAGE`) for an unknown one.
  */
 const runLifecycleSubcommand = (parameters: {
     cwd: string;

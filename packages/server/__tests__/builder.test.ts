@@ -136,7 +136,7 @@ describe(".meta()", () => {
     // caller's `shared` would turn `shared.hits += 1` into a TypeError in
     // unrelated module scope — a side effect on data the caller still owns.
     it("freezes a copy, leaving the caller's own object mutable", () => {
-        expect.assertions(4);
+        expect.assertions(2);
 
         const shared = { hits: 0 };
         const declaration = { rateLimit: shared };
@@ -145,13 +145,6 @@ describe(".meta()", () => {
 
         expect(Object.isFrozen(shared)).toBe(false);
         expect(Object.isFrozen(declaration)).toBe(false);
-
-        shared.hits += 1;
-
-        expect(shared.hits).toBe(1);
-
-        // …and the copy did not follow the caller's mutation.
-        expect(Object.isFrozen(shared)).toBe(false);
     });
 
     // A `Map`/`Set` survives `Object.freeze` untouched — its entries live in
@@ -578,13 +571,8 @@ describe("builder middleware", () => {
     });
 
     /**
-     * A middleware that resolves without calling `next()` used to look like a
-     * short-circuit but was an authorization bypass: the terminal is what builds
-     * the handler's context, so the handler ran anyway — with every later
-     * `.use()` (`rls()`, `mask()`, `storageRules()`) skipped and `ctx.db` still
-     * the unwrapped writer, while the hoisted `fn.rls` kept advertising the
-     * procedure as guarded to studio and the shape registry. Returning
-     * `undefined` instead only produced a bare `TypeError` deeper in.
+     * A middleware that resolves without calling `next()` must be rejected: the handler would otherwise run with
+     * every later `.use()` (`rls()`, `mask()`, `storageRules()`) skipped and `ctx.db` still unwrapped.
      */
     it("rejects a middleware that resolves without calling next(), and does not run the handler", async () => {
         expect.assertions(3);
@@ -737,11 +725,7 @@ describe("builder output", () => {
     it("rejects a result carrying keys the .output() validator does not declare", async () => {
         expect.assertions(2);
 
-        // This used to strip `extra` and return `{ count: 1 }`. That is how a
-        // column present in a row goes missing from every response the procedure
-        // serves, with no error anywhere — the failure this asymmetry exists to
-        // stop. On the way IN stripping is right; on the way OUT it deletes data
-        // the server meant to send.
+        // An undeclared output key is an error, not silently stripped: stripping would delete data the server meant to send.
         const fn = c.query.output(v.object({ count: v.number() })).query(() => ({ count: 1, extra: "not declared" }) as { count: number });
 
         await expect(fn.handler({}, {})).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });

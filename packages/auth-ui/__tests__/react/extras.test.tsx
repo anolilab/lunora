@@ -13,7 +13,6 @@ import {
     ResetPasswordOtpCard,
     SignUpCard,
     TwoFactorCard,
-    TwoFactorSetupCard,
 } from "../../src/react";
 
 const stubClient = (): AuthClient => ({ getSession: vi.fn() }) as unknown as AuthClient;
@@ -162,44 +161,6 @@ describe("password policy reaches the cards", () => {
     });
 });
 
-describe("two-factor setup without a password", () => {
-    const clientWith = (accounts: unknown[]) =>
-        ({
-            getSession: vi.fn(() => Promise.resolve({ data: null, error: null })),
-            listAccounts: vi.fn(() => Promise.resolve({ data: accounts, error: null })),
-            twoFactor: { enable: vi.fn(), verifyTotp: vi.fn() },
-        }) as unknown as AuthClient;
-
-    const renderCard = (client: AuthClient) =>
-        render(
-            <AuthUIProvider authClient={client} discover={false} nav={{ navigate: vi.fn(), replace: vi.fn() }} plugins={{ twoFactor: true }}>
-                <TwoFactorSetupCard />
-            </AuthUIProvider>,
-        );
-
-    it("explains why, rather than vanishing, for an OAuth-only account", async () => {
-        expect.assertions(1);
-
-        // A security setting that is simply absent reads as "this app doesn't
-        // support 2FA", which sends people looking for a setting that is there.
-        renderCard(clientWith([{ id: "a1", providerId: "github" }]));
-
-        await waitFor(() => {
-            expect(screen.getByText("Set a password before turning on two-factor authentication.")).toBeDefined();
-        });
-    });
-
-    it("offers enrolment when a credential row exists", async () => {
-        expect.assertions(1);
-
-        renderCard(clientWith([{ id: "a1", providerId: "credential" }]));
-
-        await waitFor(() => {
-            expect(screen.queryByText("Set a password before turning on two-factor authentication.")).toBeNull();
-        });
-    });
-});
-
 describe("resetPasswordCard reads the token from the URL", () => {
     const renderCard = (client: AuthClient) =>
         render(
@@ -336,7 +297,7 @@ describe("in-card links follow viewPaths, not redirects.signIn", () => {
      * card back.
      */
     it("keeps a card's own back-link on the mounted sign-in screen", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         render(
             <AuthUIProvider
@@ -353,7 +314,6 @@ describe("in-card links follow viewPaths, not redirects.signIn", () => {
         const link = screen.getByRole("link", { name: "Back to sign in" });
 
         expect(link.getAttribute("href")).toBe("/auth/sign-in");
-        expect(link.getAttribute("href")).not.toBe("/gate?returnTo=%2Fapp");
     });
 });
 

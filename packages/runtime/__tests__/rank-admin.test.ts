@@ -99,7 +99,7 @@ describe("createWorker — admin rank endpoint", () => {
         const response = await worker.fetch(rankRequest(rankBody(), "wrong-token"), {}, fakeContext);
 
         expect(response.status).toBe(403);
-        await expect(response.json()).resolves.toMatchObject({ error: { code: "FORBIDDEN" } });
+        await expect(response.json()).resolves.toMatchObject({ error: { code: "ADMIN_FORBIDDEN" } });
     });
 
     it("400s when no queryCoordinator is configured", async () => {

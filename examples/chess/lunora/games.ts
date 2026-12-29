@@ -32,6 +32,7 @@ const specialOf = (position: { isCheck: boolean; isCheckmate: boolean; isStalema
     return position.isCheck ? "check" : undefined;
 };
 
+/** Apply a finished game's result to both profiles, in the same transaction that finished it. */
 const settle = async (ctx: MutationCtx, game: Document_<"games">, result: "black_wins" | "draw" | "white_wins"): Promise<void> => {
     const profileOf = async (userId: string): Promise<Document_<"profiles"> | null> =>
         ctx.db
@@ -62,7 +63,7 @@ const PROMOTION_CHOICES = new Set<PieceType>(["B", "N", "Q", "R"]);
 
 export const get = query
     .input({ gameId: v.id("games") })
-    .query(async ({ args: { gameId }, ctx }): Promise<Document_<"games"> | null> => (await ctx.db.get("games", gameId)) ?? null);
+    .query(async ({ args: { gameId }, ctx }): Promise<Document_<"games"> | null> => ctx.db.get("games", gameId));
 
 /** The move list, oldest first — the board's history panel subscribes to this. */
 export const moves = query.input({ gameId: v.id("games") }).query(async ({ args: { gameId }, ctx }): Promise<Document_<"moves">[]> =>
@@ -278,8 +279,6 @@ const requirePlayer = async (ctx: MutationCtx, gameId: Id<"games">): Promise<Doc
 
     return game;
 };
-
-/** Apply a finished game's result to both profiles, in the same transaction that finished it. */
 
 export const resign = mutation
     .use(rateLimit(mutationLimiter, "move", byPlayer))

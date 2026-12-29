@@ -3,29 +3,20 @@
  * (`constructor`, `__proto__`, `toString`) must read as an unknown table, not resolve to that member: an
  * append import is not one transaction, so a batch that throws partway leaves its earlier rows written.
  */
-import { DatabaseSync } from "node:sqlite";
-
 import { v } from "@lunora/values";
 import { describe, expect, it } from "vitest";
 
-import type { SqlExec } from "../src";
 import { createShardCtxDb, runShardMigrations } from "../src";
 import { exportShardRows, importShardRows } from "../src/admin-export-import";
 import { buildReprojectionMigration } from "../src/reprojection-backfill";
+import createSqliteExec from "./_helpers/node-sqlite";
 
 const schema = { tables: { notes: { indexes: [], shape: { body: v.string() } } } };
 
 const PROTOTYPE_NAMES = ["constructor", "__proto__", "toString", "hasOwnProperty"];
 
 const fresh = () => {
-    const database = new DatabaseSync(":memory:");
-    const sql: SqlExec = {
-        exec: <Row>(query: string, ...params: unknown[]) => {
-            const rows = database.prepare(query).all(...(params as never[])) as Row[];
-
-            return { one: () => rows[0] as Row, [Symbol.iterator]: () => rows[Symbol.iterator](), toArray: () => rows };
-        },
-    };
+    const { sql } = createSqliteExec();
 
     runShardMigrations(sql, schema);
 

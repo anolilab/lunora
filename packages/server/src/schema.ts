@@ -802,17 +802,16 @@ const defineTable = <Shape extends Record<string, Validator>>(inputShape: Shape)
         softDelete(options) {
             const field = options?.field ?? "deletedAt";
 
-            softDelete = { field };
+            if (field === timestampsField) {
+                throw new LunoraError("INTERNAL", `defineTable: .softDelete() and .timestamps() both use "${field}"; give one of them another field`);
+            }
 
             // Auto-add the marker column so the generated `Doc` carries it and the
             // write path validates it. Optional on insert (absent on a live row)
             // and nullable so `restore()` can clear it with `patch({ [field]: null })`;
             // set to `Date.now()` on soft delete. Idempotent — if the user already
             // declared the column, their validator wins.
-            if (field === timestampsField) {
-                throw new LunoraError("INTERNAL", `defineTable: .softDelete() and .timestamps() both use "${field}"; give one of them another field`);
-            }
-
+            softDelete = { field };
             injectColumn(field, v.optional(v.number().nullable()));
 
             return builder;
@@ -1581,13 +1580,7 @@ const defineSchema = <T extends Record<string, TableDefinition>>(
     return withExtend({ tables, vectorIndexes });
 };
 
-// `validateIndexFields` (and `validateTableModes`, for the same reason) is
-// exported package-internally (not re-exported from
-// `./index`, so it stays outside the public API surface) so `./plugin`'s
-// `mergeSchemaExtension` can re-run it against the merged table set — the
-// seam that closes the "extension-contributed bad index never validated" gap
-// (plan 258 §1). Both `mergeSchemaExtension` callers (`withExtend.extend()`
-// here and `installPlugins` in `./plugin`) get the re-validation for free.
+// The two validators are exported package-internally (not from `./index`) so `./plugin` can re-run them on merged tables.
 export {
     defineAggregateIndex,
     defineRankIndex,

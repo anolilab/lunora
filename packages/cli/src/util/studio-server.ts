@@ -170,7 +170,10 @@ const proxyUpgrade = (request: IncomingMessage, clientSocket: Duplex, head: Buff
 
     // Fail the upgrade fast if the worker isn't accepting yet, rather than hang
     // the client socket until the OS TCP timeout.
-    upstream.setTimeout(UPGRADE_CONNECT_TIMEOUT_MS, () => upstream.destroy());
+    upstream.setTimeout(UPGRADE_CONNECT_TIMEOUT_MS, () => {
+        upstream.destroy();
+        clientSocket.destroy();
+    });
     upstream.on("error", () => clientSocket.destroy());
     clientSocket.on("error", () => upstream.destroy());
 };
@@ -223,12 +226,7 @@ export const startStudioServer = async (options: StudioServerOptions): Promise<S
     );
 
     const sendAsset = (request: IncomingMessage, response: ServerResponse, body: Buffer, contentType: string, fileName: string): void => {
-        // The entry + stylesheet sit at stable, unhashed URLs, so without cache
-        // headers the browser heuristically caches them and serves a rebuilt
-        // `@lunora/studio` stale until a hard reload. Shared with the Vite route
-        // (`@lunora/config/studio-host`) so the two hosts answer identically; it
-        // sends the `304` itself when the client already holds this version, and
-        // compresses the body for a client that accepts it.
+        // Closes over `assetsStamp`, which a rebuild reloads.
         sendStudioAsset(request, response, body, contentType, fileName, assetsStamp);
     };
 
@@ -322,25 +320,11 @@ export const startStudioServer = async (options: StudioServerOptions): Promise<S
     const server: Server = createServer((request, response) => {
         const pathname = requestPathname(request.url ?? "/");
 
-        // Transport gate: on a loopback bind, reject before serving the
-        // token-bearing HTML or proxying the worker admin surface. Shared with
-        // the Vite dev route (`@lunora/config/studio-host`'s
-        // `transportRejectionReason`) so the two hosts can't diverge again —
-        // it also refuses a non-loopback socket peer and a proxied
-        // (`X-Forwarded-*`/`Forwarded`) request, not just a non-loopback Host
-        // literal, because a relayed client must not receive the token or
-        // reach the admin proxy either. A non-loopback bind never embeds the
-        // token and refuses proxy/mutating endpoints below, so it can serve
-        // the read-only shell to the LAN host that the browser sends here.
-        //
-        // The forwarding-header refusal 403s every port-forwarded dev
-        // environment that legitimately proxies from loopback (Codespaces,
-        // devcontainers, Gitpod, Cloud Workstations, ngrok, Docker reverse
-        // proxies), so it names the specific header it saw (response body +
-        // a `warnOnce` through `options.logger`, so the cause shows up in the
-        // terminal running `lunora dev`, not just as an opaque 403 in the
-        // browser) and can be opted out of with `LUNORA_STUDIO_ALLOW_FORWARDED=1`
-        // once you've confirmed the forwarding is your own trusted tunnel.
+        // Transport gate, shared with the Vite dev route (`transportRejectionReason`
+        // in `@lunora/config/studio-host`): on a loopback bind, reject before serving
+        // the token-bearing HTML or proxying the admin surface. A non-loopback bind
+        // embeds no token and refuses proxy/mutating endpoints below, so it may
+        // serve the read-only shell to the LAN.
         if (isLoopback) {
             const rejection = transportRejectionReason(request, options.logger);
 
@@ -400,20 +384,9 @@ export const startStudioServer = async (options: StudioServerOptions): Promise<S
             return;
         }
 
-        // A programmatic request (a `fetch()`/XHR from the studio bundle) to an
-        // unknown path is never an SPA deep link, so the history fallback below
-        // must not answer it: doing so hands the caller the studio's own HTML
-        // as a 200. The API console's "try it" sends exactly that for a plain
-        // `httpRouter()` route, which is why pressing Send rendered the studio
-        // document as a successful response. Forward those to the worker so it
-        // answers — with the route's real response, or its own 404.
-        //
-        // `Sec-Fetch-Mode` is what separates the two: browsers send `navigate`
-        // for a document load and `cors`/`same-origin`/`no-cors` for a script's
-        // fetch. A client that sends no such header (curl, an older browser)
-        // keeps the fallback, so this only ever narrows what the shell answers.
-        // Loopback-only, mirroring the `/_lunora` proxy branch above: off
-        // loopback the studio stays a read-only shell that never proxies.
+        // A non-navigate fetch (`Sec-Fetch-Mode`) to an unknown path is never an SPA deep
+        // link, so the history fallback must not answer it with the studio's HTML: the
+        // worker does, on loopback only. A client sending no such header keeps the fallback.
         const fetchMode = request.headers["sec-fetch-mode"];
 
         if (isLoopback && typeof fetchMode === "string" && fetchMode !== "navigate") {
@@ -428,10 +401,8 @@ export const startStudioServer = async (options: StudioServerOptions): Promise<S
     });
 
     server.on("upgrade", (request, socket, head) => {
-        // Mirror the HTTP transport gate + loopback-only-proxy guard on the WS
-        // path. There is no response object to carry a reason here, so a
-        // rejection just destroys the socket (matches the pre-existing
-        // behaviour of this path).
+        // Mirrors the HTTP transport gate and loopback-only proxy guard. There is no
+        // response object here, so a rejection destroys the socket.
         if (!isLoopback || transportRejectionReason(request, options.logger) !== undefined) {
             socket.destroy();
 
@@ -462,6 +433,14 @@ export const startStudioServer = async (options: StudioServerOptions): Promise<S
         });
     });
 
+    let urlHost = host;
+
+    if (host === "0.0.0.0" || host === "::") {
+        urlHost = "localhost";
+    } else if (host.includes(":")) {
+        urlHost = `[${host}]`;
+    }
+
     return {
         close: () =>
             new Promise<void>((resolve) => {
@@ -469,7 +448,7 @@ export const startStudioServer = async (options: StudioServerOptions): Promise<S
                     resolve();
                 });
             }),
-        url: `http://${host === "0.0.0.0" || host === "::" ? "localhost" : host}:${String(options.port)}`,
+        url: `http://${urlHost}:${String(options.port)}`,
     };
 };
 

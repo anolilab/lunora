@@ -58,10 +58,9 @@ interface TabOutput {
      * Every statement of a multi-statement script, in order, with whichever one
      * `result`/`error` currently shows marked by `selected`.
      *
-     * Absent for a single statement, which is the overwhelming case and behaves
-     * exactly as it did before scripts were possible. Kept ALONGSIDE `result`
-     * rather than replacing it so the chart, the export menu and the row count
-     * keep reading one result and gained no list handling.
+     * Absent for a single statement, the overwhelming case. Kept ALONGSIDE
+     * `result` rather than replacing it so the chart, the export menu and the row
+     * count read one result with no list handling.
      */
     readonly script?: { readonly runs: ReadonlyArray<ScriptRun>; readonly selected: number };
 }
@@ -149,9 +148,7 @@ interface SqlEditorTabsModel {
  * confirm).
  *
  * One hook because all of it is the same question — "which tab am I looking at" —
- * and none of it touches the query, the schema, or the saved-query library. Split
- * out of the panel, where four `useState` clusters and fourteen handlers were
- * interleaved with the run path.
+ * and none of it touches the query, the schema, or the saved-query library.
  */
 const useSqlEditorTabs = (seedTab: () => SqlTab): SqlEditorTabsModel => {
     const { activeId: activeTabId, setActiveId: setActiveTabId, setTabs, tabs } = usePersistedTabs(seedTab);
@@ -258,8 +255,7 @@ const useSqlEditorTabs = (seedTab: () => SqlTab): SqlEditorTabsModel => {
     };
     const onBackdropContextMenu = (event: React.MouseEvent): void => {
         event.preventDefault();
-        setTabMenu(null);
-        setPendingBulk(null);
+        closeTabMenu();
     };
     const onCloseOthers = (): void => {
         requestBulk("others");

@@ -106,18 +106,6 @@ const encodeMetadata = (metadata: AiGatewayMetadata | undefined): string | undef
 };
 
 /**
- * Which surface resolved the gateway. The two paths handle the auth token
- * differently: a bring-your-own AI SDK provider sends it as the
- * `cf-aig-authorization` header (`ResolvedAiGateway.headers`), but the Workers AI
- * **binding** routes through the gateway using the account's own credentials and
- * its native `gateway` option (Cloudflare `GatewayOptions`) has **no** field to
- * carry an authorization token — so a token set for the binding path cannot be
- * delivered and is warned about instead of silently dropped.
- * @experimental
- */
-export type AiGatewayConsumer = "byo-provider" | "workers-ai-binding";
-
-/**
  * Correlation metadata folded into the `cf-aig-metadata` request header so a
  * gateway log entry can be tied back to the Lunora function + trace that made
  * the call. Every field is optional — only defined ones are sent.
@@ -183,18 +171,9 @@ export interface ResolvedAiGateway {
 
 /**
  * Env var carrying the default Workers AI **language** model id, used by
- * `ctx.ai.model()` when it is called with no argument.
- *
- * This exists because `env` is the only configuration seam `ctx.ai` has. The
- * generated shard constructs the facade as `createAi({ binding, env, metadata })`
- * with those three fields fixed, so `LunoraAiOptions.defaultModel` — the field
- * `model()` reads — was unreachable from an app: `ctx.ai.model()` with no
- * argument threw, always. Reading the default off `env` puts it back in the
- * app's hands (a wrangler `vars` entry or `.dev.vars` line) without a new
- * constructor argument codegen would have to learn to emit.
- *
- * An explicit `defaultModel` option still wins — the env var is
- * the fallback, exactly as with the gateway vars above.
+ * `ctx.ai.model()` with no argument. `env` is the only seam an app can reach (the
+ * generated shard fixes `createAi({ binding, env, metadata })`); an explicit
+ * `defaultModel` option wins.
  */
 export const AI_DEFAULT_MODEL_ENV = "LUNORA_AI_DEFAULT_MODEL";
 
@@ -225,8 +204,8 @@ export const AI_GATEWAY_ID_ENV = "LUNORA_AI_GATEWAY_ID";
  * `metadata` / …) has no authorization field — so an *authenticated* gateway that
  * requires a token cannot be reached on the binding path. Set this only for a BYO
  * provider; for Workers AI, leave the gateway unauthenticated (or front it with a
- * BYO provider). {@link resolveAiGateway} warns once per isolate if the token is
- * set on the binding path.
+ * BYO provider). `createAi` warns once per isolate if the token is set on the
+ * binding path.
  */
 export const AI_GATEWAY_TOKEN_ENV = "LUNORA_AI_GATEWAY_TOKEN";
 
@@ -322,20 +301,9 @@ export const warnIgnoredBindingToken = (env: Record<string, unknown>): void => {
  *
  * Pass optional {@link AiGatewayMetadata} to fold a `cf-aig-metadata` correlation
  * header into `headers` — only its defined fields are sent.
- *
- * `consumer` names the surface resolving the gateway (default `"byo-provider"`).
- * When it is `"workers-ai-binding"` and an {@link AI_GATEWAY_TOKEN_ENV} token is
- * configured, this warns once per isolate: the binding path cannot carry the
- * token (see {@link AI_GATEWAY_TOKEN_ENV}), so it would otherwise be dropped with
- * no diagnostic and every `ctx.ai.model(...)` call would fail against an
- * authenticated gateway while the token var reads as "configured".
  * @experimental
  */
-export const resolveAiGateway = (
-    env: Record<string, unknown>,
-    metadata?: AiGatewayMetadata,
-    consumer: AiGatewayConsumer = "byo-provider",
-): ResolvedAiGateway | undefined => {
+export const resolveAiGateway = (env: Record<string, unknown>, metadata?: AiGatewayMetadata): ResolvedAiGateway | undefined => {
     const accountId = readEnv(env, AI_GATEWAY_ACCOUNT_ID_ENV);
     const gatewayId = readEnv(env, AI_GATEWAY_ID_ENV);
 
@@ -348,10 +316,6 @@ export const resolveAiGateway = (
 
     if (token !== undefined) {
         headers["cf-aig-authorization"] = `Bearer ${token}`;
-
-        if (consumer === "workers-ai-binding") {
-            warnIgnoredBindingToken(env);
-        }
     }
 
     const metadataHeader = encodeMetadata(metadata);

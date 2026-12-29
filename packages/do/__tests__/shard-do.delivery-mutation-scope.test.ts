@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { ShardDOState } from "../src/shard-do";
 import { cleanupDatabases, gate, setup, TestShard } from "./_helpers/delivery-authorization";
+import { withTransaction } from "./_helpers/sqlite-transaction";
 
 const request = (user: string, path: string, mutationId: string) =>
     new Request("https://shard.internal/rpc", {
@@ -34,29 +35,11 @@ class OverlappingMutationShard extends TestShard {
     }
 }
 
+/** A transactional state that records, just before each commit, the receipts that commit is about to make durable. */
 const transactionalState = (test: ReturnType<typeof setup>, committed: Record<string, unknown>[][]): ShardDOState =>
-    ({
-        ...test.state,
-        storage: {
-            ...test.state.storage,
-            transaction: async <T>(run: () => Promise<T>): Promise<T> => {
-                test.database.sql.exec("BEGIN");
-
-                try {
-                    const result = await run();
-                    committed.push(test.database.raw("SELECT identity, mutation_id, scope, epoch FROM __lunora_delivery_receipt ORDER BY identity"));
-
-                    test.database.sql.exec("COMMIT");
-
-                    return result;
-                } catch (error) {
-                    test.database.sql.exec("ROLLBACK");
-
-                    throw error;
-                }
-            },
-        },
-    }) as ShardDOState;
+    withTransaction(test.state, test.database, () => {
+        committed.push(test.database.raw("SELECT identity, mutation_id, scope, epoch FROM __lunora_delivery_receipt ORDER BY identity"));
+    });
 
 describe("delivery mutation request scope", () => {
     afterEach(cleanupDatabases);

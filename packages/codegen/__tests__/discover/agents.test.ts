@@ -544,39 +544,16 @@ describe("auto-registered agent runtime functions", () => {
     };
 
     it("registers the runtime functions in the dispatch table, imported from @lunora/agent", () => {
-        expect.assertions(27);
+        expect.hasAssertions();
+
+        const names = Object.keys(agentComponent().functions);
 
         const content = emitFunctions({ agents: discoverSupportAgent(), functions: [] });
 
         expect(content).toContain('import { agentComponent } from "@lunora/agent/component";');
         expect(content).toContain("const lunoraAgentRuntimeFunctions = agentComponent().functions;");
 
-        for (const name of [
-            "agentApprovalGranted",
-            "agentApprovalGrants",
-            "agentAppendMessage",
-            "agentDeclineSecret",
-            "agentDiscardSecret",
-            "agentEnsureThread",
-            "agentEpisodeRecall",
-            "agentEpisodeUpsert",
-            "agentGraphTraverse",
-            "agentGraphUpsert",
-            "agentMessages",
-            "agentOpenSecretRequest",
-            "agentPatchThread",
-            "agentPendingApprovals",
-            "agentResolveApproval",
-            "agentRevokeApprovalGrant",
-            "agentRun",
-            "agentSecretRequests",
-            "agentSetState",
-            "agentSettleSecretRequest",
-            "agentState",
-            "agentSupplySecret",
-            "agentTakeSecret",
-            "agentThread",
-        ]) {
+        for (const name of names) {
             expect(content).toContain(`"agents:${name}": lunoraAgentRuntimeFunctions.${name} as unknown as RegisteredLunoraFunction,`);
         }
 

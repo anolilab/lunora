@@ -8,9 +8,7 @@
  * Worker's `env` bindings): a Node process has no directory-of-namespaces
  * concept to resolve at a separate "worker" scope — there is one process, and
  * `NodePlatform` exposes its directory and scheduler alongside the shard
- * contracts directly. A future non-spike version that actually wires multiple
- * shards per process may need to split this the same way; this spike does not
- * need to guess at that shape.
+ * contracts directly.
  */
 
 import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
@@ -87,16 +85,6 @@ const deliverableCrons = (crons: Readonly<Record<string, ReadonlyArray<NodeCronJ
 
     return declared;
 };
-
-/**
- * The mail host, on its own connection to its own file. Never the shard's:
- * `shard.transaction()` holds a raw `BEGIN` on that connection across awaits, so
- * a poll running meanwhile would claim, record and ack inside it, and the shard's
- * rollback would undo the ack and the sent record and mail the message again. A
- * second connection to the shard's file is not enough either: the open `BEGIN`
- * holds the file's write lock, so every mail write would wait out the busy
- * timeout on a blocked event loop. The `.global()` store is split off the same way.
- */
 
 /**
  * One spelling per file: resolved, then through `realpath` where the file (or,
@@ -315,6 +303,12 @@ const refuseSharedMailPath = (mailPath: string, platform: Pick<NodePlatformOptio
     }
 };
 
+/**
+ * The mail host, on its own connection to its own file. Never the shard's: `shard.transaction()`
+ * holds a raw `BEGIN` across awaits, so a poll on that connection would ack inside it and a
+ * rollback would mail the message again. A second connection to the shard's file would block on
+ * that transaction's write lock.
+ */
 const composeMail = (
     options: NodePlatformMailOptions | undefined,
     platform: Pick<NodePlatformOptions, "directory" | "globalTablesPath" | "path">,
@@ -677,7 +671,7 @@ export const createNodePlatform = <
         const invoke = createShardInvoke(directory, options.onFetch !== undefined);
         const dispatch = createNodeDispatchRoute({
             adminToken: options.dispatch?.adminToken,
-            defaultShardKey: "__root__",
+            defaultShardKey: DEFAULT_SHARD_KEY,
             invoke,
             schedulerSecret: options.dispatch?.schedulerSecret,
         });
@@ -686,7 +680,7 @@ export const createNodePlatform = <
         // time so the shard can record scheduler lag. An embedder's own `onDispatch` replaces this
         // outright, so a job is never delivered twice. Without `onFetch` there is no shard handler
         // to run it, and the host keeps its old behaviour of completing the delivery.
-        const deliverJob = options.onFetch === undefined ? undefined : createJobDelivery(invoke, options.shardKey ?? "__root__");
+        const deliverJob = options.onFetch === undefined ? undefined : createJobDelivery(invoke, options.shardKey ?? DEFAULT_SHARD_KEY);
         const {
             declareCrons,
             dispose: disposeScheduler,
@@ -705,15 +699,10 @@ export const createNodePlatform = <
             declareCrons(deliverableCrons(options.crons, options.onDispatch !== undefined || options.onFetch !== undefined));
         }
 
-        // Queues, workflows, object storage and global tables are all composed here
-        // rather than left for a caller to assemble: `NODE_CAPABILITIES` rates all
-        // four `emulated`, and codegen emits the whole `ctx.queues` / `ctx.workflows` /
-        // `ctx.storage` / `.global()` surface for anything not rated `unsupported`. A
-        // host that declares the capability and binds nothing is the one combination
-        // that fails at runtime with no diagnostic anywhere before it — which is
-        // exactly what `.global()` did while this root composed only the other three.
-        // Composing it is half the job: see `NodePlatform.globalTables` for the hop
-        // only a caller can make, because nothing here builds a shard DO to make it.
+        // `NODE_CAPABILITIES` rates queues, workflows, object storage and global tables `emulated`,
+        // so each must be bound here: a declared capability with nothing bound fails at runtime with
+        // no diagnostic. `.global()` also needs a hop only a caller can make, see
+        // `NodePlatform.globalTables`.
         const queues =
             options.queues === undefined
                 ? undefined

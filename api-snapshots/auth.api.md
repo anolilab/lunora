@@ -1240,9 +1240,7 @@ const authDiscoveryPaths: (options: LunoraAuthOptions) => ReadonlyArray<string>;
 ### `authDiscoveryPathsFor` (const)
 
 ```ts
-const authDiscoveryPathsFor: <Env>(source: LunoraAuthOptions | {
-    options: (env: Env) => LunoraAuthOptions;
-}, env?: Env) => ReadonlyArray<string>;
+const authDiscoveryPathsFor: (options: LunoraAuthOptions) => ReadonlyArray<string>;
 ```
 
 ### `authDoColumnAdditions` (const)

@@ -102,12 +102,7 @@ describe("resolveExpressionToCall", () => {
     it("resolves through a shorthand property assignment", () => {
         expect.assertions(2);
 
-        // The shorthand branch used to re-read `{ check }`'s own name node, and
-        // TypeScript answers that identifier with the shorthand PROPERTY symbol
-        // rather than the local `check` — so the walk landed back on the same
-        // ShorthandPropertyAssignment and ping-ponged until the hop bound cut it
-        // off. Only the bound stopped it recursing forever, and every function a
-        // component bundled with shorthand was silently dropped from `api.ts`.
+        // TypeScript answers `{ check }`'s name with the shorthand PROPERTY symbol, not the local `check`.
         const body = `
             const check = ${CALL};
             const bundle = { check };
@@ -142,14 +137,13 @@ describe("resolveExpressionToCall", () => {
     });
 
     it("terminates on a cyclic re-export instead of recursing forever", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const body = `
             export const a = b;
             export const b = a;
         `;
 
-        expect(() => resolveExpressionToCall(initializerOf(body, "a"))).not.toThrow();
         expect(resolveExpressionToCall(initializerOf(body, "a"))).toBeUndefined();
     });
 

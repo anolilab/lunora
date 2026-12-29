@@ -6,8 +6,10 @@
  * carry `success: false`. Callers raise their own error from a failed outcome.
  *
  * Zero-dependency and bundler-inlined (see `shared/`), shared by the Workflows
- * REST client and Browser Run's crawl client.
+ * REST client, Browser Run's crawl client and the CLI.
  */
+
+import { displaySafe } from "./display-safe";
 
 const CLOUDFLARE_ACCOUNTS_API = "https://api.cloudflare.com/client/v4/accounts";
 
@@ -45,5 +47,23 @@ const cloudflareRestRequest = async ({ accountId, apiToken, fetch: fetchImpl, in
     return { body: body as Record<string, unknown>, ok: true };
 };
 
+/** A refused request's status and the first of Cloudflare's own error messages, without echoing the request. */
+const describeCloudflareFailure = (outcome: { status: number; text: string }): string => {
+    let reasons = "";
+
+    try {
+        const { errors } = JSON.parse(outcome.text) as { errors?: { message?: unknown }[] };
+
+        reasons = (errors ?? [])
+            .flatMap((error) => (typeof error.message === "string" ? [error.message] : []))
+            .slice(0, 2)
+            .join("; ");
+    } catch {
+        // Not JSON (a gateway page): the status is all there is.
+    }
+
+    return reasons === "" ? `HTTP ${String(outcome.status)}` : `HTTP ${String(outcome.status)}: ${displaySafe(reasons)}`;
+};
+
 export type { CloudflareRestOutcome, CloudflareRestRequest };
-export { cloudflareRestRequest };
+export { cloudflareRestRequest, describeCloudflareFailure };

@@ -110,9 +110,8 @@ class AnonymousButtonComponent {
                 <lunora-auth-divider />
             }
             <!--
-              An OAuth-only deployment has no password form to show. Discovery
-              reports that as emailAndPassword: false; without discovery it
-              defaults to true, which is the pre-existing behaviour.
+              OAuth-only deployments hide the password form: discovery reports
+              emailAndPassword: false; without discovery it defaults to true.
             -->
             @if (credentials()) {
                 <form class="lunora-auth-form" novalidate (submit)="$event.preventDefault(); actions.submit()">

@@ -214,12 +214,11 @@ const splitMarkdownSections = (text: string): MarkdownSection[] => {
     const sections: MarkdownSection[] = [];
     let trail: string[] = [];
     let body: string[] = [];
-    let currentTrail: ReadonlyArray<string> = [];
     let inFence = false;
 
     const closeSection = (): void => {
         if (body.some((line) => line.trim().length > 0)) {
-            sections.push({ body, trail: currentTrail });
+            sections.push({ body, trail });
         }
 
         body = [];
@@ -246,12 +245,8 @@ const splitMarkdownSections = (text: string): MarkdownSection[] => {
         const depth = (heading[1] as string).length;
         const title = (heading[2] as string).trim();
 
-        // Keep only the shallower headings. Slicing by `depth - 1` assumed one
-        // trail entry per level, so a document that skips levels (`#` then
-        // `###`) kept a `###` sibling as the ancestor of the next `###`. Each
-        // entry opens with its own `#` run, so its depth is where the space is.
+        // Keep only the shallower headings: each entry opens with its own `#` run, so its depth is where the space is.
         trail = [...trail.filter((entry) => entry.indexOf(" ") < depth), `${"#".repeat(depth)} ${title}`];
-        currentTrail = trail;
     }
 
     closeSection();

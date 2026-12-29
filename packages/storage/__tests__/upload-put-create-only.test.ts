@@ -215,7 +215,7 @@ describe("a chunked-REST PUT over createR2BindingUploadStorage, raced", () => {
         expect.hasAssertions();
 
         const bucket = bindingBucket();
-        const route = createUploadHandler({ protocol: "chunked-rest", silent: true, storage: bucket.storage() });
+        const route = createUploadHandler({ protocol: "chunked-rest", public: true, storage: bucket.storage() });
         const responses = await Promise.all([route.fetch(put("race.txt", "one")), route.fetch(put("race.txt", "two"))]);
         const statuses = responses.map((response) => response.status).toSorted((a, b) => a - b);
 
@@ -232,7 +232,7 @@ describe("a chunked-REST PUT over createR2BindingUploadStorage, raced", () => {
         expect.hasAssertions();
 
         const bucket = bindingBucket();
-        const route = createUploadHandler({ protocol: "chunked-rest", silent: true, storage: bucket.storage() });
+        const route = createUploadHandler({ protocol: "chunked-rest", public: true, storage: bucket.storage() });
         const responses = await Promise.all([route.fetch(put("race.txt", "")), route.fetch(put("race.txt", ""))]);
 
         expect(responses.map((response) => response.status).toSorted((a, b) => a - b)).toStrictEqual([201, 409]);
@@ -268,7 +268,7 @@ describe("a chunked-REST PUT's name check", () => {
 
         const route = createUploadHandler({
             protocol: "chunked-rest",
-            silent: true,
+            public: true,
             storage: createR2UploadStorage({ accessKeyId: "id", accountId: "acct", bucket: "uploads", path: "/upload", secretAccessKey: "secret" }),
         });
 
@@ -288,7 +288,7 @@ describe("a chunked-REST PUT's name check", () => {
 
         await bucket.seed("payroll-2026", SECRET);
 
-        const route = createUploadHandler({ maxFileSizeFor: () => 4, protocol: "chunked-rest", silent: true, storage: bucket.storage() });
+        const route = createUploadHandler({ maxFileSizeFor: () => 4, protocol: "chunked-rest", public: true, storage: bucket.storage() });
 
         await expect(route.fetch(request)).resolves.toHaveProperty("status", status);
         expect(sameBytes(bucket.read("payroll-2026"), SECRET)).toBe(true);
@@ -329,7 +329,7 @@ describe("a create-only PUT over createR2BindingUploadStorage that loses its nam
         expect.hasAssertions();
 
         const bucket = createFakeR2UploadBucket();
-        const route = createUploadHandler({ protocol: "chunked-rest", silent: true, storage: createR2BindingUploadStorage(bucket) });
+        const route = createUploadHandler({ protocol: "chunked-rest", public: true, storage: createR2BindingUploadStorage(bucket) });
         const response = await route.fetch(
             new Request(`${ENDPOINT}/late.bin`, {
                 body: racedBody(bucket, "late", length),

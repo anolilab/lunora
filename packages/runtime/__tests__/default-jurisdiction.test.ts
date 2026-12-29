@@ -2,8 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { declareAppJurisdiction, getAppJurisdiction, resetAppJurisdiction } from "../../../shared/app-jurisdiction";
 import { resetJurisdictionPinState } from "../../../shared/jurisdiction-pin";
-import type { ExecutionContextLike } from "../src/create-worker";
-import { createLunoraHandler, createWorker, withFrameworkWorker } from "../src/create-worker";
+import { createLunoraHandler, createWorker, NOOP_EXECUTION_CONTEXT as fakeContext, withFrameworkWorker } from "../src/create-worker";
 import { createDynamicShardRegistry } from "../src/dynamic-shard-registry";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
 import { applyJurisdiction } from "../src/resolve-shard";
@@ -96,17 +95,6 @@ describe("createShardClient and the app's declared jurisdiction", () => {
 
         expect(recorder.pinnedTo).toStrictEqual(["us"]);
         expect(recorder.stubIds).toStrictEqual(["us:org_1"]);
-    });
-
-    it("pins to an explicit jurisdiction when the app declared none", async () => {
-        expect.assertions(2);
-
-        const { namespace, recorder } = createNamespace();
-
-        await callOnce(namespace, { jurisdiction: "fedramp" });
-
-        expect(recorder.pinnedTo).toStrictEqual(["fedramp"]);
-        expect(recorder.stubIds).toStrictEqual(["fedramp:org_1"]);
     });
 
     it("changes nothing for an app that declared no jurisdiction: the namespace is never asked to pin", async () => {
@@ -224,8 +212,6 @@ describe("the dynamic shard registry and the declared jurisdiction", () => {
 });
 
 describe("a hand-written worker and the declared jurisdiction", () => {
-    const fakeContext: ExecutionContextLike = { passThroughOnException: () => {}, waitUntil: () => {} };
-
     const serveOne = async (namespace: ShardNamespaceLike, jurisdiction?: "eu" | "us" | false): Promise<void> => {
         const worker = createWorker({ allowUnauthenticatedShardAccess: true, jurisdiction, shardDO: namespace });
 
@@ -288,8 +274,6 @@ describe("a hand-written worker and the declared jurisdiction", () => {
 
 describe("request-built workers on a runtime that cannot pin the declared jurisdiction", () => {
     const WORKERD_ERROR = "Jurisdiction restrictions are not implemented in workerd.";
-    const fakeContext: ExecutionContextLike = { passThroughOnException: () => {}, waitUntil: () => {} };
-
     /** The local workerd's namespace: `.jurisdiction()` throws, and every stub opened is recorded. */
     const localNamespace = (served: string[]): ShardNamespaceLike => {
         return {

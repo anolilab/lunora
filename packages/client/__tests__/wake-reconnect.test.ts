@@ -23,6 +23,19 @@ const setVisibility = (state: "hidden" | "visible"): void => {
 
 const list = fnRef("messages:list");
 
+const stubPage = (): void => {
+    vi.useFakeTimers();
+    vi.stubGlobal("document", documentStub);
+    vi.stubGlobal("addEventListener", windowStub.addEventListener.bind(windowStub));
+    vi.stubGlobal("removeEventListener", windowStub.removeEventListener.bind(windowStub));
+    documentStub.visibilityState = "visible";
+};
+
+const unstubPage = (): void => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+};
+
 describe("reconnect wake", () => {
     let sockets: HarnessSocket[];
     let client: LunoraClient;
@@ -49,18 +62,11 @@ describe("reconnect wake", () => {
         return created;
     };
 
-    beforeEach(() => {
-        vi.useFakeTimers();
-        vi.stubGlobal("document", documentStub);
-        vi.stubGlobal("addEventListener", windowStub.addEventListener.bind(windowStub));
-        vi.stubGlobal("removeEventListener", windowStub.removeEventListener.bind(windowStub));
-        documentStub.visibilityState = "visible";
-    });
+    beforeEach(stubPage);
 
     afterEach(() => {
         client.close();
-        vi.unstubAllGlobals();
-        vi.useRealTimers();
+        unstubPage();
     });
 
     it("waits out the backoff when nothing wakes it", () => {
@@ -232,18 +238,9 @@ describe("reconnect wake", () => {
 describe("live stream wake", () => {
     const RETRY_MS = 10_000;
 
-    beforeEach(() => {
-        vi.useFakeTimers();
-        vi.stubGlobal("document", documentStub);
-        vi.stubGlobal("addEventListener", windowStub.addEventListener.bind(windowStub));
-        vi.stubGlobal("removeEventListener", windowStub.removeEventListener.bind(windowStub));
-        documentStub.visibilityState = "visible";
-    });
+    beforeEach(stubPage);
 
-    afterEach(() => {
-        vi.unstubAllGlobals();
-        vi.useRealTimers();
-    });
+    afterEach(unstubPage);
 
     /** A stream whose first connect fails and whose later ones never answer, so the loop sleeps once and then waits. */
     const sleeping = (): { fetchImpl: ReturnType<typeof vi.fn<typeof fetch>>; stream: LiveStream } => {

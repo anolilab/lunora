@@ -35,18 +35,11 @@ interface AgentApi {
 
 ### `AgentApprovalGrant` (interface)
 
-```ts
-interface AgentApprovalGrant {
-    createdAt: number;
-    toolName: string;
-}
-```
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentApprovalTarget` (type)
 
-```ts
-type AgentApprovalTarget = Pick<AgentChatMessage, "approvalSlot" | "toolCallId">;
-```
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentChatApi` (interface)
 
@@ -55,7 +48,7 @@ interface AgentChatApi {
     agents: {
         agentApprovalGrants: AgentApprovalGrantsReference;
         agentDeclineSecret: AgentDeclineSecretReference;
-        agentMessages: AgentMessagesReference$1;
+        agentMessages: AgentMessagesReference;
         agentResolveApproval: AgentApprovalReference;
         agentRevokeApprovalGrant: AgentRevokeApprovalGrantReference;
         agentSupplySecret: AgentSupplySecretReference;
@@ -86,24 +79,7 @@ interface AgentChatHandle {
 
 ### `AgentChatMessage` (interface)
 
-```ts
-interface AgentChatMessage {
-    approvalSlot?: string;
-    content: string;
-    createdAt?: number;
-    optimistic?: boolean;
-    role: "assistant" | "system" | "tool" | "user";
-    seq: number;
-    status?: "approved" | "awaiting_approval" | "awaiting_secret" | "rejected";
-    toolCallId?: string;
-    toolCalls?: ReadonlyArray<{
-        id: string;
-        input: unknown;
-        name: string;
-    }>;
-    toolName?: string;
-}
-```
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentChatOptions` (interface)
 
@@ -135,9 +111,7 @@ interface AgentHandle {
 
 ### `AgentLiveEvent` (type)
 
-```ts
-type AgentLiveEvent = AgentProgressEvent | AgentTokenDelta;
-```
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentOptions` (interface)
 
@@ -154,14 +128,7 @@ interface AgentOptions {
 
 ### `AgentProgressEvent` (interface)
 
-```ts
-interface AgentProgressEvent {
-    data: unknown;
-    kind: "progress";
-    threadKey: string;
-    toolCallId: string;
-}
-```
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentStateApi` (interface)
 
@@ -195,69 +162,19 @@ interface AgentStateOptions {
 
 ### `AgentThreadRecord` (interface)
 
-```ts
-interface AgentThreadRecord {
-    createdAt?: number;
-    error?: null | string;
-    instanceId?: string;
-    messageCount?: number;
-    owner?: string;
-    status: AgentThreadStatus;
-    title?: string;
-    updatedAt?: number;
-}
-```
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentThreadStatus` (type)
 
-```ts
-type AgentThreadStatus = "awaiting_input" | "cancelled" | "error" | "idle" | "running";
-```
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentTokenDelta` (interface)
 
-```ts
-interface AgentTokenDelta {
-    kind?: "token";
-    text: string;
-    threadKey: string;
-    turn: number;
-}
-```
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentToolEvent` (type)
 
-```ts
-type AgentToolEvent = {
-    data: unknown;
-    toolCallId: string;
-    type: "progress";
-} | {
-    input: unknown;
-    seq: number;
-    toolCallId: string;
-    toolName: string;
-    type: "call";
-} | {
-    output: string;
-    seq: number;
-    status?: "approved" | "rejected";
-    toolCallId?: string;
-    toolName?: string;
-    type: "result";
-} | {
-    approvalSlot?: string;
-    seq: number;
-    toolCallId?: string;
-    toolName?: string;
-    type: "awaiting-approval";
-} | {
-    seq: number;
-    toolCallId?: string;
-    toolName?: string;
-    type: "awaiting-secret";
-};
-```
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentToolEventsApi` (interface)
 
@@ -381,14 +298,10 @@ interface InfiniteQueryHandle<T> {
 }
 ```
 
-### `InfiniteQueryOptions` (interface)
+### `InfiniteQueryOptions` (type)
 
 ```ts
-interface InfiniteQueryOptions {
-    initialNumItems: number;
-    onError?: SubscriptionErrorCallback;
-    shardKey?: string;
-}
+type InfiniteQueryOptions = PaginatedQueryOptions;
 ```
 
 ### `InitialAuth` (type)
@@ -1075,101 +988,10 @@ Not exported, and reachable only through a signature above. Their members
 are part of that signature's meaning, so a change here is a change to the
 public API and is gated as one. Listed once per package, sorted by name.
 
-### `AgentApprovalGrantsReference` (type)
-
-```ts
-type AgentApprovalGrantsReference = FunctionReference<"query", {
-    key: string;
-}, ReadonlyArray<AgentApprovalGrant>>;
-```
-
-### `AgentApprovalReference` (type)
-
-```ts
-type AgentApprovalReference = FunctionReference<"mutation", {
-    approvalSlot: string;
-    decision: "approve" | "approve_for_thread" | "reject";
-    instanceId: string;
-    note?: string;
-    threadKey: string;
-    toolCallId: string;
-}, {
-    resolved: boolean;
-}>;
-```
-
-### `AgentDeclineSecretReference` (type)
-
-```ts
-type AgentDeclineSecretReference = FunctionReference<"mutation", {
-    threadKey: string;
-    toolCallId: string;
-}, {
-    resolved: boolean;
-}>;
-```
-
 ### `AgentLiveStreamReference` (type)
 
 ```ts
 type AgentLiveStreamReference = FunctionReference<"stream", {
-    key: string;
-}, AgentLiveEvent>;
-```
-
-### `AgentMessagesReference` (type)
-
-```ts
-type AgentMessagesReference = FunctionReference<"query", {
-    key: string;
-    limit?: number;
-}, ReadonlyArray<Record<string, unknown>>>;
-```
-
-### `AgentMessagesReference$1` (type)
-
-```ts
-type AgentMessagesReference$1 = FunctionReference<"query", {
-    key: string;
-    limit?: number;
-}, ReadonlyArray<Record<string, unknown>>>;
-```
-
-### `AgentRevokeApprovalGrantReference` (type)
-
-```ts
-type AgentRevokeApprovalGrantReference = FunctionReference<"mutation", {
-    threadKey: string;
-    toolName: string;
-}, {
-    revoked: boolean;
-}>;
-```
-
-### `AgentSupplySecretReference` (type)
-
-```ts
-type AgentSupplySecretReference = FunctionReference<"mutation", {
-    secret: string;
-    threadKey: string;
-    toolCallId: string;
-}, {
-    resolved: boolean;
-}>;
-```
-
-### `AgentThreadReference` (type)
-
-```ts
-type AgentThreadReference = FunctionReference<"query", {
-    key: string;
-}, Record<string, unknown> | undefined>;
-```
-
-### `AgentTokenStreamReference` (type)
-
-```ts
-type AgentTokenStreamReference = FunctionReference<"stream", {
     key: string;
 }, AgentLiveEvent>;
 ```

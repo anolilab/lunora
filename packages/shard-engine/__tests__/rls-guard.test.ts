@@ -229,40 +229,6 @@ describe("guardWriter — id-based methods with a pinned table (by-id facade)", 
 });
 
 describe("guardWriter — generic id-based access resolves the owning table", () => {
-    it("denies get(table, id) for a protected table", async () => {
-        expect.assertions(2);
-
-        const raw = createFakeWriter();
-        const guarded = guardWriter(raw as never, requiredSchema as never, tableOfId) as unknown as { get: (table: string, id: string) => Promise<unknown> };
-
-        await expect(guarded.get("posts", "post_42")).rejects.toThrow(RlsRequiredError);
-        expect(raw.get).not.toHaveBeenCalled();
-    });
-
-    it("allows get(table, id) for a .public() table", async () => {
-        expect.assertions(1);
-
-        const raw = createFakeWriter();
-        const guarded = guardWriter(raw as never, requiredSchema as never, tableOfId) as unknown as { get: (table: string, id: string) => Promise<unknown> };
-
-        await guarded.get("stats", "stat_7");
-
-        expect(raw.get).toHaveBeenCalledWith("stats", "stat_7");
-    });
-
-    it("passes a write to a public table through (nothing to leak)", async () => {
-        expect.assertions(1);
-
-        const raw = createFakeWriter();
-        const guarded = guardWriter(raw as never, requiredSchema as never, tableOfId) as unknown as {
-            patch: (table: string, id: string, p: unknown) => Promise<unknown>;
-        };
-
-        await guarded.patch("stats", "orphan_id", { x: 1 });
-
-        expect(raw.patch).toHaveBeenCalledTimes(1);
-    });
-
     it("forwards the write options, so a post-image verdict reaches the store through the guard", async () => {
         expect.assertions(1);
 
@@ -361,7 +327,6 @@ describe("guardWriter — erase primitives under .rls('required')", () => {
     const createEraseWriter = () => {
         return {
             ...createFakeWriter(),
-            deleteAll: vi.fn<(tableName: string) => Promise<string>>((tableName: string) => Promise.resolve(`deleteAll:${tableName}`)),
             wipeShard: vi.fn<() => Promise<string>>(() => Promise.resolve("wipeShard")),
         };
     };

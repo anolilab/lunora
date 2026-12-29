@@ -2,7 +2,6 @@ import { encodeWire } from "@lunora/wire";
 import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
 
-import type { AsyncStorageLike } from "../src/async-storage-persistence";
 import { createAsyncStoragePersistence } from "../src/async-storage-persistence";
 import { LunoraClient } from "../src/lunora-client";
 import { OfflineQueue } from "../src/offline-queue";
@@ -12,6 +11,7 @@ import { ENVELOPE_FORMAT } from "../src/record-cipher";
 import sealQueryCache from "../src/sealed-query-cache";
 import type { PersistedMutation, PersistenceAdapter, PersistenceEncryption } from "../src/types";
 import { CACHE_KEY, encryptionWith, entry as cachedEntry, generateKey } from "./encryption-fixtures";
+import { createFakeAsyncStorage } from "./lib/fake-async-storage";
 
 /**
  * An adapter that counts the appends and replaces that have landed. Sealing is async, so a write is not
@@ -573,15 +573,7 @@ describe("offline queue encryption", () => {
 
         const key = await generateKey();
         const items = new Map<string, string>();
-        const storage: AsyncStorageLike = {
-            getItem: async (name) => items.get(name) ?? null,
-            removeItem: async (name) => {
-                items.delete(name);
-            },
-            setItem: async (name, value) => {
-                items.set(name, value);
-            },
-        };
+        const storage = createFakeAsyncStorage(items);
 
         const roundTrip = async (base: PersistenceAdapter): Promise<unknown> => {
             const { adapter, landed } = tracked(base);

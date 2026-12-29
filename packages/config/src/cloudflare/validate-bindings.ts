@@ -64,6 +64,15 @@ const validateInstanceType = (entry: WranglerContainerEntry, label: string, erro
         return;
     }
 
+    // Hand-edited JSON is not bound by the declared type.
+    const raw: unknown = instanceType;
+
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+        errors.push(`${label} has invalid instance_type — expected a named type or a custom { vcpu, memory_mib, disk_mb } object`);
+
+        return;
+    }
+
     for (const [field, { hint, max, min }] of Object.entries(CUSTOM_INSTANCE_LIMITS) as ReadonlyArray<
         [keyof typeof CUSTOM_INSTANCE_LIMITS, (typeof CUSTOM_INSTANCE_LIMITS)[keyof typeof CUSTOM_INSTANCE_LIMITS]]
     >) {
@@ -557,7 +566,7 @@ const validateQueues = (wrangler: WranglerConfig, errors: string[]): void => {
         return;
     }
 
-    if (typeof wrangler.queues !== "object" || wrangler.queues === null || Array.isArray(wrangler.queues)) {
+    if (!isPlainObject(wrangler.queues)) {
         errors.push("queues must be a { producers, consumers } object");
 
         return;
@@ -709,7 +718,7 @@ const validateSelfDescribingBinding = (wrangler: WranglerConfig, rule: (typeof S
         return;
     }
 
-    if (typeof value !== "object" || value === null || Array.isArray(value) || !isNonEmptyString((value as { binding?: unknown }).binding)) {
+    if (!isPlainObject(value) || !isNonEmptyString(value["binding"])) {
         errors.push(rule.message);
     }
 };

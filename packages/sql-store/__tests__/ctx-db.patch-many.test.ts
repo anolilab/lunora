@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { SqlCtxExec } from "../src/ctx-db";
 import { createSqlCtxDb } from "../src/ctx-db";
+import col from "./_helpers/col";
 import { createSqliteBatchHarness, makeSqliteDialect } from "./_helpers/sqlite";
 
 /**
@@ -11,10 +12,6 @@ import { createSqliteBatchHarness, makeSqliteDialect } from "./_helpers/sqlite";
  * change records in one ordered, atomic D1 batch; a row that moved since the read aborts its batch, whose rows then
  * take the per-row `patch`. Anything with a per-row hook keeps the per-row `patch`.
  */
-
-const col = (kind: string, extra: Record<string, unknown> = {}): ValidatorLike => {
-    return { _meta: { column: { notNull: true, ...extra } }, kind };
-};
 
 const dialect = makeSqliteDialect();
 
@@ -96,6 +93,12 @@ const bodies = (database: Harness["database"]): unknown[] => rowsOf(database, `S
 const updateRecords = (database: Harness["database"]): unknown[] =>
     rowsOf(database, `SELECT "id" FROM "${CDC_LOG_TABLE}" WHERE "op" = 'update' ORDER BY "seq"`).map((row) => row["id"]);
 
+const changeLogRows = (database: Harness["database"]): unknown[] => {
+    const table = rowsOf(database, `SELECT "name" FROM sqlite_master WHERE "type" = 'table' AND "name" = '${CDC_LOG_TABLE}'`);
+
+    return table.length === 0 ? [] : rowsOf(database, `SELECT "id" FROM "${CDC_LOG_TABLE}"`);
+};
+
 /** The rows and the change log, to compare a batched call with the per-row reference. */
 const snapshot = (database: Harness["database"]): Record<string, unknown> => {
     return {
@@ -160,7 +163,7 @@ describe("createSqlCtxDb patchMany", () => {
             perRowReads: 0,
         });
         expect(bodies(harness.database)).toStrictEqual(edits(ids).map((entry) => entry.patch["body"]));
-        expect(cdc ? updateRecords(harness.database) : []).toStrictEqual(cdc ? ids : []);
+        expect(cdc ? updateRecords(harness.database) : changeLogRows(harness.database)).toStrictEqual(cdc ? ids : []);
     });
 
     it("writes the same rows and records as patch per row", async () => {
@@ -499,73 +502,31 @@ describe("createSqlCtxDb patchMany", () => {
     const updateTrigger = (timing: string): Record<string, unknown> => {
         return { triggerMap: { t: { handler: async () => undefined, op: "update", timing } } };
     };
+    const noExtra = (): Partial<SqlCtxExec> => {
+        return {};
+    };
     const ineligible: [
         string,
         SchemaLike,
         (base: SqlCtxExec) => Partial<SqlCtxExec>,
         ((ids: string[]) => { id: string; patch: Record<string, unknown> }[])?,
     ][] = [
-        [
-            "a before-update trigger",
-            notes(updateTrigger("before")),
-            () => {
-                return {};
-            },
-        ],
-        [
-            "an after-update trigger",
-            notes(updateTrigger("after")),
-            () => {
-                return {};
-            },
-        ],
-        [
-            "an aggregate index",
-            notes({ aggregateIndexes: [{ by: ["body"], name: "count_by_body", on: "notes", op: "count" }] }),
-            () => {
-                return {};
-            },
-        ],
-        [
-            "a rank index",
-            notes({ rankIndexes: [{ name: "byN", on: "notes", sortBy: [{ direction: "desc", field: "n" }] }] }),
-            () => {
-                return {};
-            },
-        ],
-        [
-            "a search index",
-            notes({ searchIndexes: [{ field: "body", name: "by_body" }] }),
-            () => {
-                return {};
-            },
-        ],
-        [
-            "a unique column in the patch",
-            notes({}, { body: col("string", { unique: true }) }),
-            () => {
-                return {};
-            },
-        ],
+        ["a before-update trigger", notes(updateTrigger("before")), noExtra],
+        ["an after-update trigger", notes(updateTrigger("after")), noExtra],
+        ["an aggregate index", notes({ aggregateIndexes: [{ by: ["body"], name: "count_by_body", on: "notes", op: "count" }] }), noExtra],
+        ["a rank index", notes({ rankIndexes: [{ name: "byN", on: "notes", sortBy: [{ direction: "desc", field: "n" }] }] }), noExtra],
+        ["a search index", notes({ searchIndexes: [{ field: "body", name: "by_body" }] }), noExtra],
+        ["a unique column in the patch", notes({}, { body: col("string", { unique: true }) }), noExtra],
         [
             "an operator patch",
             notes(),
-            () => {
-                return {};
-            },
+            noExtra,
             (ids) =>
                 ids.map((id) => {
                     return { id, patch: { n: { increment: 1 } } };
                 }),
         ],
-        [
-            "a repeated id",
-            notes(),
-            () => {
-                return {};
-            },
-            (ids) => [...edits(ids), { id: ids[0] as string, patch: { body: "again" } }],
-        ],
+        ["a repeated id", notes(), noExtra, (ids) => [...edits(ids), { id: ids[0] as string, patch: { body: "again" } }]],
         [
             "an exec with a transaction",
             notes(),

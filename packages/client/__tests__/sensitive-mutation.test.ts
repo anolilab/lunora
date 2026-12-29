@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { LunoraClient } from "../src/lunora-client";
 import { createInMemoryPersistence } from "../src/persistence";
 import type { FunctionReference } from "../src/types";
+import { createSocketHarness } from "./lib/harness";
 
 /**
  * A function with a `v.sensitive` argument is emitted as a reference carrying
@@ -24,58 +25,6 @@ const plainRef = (reference: string): FunctionReference => {
     return { __lunoraRef: reference };
 };
 
-interface MockSocket {
-    open: () => void;
-    triggerClose: () => void;
-}
-
-const createMockWebSocket = (sockets: MockSocket[]): typeof WebSocket => {
-    class WS {
-        public readyState = 0;
-
-        private readonly listeners = new Map<string, ((event?: unknown) => void)[]>();
-
-        public constructor() {
-            sockets.push({
-                open: () => {
-                    this.readyState = 1;
-                    this.emit("open");
-                },
-                triggerClose: () => {
-                    this.readyState = 3;
-                    this.emit("close");
-                },
-            });
-        }
-
-        public addEventListener(type: string, listener: (event?: unknown) => void): void {
-            const existing = this.listeners.get(type) ?? [];
-
-            existing.push(listener);
-            this.listeners.set(type, existing);
-        }
-
-        public close(): void {
-            this.readyState = 3;
-        }
-
-        public removeEventListener(type: string): void {
-            this.listeners.delete(type);
-        }
-
-        // eslint-disable-next-line class-methods-use-this -- a no-op socket: the write under test never reaches it
-        public send(): void {}
-
-        private emit(type: string): void {
-            for (const listener of this.listeners.get(type) ?? []) {
-                listener();
-            }
-        }
-    }
-
-    return WS as unknown as typeof WebSocket;
-};
-
 /** Every request body the server received, so a leaked secret is visible. */
 const createServer = (): { bodies: string[]; fetch: typeof fetch } => {
     const bodies: string[] = [];
@@ -93,24 +42,24 @@ const createServer = (): { bodies: string[]; fetch: typeof fetch } => {
     return { bodies, fetch: fetchImpl as unknown as typeof fetch };
 };
 
-const newClient = (server: { fetch: typeof fetch }, sockets: MockSocket[], persistence = createInMemoryPersistence()): LunoraClient =>
+const newClient = (server: { fetch: typeof fetch }, WebSocket: typeof globalThis.WebSocket, persistence = createInMemoryPersistence()): LunoraClient =>
     new LunoraClient({
         fetch: server.fetch,
         heartbeatIntervalMs: 0,
         persistence,
         url: "http://app.test",
-        WebSocket: createMockWebSocket(sockets),
+        WebSocket,
     });
 
 describe("sensitive mutation", () => {
     it("is refused at once while disconnected, and its args never reach the queue or the adapter", async () => {
         expect.hasAssertions();
 
-        const sockets: MockSocket[] = [];
+        const { sockets, WebSocket } = createSocketHarness();
         const server = createServer();
         const persistence = createInMemoryPersistence();
         const append = vi.spyOn(persistence, "append");
-        const client = newClient(server, sockets, persistence);
+        const client = newClient(server, WebSocket, persistence);
 
         client.subscribe(plainRef("todos.list"), {}, () => {});
         sockets.at(-1)?.open();
@@ -131,11 +80,11 @@ describe("sensitive mutation", () => {
     it("sends normally while the connection is live, with the secret in the request body", async () => {
         expect.hasAssertions();
 
-        const sockets: MockSocket[] = [];
+        const { sockets, WebSocket } = createSocketHarness();
         const server = createServer();
         const persistence = createInMemoryPersistence();
         const append = vi.spyOn(persistence, "append");
-        const client = newClient(server, sockets, persistence);
+        const client = newClient(server, WebSocket, persistence);
 
         client.subscribe(plainRef("todos.list"), {}, () => {});
         sockets.at(-1)?.open();
@@ -151,9 +100,9 @@ describe("sensitive mutation", () => {
     it("refuses an explicit onlineOnly: false before any work, as a bad request", async () => {
         expect.hasAssertions();
 
-        const sockets: MockSocket[] = [];
+        const { sockets, WebSocket } = createSocketHarness();
         const server = createServer();
-        const client = newClient(server, sockets);
+        const client = newClient(server, WebSocket);
 
         client.subscribe(plainRef("todos.list"), {}, () => {});
         sockets.at(-1)?.open();

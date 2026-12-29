@@ -26,6 +26,13 @@ const document = (resultSchema: Record<string, unknown>): OpenRpcDocument => {
     };
 };
 
+/** The generated files joined, keeping those whose path does (`models: true`) or does not name models. */
+const joinedSources = (files: Record<string, string>, { models }: { models: boolean }): string =>
+    Object.entries(files)
+        .filter(([path]) => path.toLowerCase().includes("models") === models)
+        .map(([, contents]) => contents)
+        .join("\n");
+
 const RESULT_SHAPES = {
     "array-of-object": { items: { properties: { id: { type: "string" } }, type: "object" }, type: "array" },
     "array-of-scalar": { items: { type: "string" }, type: "array" },
@@ -184,10 +191,7 @@ describe("model names that differ only in case", () => {
         expect.assertions(2);
 
         const { files, undeclared } = await generateSdk(spec, SDK_TARGETS[language]!);
-        const surface = Object.entries(files)
-            .filter(([path]) => !path.toLowerCase().includes("models"))
-            .map(([, contents]) => contents)
-            .join("\n");
+        const surface = joinedSources(files, { models: false });
 
         expect(undeclared).toStrictEqual(["UsersGetByIDArgs", "UsersGetByIdArgs"]);
         expect(surface).not.toMatch(/UsersGetByIdArgs/iu);
@@ -240,10 +244,7 @@ describe.each([
         expect.assertions(3);
 
         const { files, undeclared } = await generateSdk(wideDocument, target);
-        const models = Object.entries(files)
-            .filter(([path]) => path.toLowerCase().includes("models"))
-            .map(([, contents]) => contents)
-            .join("\n");
+        const models = joinedSources(files, { models: true });
 
         // A local identifier may be derived — `2fa` cannot be a Java field — but
         // the KEY may not be.
@@ -279,10 +280,7 @@ describe.each([
         };
 
         const { files } = await generateSdk(withOptional, target);
-        const models = Object.entries(files)
-            .filter(([path]) => path.toLowerCase().includes("models"))
-            .map(([, contents]) => contents)
-            .join("\n");
+        const models = joinedSources(files, { models: true });
 
         // Guarded, and by the FIELD rather than by a null literal: both languages
         // spell the guard differently, but neither may write the key unconditionally.
@@ -333,20 +331,6 @@ describe.each(targets.map((target) => [target.id, target] as const))("target: %s
         // Naming differs per language (`subscribe_list`, `subscribeList`), so
         // match the shared stem rather than any one convention.
         expect(/subscribe/iu.test(surface)).toBe(true);
-    });
-
-    it("renders a stream form named watch for every query, next to the callback form", async () => {
-        expect.assertions(1);
-
-        const spec: OpenRpcDocument = {
-            methods: [{ name: "messages:list", "x-lunora-function-kind": "query" }],
-        };
-
-        const { files } = await generateSdk(spec, target);
-        const surface = Object.values(files).join("\n");
-
-        // `watch` is the generated prefix in every language (plan 395 §1); Dart already emits it.
-        expect(/watch/iu.test(surface)).toBe(true);
     });
 
     it("binds the watch form to the watch primitive, not the wire stream's stream primitive", async () => {
@@ -427,10 +411,7 @@ describe.each(targets.map((target) => [target.id, target] as const))("target: %s
         };
 
         const { files, undeclared } = await generateSdk(spec, target);
-        const surface = Object.entries(files)
-            .filter(([path]) => !path.toLowerCase().includes("models"))
-            .map(([, contents]) => contents)
-            .join("\n");
+        const surface = joinedSources(files, { models: false });
 
         // Either the backend could not declare the model (reported), or the
         // surface must actually reference it — a model emitted and never used
@@ -458,16 +439,13 @@ describe.each(targets.map((target) => [target.id, target] as const))("target: %s
         };
 
         const { files, undeclared } = await generateSdk(spec, target);
-        const surface = Object.entries(files)
-            .filter(([path]) => !path.toLowerCase().includes("models"))
-            .map(([, contents]) => contents)
-            .join("\n");
+        const surface = joinedSources(files, { models: false });
 
         expect(undeclared).toStrictEqual([]);
         // The backend's own spelling: `ById` or `ByID`, whichever the models declare.
         expect(surface).toMatch(/\bUsersGetBy(?:Id|ID)Result\b/u);
         // Ruby has no parameter types, so its typed form is the projection call.
-        expect(surface).toMatch(target.id === "ruby" ? /LunoraApi\.wire_args\(args/u : /\bUsersGetBy(?:Id|ID)Args\b/u);
+        expect(surface).toMatch(target.id === "ruby" ? /Lunora\.wire_args\(args/u : /\bUsersGetBy(?:Id|ID)Args\b/u);
     });
 
     it("is deterministic — a second run is byte-identical", async () => {
@@ -553,10 +531,7 @@ describe.each(targets.map((target) => [target.id, target] as const))("target: %s
         };
 
         const { files, unrepresentable: reported } = await generateSdk(unrepresentable, target);
-        const surface = Object.entries(files)
-            .filter(([path]) => !path.toLowerCase().includes("models"))
-            .map(([, contents]) => contents)
-            .join("\n");
+        const surface = joinedSources(files, { models: false });
 
         // The function is reported as carrying an unrepresentable type...
         expect(reported).toContain("wallet:credit");

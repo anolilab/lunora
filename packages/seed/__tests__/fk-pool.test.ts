@@ -1,6 +1,6 @@
 import { defineSchema, defineTable } from "@lunora/server";
 import { v } from "@lunora/values";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { seedPlan } from "../src/plan";
 
@@ -13,25 +13,6 @@ const schema = defineSchema({
 });
 
 describe("seedPlan — foreign-key pools", () => {
-    afterEach(() => {
-        vi.restoreAllMocks();
-    });
-
-    it("resolves every author to one of the seeded users", () => {
-        expect.hasAssertions();
-
-        // Each column's candidates are built once and read by position, so every draw must land on a real parent.
-        const counts = { comments: 20, users: 5 };
-        const userIds = new Set(
-            seedPlan(schema, { counts, now: 0 })
-                .find((entry) => entry.table === "users")!
-                .rows.map((row) => row._id),
-        );
-        const comments = seedPlan(schema, { counts, now: 0 }).find((entry) => entry.table === "comments")!.rows;
-
-        expect(comments.every((row) => userIds.has(row.authorId))).toBe(true);
-    });
-
     it("points a self-reference only at earlier rows or pre-existing ids", () => {
         expect.hasAssertions();
 

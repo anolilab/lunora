@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 
 import type { AdminUsersClient, ImpersonationSessionLike } from "../core/admin-users";
 import {
@@ -15,36 +15,7 @@ import {
     userStatusLabel,
 } from "../core/admin-users";
 import { Card, Empty } from "./primitives";
-
-interface Controller<TState> {
-    destroy: () => void;
-    getState: () => TState;
-    subscribe: (onChange: () => void) => () => void;
-}
-
-/**
- * Bind a core controller for the life of the component — `useForm`'s seam, for a
- * controller that is not a form. Created once, so a re-render keeps what it holds.
- */
-const useController = <TState, TController extends Controller<TState>>(factory: () => Controller<TState> & TController): [TState, TController] => {
-    const [controller] = useState(factory);
-    const state = useSyncExternalStore(controller.subscribe, controller.getState, controller.getState);
-
-    useEffect(() => controller.destroy, [controller]);
-
-    return [state, controller];
-};
-
-/** Read the latest prop from inside a controller built once. */
-const useLatest = <T,>(value: T): { readonly current: T } => {
-    const ref = useRef(value);
-
-    useEffect(() => {
-        ref.current = value;
-    }, [value]);
-
-    return ref;
-};
+import { useController, useLatest } from "./use-form";
 
 interface AdminUsersProps {
     /** better-auth's `authClient.admin` — `createAuthClient({ plugins: [adminClient()] }).admin`. */

@@ -22,7 +22,7 @@ describe("dialect", () => {
 
     describe("sqlAffinityForKind", () => {
         it("maps validator kinds to SQLite affinities", () => {
-            expect.assertions(7);
+            expect.assertions(12);
 
             expect(sqlAffinityForKind("boolean")).toBe("INTEGER");
             expect(sqlAffinityForKind("bytes")).toBe("BLOB");
@@ -30,6 +30,12 @@ describe("dialect", () => {
             expect(sqlAffinityForKind("timestamp")).toBe("REAL");
             expect(sqlAffinityForKind("date")).toBe("REAL");
             expect(sqlAffinityForKind("string")).toBe("TEXT");
+            expect(sqlAffinityForKind("id")).toBe("TEXT");
+            expect(sqlAffinityForKind("literal")).toBe("TEXT");
+            // bigint is serialized as an order-preserving decimal string.
+            expect(sqlAffinityForKind("bigint")).toBe("TEXT");
+            expect(sqlAffinityForKind("object")).toBe("TEXT");
+            expect(sqlAffinityForKind("union")).toBe("TEXT");
             // bigint/object/array/union/any/undefined all fall through to TEXT so
             // a numeric affinity can never corrupt a numeric-looking string.
             expect(sqlAffinityForKind(undefined)).toBe("TEXT");

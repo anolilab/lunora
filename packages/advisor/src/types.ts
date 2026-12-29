@@ -93,9 +93,7 @@ export type Category = "PERFORMANCE" | "SCHEMA" | "SECURITY";
  * catches a problem _before_ it ships. This is the edge Lunora has over a
  * live-DB-only advisor like Supabase's.
  *
- * `runtime` needs observed signal from a running shard (full-scan attribution,
- * function call stats). Added in a later slice; the context grows optional
- * fields the runtime lints read.
+ * `runtime` lints read observed signal from a running shard.
  */
 export type LintSource = "runtime" | "static";
 
@@ -158,10 +156,14 @@ export interface AdvisorModule {
     tables: ReadonlyArray<string>;
 }
 
-/**
- * Everything a lint may inspect. Static lints read only {@link LintContext.schema};
- * runtime lints will additionally read observed-signal fields added here later.
- */
+/** The observed-signal arrays of {@link LintContext} that the runtime lints read. */
+export interface AnalyticsRuntimeMetrics {
+    indexHits: AdvisorIndexHit[];
+    shardTraffic: AdvisorShardTraffic[];
+    tableScans: AdvisorTableScan[];
+}
+
+/** Everything a lint may inspect. */
 export interface LintContext {
     /**
      * `httpRoute.<verb>("/admin/…")` routes on admin/privileged-looking paths and

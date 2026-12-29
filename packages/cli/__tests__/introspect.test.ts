@@ -1,11 +1,11 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { DiagnosticCategory, Project, SyntaxKind } from "ts-morph";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { dialectFromUrl, loadDriver } from "../src/commands/introspect/connect";
+import { connect, dialectFromUrl, loadDriver } from "../src/commands/introspect/connect";
 import { emitIntrospection, identifierFor, indexedColumns } from "../src/commands/introspect/emit";
 import { runIntrospectCommand } from "../src/commands/introspect/handler";
 import { planMerge } from "../src/commands/introspect/merge";
@@ -228,15 +228,7 @@ describe("emitIntrospection — hostile catalog identifiers", () => {
         ],
     };
 
-    /*
-     * 60s, not the 30s default. This builds a full TypeScript program per emitted
-     * file — three `new Project()` + `getPreEmitDiagnostics()` round trips, which
-     * loads the default libs and runs the real checker each time. That is ~290ms
-     * on an idle machine and ~1.3s under v8 coverage, but CI's node-22.15 leg runs
-     * `test:affected:coverage` over 74 files concurrently, and under that
-     * contention it reproducibly blew past 30s while the no-coverage leg
-     * (node-24.11) passed. The assertion is unchanged; only the budget is.
-     */
+    // Each emitted file builds a full TypeScript program, too slow for the 30s default under coverage.
     it("emits syntactically valid TypeScript even when every identifier is hostile", () => {
         // schema.ts plus one procedure module per table.
         expect.assertions(3);
@@ -535,7 +527,7 @@ describe("emitIntrospection — dialect handling", () => {
 
         const procedures = emitIntrospection(mysql, emitOptions).files.find((file) => file.path === "events.ts")?.contents ?? "";
 
-        // `datetime` is MySQL-only; under the old hardcoded Postgres map it silently became `v.any()`.
+        // `datetime` is MySQL-only, so only the MySQL type map knows it.
         expect(procedures).toContain("created_at: v.timestamp(),");
         expect(procedures).not.toContain("created_at: v.any(),");
     });
@@ -622,7 +614,7 @@ describe("readDatabase", () => {
             return [{ column_name: "id", table_name: "users" }];
         }
 
-        if (sql.includes("FOREIGN KEY")) {
+        if (sql.includes("contype = 'f'")) {
             return [{ column_name: "author_id", foreign_column: "id", foreign_table: "users", table_name: "posts" }];
         }
 
@@ -643,6 +635,27 @@ describe("readDatabase", () => {
         expect(result.tables.find((table) => table.name === "posts")?.columns[0]?.references).toEqual({ column: "id", table: "users" });
         // A composite index keeps its column order.
         expect(result.tables.find((table) => table.name === "posts")?.indexes).toEqual([{ columns: ["a", "b"], name: "posts_ab", unique: false }]);
+    });
+
+    it("reads Postgres foreign keys from pg_constraint so same-named keys on two tables cannot cross-match", async () => {
+        expect.assertions(2);
+
+        const seen: string[] = [];
+
+        await readDatabase(
+            async (sql) => {
+                seen.push(sql);
+
+                return [];
+            },
+            "postgres",
+            "public",
+        );
+
+        const foreignKeys = seen.find((sql) => sql.includes("contype = 'f'")) ?? "";
+
+        expect(foreignKeys).toContain("pg_constraint");
+        expect(foreignKeys).not.toContain("constraint_name");
     });
 
     it("never issues a write — every query is a read against information_schema/pg_catalog", async () => {
@@ -681,6 +694,32 @@ describe("dialectFromUrl", () => {
     });
 });
 
+describe("connect (mysql)", () => {
+    let projectRoot: string;
+
+    afterEach(() => {
+        rmSync(projectRoot, { force: true, recursive: true });
+    });
+
+    it("refuses a URL naming no database before opening a socket", async () => {
+        expect.assertions(2);
+
+        projectRoot = mkdtempSync(join(tmpdir(), "lunora-introspect-mysql-"));
+        mkdirSync(join(projectRoot, "node_modules", "mysql2"), { recursive: true });
+        writeFileSync(join(projectRoot, "node_modules", "mysql2", "package.json"), JSON.stringify({ main: "index.js", name: "mysql2" }), "utf8");
+        writeFileSync(
+            join(projectRoot, "node_modules", "mysql2", "promise.js"),
+            "globalThis.mysqlOpened = 0; module.exports = { createConnection: async () => { globalThis.mysqlOpened += 1; return { end: async () => {} }; } };",
+            "utf8",
+        );
+        writeFileSync(join(projectRoot, "node_modules", "mysql2", "index.js"), "", "utf8");
+
+        await expect(connect("mysql://localhost", "mysql", undefined, projectRoot)).rejects.toThrow("must name a database");
+
+        expect((globalThis as { mysqlOpened?: number }).mysqlOpened ?? 0).toBe(0);
+    });
+});
+
 describe("loadDriver", () => {
     let projectRoot: string;
 
@@ -698,11 +737,4 @@ describe("loadDriver", () => {
 
         expect(() => loadDriver("this-module-does-not-exist", "pg", projectRoot)).toThrow("yarn add -D pg");
     });
-
-    // The "detection itself fails" branch (falls back to the
-    // `<your-package-manager> add -D …` placeholder) isn't reachable from this
-    // suite: `detectPackageManager`'s last resort is "first manager installed
-    // on PATH", and this repo's own sandbox always has pnpm on PATH — see
-    // `detect-package-manager.test.ts`'s equivalent note. Covered at the
-    // `formatUpdateNotice` unit level instead (`update-notifier.test.ts`).
 });

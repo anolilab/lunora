@@ -82,9 +82,10 @@ describe("window functions", () => {
 
 describe("window expression → select / qualify", () => {
     it("as() aliases the expression", () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         expect(fn.rowNumber().over({ partitionBy: "region" }).as("rk").text).toBe("ROW_NUMBER() OVER (PARTITION BY region) AS rk");
+        expect(fn.rowNumber().over().as("rk$1").text).toBe("ROW_NUMBER() OVER () AS rk$1");
     });
 
     it("as() rejects a non-identifier alias", () => {

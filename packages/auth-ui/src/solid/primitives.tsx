@@ -254,11 +254,16 @@ const Skeleton = (props: { rows?: number }): JSX.Element => (
  * children presentational — the visible "or" is dropped from the accessibility
  * tree, and naming the separator is the only way to get it back.
  */
-const AuthDivider = (props: { label?: string }): JSX.Element => (
-    <div aria-label={props.label ?? "or"} class="lunora-auth-divider" role="separator">
-        <span class="lunora-auth-divider__label">{props.label ?? "or"}</span>
-    </div>
-);
+const AuthDivider = (props: { label?: string }): JSX.Element => {
+    const { localization } = useAuthUI();
+    const label = (): string => props.label ?? localization.or;
+
+    return (
+        <div aria-label={label()} class="lunora-auth-divider" role="separator">
+            <span class="lunora-auth-divider__label">{label()}</span>
+        </div>
+    );
+};
 
 /**
  * The live requirement checklist under a password field.

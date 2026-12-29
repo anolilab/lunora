@@ -20,11 +20,7 @@ import type { ShardNamespaceLike } from "../src/resolve-shard";
 
 const TOTAL_ROWS = 1000;
 
-interface ShardStub {
-    namespace: ShardNamespaceLike;
-}
-
-const makeShardStub = (): ShardStub => {
+const makeShardStub = (): ShardNamespaceLike => {
     const stub = {
         async fetch(): Promise<Response> {
             // Mirror the shape `runShardImport` returns: `{ inserted, errors,
@@ -34,12 +30,10 @@ const makeShardStub = (): ShardStub => {
     };
 
     return {
-        namespace: {
-            get: () => stub,
-            getByName: () => stub,
-            idFromName: (name) => {
-                return { __name: name };
-            },
+        get: () => stub,
+        getByName: () => stub,
+        idFromName: (name) => {
+            return { __name: name };
         },
     };
 };
@@ -67,13 +61,12 @@ interface ImportSetup {
 }
 
 const buildSetup = (shardCount: number): ImportSetup => {
-    const stub = makeShardStub();
     const shardKeys = Array.from({ length: shardCount }, (_, index) => `s${String(index)}`);
 
     return {
         batches: buildBatches(shardCount),
         coordinator: createQueryCoordinator({ registry: createStaticShardRegistry({ todos: shardKeys }) }),
-        namespace: stub.namespace,
+        namespace: makeShardStub(),
     };
 };
 

@@ -200,4 +200,4 @@ const providerOf = <T>(context: Context<T>): ContextProvider<T> => {
 };
 
 export type { Disposer, SolidChildren, SolidElement };
-export { isSolid2, onMounted, providerOf, trackedEffect };
+export { onMounted, providerOf, trackedEffect };

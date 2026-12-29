@@ -97,14 +97,11 @@ export const memoryFiles = (): MemoryFiles => {
     };
 };
 
-/**
- * A data port over per-table row counts. Each erase batch clears up to 100 rows
- * from every table, as a real port would, and `remaining` reports what is left.
- */
 /** The key of a file an export run wrote, which sits under the request id and then the run id. */
 export const exportFileOf = (files: MemoryFiles, requestId: string, name: string): string =>
     [...files.files.keys()].find((key) => key.startsWith(`${requestId}/`) && key.endsWith(`/${name}`)) ?? `${requestId}/<no ${name}>`;
 
+/** A data port over per-table row counts. Each erase batch clears up to 100 rows from every table; `remaining` reports what is left. */
 export const memoryData = (initial: Readonly<Record<string, number>> = {}): DataPort & { rows: Record<string, number> } => {
     const rows: Record<string, number> = { ...initial };
 
@@ -122,6 +119,23 @@ export const memoryData = (initial: Readonly<Record<string, number>> = {}): Data
         },
         remaining: async (dataset: Dataset) => Object.fromEntries(dataset.tableNames.map((table) => [table, rows[table] ?? 0])),
         rows,
+    };
+};
+
+/** A request store that also keeps the detail of every event written to it. */
+export const recordingStore = (): { details: string[]; store: ReturnType<typeof memoryRequests> } => {
+    const store = memoryRequests();
+    const details: string[] = [];
+
+    return {
+        details,
+        store: {
+            ...store,
+            addEvent: async (requestId: string, at: Date, kind: string, detail?: string) => {
+                details.push(detail ?? "");
+                await store.addEvent(requestId, at, kind, detail);
+            },
+        },
     };
 };
 

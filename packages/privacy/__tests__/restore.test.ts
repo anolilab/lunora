@@ -226,22 +226,6 @@ describe("restore", () => {
         expect(tombstones.stored.has(key)).toBe(true);
     });
 
-    it("keeps the raw subject id on a request whose erasure failed, so an operator can retry it", async () => {
-        const failing: TombstonePort = {
-            add: async () => {
-                throw new Error("tombstone store unavailable");
-            },
-            erasedAt: async () => undefined,
-            list: async () => new Map(),
-        };
-        const { privacy, runErasureWorkflow, store } = build(failing);
-        const opened = await privacy.requestErasure();
-
-        await runErasureWorkflow(opened.id);
-
-        expect(store.rows.get(opened.id)?.subjectId).toBe("u1");
-    });
-
     it("fails an erasure whose tombstone store goes down after the first write, and lets an operator retry it", async () => {
         const memory = memoryTombstones();
         // The first write succeeds; the store is down from completion on, so the failure's own write fails too.
@@ -286,6 +270,8 @@ describe("restore", () => {
         await runErasureWorkflow(opened.id);
 
         expect(store.rows.get(opened.id)?.status).toBe("failed");
+        // The raw id stays, so an operator can retry the request.
+        expect(store.rows.get(opened.id)?.subjectId).toBe("u1");
         expect(store.events).not.toContain(`${opened.id}:completed`);
         // The tombstone goes first, so a store that cannot take it stops the erasure before any row goes.
         expect(rows.tasks).toBe(150);

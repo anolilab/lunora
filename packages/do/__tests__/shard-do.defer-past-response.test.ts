@@ -41,12 +41,11 @@ describe("shardDO.deferPastResponse", () => {
         const shard = new DeferShard(state, {});
 
         let settled = false;
-        const work = new Promise<void>((resolve) => {
-            setTimeout(() => {
-                settled = true;
-                resolve();
-            }, 5);
-        });
+        const gate = Promise.withResolvers<undefined>();
+        const work = (async () => {
+            await gate.promise;
+            settled = true;
+        })();
 
         await shard.drive(work);
 
@@ -55,28 +54,36 @@ describe("shardDO.deferPastResponse", () => {
         expect(settled).toBe(false);
         expect(deferred).toHaveLength(1);
 
+        gate.resolve(undefined);
         await work;
 
         expect(settled).toBe(true);
     });
 
     it("awaits inline when the host cannot defer", async () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         // No `waitUntil` on the state. Silently dropping the work here would make
         // an un-flushed delete queue look like correct behaviour under test.
         const shard = new DeferShard(baseState(), {});
 
-        let settled = false;
-        const work = new Promise<void>((resolve) => {
-            setTimeout(() => {
-                settled = true;
-                resolve();
-            }, 5);
+        let returned = false;
+        const gate = Promise.withResolvers<undefined>();
+        const driving = (async () => {
+            await shard.drive(gate.promise);
+            returned = true;
+        })();
+
+        // `setImmediate` runs after the microtask queue has drained, so a `drive` that did not await the work has returned by now.
+        await new Promise((resolve) => {
+            setImmediate(resolve);
         });
 
-        await shard.drive(work);
+        expect(returned).toBe(false);
 
-        expect(settled).toBe(true);
+        gate.resolve(undefined);
+        await driving;
+
+        expect(returned).toBe(true);
     });
 });

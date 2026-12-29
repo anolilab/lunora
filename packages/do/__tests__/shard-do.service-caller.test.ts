@@ -2,10 +2,10 @@ import { runShardMigrations } from "@lunora/shard-engine";
 import { describe, expect, it } from "vitest";
 
 import { CALLER_HEADER, encodeCallerHeader } from "../../../shared/service-call-token";
-import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import messagesSchema from "./_helpers/messages-schema";
 import createSqliteExec from "./_helpers/node-sqlite";
+import makeState from "./_helpers/shard-state";
 
 /**
  * The worker verifies a service-call token and forwards `x-lunora-caller` plus the token id as the
@@ -87,16 +87,6 @@ class CallerShard extends ShardDO {
         return functionPath === "messages:list";
     }
 }
-
-const makeState = (database: ReturnType<typeof createSqliteExec>): ShardDOState => {
-    return {
-        acceptWebSocket() {},
-        getWebSockets() {
-            return [];
-        },
-        storage: { sql: database.sql as unknown as ShardDOState["storage"]["sql"] },
-    };
-};
 
 interface CallOptions {
     app?: string;

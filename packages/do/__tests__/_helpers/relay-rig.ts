@@ -62,7 +62,12 @@ class RelaySocket {
 
     /** Resolve once `count` frames for `id` match, in the order they arrived. */
     public async until(id: string, match: (frame: Frame) => boolean, count = 1): Promise<Frame[]> {
-        const found = (): Frame[] => this.frames.filter((frame) => frame.id === id && match(frame));
+        return this.untilFrames((frame) => frame.id === id && match(frame), count);
+    }
+
+    /** As {@link RelaySocket.until}, for frames that carry no id, such as whispers. */
+    public async untilFrames(match: (frame: Frame) => boolean, count = 1): Promise<Frame[]> {
+        const found = (): Frame[] => this.frames.filter((frame) => match(frame));
 
         if (found().length < count) {
             await new Promise<void>((resolve) => {

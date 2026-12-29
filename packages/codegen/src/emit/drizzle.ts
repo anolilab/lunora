@@ -4,8 +4,6 @@ import { SCHEMA_MODULE_PATH } from "./data-model";
 import { rebaseRelativeQualifiers } from "./qualifiers";
 import { assertIdentifier, assertPropertyIdentifier, baseSpecifiers, GENERATED_HEADER, renderObjectKey, unwrapOptional, validatorToType } from "./shared";
 
-// ─── Drizzle schema emission ─────────────────────────────────────────────────
-
 interface DrizzleColumn {
     /** Drizzle column constructor: "text" | "integer" | "real" | "blob". */
     builder: "blob" | "integer" | "real" | "text";
@@ -53,9 +51,6 @@ const validatorToDrizzleColumn = (validator: ValidatorIR): DrizzleColumn => {
             // `~standard.types.output`, so `Doc_*` sees the real shape.
             return { builder: "text", notNull: true, typeAnnotation: validatorToType(validator, "output") };
         }
-        case "id": {
-            return { builder: "text", notNull: true };
-        }
         case "literal": {
             const value = validator.literalValue ?? "";
 
@@ -80,9 +75,6 @@ const validatorToDrizzleColumn = (validator: ValidatorIR): DrizzleColumn => {
 
             return { builder: "real", notNull: true };
         }
-        case "null": {
-            return { builder: "text", notNull: true };
-        }
         case "number": {
             return { builder: "real", notNull: true };
         }
@@ -90,10 +82,6 @@ const validatorToDrizzleColumn = (validator: ValidatorIR): DrizzleColumn => {
             const inner = validator.inner ? validatorToDrizzleColumn(validator.inner) : { builder: "text" as const, notNull: false };
 
             return { ...inner, notNull: false };
-        }
-        case "storage":
-        case "string": {
-            return { builder: "text", notNull: true };
         }
         default: {
             return { builder: "text", notNull: true };
@@ -153,18 +141,8 @@ const renderDrizzleColumn = (name: string, validator: ValidatorIR, knownTables: 
 };
 
 const renderIndexEntry = (index: IndexIR): string => {
-    // An index NAME may legitimately be a non-identifier — `emitDataModel` says so
-    // and emits `"by-author"` into its union, and `.searchIndex("search-body")`
-    // ships today. This renderer used to `assertIdentifier` it, so `.index("by-author")`
-    // died with an INTERNAL error naming no file and no line while its sibling
-    // index kinds accepted the same spelling. Render it safely instead: a quoted
-    // object key and a JSON-escaped literal, which is what closes the injection
-    // vector without rejecting a hyphen.
-    //
-    // Each FIELD stays asserted — it is spliced as a bare `t.<field>` column
-    // accessor, where there is nothing to quote. `assertTopLevelIndexField` gives
-    // the nested-path case a located diagnostic upstream; this remains the
-    // backstop for anything that reaches here another way.
+    // An index NAME may be a non-identifier (`by-author`), so it is rendered as a quoted key and a JSON-escaped
+    // literal. Each FIELD stays asserted: it is spliced as a bare `t.<field>` accessor.
     const constructor = index.unique ? "uniqueIndex" : "index";
     const fields = index.fields
         .map((field) => {

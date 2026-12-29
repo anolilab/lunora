@@ -97,8 +97,6 @@ class WindowFunction {
     }
 }
 
-const windowFunction = (callText: string): WindowFunction => new WindowFunction(callText);
-
 /**
  * Window-function builders. Each returns a {@link WindowFunction}; chain
  * `.over(...)` to bind the window.
@@ -110,37 +108,38 @@ const windowFunction = (callText: string): WindowFunction => new WindowFunction(
 // eslint-disable-next-line unicorn/prevent-abbreviations -- `fn` is the deliberate public DX name (fn.rowNumber(), fn.sum(...)).
 const fn = {
     /** `AVG(column) OVER (...)`. */
-    avg: (column: Sql | string): WindowFunction => windowFunction(`AVG(${toText(column)})`),
+    avg: (column: Sql | string): WindowFunction => new WindowFunction(`AVG(${toText(column)})`),
     /** `COUNT(column) OVER (...)` — omit the column for `COUNT(*)`. */
-    count: (column?: Sql | string): WindowFunction => windowFunction(`COUNT(${column === undefined ? "*" : toText(column)})`),
+    count: (column?: Sql | string): WindowFunction => new WindowFunction(`COUNT(${column === undefined ? "*" : toText(column)})`),
     /** `CUME_DIST() OVER (...)`. */
-    cumeDist: (): WindowFunction => windowFunction("CUME_DIST()"),
+    cumeDist: (): WindowFunction => new WindowFunction("CUME_DIST()"),
     /** `DENSE_RANK() OVER (...)`. */
-    denseRank: (): WindowFunction => windowFunction("DENSE_RANK()"),
+    denseRank: (): WindowFunction => new WindowFunction("DENSE_RANK()"),
     /** `FIRST_VALUE(column) OVER (...)`. */
-    firstValue: (column: Sql | string): WindowFunction => windowFunction(`FIRST_VALUE(${toText(column)})`),
+    firstValue: (column: Sql | string): WindowFunction => new WindowFunction(`FIRST_VALUE(${toText(column)})`),
     /** `LAG(column[, offset[, default]]) OVER (...)`. */
-    lag: (column: Sql | string, offset?: number, fallback?: unknown): WindowFunction => windowFunction(`LAG(${offsetArguments(column, offset, fallback)})`),
+    lag: (column: Sql | string, offset?: number, fallback?: unknown): WindowFunction => new WindowFunction(`LAG(${offsetArguments(column, offset, fallback)})`),
     /** `LAST_VALUE(column) OVER (...)`. */
-    lastValue: (column: Sql | string): WindowFunction => windowFunction(`LAST_VALUE(${toText(column)})`),
+    lastValue: (column: Sql | string): WindowFunction => new WindowFunction(`LAST_VALUE(${toText(column)})`),
     /** `LEAD(column[, offset[, default]]) OVER (...)`. */
-    lead: (column: Sql | string, offset?: number, fallback?: unknown): WindowFunction => windowFunction(`LEAD(${offsetArguments(column, offset, fallback)})`),
+    lead: (column: Sql | string, offset?: number, fallback?: unknown): WindowFunction =>
+        new WindowFunction(`LEAD(${offsetArguments(column, offset, fallback)})`),
     /** `MAX(column) OVER (...)`. */
-    max: (column: Sql | string): WindowFunction => windowFunction(`MAX(${toText(column)})`),
+    max: (column: Sql | string): WindowFunction => new WindowFunction(`MAX(${toText(column)})`),
     /** `MIN(column) OVER (...)`. */
-    min: (column: Sql | string): WindowFunction => windowFunction(`MIN(${toText(column)})`),
+    min: (column: Sql | string): WindowFunction => new WindowFunction(`MIN(${toText(column)})`),
     /** `NTH_VALUE(column, n) OVER (...)`. */
-    nthValue: (column: Sql | string, n: number): WindowFunction => windowFunction(`NTH_VALUE(${toText(column)}, ${lit(n)})`),
+    nthValue: (column: Sql | string, n: number): WindowFunction => new WindowFunction(`NTH_VALUE(${toText(column)}, ${lit(n)})`),
     /** `NTILE(buckets) OVER (...)`. */
-    ntile: (buckets: number): WindowFunction => windowFunction(`NTILE(${lit(buckets)})`),
+    ntile: (buckets: number): WindowFunction => new WindowFunction(`NTILE(${lit(buckets)})`),
     /** `PERCENT_RANK() OVER (...)`. */
-    percentRank: (): WindowFunction => windowFunction("PERCENT_RANK()"),
+    percentRank: (): WindowFunction => new WindowFunction("PERCENT_RANK()"),
     /** `RANK() OVER (...)`. */
-    rank: (): WindowFunction => windowFunction("RANK()"),
+    rank: (): WindowFunction => new WindowFunction("RANK()"),
     /** `ROW_NUMBER() OVER (...)`. */
-    rowNumber: (): WindowFunction => windowFunction("ROW_NUMBER()"),
+    rowNumber: (): WindowFunction => new WindowFunction("ROW_NUMBER()"),
     /** `SUM(column) OVER (...)`. */
-    sum: (column: Sql | string): WindowFunction => windowFunction(`SUM(${toText(column)})`),
+    sum: (column: Sql | string): WindowFunction => new WindowFunction(`SUM(${toText(column)})`),
 };
 
 export { fn, WindowFunction };

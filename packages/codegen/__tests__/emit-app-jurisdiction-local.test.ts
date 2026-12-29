@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import type { Plugin } from "esbuild";
 import { build } from "esbuild";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -12,6 +11,7 @@ import { resetAppJurisdiction } from "../../../shared/app-jurisdiction";
 import { resetJurisdictionPinState } from "../../../shared/jurisdiction-pin";
 import { createShardClient } from "../../runtime/src/shard-client";
 import { emitApp } from "../src/emit-app";
+import stubPlugin from "./_helpers/stub-plugin";
 import baseOptions from "./emit-app-options";
 
 /**
@@ -32,19 +32,6 @@ const STUBS: Record<string, string> = {
     "./shard.js": "export const createShardDO = () => class ShardDO {};",
 };
 
-/** Serves the generated app's sibling modules from `modules`; `resolveDir` lets a stub import the runtime. */
-const stubsFor = (modules: Record<string, string>): Plugin => {
-    return {
-        name: "generated-app-stubs",
-        setup(pluginBuild) {
-            pluginBuild.onResolve({ filter: /.*/ }, (arguments_) => (arguments_.path in modules ? { namespace: "stub", path: arguments_.path } : undefined));
-            pluginBuild.onLoad({ filter: /.*/, namespace: "stub" }, (arguments_) => {
-                return { contents: modules[arguments_.path], loader: "js", resolveDir: scratch };
-            });
-        },
-    };
-};
-
 // eslint-disable-next-line vitest/require-top-level-describe -- every describe here bundles into `scratch`, so it goes once they all finish
 afterAll(() => {
     rmSync(scratch, { force: true, recursive: true });
@@ -62,7 +49,7 @@ const load = async (source: string, overrides: Record<string, string> = {}): Pro
         logLevel: "silent",
         outfile,
         platform: "node",
-        plugins: [stubsFor({ ...STUBS, ...overrides })],
+        plugins: [stubPlugin({ ...STUBS, ...overrides }, scratch)],
         stdin: { contents: source, loader: "ts", resolveDir: scratch },
     });
 

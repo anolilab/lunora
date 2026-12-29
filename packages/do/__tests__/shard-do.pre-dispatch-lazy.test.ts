@@ -41,10 +41,6 @@ class LazyPaidShard extends ShardDO {
                 this.releaseSlowPreparation = resolve;
             });
         }
-
-        if (functionPath === "posts:premium") {
-            this.releaseSlowPreparation?.();
-        }
     }
 }
 

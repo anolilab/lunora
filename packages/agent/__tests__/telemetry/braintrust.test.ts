@@ -1,4 +1,4 @@
-import { generateText, simulateReadableStream, streamText } from "ai";
+import { generateText, streamText } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
@@ -6,15 +6,7 @@ import { defineAgent } from "../../src/define-agent";
 import { createAgentGenerate, createStreamGenerate } from "../../src/generate";
 import type { BraintrustLike, BraintrustSpan } from "../../src/telemetry/braintrust";
 import { braintrustTelemetry } from "../../src/telemetry/braintrust";
-import { drain, generatingModel, reportedUsage, streamingModel, withTelemetry } from "./model-fixtures";
-
-/**
- * The ai@7 `Telemetry` event shapes are broad and churn across patch releases;
- * the tool cases intentionally pass minimal fixtures to exercise the
- * integration's defensive partial-field reads. `evt` widens a fixture to the
- * callback's event type without fabricating every unrelated field.
- */
-const evt = (fixture: Record<string, unknown>): never => fixture as unknown as never;
+import { drain, evt, failedGenerateModel, failedStreamModel, generatingModel, reportedUsage, streamingModel, withTelemetry } from "./model-fixtures";
 
 /** Run `end` once `result` settles, either way — a detached observer, never awaited. */
 const finishWhenSettled = (result: unknown, end: () => void): void => {
@@ -133,6 +125,7 @@ describe(braintrustTelemetry, () => {
         await allEnded(calls);
 
         expect(result.text).toBe("answer");
+        expect(calls).toHaveLength(1);
         expect(calls[0]?.args).toStrictEqual({ name: "support", type: "llm" });
         // Usage is read off the SDK's NORMALIZED end event; a LanguageModelV4
         // provider reports `{ inputTokens: { total } }`, which a flat reader over
@@ -219,15 +212,6 @@ describe(braintrustTelemetry, () => {
 
         expect(merged(calls[0] as TracedCall).metrics).toStrictEqual({ tokens: 15 });
         expect(merged(calls[0] as TracedCall).metadata).toStrictEqual({ "lunora.usage.status": "unavailable" });
-    });
-
-    it("returns execute()'s value to the caller without waiting for the span to close", async () => {
-        const { calls, logger } = fakeBraintrust();
-
-        const result = await generateText({ model: generatingModel(), prompt: "hi", telemetry: withTelemetry(braintrustTelemetry({ logger })) });
-
-        expect(result.text).toBe("answer");
-        expect(calls).toHaveLength(1);
     });
 
     it("logs an error on a stream that dies mid-way", async () => {
@@ -445,15 +429,7 @@ describe(braintrustTelemetry, () => {
 
         // A provider that bills the attempt and then finishes with `error`: the agent's
         // turn seam fails it in-band, so the call rejects with the billed usage attached.
-        const model = new MockLanguageModelV4({
-            doGenerate: () =>
-                Promise.resolve({
-                    content: [],
-                    finishReason: { raw: "length", unified: "error" },
-                    usage: reportedUsage({ input: 2, output: 1 }),
-                    warnings: [],
-                }),
-        });
+        const model = failedGenerateModel();
 
         await expect(
             createAgentGenerate(
@@ -474,14 +450,7 @@ describe(braintrustTelemetry, () => {
     it("logs the usage a streamed attempt that fails in-band was billed", async () => {
         const { calls, logger } = fakeBraintrust();
 
-        const model = new MockLanguageModelV4({
-            doStream: () =>
-                Promise.resolve({
-                    stream: simulateReadableStream({
-                        chunks: [{ finishReason: { raw: "length", unified: "error" }, type: "finish", usage: reportedUsage({ input: 2, output: 1 }) }],
-                    }),
-                }),
-        });
+        const model = failedStreamModel();
 
         await expect(
             createStreamGenerate(defineAgent({ model, telemetry: withTelemetry(braintrustTelemetry({ logger })) }), {})(
@@ -497,19 +466,5 @@ describe(braintrustTelemetry, () => {
         expect(llmSpans).toHaveLength(1);
         expect(merged(llmSpans[0] as TracedCall).metrics).toStrictEqual({ completion_tokens: 1, prompt_tokens: 2, tokens: 3 });
         expect(merged(llmSpans[0] as TracedCall).error).toBe("the model call ended with an error");
-    });
-
-    it("passes the caller's logger through (dependency injection)", async () => {
-        const traced = vi.fn<(callback: (span: BraintrustSpan) => unknown) => unknown>((callback) => callback({ log: () => undefined }));
-        const logger = { traced } as unknown as BraintrustLike;
-
-        await braintrustTelemetry({ logger }).executeTool?.({
-            callId: "c",
-            execute: () => Promise.resolve("x"),
-            toolCall: evt({ toolName: "t" }),
-            toolCallId: "tc",
-        });
-
-        expect(traced).toHaveBeenCalledTimes(1);
     });
 });

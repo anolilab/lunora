@@ -348,8 +348,7 @@ export const listPresent = query
  *
  *   - `{}` — up to {@link SWEEP_BATCH} expired rows of every tenant and room.
  *   - `{ roomId }` — up to {@link SWEEP_BATCH} expired rows of that room in every
- *     tenant: the shape crons written before rooms were tenant-scoped pass, so
- *     they keep working until they are removed.
+ *     tenant.
  *   - `{ roomId, tenantId }` — every expired row of that one room (`""` is the
  *     app-wide tenant).
  *

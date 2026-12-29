@@ -2,29 +2,13 @@ import { render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { AuthClient, AuthResponse } from "../../src/core";
 import { AuthUIProvider, AuthView } from "../../src/react";
-
-const ok = <T,>(data: T = null as T): Promise<AuthResponse<T>> => Promise.resolve({ data, error: null });
+import { signInStubClient } from "../fake-client";
 
 const renderView = (view?: string, base?: string): void => {
     const nav = { navigate: vi.fn(), replace: vi.fn() };
-    const client = {
-        emailOtp: { sendVerificationOtp: vi.fn(() => ok()) },
-        requestPasswordReset: vi.fn(() => ok()),
-        resetPassword: vi.fn(() => ok()),
-        signIn: {
-            email: vi.fn(() => ok({ user: { email: "a@b.co" } })),
-            emailOtp: vi.fn(() => ok()),
-            magicLink: vi.fn(() => ok()),
-            social: vi.fn(() => ok()),
-        },
-        signUp: { email: vi.fn(() => ok()) },
-        twoFactor: { disable: vi.fn(), enable: vi.fn(), verifyOtp: vi.fn(), verifyTotp: vi.fn() },
-    } as unknown as AuthClient;
-
     const tree: ReactElement = (
-        <AuthUIProvider authClient={client} discover={false} nav={nav} redirects={{ afterSignIn: "/app" }} viewPaths={{ base }}>
+        <AuthUIProvider authClient={signInStubClient()} discover={false} nav={nav} redirects={{ afterSignIn: "/app" }} viewPaths={{ base }}>
             <AuthView view={view} />
         </AuthUIProvider>
     );
@@ -33,13 +17,11 @@ const renderView = (view?: string, base?: string): void => {
 };
 
 /**
- * `AuthView` dispatches the URL segment through a plain object literal, which
- * inherits `Object.prototype`. These segments name inherited members and must
- * still fall back to the sign-in card rather than invoking the inherited
- * member as a route renderer (plan 260).
+ * `AuthView` dispatches the URL segment through an object literal, so segments
+ * naming inherited `Object.prototype` members must still fall back to sign-in.
  */
 describe(AuthView, () => {
-    it('falls back to sign-in for "valueOf" (pre-fix: throws a TypeError)', () => {
+    it('falls back to sign-in for "valueOf"', () => {
         expect.assertions(1);
 
         renderView("valueOf");
@@ -47,7 +29,7 @@ describe(AuthView, () => {
         expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Sign in");
     });
 
-    it('falls back to sign-in for "constructor" (pre-fix: "Objects are not valid as a React child")', () => {
+    it('falls back to sign-in for "constructor"', () => {
         expect.assertions(1);
 
         renderView("constructor");
@@ -55,7 +37,7 @@ describe(AuthView, () => {
         expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Sign in");
     });
 
-    it('falls back to sign-in for "toString", and never renders "[object Undefined]" (pre-fix: it is the whole page)', () => {
+    it('falls back to sign-in for "toString", and never renders "[object Undefined]"', () => {
         expect.assertions(2);
 
         renderView("toString");
@@ -88,12 +70,7 @@ describe(AuthView, () => {
         expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Sign in");
     });
 
-    /**
-     * The mount this component documents. Every link it renders has to stay
-     * inside it — the cards used to link to root-level `/sign-up` and
-     * `/forgot-password`, which do not exist when the screens live under
-     * `/auth/:view`.
-     */
+    // The documented mount: every link the card renders has to stay inside it.
     it("keeps its links inside the configured mount", () => {
         expect.assertions(1);
 

@@ -7,11 +7,12 @@ import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 
+import { sha256Hex } from "../../../shared/hex";
 import { foldIdentifier } from "../../../shared/sql-identifier";
 import type { D1DatabaseLike } from "./d1-client";
 import { D1Client } from "./d1-client";
 import { d1Batch, d1Drizzle } from "./drizzle";
-import { firstDestructive, isTransactionControl, normalizeMigrationText, scanStatement, sha256Hex } from "./migration-runner";
+import { firstDestructive, isTransactionControl, normalizeMigrationText, scanStatement } from "./migration-runner";
 
 /**
  * Applies the multi-statement SQL files `lunora migrate generate` writes, one file at a time, recording each in

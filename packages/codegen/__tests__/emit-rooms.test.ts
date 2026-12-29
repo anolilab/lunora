@@ -57,17 +57,6 @@ describe("emitFunctions — LUNORA_ROOMS registry", () => {
         expect(emitted).toContain("registry[topic] = path;");
     });
 
-    it("makes the generated registry refuse two defineRoom registrations under one name", () => {
-        expect.assertions(2);
-
-        // The collision is detected when the generated registry loads: the room
-        // name only exists on the registered objects, not in the codegen IR.
-        const emitted = emitFunctions({ functions: [roomFunction] });
-
-        expect(emitted).toContain("room names must be unique");
-        expect(emitted).toContain("if (owner !== undefined && owner !== fn) {");
-    });
-
     it("types each room's message from its own registration", () => {
         expect.assertions(2);
 
@@ -80,8 +69,8 @@ describe("emitFunctions — LUNORA_ROOMS registry", () => {
     it("runs the emitted registry: each room topic maps to its path, an alias is one room, and a clash throws", () => {
         expect.assertions(3);
 
-        // Evaluate the emitted block, not a string match on it: transpile the registry
-        // and run it against a stubbed function table.
+        // The collision is detected when the registry loads (the room name only exists on the registered
+        // objects, not in the codegen IR), so transpile it and run it against a stubbed function table.
         const emitted = emitFunctions({ functions: [roomFunction] });
         const start = emitted.indexOf("export const LUNORA_ROOMS");
         const block = emitted.slice(start, emitted.indexOf("})();", start) + "})();".length);

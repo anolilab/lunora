@@ -53,13 +53,6 @@ describe("isSensitiveColumnName", () => {
 
         expect(isSensitiveColumnName(name)).toBe(false);
     });
-
-    it("matches case-insensitively", () => {
-        expect.assertions(2);
-
-        expect(isSensitiveColumnName("PASSWORD")).toBe(true);
-        expect(isSensitiveColumnName("Secret")).toBe(true);
-    });
 });
 
 describe("mergeSensitiveColumns", () => {

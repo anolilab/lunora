@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 
 import { Card, CardContent } from "../../components/ui/card";
 import { Checkbox } from "../../components/ui/checkbox";
+import { Icon } from "../../components/ui/icon";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import type { TFunction } from "../../i18n/i18n-context";
 import type { StorageReference } from "../../lib/admin";
@@ -32,18 +33,7 @@ const FolderRow = ({ colSpan, name, onEnter }: FolderRowProps): ReactElement => 
                     onClick={enter}
                     type="button"
                 >
-                    <svg
-                        aria-hidden="true"
-                        className="size-4 text-muted-foreground"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={1.6}
-                        viewBox="0 0 24 24"
-                    >
-                        <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
-                    </svg>
+                    <Icon className="size-4 text-muted-foreground" d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
                     {name}
                 </button>
             </TableCell>

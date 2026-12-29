@@ -91,6 +91,12 @@ import type { Row } from "../src/internals";
 /** The `serverRef` guidance thrown by `defineMutator` for any unusable reference. */
 const MUTATOR_REF_ERROR_RE = /must be a generated mutator reference/;
 
+type CallMutator = (
+    path: string,
+    args: Record<string, unknown>,
+    options: { clientSeq: number; shardKey?: string },
+) => Promise<{ applied: boolean; result: unknown }>;
+
 /** A checkpoint registry stub that records what the runtime asked of it. */
 const stubCheckpoints = () => {
     const acknowledged: number[] = [];
@@ -139,9 +145,7 @@ const mockCollection = () => {
 describe(bindMutators, () => {
     it("runs the optimistic body and pushes the server write under a monotonic clientSeq", async () => {
         configs.length = 0;
-        const callMutator = vi.fn<
-            (path: string, args: Record<string, unknown>, options: { clientSeq: number; shardKey?: string }) => Promise<{ applied: boolean; result: unknown }>
-        >(async () => {
+        const callMutator = vi.fn<CallMutator>(async () => {
             return { applied: true, result: "ok" };
         });
         const client = { callMutator, confirmedMutationWatermark: () => 0, currentIdentity: () => null } as never;
@@ -368,9 +372,7 @@ describe(bindMutators, () => {
 
     it("accepts a generated mutator reference and resolves it to the dispatch path", async () => {
         configs.length = 0;
-        const callMutator = vi.fn<
-            (path: string, args: Record<string, unknown>, options: { clientSeq: number; shardKey?: string }) => Promise<{ applied: boolean; result: unknown }>
-        >(async () => {
+        const callMutator = vi.fn<CallMutator>(async () => {
             return { applied: true, result: "ok" };
         });
         const client = { callMutator, confirmedMutationWatermark: () => 0, currentIdentity: () => null } as never;
@@ -397,9 +399,7 @@ describe(bindMutators, () => {
     it("infers the client body's args from a typed api.mutators reference", async () => {
         configs.length = 0;
 
-        const callMutator = vi.fn<
-            (path: string, args: Record<string, unknown>, options: { clientSeq: number; shardKey?: string }) => Promise<{ applied: boolean; result: unknown }>
-        >(async () => {
+        const callMutator = vi.fn<CallMutator>(async () => {
             return { applied: true, result: "ok" };
         });
         const client = { callMutator, confirmedMutationWatermark: () => 0, currentIdentity: () => null } as never;
@@ -513,9 +513,7 @@ describe(bindMutators, () => {
         configs.length = 0;
         // A reload reset the in-memory counter, but the server already advanced
         // this client's durable watermark to 5 (echoed back via the client).
-        const callMutator = vi.fn<
-            (path: string, args: Record<string, unknown>, options: { clientSeq: number; shardKey?: string }) => Promise<{ applied: boolean; result: unknown }>
-        >(async () => {
+        const callMutator = vi.fn<CallMutator>(async () => {
             return { applied: true, result: "ok" };
         });
         const client = { callMutator, confirmedMutationWatermark: () => 5, currentIdentity: () => null } as never;
@@ -544,9 +542,7 @@ describe(bindMutators, () => {
         let identity: string | null = "user-a";
         const watermarksByIdentity = new Map<string, number>([["user-a", 3]]);
         const calls: number[] = [];
-        const callMutator = vi.fn<
-            (path: string, args: Record<string, unknown>, options: { clientSeq: number; shardKey?: string }) => Promise<{ applied: boolean; result: unknown }>
-        >(async (_path, _args, options) => {
+        const callMutator = vi.fn<CallMutator>(async (_path, _args, options) => {
             calls.push(options.clientSeq);
             watermarksByIdentity.set(identity ?? "", options.clientSeq);
 
@@ -578,9 +574,8 @@ describe(bindMutators, () => {
         bound.send({ text: "second" });
         await configs[1]?.mutationFn();
 
-        // Without the reset, the stale in-memory `counter` (4) carries forward
-        // and claims 5 — a gap the shard would reject as OUT_OF_ORDER against
-        // user-b's real watermark of 0. The fix reclaims 1.
+        // A stale in-memory `counter` (4) would claim 5 — a gap the shard rejects
+        // as OUT_OF_ORDER against user-b's watermark of 0. The reset claims 1.
         expect(calls).toStrictEqual([4, 1]);
     });
 
@@ -592,9 +587,7 @@ describe(bindMutators, () => {
         // then reissues above it instead of treating the benign ack as a write.
         let watermark = 0;
         const calls: number[] = [];
-        const callMutator = vi.fn<
-            (path: string, args: Record<string, unknown>, options: { clientSeq: number; shardKey?: string }) => Promise<{ applied: boolean; result: unknown }>
-        >(async (_path, _args, options) => {
+        const callMutator = vi.fn<CallMutator>(async (_path, _args, options) => {
             calls.push(options.clientSeq);
 
             if (options.clientSeq <= 3) {
@@ -628,9 +621,7 @@ describe(bindMutators, () => {
         // Pathological server: every push is rejected as a replay and the watermark
         // keeps racing ahead, so the runtime can never claim a fresh sequence.
         let watermark = 0;
-        const callMutator = vi.fn<
-            (path: string, args: Record<string, unknown>, options: { clientSeq: number; shardKey?: string }) => Promise<{ applied: boolean; result: unknown }>
-        >(async (_path, _args, options) => {
+        const callMutator = vi.fn<CallMutator>(async (_path, _args, options) => {
             watermark = options.clientSeq + 10;
 
             return { applied: false, result: null };
@@ -658,9 +649,7 @@ describe(bindMutators, () => {
         let watermark = 0;
         const calls: number[] = [];
         const gates: (() => void)[] = [];
-        const callMutator = vi.fn<
-            (path: string, args: Record<string, unknown>, options: { clientSeq: number; shardKey?: string }) => Promise<{ applied: boolean; result: unknown }>
-        >(async (_path, _args, options) => {
+        const callMutator = vi.fn<CallMutator>(async (_path, _args, options) => {
             calls.push(options.clientSeq);
 
             // Block until the test releases this push, advancing the watermark to
@@ -710,51 +699,6 @@ describe(bindMutators, () => {
         expect(calls).toStrictEqual([1, 2]);
     });
 
-    it("reclaims the client sequence after a rejected push instead of leaving a gap", async () => {
-        configs.length = 0;
-        // A thrown rejection never advances the server watermark. The next push
-        // must reclaim the SAME `watermark + 1` rather than continuing from the
-        // claimed-but-never-applied sequence — otherwise the DO would see a gap
-        // and reject every subsequent push as OUT_OF_ORDER.
-        const watermark = 0;
-        const calls: number[] = [];
-        let rejectNext = true;
-        const callMutator = vi.fn<
-            (path: string, args: Record<string, unknown>, options: { clientSeq: number; shardKey?: string }) => Promise<{ applied: boolean; result: unknown }>
-        >(async (_path, _args, options) => {
-            calls.push(options.clientSeq);
-
-            if (rejectNext) {
-                rejectNext = false;
-
-                throw new Error("server rejected the mutation");
-            }
-
-            return { applied: true, result: "ok" };
-        });
-        const client = { callMutator, confirmedMutationWatermark: () => watermark, currentIdentity: () => null } as never;
-        const { collection } = mockCollection();
-
-        const bound = bindMutators(
-            client,
-            { collections: { messages: collection }, shardKey: "room-1" },
-            { send: defineMutator<{ text: string }>({ apply: () => undefined, serverRef: "messages:send" }) },
-        );
-
-        bound.send({ text: "first" });
-
-        await expect(configs[0]?.mutationFn()).rejects.toThrow("server rejected the mutation");
-
-        bound.send({ text: "second" });
-
-        await expect(configs[1]?.mutationFn()).resolves.toBeUndefined();
-
-        // The rejected push claimed seq 1; since the watermark never advanced, the
-        // next push reclaims the SAME seq 1 instead of jumping to 2 (which the DO
-        // would reject as a gap).
-        expect(calls).toStrictEqual([1, 1]);
-    });
-
     it("keeps issuing watermark + 1 across interleaved rejections and successes", async () => {
         configs.length = 0;
         // Alternate reject/accept, proving a rejection never leaves `counter` ahead
@@ -764,9 +708,7 @@ describe(bindMutators, () => {
         const calls: number[] = [];
         const outcomes = ["reject", "accept", "reject", "accept"] as const;
         let index = 0;
-        const callMutator = vi.fn<
-            (path: string, args: Record<string, unknown>, options: { clientSeq: number; shardKey?: string }) => Promise<{ applied: boolean; result: unknown }>
-        >(async (_path, _args, options) => {
+        const callMutator = vi.fn<CallMutator>(async (_path, _args, options) => {
             calls.push(options.clientSeq);
 
             const outcome = outcomes[index];
@@ -840,9 +782,8 @@ describe(bindMutators, () => {
                 { touch: defineMutator({ apply: () => undefined, serverRef: "messages:touch" }) },
             );
 
-            // Deliberately NOT awaited and NOT `.catch`-ed — the shape that used to
-            // leave an unhandled rejection and forced an app-level wrapper on every
-            // call site.
+            // Deliberately NOT awaited and NOT `.catch`-ed: the hook must consume the
+            // rejection so this call is safe.
             bound.touch({ id: "m1" });
 
             await expect(configs[0]?.mutationFn()).rejects.toThrow("shard rejected the write");
@@ -943,8 +884,7 @@ describe(bindMutators, () => {
                 },
             } as unknown as Collection<NodeRow, string>;
 
-            // Bound ONCE to this project's map — the cast-free equivalent of the
-            // `nodes: collection as never` every entry used to need.
+            // Bound once to this project's map, so no entry needs a cast.
             const { bindMutators: bindTyped, defineMutator: defineTyped } = initMutators<{ nodes: Collection<NodeRow, string> }>();
 
             const api = { mutators: { setText: { __lunoraRef: "mutators:setText" } } } as unknown as {

@@ -108,12 +108,5 @@ const sqlOperationName = (text: unknown): string => {
     return keyword !== undefined && SQL_OPERATIONS.has(keyword) ? keyword : SQL_OPERATION_OTHER;
 };
 
-/**
- * OTel `db.system.name` for a `ctx.sql` client: whatever its driver adapter
- * stamped (`fromPostgresJs` / `fromNodePg` → `postgresql`, `fromMysql2` →
- * `mysql`), else the semconv's `other_sql` for a hand-built client that did not
- * say.
- */
-const sqlSystemOf = (stampedSystem: string | undefined): string => stampedSystem ?? "other_sql";
-
-export { sqlOperationName, sqlSystemOf };
+// eslint-disable-next-line import/prefer-default-export -- named export by repo convention (no default exports)
+export { sqlOperationName };

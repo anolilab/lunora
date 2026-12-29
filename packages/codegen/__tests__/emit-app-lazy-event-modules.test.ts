@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import type { Plugin } from "esbuild";
 import { build } from "esbuild";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { emitApp } from "../src/emit-app";
+import stubPlugin from "./_helpers/stub-plugin";
 import baseOptions from "./emit-app-options";
 
 /**
@@ -60,16 +60,6 @@ const STUBS: Record<string, string> = {
     `,
 };
 
-const stubs: Plugin = {
-    name: "generated-app-stubs",
-    setup(pluginBuild) {
-        pluginBuild.onResolve({ filter: /.*/ }, (arguments_) => (arguments_.path in STUBS ? { namespace: "stub", path: arguments_.path } : undefined));
-        pluginBuild.onLoad({ filter: /.*/, namespace: "stub" }, (arguments_) => {
-            return { contents: STUBS[arguments_.path], loader: "js" };
-        });
-    },
-};
-
 /** Bundle the emitted `app.ts` into one file and import it with a fresh trace. */
 const load = async (source: string): Promise<{ defineApp: () => any; trace: Trace }> => {
     const trace: Trace = { agentsEvaluated: false, dispatched: [], emails: 0, emailTargets: [], queuesEvaluated: false };
@@ -83,7 +73,7 @@ const load = async (source: string): Promise<{ defineApp: () => any; trace: Trac
         logLevel: "silent",
         outfile,
         platform: "neutral",
-        plugins: [stubs],
+        plugins: [stubPlugin(STUBS)],
         stdin: { contents: source, loader: "ts", resolveDir: scratch },
     });
 

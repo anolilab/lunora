@@ -1,11 +1,10 @@
-import type { SchemaLike } from "@lunora/shard-engine";
 import { createShardCtxDb as createShardContextDatabase } from "@lunora/shard-engine";
 import { beforeAll, describe, test } from "vitest";
 
 import { batchedAsync } from "../../../tools/bench-batch";
 import type { QueryReadScope } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
-import { FLUSH_CYCLE, freezeDate, makeCdcShardFixture } from "./shared";
+import { FLUSH_CYCLE, freezeDate, makeCdcShardFixture, messagesBenchSchema } from "./shared";
 
 /**
  * One `/rpc` dispatch through `ShardDO.fetch`, end to end on a CDC shard over
@@ -23,15 +22,6 @@ import { FLUSH_CYCLE, freezeDate, makeCdcShardFixture } from "./shared";
  */
 freezeDate();
 
-const schema: SchemaLike = {
-    tables: {
-        messages: {
-            indexes: [{ fields: ["channelId"], name: "by_channel" }],
-            shape: { authorId: { kind: "string" }, channelId: { kind: "string" }, text: { kind: "string" } },
-        },
-    },
-};
-
 const identityHeader = JSON.stringify({ email: "alice@example.com", name: "Alice", roles: ["member"] });
 
 class RpcBenchShard extends ShardDO {
@@ -42,7 +32,7 @@ class RpcBenchShard extends ShardDO {
             },
             cdc: true,
             onRead: this.getCtxDbReadHook(scope),
-            schema,
+            schema: messagesBenchSchema,
             sql: this.sql as Parameters<typeof createShardContextDatabase>[0]["sql"],
         });
 
@@ -74,7 +64,7 @@ let shard: RpcBenchShard;
 let sent = 0;
 
 beforeAll(async () => {
-    const { state } = makeCdcShardFixture(schema);
+    const { state } = makeCdcShardFixture(messagesBenchSchema);
 
     shard = new RpcBenchShard(state, {});
 

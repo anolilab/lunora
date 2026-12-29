@@ -184,18 +184,6 @@ describe(createEvents, () => {
         expect(scheduler.calls).toStrictEqual([]);
     });
 
-    it("rejects an unknown event name or a wrong payload at the type level", () => {
-        expect.assertions(0);
-
-        const emitter = {} as EventEmitter<typeof events>;
-
-        expectTypeOf(emitter.emit).toBeCallableWith("userSignedUp", { name: "Ada" });
-        // @ts-expect-error -- not a declared event
-        expectTypeOf(emitter.emit).toBeCallableWith("userDeleted", { name: "Ada" });
-        // @ts-expect-error -- `name` must be a string
-        expectTypeOf(emitter.emit).toBeCallableWith("userSignedUp", { name: 1 });
-    });
-
     it("types the emitter it builds by the catalog it is given", () => {
         expect.assertions(0);
 

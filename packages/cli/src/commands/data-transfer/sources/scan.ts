@@ -7,13 +7,12 @@
  * and a mapping they have already confirmed is never overwritten.
  */
 import { createReadStream } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename } from "node:path";
 
 import { parse } from "csv-parse";
 
 import type { Logger } from "../../../util/logger";
-import resolveImportFile from "../schema-directory-file";
+import { writeCandidateMapping } from "../mapping-file";
 import type { DumpFile } from "./dump-directory";
 import { mappingFileFor } from "./mapping";
 import type { ReshapeKind } from "./reshape";
@@ -67,9 +66,6 @@ const inferReshape = (values: ReadonlyArray<string>): ReshapeKind | undefined =>
 
 /**
  * Accumulate one row's non-empty values per column, in place.
- *
- * Rebuilding the array per value (`[...previous, value]`) made a sample of N
- * rows cost O(N²) copies.
  */
 const collectSampleValues = (row: Record<string, string>, byColumn: Map<string, string[]>): void => {
     for (const [column, value] of Object.entries(row)) {
@@ -90,9 +86,7 @@ const collectSampleValues = (row: Record<string, string>, byColumn: Map<string, 
 /** Column → inferred reshape for one CSV file. */
 const scanCsvTable = async (file: string): Promise<Record<string, ReshapeKind>> => {
     const byColumn = new Map<string, string[]>();
-    // Streamed and stopped at the sample size: `readFile` pulled a multi-GB dump
-    // into memory to look at 200 rows. `toLine` bounds what the parser EMITS, not
-    // what gets read.
+    // Streamed: `toLine` bounds what the parser emits, not what is read.
     const parser = createReadStream(file).pipe(parse({ columns: true, skipEmptyLines: true, toLine: SCAN_ROW_LIMIT + 1 }));
     let scanned = 0;
 
@@ -122,31 +116,6 @@ const scanCsvTable = async (file: string): Promise<Record<string, ReshapeKind>> 
     return types;
 };
 
-/**
- * Write the candidate mapping, refusing to clobber a confirmed one.
- *
- * `wx` is the point: a re-scan of a dump whose mapping the operator has already
- * reviewed must not replace their edits with fresh guesses.
- */
-const writeCandidateMapping = async (mapping: unknown, cwd: string, source: "firebase" | "supabase", logger: Logger): Promise<void> => {
-    const mappingPath = join(cwd, await resolveImportFile(cwd, mappingFileFor(source), logger));
-    const serialized = `${JSON.stringify(mapping, undefined, 4)}\n`;
-
-    await mkdir(dirname(mappingPath), { recursive: true });
-
-    try {
-        await writeFile(mappingPath, serialized, { encoding: "utf8", flag: "wx" });
-        logger.success(`wrote candidate mapping to ${mappingPath} — review the inferred types, then re-run without --scan`);
-    } catch (error: unknown) {
-        if ((error as { code?: string }).code !== "EEXIST") {
-            throw error;
-        }
-
-        logger.warn(`${mappingPath} already exists — leaving it untouched. Candidate mapping:`);
-        logger.info(serialized);
-    }
-};
-
 /** Propose a mapping for a Supabase CSV dump by sampling each column. */
 const scanSupabaseDump = async (tables: ReadonlyArray<DumpFile>, cwd: string, logger: Logger): Promise<Record<string, unknown>> => {
     const mapped: Record<string, unknown> = {};
@@ -161,7 +130,7 @@ const scanSupabaseDump = async (tables: ReadonlyArray<DumpFile>, cwd: string, lo
 
     const mapping = { keyPrefix: "", tables: mapped };
 
-    await writeCandidateMapping(mapping, cwd, "supabase", logger);
+    await writeCandidateMapping(mapping, cwd, mappingFileFor("supabase"), logger, "review the inferred types");
 
     return mapping;
 };
@@ -185,7 +154,7 @@ const scanFirebaseDump = async (collections: ReadonlyArray<DumpFile>, cwd: strin
 
     const mapping = { keyPrefix: "", tables: mapped };
 
-    await writeCandidateMapping(mapping, cwd, "firebase", logger);
+    await writeCandidateMapping(mapping, cwd, mappingFileFor("firebase"), logger, "review the inferred types");
 
     return mapping;
 };

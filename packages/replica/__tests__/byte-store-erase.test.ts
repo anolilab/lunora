@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import Database from "better-sqlite3";
@@ -11,48 +10,18 @@ import { indexedDbByteStore, memoryByteStore, opfsByteStore } from "../src/stora
 import { fileByteStore } from "../src/storage/node";
 import { createSnapshotStorage } from "../src/storage/snapshot-storage";
 import type { ByteStore } from "../src/storage/types";
-import { createTableDiff } from "../src/table-diff";
+import { switchable } from "./_helpers/client-replica-fixtures";
 import { fakeLocks, fakeOpfsDirectory } from "./_helpers/fake-opfs";
-
-/** The published names in `directory`: staging files have a directory of their own, which stays once a write has used it. */
-const published = async (directory: string): Promise<string[]> => {
-    const names = await readdir(directory);
-
-    return names.filter((name) => ![".lunora-staging", ".lunora-staging.d"].includes(name));
-};
+import { contains, gate, published, removeTemporaryDirectories, stores, temporaryDirectory, todos } from "./_helpers/storage-fixtures";
 
 const PARTITION = "lunora-replica-u-subj%3Aa.sqlite";
 const MARKER = `${PARTITION}.retired`;
 
-const temporaryDirectories: string[] = [];
-
 // eslint-disable-next-line vitest/require-top-level-describe -- the temporary directories and the stubbed globals are shared by every block, so the cleanup is file-scoped
 afterEach(async () => {
     vi.unstubAllGlobals();
-    await Promise.all(temporaryDirectories.splice(0).map(async (directory) => rm(directory, { force: true, recursive: true })));
+    await removeTemporaryDirectories();
 });
-
-const temporaryDirectory = async (): Promise<string> => {
-    const directory = await mkdtemp(join(tmpdir(), "lunora-replica-"));
-
-    temporaryDirectories.push(directory);
-
-    return directory;
-};
-
-const stores: [name: string, make: () => Promise<ByteStore>][] = [
-    ["memory", async () => memoryByteStore()],
-    ["file", async () => fileByteStore(await temporaryDirectory())],
-    ["indexedDB", async () => indexedDbByteStore({ factory: new IDBFactory() })],
-    [
-        "opfs",
-        async () => {
-            const directory = fakeOpfsDirectory();
-
-            return opfsByteStore({ directory: async () => directory, locks: fakeLocks() });
-        },
-    ],
-];
 
 const bytes = (...values: number[]): Uint8Array => new Uint8Array(values);
 
@@ -137,7 +106,7 @@ describe("opfsByteStore removeIfMarked", () => {
         const checking = new Promise<void>((resolve) => {
             reachedCheck = resolve;
         });
-        const gate = new Promise<void>((resolve) => {
+        const released = new Promise<void>((resolve) => {
             release = resolve;
         });
         const gated = {
@@ -147,7 +116,7 @@ describe("opfsByteStore removeIfMarked", () => {
 
                 if (name === MARKER && options?.create !== true) {
                     reachedCheck();
-                    await gate;
+                    await released;
                 }
 
                 return handle;
@@ -271,28 +240,7 @@ describe("fileByteStore removeIfMarked", () => {
     });
 });
 
-const todos = (...ids: string[]) =>
-    createTableDiff(
-        "todos",
-        ids.map((id) => ({ data: { id, title: `todo ${id}` }, type: "insert" as const })),
-    );
-
 const storageOver = (store: ByteStore) => createSnapshotStorage({ engine: createBetterSqlite3Engine(Database), store });
-
-/** A promise with its resolver, for holding one store call until the test says so. */
-const gate = () => {
-    let open!: () => void;
-    const closed = new Promise<void>((resolve) => {
-        open = resolve;
-    });
-
-    return { closed, open };
-};
-
-const contains = (stored: Uint8Array | undefined, text: string): boolean =>
-    Buffer.from(stored ?? [])
-        .toString("latin1")
-        .includes(text);
 
 describe("erasing a partition another session may be erasing too", () => {
     it("does not delete the fresh file another session published once it finished the erase this one retries", async () => {
@@ -504,57 +452,26 @@ describe("erasing a partition another session may be erasing too", () => {
 });
 
 describe("an erase that failed in this page", () => {
-    /** A store whose delete of the partition and, separately, write of its marker fail while the matching switch is on. */
-    const flaky = (inner: ByteStore) => {
-        const down = { markerWrites: false, removes: false };
-        const store: ByteStore = {
-            ...inner,
-            remove: async (name) => {
-                if (down.removes) {
-                    throw new Error("storage unavailable");
-                }
-
-                await inner.remove(name);
-            },
-            removeIfMarked: async (name, marker) => {
-                if (down.removes) {
-                    throw new Error("storage unavailable");
-                }
-
-                return inner.removeIfMarked(name, marker);
-            },
-            write: async (name, data) => {
-                if (down.markerWrites && name === MARKER) {
-                    throw new Error("marker unavailable");
-                }
-
-                await inner.write(name, data);
-            },
-        };
-
-        return { down, store };
-    };
-
     it("is erased again before the same storage opens the identity, though neither the erase nor its marker could be written", async () => {
         expect.assertions(4);
 
         const inner = memoryByteStore();
-        const { down, store } = flaky(inner);
+        const { state, store } = switchable(inner);
         const storage = storageOver(store);
         const session = await storage.open("subj:a");
 
         session.mirror.applyDiff(todos("secret"));
         await session.flush();
 
-        down.removes = true;
-        down.markerWrites = true;
+        state.removes = true;
+        state.markerWrites = true;
 
         await expect(session.destroy()).rejects.toThrow("storage unavailable");
         // Nothing durable records it, so only this storage remembers: a direct open must not read the retired rows.
         await expect(storage.open("subj:a")).rejects.toThrow("storage unavailable");
 
-        down.removes = false;
-        down.markerWrites = false;
+        state.removes = false;
+        state.markerWrites = false;
 
         const reopened = await storage.open("subj:a");
 
@@ -567,16 +484,16 @@ describe("an erase that failed in this page", () => {
     it("does not stop another identity from opening", async () => {
         expect.assertions(2);
 
-        const { down, store } = flaky(memoryByteStore());
+        const { state, store } = switchable(memoryByteStore());
         const storage = storageOver(store);
         const session = await storage.open("subj:a");
 
-        down.removes = true;
-        down.markerWrites = true;
+        state.removes = true;
+        state.markerWrites = true;
 
         await expect(session.destroy()).rejects.toThrow("storage unavailable");
 
-        down.removes = false;
+        state.removes = false;
 
         await expect(storage.open("subj:b")).resolves.toBeDefined();
     });

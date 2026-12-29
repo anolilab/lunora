@@ -1,39 +1,15 @@
 import type { Mock } from "vitest";
 import { describe, expect, it, vi } from "vitest";
 
-import type { BroadcastDelta, DatabaseWriterLike, SchemaLike } from "../src/ctx-db";
-import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../src/ctx-db";
-import { TransactionHeadroomTracker } from "../src/transaction-headroom";
-import createSqliteExec from "./_helpers/node-sqlite";
+import type { BroadcastDelta, DatabaseWriterLike } from "../src/ctx-db";
+import setup from "./_helpers/global-writer";
 
 /**
  * `deleteMany` on a `.global()` table goes to the D1 writer as one `deleteMany` call when the writer has one, and
  * each id is broadcast to this shard's live subscriptions once, as the writer reports it settled.
  */
 
-const schema: SchemaLike = {
-    tables: { profiles: { indexes: [], shape: { name: { _meta: { column: { notNull: true } }, kind: "string" } }, shardMode: { kind: "global" } } },
-};
-
 const ids = ["id-a", "id-b", "id-c"];
-
-const setup = (globalDb: Partial<DatabaseWriterLike>, maxWrittenRows?: number): { deltas: Parameters<BroadcastDelta>[0][]; writer: DatabaseWriterLike } => {
-    const deltas: Parameters<BroadcastDelta>[0][] = [];
-    const { sql } = createSqliteExec();
-
-    runShardMigrations(sql, schema);
-
-    const writer = createShardContextDatabase({
-        broadcast: (delta) => deltas.push(delta),
-        clock: () => 1_700_000_000_000,
-        globalDb: { writerFor: () => globalDb as DatabaseWriterLike },
-        ...(maxWrittenRows === undefined ? {} : { headroom: new TransactionHeadroomTracker({ maxWrittenRows }) }),
-        schema,
-        sql,
-    });
-
-    return { deltas, writer };
-};
 
 type DeleteStub = DatabaseWriterLike["delete"];
 type DeleteManyStub = NonNullable<DatabaseWriterLike["deleteMany"]>;

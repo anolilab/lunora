@@ -34,6 +34,7 @@ interface ImportError {
     table: string;
 }
 
+/** Arguments accepted by the `__lunora_admin__:exportShard` admin RPC. */
 interface ExportShardArgs {
     /**
      * Per-table batch size when scanning. Defaults to 200 — keeps individual
@@ -203,7 +204,8 @@ const FRAMEWORK_FIELDS = new Set(["_creationTime", "_id"]);
 
 /**
  * Run each declared column's parser against `payload`. Returns an error string
- * on the first failure, or `undefined` when every field validates.
+ * on the first failure, or `undefined` when every field validates. Keys the
+ * shape does not declare are ignored. Shared with `@lunora/sql-store`'s import.
  * @returns an error string on the first validation failure, or `undefined` when every field is valid
  */
 const validateAgainstShape = (definition: SchemaLike["tables"][string], payload: Record<string, unknown>): string | undefined => {
@@ -257,6 +259,18 @@ const validateImportRow = (schema: SchemaLike, table: string, record: Record<str
         return `table "${table}" is a global (.global()) table and is not importable through the shard import path`;
     }
 
+    // A present system field the writer cannot use is dropped and regenerated, silently giving the row a new identity.
+    const id = record["_id"];
+    const creationTime = record["_creationTime"];
+
+    if (id !== undefined && (typeof id !== "string" || id === "")) {
+        return 'field "_id": must be a non-empty string';
+    }
+
+    if (creationTime !== undefined && (typeof creationTime !== "number" || !Number.isFinite(creationTime))) {
+        return 'field "_creationTime": must be a finite number';
+    }
+
     // Strip framework-managed fields before validating against the user shape.
     // Both are reapplied verbatim on insert so the round-trip is byte-identical.
     const payload = Object.fromEntries(Object.entries(record).filter(([key]) => !FRAMEWORK_FIELDS.has(key)));
@@ -303,14 +317,9 @@ const findIdOwner = async (writer: DatabaseWriterLike, table: string, explicitId
  * id is free. `table` itself means an append-mode conflict; any other name is a
  * cross-table collision.
  *
- * Scoping matters. The probe used to be a bare `writer.get(explicitId)`, which
- * resolves an id across every table — so a row whose id merely coincided with
- * one in an unrelated table was counted as a conflict and dropped, and the
- * caller saw a `conflicts` tally it could not tell apart from a real collision.
- * A genuine cross-table collision is not a conflict either: ids are unique
- * per-shard, not per-table, so inserting one would leave two tables claiming the
- * same id and every by-id read resolving to whichever the probe hit first. It is
- * reported per row instead.
+ * The `table` scope matters: ids are unique per shard, not per table, so a hit in another table is not a
+ * conflict but a per-row collision. Inserting would leave two tables claiming one id, and every by-id read
+ * would resolve to whichever the probe hit first.
  */
 const locateExistingId = async (writer: DatabaseWriterLike, table: string, explicitId: string): Promise<string | undefined> => {
     try {
@@ -325,11 +334,8 @@ const locateExistingId = async (writer: DatabaseWriterLike, table: string, expli
 /**
  * Drop the system fields the writer re-derives on insert.
  *
- * `_commitSeq` is injected into the stored document of every `.commitOrdered()`
- * table (see `ctx-db-commit-seq.ts`) and so rides out on export — but it is
- * neither a framework field nor declared in `definition.shape`, so validation
- * rejected it as an "unexpected field" and EVERY row of such a table failed to
- * restore (with the request still returning 200 and an `errors` array).
+ * `_commitSeq` is stored on every `.commitOrdered()` document and so rides out on export, but it is not
+ * in `definition.shape`, so validation would reject the row as carrying an unexpected field.
  *
  * Stripped rather than tolerated: the value is a PER-SHARD counter, so replaying
  * one shard's numbering into another would break the `_commitSeq > cursor`
@@ -484,12 +490,7 @@ const importOneRow = async (
 
         return { kind: "inserted", table };
     } catch (error: unknown) {
-        // Routed through `toErrorBody` rather than the naked `error.message`/`.code`
-        // this used to embed directly: a recognized `LunoraError` (e.g. the
-        // `NOT_UNIQUE` conflict `ctx-db.ts` throws on an `_id` collision) still
-        // surfaces its real code/message, but an internal-coded or unrecognized
-        // throw is redacted instead of leaking raw error text into the admin
-        // import response.
+        // toErrorBody keeps a LunoraError's code and redacts internal or unknown errors from the response.
         const { body } = toErrorBody(error, { fallbackCode: "INSERT_FAILED" });
 
         return { error: { code: body.code, line, message: body.message, table }, kind: "error" };
@@ -693,12 +694,6 @@ const importShardRows = async (writer: DatabaseWriterLike, schema: SchemaLike, a
     return { ...tally, pruned: await pruneTables(writer, replaceTables, keep) };
 };
 
-/** Arguments accepted by the `__lunora_admin__:exportShard` admin RPC. */
-interface ExportShardAdminArgs {
-    batchSize?: number;
-    tables?: ReadonlyArray<string>;
-}
-
 /** Arguments accepted by the `__lunora_admin__:importShard` admin RPC (no replace mode; a replace is staged, see `./import-staging`). */
 interface ImportShardAdminArgs {
     deletes: boolean;
@@ -713,7 +708,7 @@ interface ImportShardAdminArgs {
  * through to defaults — the wire surface is forgiving so a stale CLI can still
  * talk to a newer worker.
  */
-const parseExportShardArgs = (args: Record<string, unknown>): ExportShardAdminArgs => {
+const parseExportShardArgs = (args: Record<string, unknown>): ExportShardArgs => {
     const tables = Array.isArray(args["tables"]) ? (args["tables"] as unknown[]).filter((entry): entry is string => typeof entry === "string") : undefined;
     const batchSize = typeof args["batchSize"] === "number" ? args["batchSize"] : undefined;
 
@@ -736,6 +731,8 @@ const parseImportShardArgs = (args: Record<string, unknown>): ImportShardAdminAr
 
     for (const entry of rawRows) {
         if (!entry || typeof entry !== "object") {
+            // Kept as an empty envelope so it fails validation at its own line and later rows keep theirs.
+            rows.push({ doc: {}, table: "" });
             continue;
         }
 
@@ -763,15 +760,14 @@ const parseImportShardArgs = (args: Record<string, unknown>): ImportShardAdminAr
     };
 };
 
-export { exportShardRows, importShardRows, parseExportShardArgs, parseImportShardArgs, replaceRefusal, selectExportTables, validateImportRow };
-export type {
-    ExportRow,
-    ExportShardAdminArgs,
-    ExportShardArgs,
-    ImportConflictMode,
-    ImportError,
-    ImportRow,
-    ImportShardAdminArgs,
-    ImportShardArgs,
-    ImportShardResult,
+export {
+    exportShardRows,
+    importShardRows,
+    parseExportShardArgs,
+    parseImportShardArgs,
+    replaceRefusal,
+    selectExportTables,
+    validateAgainstShape,
+    validateImportRow,
 };
+export type { ExportRow, ExportShardArgs, ImportConflictMode, ImportError, ImportRow, ImportShardAdminArgs, ImportShardArgs, ImportShardResult };

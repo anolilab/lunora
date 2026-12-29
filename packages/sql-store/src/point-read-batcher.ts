@@ -36,11 +36,6 @@ interface PendingRead<Row> {
     resolve: (row: Row | undefined) => void;
 }
 
-interface PointReadBatcherOptions {
-    /** Upper bound on ids per fetch (default {@link DEFAULT_MAX_BATCH}). */
-    maxBatch?: number;
-}
-
 /**
  * Fetch every row named by `ids` from `table`, keyed by id. A missing id must
  * simply be absent from the map — the batcher resolves it to `undefined`.
@@ -60,12 +55,7 @@ interface PointReadBatcher<Row> {
  * rejects with the same error — matching what N independent reads would have
  * done had they all failed.
  */
-const createPointReadBatcher = <Row>(fetchMany: FetchMany<Row>, options: PointReadBatcherOptions = {}): PointReadBatcher<Row> => {
-    // A non-positive size would leave the chunk loop's `offset += maxBatch`
-    // never advancing — an infinite loop holding every caller's promise open.
-    const requested = options.maxBatch ?? DEFAULT_MAX_BATCH;
-    const maxBatch = Number.isInteger(requested) && requested > 0 ? requested : DEFAULT_MAX_BATCH;
-
+const createPointReadBatcher = <Row>(fetchMany: FetchMany<Row>): PointReadBatcher<Row> => {
     /** Ids awaiting the next flush, per table. Several callers may want the same id. */
     const pending = new Map<string, Map<string, PendingRead<Row>[]>>();
     let scheduled = false;
@@ -73,8 +63,8 @@ const createPointReadBatcher = <Row>(fetchMany: FetchMany<Row>, options: PointRe
     const flushTable = async (table: string, waiters: Map<string, PendingRead<Row>[]>): Promise<void> => {
         const ids = [...waiters.keys()];
 
-        for (let offset = 0; offset < ids.length; offset += maxBatch) {
-            const chunk = ids.slice(offset, offset + maxBatch);
+        for (let offset = 0; offset < ids.length; offset += DEFAULT_MAX_BATCH) {
+            const chunk = ids.slice(offset, offset + DEFAULT_MAX_BATCH);
 
             try {
                 // eslint-disable-next-line no-await-in-loop -- chunks are sequential on purpose: an unbounded fan-out of concurrent queries is the problem this guards against

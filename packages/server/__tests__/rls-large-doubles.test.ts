@@ -1,12 +1,10 @@
-import { DatabaseSync } from "node:sqlite";
-
-import type { SqlExec } from "@lunora/shard-engine";
 import { createShardCtxDb, runShardMigrations } from "@lunora/shard-engine";
 import { v } from "@lunora/values";
 import { describe, expect, it } from "vitest";
 
 import { definePolicy, defineSchema, defineTable, forbid, initLunora, rls } from "../src/index";
 import { matchesWhere, provesWhere } from "../src/rls/where-match";
+import nodeSqlExec from "./_helpers/node-sqlite";
 
 /**
  * A whole number past 2^53 whose shortest decimal text is not its exact integer (a nanosecond timestamp, a 64-bit id
@@ -22,14 +20,7 @@ const NANOSECONDS = Date.parse("2026-12-25T10:11:12.345Z") * 1e6;
 const filler = (count: number): number[] => Array.from({ length: count }, (_unused, index) => -(index + 1) * 7);
 
 const makeWriter = async (stored: number): Promise<any> => {
-    const database = new DatabaseSync(":memory:");
-    const sql: SqlExec = {
-        exec: <Row>(query: string, ...parameters: unknown[]) => {
-            const rows = database.prepare(query).all(...(parameters as never[])) as Row[];
-
-            return { one: () => rows[0] as Row, [Symbol.iterator]: () => rows[Symbol.iterator](), toArray: () => rows };
-        },
-    };
+    const sql = nodeSqlExec();
 
     runShardMigrations(sql, schema as never);
 

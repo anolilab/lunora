@@ -1,8 +1,11 @@
 import { LunoraError } from "@lunora/errors";
 
 import { toBase64 } from "../../../shared/base64";
+import { bytesOf } from "../../../shared/bytes-of";
+import { toHex } from "../../../shared/hex";
 import { hasControlChar } from "../../../shared/hmac-url";
-import { assertNoDotSegment, toHex, trimTrailingSlashes } from "./internal";
+import { trimTrailingSlashes } from "../../../shared/trim-trailing-slashes";
+import assertNoDotSegment from "./internal";
 import { buildPresignedUrl } from "./presigned-url";
 import { buildSignedUrl } from "./signed-url";
 import type {
@@ -25,11 +28,9 @@ import type {
  *
  * `ArrayBufferView` and `string` are here because R2 accepts them and callers
  * hand them over: a `Uint8Array` is the most natural thing to give a byte store,
- * and `v.bytes()` already accepts a view because views arrive on the wire. While
- * this type listed only `ArrayBuffer`/`Blob`/`ReadableStream`, {@link applyMaxSize}
- * measured a body as `body instanceof ArrayBuffer ? byteLength : body.size` —
- * both `undefined` for a view or a string, and `undefined > maxSize` is false,
- * so an uncapped body was forwarded to R2 verbatim.
+ * and `v.bytes()` already accepts a view because views arrive on the wire.
+ * {@link measureBody} must measure every shape listed, or `maxSize` cannot be
+ * enforced on it.
  */
 type UploadBody = ReadableStream | ArrayBuffer | ArrayBufferView | Blob | string;
 
@@ -169,10 +170,8 @@ const toListObject = (object: R2ObjectLike): R2ObjectLike => {
  *
  * R2 accepts a `ReadableStream` only when it can read the length up front — a
  * request/response body, or the readable half of a `FixedLengthStream`. A
- * counting `TransformStream` is neither, so handing R2 the wrapped stream (what
- * this guard used to do) failed EVERY streamed upload carrying a `maxSize` with
- * "Provided readable stream must have a known length": the documented
- * `upload(key, request.body, { maxSize })` could never succeed.
+ * counting `TransformStream` is neither: R2 refuses it with "Provided readable
+ * stream must have a known length".
  *
  * A `FixedLengthStream` is no answer either — it needs the exact byte count up
  * front, and `upload()` is handed a stream, not a length. The unknown-length
@@ -182,12 +181,8 @@ const toListObject = (object: R2ObjectLike): R2ObjectLike => {
  * `Response` drain rejects with it), so nothing oversized is buffered whole and
  * nothing reaches the bucket.
  *
- * `maxSize` is therefore also the memory ceiling for a streamed body, and it is
- * a SHARED one: the isolate's ~128 MB is spread across every concurrent request,
- * so N in-flight uploads hold up to N x `maxSize`. That is why the caller's cap
- * is itself capped at {@link MAX_BUFFERED_STREAM_SIZE} on this path. For objects
- * larger than that, use `createMultipartUpload` / `createUploadHandler`, neither
- * of which buffers the whole object.
+ * `maxSize` is therefore also a memory ceiling for a streamed body, see
+ * {@link MAX_BUFFERED_STREAM_SIZE}.
  *
  * A non-byte chunk (no `byteLength`) can't be measured, so it errors the stream
  * rather than flowing through uncounted — otherwise it would silently defeat the
@@ -196,27 +191,12 @@ const toListObject = (object: R2ObjectLike): R2ObjectLike => {
 const collectStreamWithinMaxSize = async (stream: ReadableStream, maxSize: number): Promise<Blob> => {
     let seen = 0;
 
-    /**
-     * Measure a chunk AND normalise it to the one shape the `Response` drain
-     * below accepts. A stream may carry any BufferSource, and undici's
-     * `Response` body takes only `Uint8Array` — enqueuing the original
-     * ArrayBuffer/DataView/Float32Array surfaced as a bare
-     * `TypeError: Received non-Uint8Array chunk` with no code and nothing
-     * naming storage. (workerd accepts those shapes as-is, so only Node saw
-     * it; the view is a no-op wrapper there, not a copy.) `undefined` signals
-     * a non-byte chunk, whose length can't be counted.
-     */
-    const toBytes = (chunk: unknown): Uint8Array | undefined => {
-        if (chunk instanceof ArrayBuffer) {
-            return new Uint8Array(chunk);
-        }
-
-        return ArrayBuffer.isView(chunk) ? new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength) : undefined;
-    };
-
     const counter = new TransformStream({
         transform(chunk: unknown, controller) {
-            const bytes = toBytes(chunk);
+            // undici's `Response` body takes only `Uint8Array`: enqueuing the original
+            // DataView/Float32Array/ArrayBuffer throws an unnamed `TypeError` (workerd
+            // accepts them, so only Node shows it). `undefined` is a non-byte chunk.
+            const bytes = bytesOf(chunk);
 
             if (bytes === undefined) {
                 controller.error(new LunoraError("VALIDATION_ERROR", "@lunora/storage: stream chunk is not a byte chunk; cannot enforce maxSize"));
@@ -256,10 +236,6 @@ const byteLength = (value: string): number => TEXT_ENCODER.encode(value).length;
  * Byte length of a non-stream body, or `undefined` when the value is none of the
  * shapes R2 stores bytes from — the caller then refuses it rather than uploading
  * something it could not measure.
- *
- * A string is measured in UTF-8 **bytes**, not UTF-16 code units: that is what
- * R2 stores and what `maxSize` is expressed in, and a multi-byte character would
- * otherwise under-count (a 100-character emoji string is 400 bytes).
  *
  * `size` is read duck-typed rather than behind `instanceof Blob` so a Blob-like
  * double still measures, which is how the fakes in this package's tests supply
@@ -324,9 +300,8 @@ const applyMaxSize = async (body: UploadBody, maxSize: number): Promise<UploadBo
 
     const size = measureBody(body);
 
-    // An unmeasurable body is refused rather than waved through: the previous
-    // `body.size` read answered `undefined` for every shape it didn't know, and
-    // `undefined > maxSize` is false, so the cap silently did nothing.
+    // An unmeasurable body is refused: `undefined > maxSize` is false, so it
+    // would pass the cap.
     if (size === undefined) {
         throw new LunoraError("VALIDATION_ERROR", "@lunora/storage: cannot measure body length, so maxSize cannot be enforced");
     }
@@ -443,10 +418,9 @@ export const createStorage = (options: LunoraStorageOptions): Storage => {
         throw new LunoraError("INTERNAL", "@lunora/storage: `bucket` is required");
     }
 
-    // Same guard for `bucketName`, and it fails here rather than at signing time
-    // on purpose: the previous `?? "default"` fallback meant an omitted name
-    // silently signed every bucket as `"default"`, so a URL minted for one
-    // bucket verified against another sharing the signing secret.
+    // Same guard for `bucketName`, with no `"default"` fallback: that would sign
+    // every unnamed bucket alike, so a URL minted for one bucket would verify
+    // against another sharing the signing secret.
     if (typeof options.bucketName !== "string" || options.bucketName === "") {
         throw new LunoraError(
             "INTERNAL",
@@ -521,14 +495,10 @@ export const createStorage = (options: LunoraStorageOptions): Storage => {
 
         // Prefer a true HEAD (no body transfer) when the binding exposes one.
         //
-        // The fallback for a `head`-less binding used to ask for a 0-length range
-        // (`{ length: 0 }`), which R2 refuses outright — `get: The requested
-        // range is not satisfiable (10039)` — so the documented degradation threw
-        // instead of degrading. A 1-byte range is no fix either: it fails the
-        // same way on a 0-byte object. So the fallback reads the object and
-        // discards the body without consuming it; `size` is the object's full
-        // size either way, which is what makes this enough to resolve a `Range`
-        // against.
+        // A `head`-less binding can't be asked for an empty range (R2 refuses
+        // `{ length: 0 }` with 10039, and any range on a 0-byte object), so the
+        // fallback reads the object and cancels the body; `size` is the full
+        // object size either way.
         let object: R2ObjectLike | null;
 
         if (options.bucket.head) {
@@ -596,9 +566,8 @@ export const createStorage = (options: LunoraStorageOptions): Storage => {
         });
 
         // With a delimiter, R2 puts the rolled-up "folders" in `delimitedPrefixes`
-        // and leaves them OUT of `objects` — dropping them made
-        // `list("photos/", { delimiter: "/" })` over a bucket full of
-        // `photos/2026/*.png` look like an empty directory.
+        // and leaves them OUT of `objects`, so both must be returned or a folder
+        // holding only subfolders looks empty.
         const { delimitedPrefixes } = result;
 
         // Forward R2's `truncated` flag so callers can paginate with a clean

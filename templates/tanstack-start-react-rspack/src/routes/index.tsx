@@ -15,7 +15,7 @@ function WelcomePage() {
     const [theme, setTheme] = useState<Theme>("dark");
 
     useEffect(() => {
-        if (typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: light)").matches) {
+        if (window.matchMedia("(prefers-color-scheme: light)").matches) {
             setTheme("light");
         }
     }, []);

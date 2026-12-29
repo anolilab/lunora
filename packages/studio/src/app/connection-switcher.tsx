@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import { lazy, Suspense, useState } from "react";
 
 import { Button } from "../components/ui/button";
+import { Icon } from "../components/ui/icon";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
 import { useClientQuery } from "../hooks/use-admin-query";
 import useStudioClient from "../hooks/use-studio-client";
@@ -62,16 +63,7 @@ const ConnectionSwitcher = ({ controls, name }: { readonly controls: ConnectionC
                 title={name}
             >
                 <span className="max-w-28 truncate sm:max-w-48">{name}</span>
-                <svg
-                    aria-hidden="true"
-                    className="size-3.5 shrink-0 text-muted-foreground"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={1.7}
-                    viewBox="0 0 24 24"
-                >
-                    <path d="m8 9 4-4 4 4M8 15l4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
+                <Icon className="size-3.5 shrink-0 text-muted-foreground" d="m8 9 4-4 4 4M8 15l4 4 4-4" strokeWidth={1.7} />
             </PopoverTrigger>
             <PopoverContent className="flex w-80 flex-col gap-3 *:shrink-0">
                 <ActiveToken />

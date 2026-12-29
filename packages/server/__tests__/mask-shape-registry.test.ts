@@ -59,11 +59,9 @@ describe("readMaskTag", () => {
 
 describe("fn.maskedTables (builder hoist)", () => {
     it("hoists a procedure's masked columns onto fn.maskedTables, grouped by table", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const fn = maskedQuery({ users: { ssn: "redact" } });
-
-        expect((fn as { maskedTables?: unknown }).maskedTables).toBeDefined();
 
         const { maskedTables } = fn as { maskedTables?: ReadonlyMap<string, ReadonlySet<string>> };
 

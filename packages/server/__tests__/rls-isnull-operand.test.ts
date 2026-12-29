@@ -1,28 +1,12 @@
-/**
- * `isNull` takes a boolean. A truthy non-boolean used to mean `IS NULL` in the SQL compiler and
- * `IS NOT NULL` in the in-memory matcher, so the two readers kept opposite rows; both now refuse it.
- */
-import { DatabaseSync } from "node:sqlite";
+/** `isNull` takes a boolean; the SQL compiler and the in-memory matcher both refuse anything else. */
 
-import type { SqlExec } from "@lunora/shard-engine";
 import { createShardCtxDb, runShardMigrations } from "@lunora/shard-engine";
 import { v } from "@lunora/values";
 import { describe, expect, it } from "vitest";
 
 import { matchesWhere } from "../src/rls/where-match";
 import { defineSchema, defineTable } from "../src/schema";
-
-const nodeSqlExec = (): SqlExec => {
-    const database = new DatabaseSync(":memory:");
-
-    return {
-        exec: <Row>(query: string, ...params: unknown[]) => {
-            const rows = database.prepare(query).all(...(params as never[])) as Row[];
-
-            return { one: () => rows[0] as Row, [Symbol.iterator]: () => rows[Symbol.iterator](), toArray: () => rows };
-        },
-    };
-};
+import nodeSqlExec from "./_helpers/node-sqlite";
 
 const schema = defineSchema({ t: defineTable({ lockedAt: v.optional(v.number()) }) });
 
@@ -71,8 +55,7 @@ describe("isNull operand", () => {
 
 describe("an undefined AND/OR/NOT in the matcher", () => {
     it.each([{ AND: undefined }, { OR: undefined }, { NOT: undefined }])("reads %j like {}", (where) => {
-        expect.assertions(2);
-        expect(matchesWhere({ _id: "x" }, where as never)).toBe(matchesWhere({ _id: "x" }, {}));
+        expect.assertions(1);
         expect(matchesWhere({ _id: "x" }, where as never)).toBe(true);
     });
 

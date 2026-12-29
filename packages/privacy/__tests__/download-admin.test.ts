@@ -67,35 +67,6 @@ describe("admin", () => {
         expect(open.map((record) => record.id)).toStrictEqual([opened.id]);
     });
 
-    it("re-runs a failed export, and the export then becomes ready", async () => {
-        let failing = true;
-        const healthy = memoryData();
-        const flaky: DataPort = {
-            ...healthy,
-            collect: async (dataset) => {
-                if (failing) {
-                    throw new Error("disk full");
-                }
-
-                return healthy.collect(dataset, "u1");
-            },
-        };
-        const { operator, privacy, runExportWorkflow, store } = setup({ data: flaky });
-        const opened = await privacy.requestExport();
-
-        const first = await privacy.runExport(opened.id);
-
-        expect(first.status).toBe("failed");
-
-        failing = false;
-
-        await expect(operator.admin.retry(opened.id)).resolves.toStrictEqual({ requestId: opened.id, type: "export" });
-
-        await runExportWorkflow(opened.id);
-
-        expect(store.rows.get(opened.id)?.status).toBe("ready");
-    });
-
     it("hands a failed export back to its workflow, which alone reads the tombstone store", async () => {
         let failing = true;
         let reachable = true;
@@ -126,7 +97,8 @@ describe("admin", () => {
         const { operator, privacy, runExportWorkflow, store } = setup({ data: flaky, tombstones: mutationBound });
         const opened = await privacy.requestExport();
 
-        await privacy.runExport(opened.id);
+        await expect(privacy.runExport(opened.id)).resolves.toMatchObject({ status: "failed" });
+
         failing = false;
         reachable = false;
 
@@ -242,6 +214,27 @@ describe("admin", () => {
         await privacy.admin.sweep();
 
         expect(store.events.filter((event) => event === `${opened.id}:expired`)).toHaveLength(1);
+    });
+
+    it("lists an export only in the sweep that expired it", async () => {
+        const memory = memoryRequests();
+        let stale: ReadonlyArray<RequestRecord> | undefined;
+        const racing = {
+            ...memory,
+            listOpen: async () => stale ?? memory.listOpen(),
+        };
+        const { advance, privacy } = setup({ store: racing });
+        const opened = await privacy.requestExport();
+
+        await privacy.runExport(opened.id);
+        stale = await memory.listOpen();
+        advance(8);
+
+        const first = await privacy.admin.sweep();
+        const second = await privacy.admin.sweep();
+
+        expect(first.expired.map((record) => record.id)).toStrictEqual([opened.id]);
+        expect(second.expired).toStrictEqual([]);
     });
 
     it("leaves a ready export inside its window alone", async () => {

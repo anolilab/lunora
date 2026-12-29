@@ -7,6 +7,7 @@ import { ShardInput } from "../../components/shard-input";
 import { Badge } from "../../components/ui/badge";
 import { Checkbox } from "../../components/ui/checkbox";
 import { EmptyState } from "../../components/ui/empty-state";
+import { Icon } from "../../components/ui/icon";
 import { Input } from "../../components/ui/input";
 import { useAdminQuery } from "../../hooks/use-admin-query";
 import { useShardKey } from "../../hooks/use-shard-key";
@@ -17,6 +18,7 @@ import { formatTimestamp } from "../../lib/internal";
 import { recordShard, useShardScope } from "../../lib/shard-history";
 import type { PendingTraceFilter } from "../../lib/trace-handoff";
 import { clearPendingTraceFilter, peekPendingTraceFilter } from "../../lib/trace-handoff";
+import { toggleInSet } from "../../lib/utils";
 import LogLine from "../logs/log-line";
 import { filterTraces, formatSpanDuration } from "./trace-geometry";
 import TraceWaterfall from "./trace-waterfall";
@@ -227,17 +229,7 @@ const TracesPanel = ({ initialShardKey }: TracesPanelProps): ReactElement => {
 
     // Toggle one trace in/out of the expanded set without mutating the prior set.
     const onToggle = (traceId: string): void => {
-        setExpanded((previous) => {
-            const next = new Set(previous);
-
-            if (next.has(traceId)) {
-                next.delete(traceId);
-            } else {
-                next.add(traceId);
-            }
-
-            return next;
-        });
+        setExpanded((previous) => toggleInSet(previous, traceId));
     };
 
     // A count of 0 while the first read is still in flight means the ring hasn't
@@ -270,19 +262,7 @@ const TracesPanel = ({ initialShardKey }: TracesPanelProps): ReactElement => {
                     description={t(
                         "Traces recorded with ctx.trace show up here as your app handles traffic. The span buffer resets when the shard hibernates.",
                     )}
-                    icon={
-                        <svg
-                            aria-hidden="true"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={1.6}
-                            viewBox="0 0 24 24"
-                        >
-                            <path d="M4 6h10M7 12h13M10 18h7" />
-                        </svg>
-                    }
+                    icon={<Icon d="M4 6h10M7 12h13M10 18h7" />}
                     testId="tr-empty"
                     title={t("No traces")}
                 />

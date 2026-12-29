@@ -332,11 +332,6 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
         metrics?.count("notify.send", count, { channel, provider: provider ?? channel, status });
     };
 
-    /**
-     * Emit the per-recipient failure `warn`. Called only from a `status ===
-     * "failed"` guard, so its fields object is built only on a failure — never on
-     * the (hot, O(N)) success path of a broadcast.
-     */
     // A logger is an app seam, and it must not fail the send it describes: a throwing logger is dropped, not propagated.
     const warnSafely = (message: string, fields: Record<string, unknown>): void => {
         try {
@@ -346,6 +341,7 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
         }
     };
 
+    // Call only once a send has failed, so `fields` is never built on the hot success path of a broadcast.
     const warnFailedSend = (channel: string, provider: string | undefined, fields: Record<string, unknown>): void => {
         warnSafely(`notify ${channel} delivery failed`, { channel, provider: provider ?? channel, status: "failed", ...fields });
     };
@@ -479,9 +475,7 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
      * Deliver `payload` to exactly the given (already-paged) `subscriptions`
      * batch, bounded by `concurrency`, and fold the outcomes into one
      * {@link BroadcastResult}. Shared by `broadcastPage` (one page) and, via
-     * its page-walk loop, `broadcast` (the whole audience) — the bucketed
-     * metric-count / outcome-shaping logic that used to live inline in
-     * `broadcast` lives here once instead of twice.
+     * its page-walk loop, `broadcast` (the whole audience).
      */
     const deliverPage = async (payload: PushContent, subscriptions: StoredSubscription[]): Promise<BroadcastResult> => {
         const rows = await mapWithConcurrency(subscriptions, concurrency, async (subscription) => {
@@ -729,7 +723,7 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
     const push: LunoraPush = {
         broadcast,
         broadcastPage,
-        list: (filter?: SubscriptionFilter): Promise<PushSubscriptionDevice[]> => listProjected(filter),
+        list: listProjected,
         // `async` so a validation refusal from `normalizeRegisterInput` rejects the promise rather than throwing past a `.catch()`.
         register: async (input: RegisterInput): Promise<StoredSubscription> => {
             // A web-push registration accepts a client-controlled endpoint — the SSRF
@@ -744,9 +738,7 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
         send: async (target: StoredSubscription | string, payload: PushContent): Promise<Receipt> => {
             // The checks that need no store run first, so a bad TTL, urgency or size costs no read. The size check
             // runs again once the kind is known, for the FCM overrides only an FCM target carries.
-            checkPushTtl(payload.ttl);
-            checkPushUrgency(payload.urgency);
-            assertPushPayloadFits(payload, { fcm: false });
+            checkPushPayload(payload, { fcm: false });
 
             const subscription = await resolveSubscription(target);
 

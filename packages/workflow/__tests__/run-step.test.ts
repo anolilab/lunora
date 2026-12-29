@@ -19,6 +19,13 @@ import type {
 
 const noopLog: WorkflowLogger = { debug: () => {}, error: () => {}, info: () => {}, warn: () => {} };
 
+class FakeNative extends Error {
+    public constructor(message: string, _name?: string) {
+        super(message);
+        this.name = "NonRetryableError";
+    }
+}
+
 interface DoCall {
     config?: WorkflowStepConfigLike;
     name: string;
@@ -135,12 +142,6 @@ describe("createRunStep", () => {
         // NonRetryableError so the instance fails fast instead of burning retries.
         expect.assertions(4);
 
-        class FakeNative extends Error {
-            public constructor(message: string, _name?: string) {
-                super(message);
-                this.name = "NonRetryableError";
-            }
-        }
         const { runStep } = make({ nonRetryableErrorClass: FakeNative });
         const liar = defineStep("liar", {
             args: {},
@@ -186,12 +187,6 @@ describe("createRunStep", () => {
         // NonRetryableError. (Only post-execution returns-validation is fatal.)
         expect.assertions(2);
 
-        class FakeNative extends Error {
-            public constructor(message: string, _name?: string) {
-                super(message);
-                this.name = "NonRetryableError";
-            }
-        }
         const { runStep } = make({ nonRetryableErrorClass: FakeNative });
         const transient = new Error("transient upstream failure");
         const flaky = defineStep("flaky", {
@@ -236,12 +231,6 @@ describe("createRunStep", () => {
         expect((portableError as Error).cause).toBe(dispatchFailure);
 
         // Native (constructor injected — mirrors the `src/do` boundary).
-        class FakeNative extends Error {
-            public constructor(message: string, _name?: string) {
-                super(message);
-                this.name = "NonRetryableError";
-            }
-        }
         const { runStep: nativeRunStep } = make({ nonRetryableErrorClass: FakeNative });
         const nativeError = await nativeRunStep(flaky, {}).then(
             () => undefined,
@@ -401,12 +390,13 @@ describe("createRunStep", () => {
     it("converts a portable NonRetryableError to the native one when a constructor is injected", async () => {
         expect.assertions(1);
 
-        class FakeNative extends Error {
+        // Deliberately leaves `name` unset, unlike `FakeNative`.
+        class UnnamedNative extends Error {
             public constructor(message: string, _name?: string) {
                 super(message);
             }
         }
-        const { runStep } = make({ nonRetryableErrorClass: FakeNative });
+        const { runStep } = make({ nonRetryableErrorClass: UnnamedNative });
         const step = defineStep("boom", {
             args: {},
             handler: async () => {
@@ -414,7 +404,7 @@ describe("createRunStep", () => {
             },
         });
 
-        await expect(runStep(step, {})).rejects.toThrow(FakeNative);
+        await expect(runStep(step, {})).rejects.toThrow(UnnamedNative);
     });
 
     it("rethrows a portable NonRetryableError unchanged in Node (no native constructor)", async () => {

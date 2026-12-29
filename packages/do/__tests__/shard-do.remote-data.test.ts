@@ -531,19 +531,13 @@ describe("shardDO --remote-data", () => {
     it("drops a subscribe whose id is unsubscribed while the follow is in flight", async () => {
         expect.assertions(2);
 
-        let release: () => void = () => {};
-        const held = new Promise<void>((resolve) => {
-            release = resolve;
-        });
-        let reached: () => void = () => {};
-        const arrived = new Promise<void>((resolve) => {
-            reached = resolve;
-        });
+        const held = Promise.withResolvers<undefined>();
+        const reached = Promise.withResolvers<undefined>();
         const forward = proxy.getMockImplementation();
 
         proxy.mockImplementationOnce(async (url, init) => {
-            reached();
-            await held;
+            reached.resolve(undefined);
+            await held.promise;
 
             return forward!(url, init);
         });
@@ -555,9 +549,9 @@ describe("shardDO --remote-data", () => {
             JSON.stringify({ id: "s1", query: { args: {}, functionPath: "messages:list" }, type: "subscribe" }),
         );
 
-        await arrived;
+        await reached.promise;
         await shard.webSocketMessage(socket as unknown as WebSocket, JSON.stringify({ id: "s1", type: "unsubscribe" }));
-        release();
+        held.resolve(undefined);
         await subscribing;
 
         expect(Object.keys((socket.attachment as { subs: Record<string, unknown> }).subs)).toStrictEqual([]);

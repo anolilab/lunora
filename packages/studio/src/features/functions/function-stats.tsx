@@ -37,44 +37,26 @@ const KIND_VARIANT: Record<FunctionKind, "default" | "outline" | "secondary"> = 
 
 /** Render a handler duration with ms precision under a second, switching to seconds above it. */
 const formatMs = (ms: number): string => {
-    if (ms < 1000) {
-        return `${ms < 10 ? ms.toFixed(1) : Math.round(ms).toString()}ms`;
+    const shown = ms < 10 ? ms.toFixed(1) : Math.round(ms).toString();
+
+    if (Number(shown) < 1000) {
+        return `${shown}ms`;
     }
 
     return `${(ms / 1000).toFixed(2)}s`;
 };
 
-/** Error count plus its rate, or just the count when nothing has failed. `—` when the function never ran. */
-const errorCell = (stat: FunctionCallStat): string => {
-    if (stat.calls === 0) {
+/** An error or conflict count plus its share of calls. `—` when the function never ran. Conflicts (a subset of errors) are absent on older workers. */
+const rateCell = (count: number, calls: number): string => {
+    if (calls === 0) {
         return "—";
     }
 
-    if (stat.errors === 0) {
+    if (count === 0) {
         return "0";
     }
 
-    return `${stat.errors.toString()} (${((stat.errors / stat.calls) * 100).toFixed(1)}%)`;
-};
-
-/**
- * OCC write-conflict count plus its rate, mirroring {@link errorCell}. Conflicts
- * are a subset of errors (a retryable optimistic-concurrency miss), so this
- * column isolates write contention from the broader error column. `conflicts` is
- * absent on a pre-conflict-tracking worker, so it defaults to 0.
- */
-const conflictCell = (stat: FunctionCallStat): string => {
-    const conflicts = stat.conflicts ?? 0;
-
-    if (stat.calls === 0) {
-        return "—";
-    }
-
-    if (conflicts === 0) {
-        return "0";
-    }
-
-    return `${conflicts.toString()} (${((conflicts / stat.calls) * 100).toFixed(1)}%)`;
+    return `${count.toString()} (${((count / calls) * 100).toFixed(1)}%)`;
 };
 
 /** Stable comparators per sort mode; the server already returns recent-first, but re-sorting keeps live pushes ordered too. */
@@ -213,10 +195,10 @@ export const FunctionStatsPanel = ({ functions, initialShardKey }: FunctionStats
                                             </TableCell>
                                             <TableCell className="text-right tabular-nums">{stat.calls}</TableCell>
                                             <TableCell className={cn("text-right tabular-nums", stat.errors > 0 && "text-destructive")}>
-                                                {errorCell(stat)}
+                                                {rateCell(stat.errors, stat.calls)}
                                             </TableCell>
                                             <TableCell className={cn("text-right tabular-nums", (stat.conflicts ?? 0) > 0 && "text-warning")}>
-                                                {conflictCell(stat)}
+                                                {rateCell(stat.conflicts ?? 0, stat.calls)}
                                             </TableCell>
                                             <TableCell className="text-right tabular-nums">
                                                 {stat.calls === 0 ? "—" : formatMs(stat.totalDurationMs / stat.calls)}

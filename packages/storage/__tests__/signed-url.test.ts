@@ -224,6 +224,7 @@ describe("signedUrl", () => {
         expect(result.key).toBe("a/b/c.txt");
     });
 
+    // A bad TTL is the caller's error: a 400, not an INTERNAL / 500 whose message is redacted.
     it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])("rejects a non-positive/non-finite expiresInSeconds (%s)", async (expiresInSeconds) => {
         expect.assertions(1);
 
@@ -235,7 +236,7 @@ describe("signedUrl", () => {
                 key: "x",
                 secret: "shh",
             }),
-        ).rejects.toThrow(/positive finite number/);
+        ).rejects.toMatchObject({ code: "VALIDATION_ERROR", message: expect.stringContaining("positive finite number"), status: 400 });
     });
 
     it("rejects an expiresInSeconds beyond the 7-day ceiling", async () => {
@@ -249,31 +250,11 @@ describe("signedUrl", () => {
                 key: "x",
                 secret: "shh",
             }),
-        ).rejects.toThrow(/must not exceed/);
-    });
-
-    it("rejects an out-of-bounds expiresInSeconds as a 400 validation error, not a redacted 500", async () => {
-        expect.assertions(2);
-
-        // A caller passing a bad TTL is a client error → VALIDATION_ERROR / 400,
-        // not an INTERNAL / 500 that redacts the message to a generic string.
-        await expect(
-            buildSignedUrl({ baseUrl: "https://cdn.test", bucketName: "default", expiresInSeconds: 0, key: "x", secret: "shh" }),
-        ).rejects.toMatchObject({
-            code: "VALIDATION_ERROR",
-            status: 400,
-        });
-
-        await expect(
-            buildSignedUrl({ baseUrl: "https://cdn.test", bucketName: "default", expiresInSeconds: 8 * 24 * 60 * 60, key: "x", secret: "shh" }),
-        ).rejects.toMatchObject({
-            code: "VALIDATION_ERROR",
-            status: 400,
-        });
+        ).rejects.toMatchObject({ code: "VALIDATION_ERROR", message: expect.stringContaining("must not exceed"), status: 400 });
     });
 
     it("rejects a baseUrl carrying a path as a 400 validation error naming the path", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         // `buildSignedUrl` would join `${base}/${safeKey}` (minting
         // `https://app.test/storage/x.png`), but `verifySignedUrl` reconstructs
@@ -283,10 +264,9 @@ describe("signedUrl", () => {
         // build time instead of silently minting a dead URL.
         await expect(buildSignedUrl({ baseUrl: "https://app.test/storage", bucketName: "default", key: "x.png", secret: "shh" })).rejects.toMatchObject({
             code: "VALIDATION_ERROR",
+            message: expect.stringContaining("/storage"),
             status: 400,
         });
-
-        await expect(buildSignedUrl({ baseUrl: "https://app.test/storage", bucketName: "default", key: "x.png", secret: "shh" })).rejects.toThrow(/\/storage/);
     });
 
     it("applies the baseUrl-path guard identically to a PUT (upload) URL with a pinned contentType", async () => {
@@ -314,17 +294,6 @@ describe("signedUrl", () => {
         expect(new URL(rootSlash).pathname).toBe(new URL(bare).pathname);
         expect(new URL(doubleSlash).pathname).toBe(new URL(bare).pathname);
         expect(new URL(bare).pathname).toBe("/x.png");
-    });
-
-    it("normalises a multi-trailing-slash baseUrl to a single-slash join", async () => {
-        expect.assertions(1);
-
-        // Regression: getUrl trims all trailing slashes, but the signed-URL
-        // builder previously trimmed only one — a `https://cdn.test//` base then
-        // yielded a double-slash signed URL. Both must agree now.
-        const url = await buildSignedUrl({ baseUrl: "https://cdn.test//", bucketName: "default", expiresInSeconds: 60, key: "uploads/x.png", secret: "shh" });
-
-        expect(new URL(url).pathname).toBe("/uploads/x.png");
     });
 
     it("returns malformed for an exp with trailing garbage", async () => {
@@ -404,16 +373,6 @@ describe("signedUrl", () => {
         await expect(buildSignedUrl({ baseUrl: "https://cdn.test", bucketName: "default", key: "uploads/x\ry", secret: "shh" })).rejects.toThrow(
             /control character/,
         );
-    });
-
-    it("still signs and verifies a normal key unaffected by the control-char guard", async () => {
-        expect.assertions(2);
-
-        const url = await buildSignedUrl({ baseUrl: "https://cdn.test", bucketName: "default", key: "uploads/x.png", secret: "shh" });
-        const result = await verifySignedUrl(url, "shh");
-
-        expect(result.valid).toBe(true);
-        expect(result.key).toBe("uploads/x.png");
     });
 
     it("binds the bucket into the signature so a URL for one bucket is not a URL for another", async () => {

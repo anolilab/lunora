@@ -15,12 +15,13 @@ import type {
     HostTracingLike,
     IssueState,
     IssueStatePatch,
-    LogEventInput,
+    LogEvent,
     MetricHistoryOptions,
     QueryStatEntry,
     RequestLogDataSource,
     RequestLogRowValues,
     RequestLogWriteOptions,
+    SensitiveScope,
     SpanCollection,
     SpanCollector,
     SqlClientLike,
@@ -287,8 +288,6 @@ import {
     ShardRunner,
     siblingSecretOf,
     signCheckpointFor,
-    stableStringify,
-    stableWireKey,
     storedUpdateOf,
     subscriptionFrames,
     summarizeFanoutTopics,
@@ -313,7 +312,7 @@ import {
     writeShapePokeCursors,
     writeTouchesMemo,
 } from "@lunora/shard-engine";
-import { decodeWire, encodeWire, isPlainObject, MAX_SUBSCRIPTIONS_PER_SOCKET, needsWireEncoding } from "@lunora/wire";
+import { decodeWire, encodeWire, isPlainObject, MAX_SUBSCRIPTIONS_PER_SOCKET, needsWireEncoding, stableStringify, stableWireKey } from "@lunora/wire";
 
 import { ADMIN_SIGNAL_HEADER, isValidAdminTokenName, verifyAdminSignalGrant } from "../../../shared/admin-token";
 import type { AdminTokenScope } from "../../../shared/admin-token-scope";
@@ -334,7 +333,13 @@ import {
     findLoggedError,
     WANT_ERROR_DETAIL_HEADER,
 } from "../../../shared/error-detail";
-import { decodeIdentityExpiryHeader, decodeUserIdHeader, dropExpiredCredentialSocket, isIdentityExpired } from "../../../shared/identity-header";
+import {
+    decodeIdentityExpiryHeader,
+    decodeIdentityHeader,
+    decodeUserIdHeader,
+    dropExpiredCredentialSocket,
+    isIdentityExpired,
+} from "../../../shared/identity-header";
 import { jsonResponse } from "../../../shared/json-response";
 import { recordRuntimeEnvironment } from "../../../shared/jurisdiction-pin";
 import type { LiveRevocation, ResolvedLiveRetention } from "../../../shared/live-stream";
@@ -421,9 +426,7 @@ import {
     parseEmit,
     parseFindRelatedArgs,
     parseGetWorkflowInstanceStatusArgs,
-    parseIdentityHeader,
     parseIssueHash,
-    parsePositiveInt,
     parseRankBeforeArgs,
     parseRankPageArgs,
     parseRecordAuthEventArgs,
@@ -570,14 +573,6 @@ const namedAdminStamp = (grant: undefined | { name?: string; until?: number }): 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/u;
 
 /**
- * Client→server text frame the runtime answers with {@link WS_KEEPALIVE_PONG}
- * via the DO Hibernation API's auto-response — see {@link ShardDO.armWebSocketKeepalive}.
- * The exchange never wakes the Durable Object, so an idle subscription socket
- * stays alive across hibernation without a billable request. Clients send this
- * payload on their heartbeat instead of an app-level ping.
- */
-
-/**
  * The success envelope for every admin RPC.
  *
  * `jsonResponse` is plain `Response.json`, and admin handlers return values read
@@ -610,13 +605,8 @@ const isSameSubscription = (previous: SubscriptionQuery | undefined, query: Subs
  * as an unrecognized throw and answers a redacted `RPC_FAILED` 500 — the message
  * naming the offending constructor reaching nobody.
  *
- * A mutation calls this from INSIDE its transaction (see
- * {@link ShardDO.commitMutationBookkeeping}), which is the load-bearing part. The
- * encode used to happen only in the dedup write, wrapped in that method's
- * best-effort `catch`, and then again on the response AFTER the transaction had
- * committed — so an unencodable return committed its writes, wrote no dedup row,
- * and answered 500. `RPC_FAILED` is not a transient code, so the client dropped
- * the write as failed while the effect stood, and a retry re-applied it.
+ * A mutation calls this from INSIDE its transaction (see {@link ShardDO.commitMutationBookkeeping}), so an
+ * unencodable return aborts the write rather than committing it and answering 500.
  *
  * It always takes a copy: a mutation's response is serialized AFTER the commit,
  * where the live object would read its getters a second time, and a value that
@@ -682,32 +672,6 @@ const loadAiOptIn = () => import("../../../shared/ai-opt-in");
 /** The empty answer of {@link ShardDO.sensitiveArgNames}: a function with no `v.sensitive` argument. */
 const NO_SENSITIVE_ARGS: ReadonlySet<string> = new Set<string>();
 
-/**
- * The scrub scope of one invocation: the structural projection of
- * `@lunora/observability`'s `SensitiveScope`, declared here so generated code can
- * name it without depending on observability (see {@link ShardDO.openSensitiveScope}).
- */
-interface SensitiveScope {
-    /** Admit more values and marked property names into the invocation (a composed call's marked arguments). */
-    add: (values: ReadonlyArray<string>, names?: ReadonlyArray<string>) => void;
-    /** Mark the dispatch settled; the values outlive it only while a record opened under the scope is still held. */
-    clear: () => void;
-    /** Scrub a field bag; `undefined` passes through. */
-    fields: <T extends Record<string, unknown> | undefined>(bag: T) => T;
-    /** Keep the values for a record opened under the scope and not yet written. Returns the release. */
-    hold: () => () => void;
-
-    /**
-     * Scrub a telemetry name (an event, span or metric name, or a plain log message). A name that is exactly a
-     * marked property name masks whole; any other name is scrubbed as free text.
-     */
-    name: (name: string) => string;
-    /** Scrub a free-text string. */
-    text: (text: string) => string;
-    /** Scrub one structured value. */
-    value: <T>(value: T) => T;
-}
-
 const WS_KEEPALIVE_PING = "lunora-ping";
 /** Canned reply the runtime returns for {@link WS_KEEPALIVE_PING}; never reaches a message handler. */
 const WS_KEEPALIVE_PONG = "lunora-pong";
@@ -739,9 +703,6 @@ const socketFrame = (topic: string, data: unknown): string => {
  * work the cap exists to avoid. It bounds the parse, not the wire.
  */
 const MAX_WS_FRAME_UNITS = 1024 * 1024;
-
-/** Abort can arrive from unsubscribe or socket close while a stream awaits its next chunk. */
-const isStreamCancelled = (controller: AbortController): boolean => controller.signal.aborted;
 
 /**
  * Ceiling on sockets that upgraded without a credential and have not sent `connect`.
@@ -892,7 +853,7 @@ interface TelemetrySink {
      * `ObservabilitySink`.
      */
     metricHistory?: boolean | MetricHistoryOptions;
-    onLog?: (event: LogEventInput, context?: LogSinkContext) => void;
+    onLog?: (event: LogEvent, context?: LogSinkContext) => void;
     onMetric?: (event: MetricEvent, context?: LogSinkContext) => void;
     onSpan?: (event: SpanEvent, context?: LogSinkContext) => void;
 
@@ -1000,11 +961,8 @@ interface TraceRefLike {
  * Declared structurally so unit tests can pass in plain object doubles
  * without depending on the workers runtime.
  *
- * NOTE on hibernation attachments: the Workers runtime exposes
- * `serializeAttachment(value)` and `deserializeAttachment()` as methods on
- * the **WebSocket itself**, not on the DO state. The mock-based test suite
- * historically modeled them on the state — that has been corrected; the
- * production code now matches the workerd shape.
+ * Hibernation attachments (`serializeAttachment`/`deserializeAttachment`) are methods on the WebSocket, not on
+ * the DO state.
  */
 interface ShardDOState {
     /** Abort + restart the DO — used to apply a native PITR restore immediately (`ctx.abort()`). */
@@ -1302,19 +1260,11 @@ const classifyAgainstWatermark = (seq: number, stored: number, claimed: number |
  * shape so the capture list lives in exactly one place instead of being an
  * unenforced "remember to add the next field here too" invariant.
  *
- * It stays a hand-written LIST rather than "snapshot every `currentRequest*`
- * field", because membership is a judgement, not a category: `currentRequestTrace`
- * is ALSO threaded by value as `dispatchTrace` (it is here too only because the
- * outbound-container traceparent reads the shared field),
- * `currentResponseBookmark` is PRODUCED by the dispatch (the restore
- * clears it on purpose), and `mutationBookkeeping` is written DURING the handler
- * — re-pinning the captured `undefined` at the tail would wipe the handshake the
- * post-dispatch bookkeeping reads next. A mechanism that cannot forget a field
- * would still have to be told which of those three answers each new field wants,
- * so it would relocate the judgement rather than remove it. What the shape does
- * buy is that adding a field here is a compile error in
- * {@link ShardDO.captureRequestScope}'s object literal until it is captured —
- * the answer stays a judgement, but a half-made one cannot compile.
+ * A hand-written list, so a field added here does not compile until {@link ShardDO.captureRequestScope} captures
+ * it. `currentRequestTrace` is otherwise threaded by value as `dispatchTrace` and is here only for the
+ * outbound-container traceparent. Left out on purpose: `currentResponseBookmark` (produced by the dispatch; the
+ * restore clears it) and `mutationBookkeeping` (written during the handler; re-pinning `undefined` at the tail
+ * would wipe the handshake).
  */
 interface RequestScope {
     /** The caller's CDC baseline (`x-lunora-base-seq`); see {@link ShardDO.currentRequestBaselineSeq}. */
@@ -1575,15 +1525,6 @@ interface ShardDOOptions {
     telemetrySink?: () => TelemetrySink | undefined;
 }
 
-/**
- * The per-SOCKET facts a subscription push needs, resolved once per socket per
- * write-flush rather than once per subscription.
- *
- * Both depend only on the socket, never on the subscription being pushed, and a
- * single flush pushes many subscriptions down one socket — so recomputing them
- * inside {@link ShardDO.pushSubscriptionData} would repeat a
- * `__client_watermark` SELECT and an attachment read per subscription.
- */
 type SubscriptionDeliveryPermit = DeliveryPermit & { readonly registration: symbol };
 
 /** A result digest and the socket salt it was taken under: one taken under a salt since shed or replaced matches nothing. */
@@ -1611,6 +1552,15 @@ interface ResultDigestVisit {
     staged: Map<string, SaltedDigest | undefined>;
 }
 
+/**
+ * The per-SOCKET facts a subscription push needs, resolved once per socket per
+ * write-flush rather than once per subscription.
+ *
+ * Both depend only on the socket, never on the subscription being pushed, and a
+ * single flush pushes many subscriptions down one socket — so recomputing them
+ * inside {@link ShardDO.pushSubscriptionData} would repeat a
+ * `__client_watermark` SELECT and an attachment read per subscription.
+ */
 interface SocketDelivery {
     /** This socket's custom-mutator watermark, stamped on every outgoing frame. */
     clientWatermark: number | undefined;
@@ -1618,16 +1568,6 @@ interface SocketDelivery {
     /** Whether this socket announced {@link PAGE_DELTA_CAPABILITY} on `connect`. */
     pageDeltas: boolean;
 }
-
-/**
- * Sentinel diff baseline meaning "no value has ever been delivered to this
- * socket for this subscription". Stored as a memo's `lastJson` when the very
- * first push to a socket fails to leave the outbound buffer. It can never equal
- * `JSON.stringify(value)` (which always yields valid JSON) and is not itself
- * valid JSON, so `subscriptionListDeltas` rejects it — the next write-flush
- * always re-sends a full snapshot rather than a delta against a value the client
- * never saw. See {@link ShardDO.pushSubscriptionData}.
- */
 
 /**
  * Run every side effect a committed transaction queued, in order.
@@ -1766,8 +1706,8 @@ const DIGITS = /^\d+$/u;
  * op picks its own default), a 400 `rejection` for anything that is not a whole
  * number in `[1, ceiling]` — given as an integer or as a string of digits, nothing
  * else (`true`, `[5]`, `" 5 "`, `2.5`). Strict because a lenient read of an
- * operator's typo does the expensive thing quietly — `{"maxPages":"20 pages"}`,
- * `0` and `-1` used to read as "run to completion" on exactly the tables that
+ * operator's typo does the expensive thing quietly: `{"maxPages":"20 pages"}`,
+ * `0` or `-1` taken as "run to completion" would hit exactly the tables that
  * cannot be walked in one request. Same reason the retention knobs parse strictly
  * (`env-int.ts`).
  */
@@ -1795,6 +1735,15 @@ const parseMaxPages = (args: Record<string, unknown>, op: string, ceiling: numbe
     return { maxPages: parsed };
 };
 
+/**
+ * Sentinel diff baseline meaning "no value has ever been delivered to this
+ * socket for this subscription". Stored as a memo's `lastJson` when the very
+ * first push to a socket fails to leave the outbound buffer. It can never equal
+ * `JSON.stringify(value)` (which always yields valid JSON) and is not itself
+ * valid JSON, so `subscriptionListDeltas` rejects it — the next write-flush
+ * always re-sends a full snapshot rather than a delta against a value the client
+ * never saw. See {@link ShardDO.pushSubscriptionData}.
+ */
 const UNDELIVERED_BASELINE = "<undelivered>";
 
 /**
@@ -2002,19 +1951,6 @@ const memoProvesUnchanged = (
     !memo.tables.has(ADMIN_WILDCARD) &&
     (!setsIntersect(memo.tables, changed) || !writeTouchesMemo(memo, changed, changedKeys));
 
-/**
- * The caller context a socket's DEFERRED work runs under, read off its
- * hibernation attachment and passed BY VALUE.
- *
- * One place, not six: every socket-driven read — the subscription seed, a
- * write-flush re-run, a stream pull, a shape seed/poke/global-poll — runs
- * outside the dispatch that triggered it, so each must take the socket's own
- * identity AND ip from here rather than from the shared per-request fields a
- * concurrent `/rpc` owns. Adding a field to {@link SubscriptionIdentity} and
- * missing one call site is exactly how `ip` came to be read from the shared
- * field on every one of them.
- */
-
 /** What the owner needs to act as this relay-held socket; see {@link RelayedSocket}. */
 const relayedSocket = (attachment: SocketAttachment): RelayedSocket => {
     const { admin, adminBinding, adminUntil, clientId, connectionId, context, expiresAt, identity, ip, revalidateAt, userId } = attachment;
@@ -2073,12 +2009,21 @@ const countLiveConnections = (
 const revalidationStamp = (route: unknown, userId: string | undefined, acceptedAt: number): Pick<SocketAttachment, "revalidateAt"> =>
     route === undefined && userId !== undefined ? { revalidateAt: acceptedAt + SOCKET_REVALIDATE_MS } : {};
 
-/** The claims a re-auth must leave unchanged, as one comparable key (`""` for none). */
-const credentialClaimsKey = canonicalClaims;
-
 /** Whether the socket carries a user or claims, as opposed to being anonymous. */
 const socketHasClaims = (attachment: SocketAttachment): boolean => attachment.userId !== undefined || canonicalClaims(attachment.identity) !== "";
 
+/**
+ * The caller context a socket's DEFERRED work runs under, read off its
+ * hibernation attachment and passed BY VALUE.
+ *
+ * One place, not six: every socket-driven read — the subscription seed, a
+ * write-flush re-run, a stream pull, a shape seed/poke/global-poll — runs
+ * outside the dispatch that triggered it, so each must take the socket's own
+ * identity AND ip from here rather than from the shared per-request fields a
+ * concurrent `/rpc` owns. Adding a field to {@link SubscriptionIdentity} and
+ * missing one call site is exactly how `ip` came to be read from the shared
+ * field on every one of them.
+ */
 const socketIdentity = (attachment: SocketAttachment): SubscriptionIdentity => {
     // A copy: the attachment is shared with the socket cache, and user code receives this object.
     return { identity: attachment.identity === undefined ? undefined : structuredClone(attachment.identity), ip: attachment.ip, userId: attachment.userId };
@@ -2277,14 +2222,6 @@ const IMPORT_SESSION_FUNCTIONS: ReadonlySet<string> = new Set([
     ADMIN_FUNCTIONS.importStagedRows,
 ]);
 
-/**
- * Base class for shard Durable Objects.
- *
- * Concrete subclasses implement `handleRpc` and may emit deltas via
- * `broadcastDelta`. Subscriptions are stored on each WebSocket via
- * `serializeAttachment` so they survive hibernation.
- */
-
 /** Throws unless this session may commit a mutation to the deployed shard. */
 const assertRemoteWritable = (link: RemoteDataLink, system: boolean): void => {
     if (!link.writes) {
@@ -2415,6 +2352,13 @@ const remoteDataFreshAt = async (link: RemoteDataLink, minSeq: number | undefine
     return readiness;
 };
 
+/**
+ * Base class for shard Durable Objects.
+ *
+ * Concrete subclasses implement `handleRpc` and may emit deltas via
+ * `broadcastDelta`. Subscriptions are stored on each WebSocket via
+ * `serializeAttachment` so they survive hibernation.
+ */
 abstract class ShardDO {
     /**
      * Per-socket cap on concurrent stream iterators. Each in-flight stream
@@ -2468,11 +2412,6 @@ abstract class ShardDO {
      * budget for a record of that shape. It fires only for registrations small
      * enough that 32 of them are cheap, which is where a fan-out backstop
      * belongs.
-     *
-     * This was briefly 8, derived from a 2048-byte attachment budget that the
-     * runtime does not impose — 8× too small, and low enough to break an app
-     * holding a dozen live queries on one socket at runtime, which is the
-     * failure this number exists to avoid.
      *
      * The default is `@lunora/wire`'s, which the client reads to free a warm query's slot before a
      * subscribe would be refused; a subclass that overrides it leaves clients assuming the default.
@@ -2825,12 +2764,6 @@ abstract class ShardDO {
     private readonly socketHost: SocketHost;
 
     /**
-     * Tracks transaction nesting so we can reject nested transactions —
-     * SQLite-in-DO does not support them and the runtime would crash with
-     * "cannot start a transaction within a transaction".
-     */
-
-    /**
      * The once-per-instance shard-init run, memoized. Absent until the first
      * dispatch on this instance; absent again after an eviction drops the heap,
      * which is precisely when init has to happen. See
@@ -2838,6 +2771,11 @@ abstract class ShardDO {
      */
     private shardInitOnce?: Promise<void>;
 
+    /**
+     * Tracks transaction nesting so we can reject nested transactions —
+     * SQLite-in-DO does not support them and the runtime would crash with
+     * "cannot start a transaction within a transaction".
+     */
     private transactionDepth: number = 0;
 
     /**
@@ -3935,9 +3873,7 @@ abstract class ShardDO {
 
         // Build the provider-neutral Cloudflare host adapters and mount the
         // host-neutral shard engine runner. The runner owns the platform contract
-        // seam; `fetch`/`alarm` delegate through it. First slice: the runner
-        // forwards back to the existing Cloudflare-specific implementations so
-        // tests and public API stay stable.
+        // seam; `fetch`/`alarm` delegate through it.
         this.shardHost = createShardHost(state as never);
         this.socketHost = createSocketHost(state as never);
         this.secretValues = createSecretValueHost(state.storage as never, env);
@@ -4179,26 +4115,11 @@ abstract class ShardDO {
         // dispatches; the hooks run under the connecting user's identity.
         const attachment = this.readAttachment(ws);
 
-        // The hooks deliberately run before any teardown so they observe
-        // pre-cleanup state; the `finally` guarantees the deterministic
-        // teardown below still runs when the dispatch machinery itself throws
-        // (e.g. a malformed attachment in `lifecycleInfo`). The failure is held
-        // rather than left in flight so a teardown step can't displace it, and
-        // rethrown once cleanup is done.
-        //
-        // The two relay posts below are NOT held that way: they are logged and
-        // swallowed. They are fire-and-forget control frames by contract
-        // (`RelayHub.releaseRelayShapes` / `announceDrain`), so a dropped one
-        // leaves the registration to the coarser detach/full-drain reclamation
-        // — while a throw out of `webSocketClose` is a Durable Object close
-        // handler failing, which the runtime can only answer by breaking the
-        // actor, taking every OTHER live socket on this shard down with it.
-        // Trading a transient cross-DO post failure for that is a bad deal, and
-        // there is nobody to hand the rejection to anyway: the socket is
-        // already gone and nothing retries a close. The `webSocketMessage`
-        // sibling that releases a single shape reasons identically. A lifecycle
-        // hook throwing is a different class — that is the app's own code
-        // failing, and it still propagates.
+        // Hooks run before any teardown so they observe pre-cleanup state. The `finally` keeps teardown running
+        // when dispatch itself throws, and the failure is rethrown once cleanup is done (a throwing hook is the
+        // app's own code). The two relay posts below are logged and swallowed instead: they are best-effort by
+        // contract (`RelayHub.releaseRelayShapes` / `announceDrain`), and a throwing `webSocketClose` breaks the
+        // actor, taking every other live socket on this shard down with it.
         let dispatchError: { error: unknown } | undefined;
 
         try {
@@ -4515,10 +4436,7 @@ abstract class ShardDO {
      */
     protected async dispatchLifecycle(event: "connect" | "disconnect", info: LifecycleDispatchInfo): Promise<void> {
         for (const functionPath of this.lifecycleHookPaths(event)) {
-            // The event is passed as the handler's `args`; the lifecycle
-            // wrapper forwards it verbatim. `handleRpc` builds the ctx and
-            // enforces the internal-visibility gate, which the system flag
-            // satisfies.
+            // The system flag satisfies `handleRpc`'s internal-visibility gate.
             const hookArgs = info.event as unknown as Record<string, unknown>;
 
             // eslint-disable-next-line no-await-in-loop -- sequential by design: hooks share the DO's single-threaded write snapshot deterministically, and a throwing hook must not skip the rest
@@ -4875,42 +4793,6 @@ abstract class ShardDO {
     }
 
     /**
-     * Run `handler` inside a SQLite transaction. Commits if it resolves;
-     * rolls back if it throws. The `ConflictError` re-throw lets the
-     * runtime translate optimistic-concurrency failures into a 409 response.
-     *
-     * Nested calls are refused with a `LunoraError`-shaped object — SQLite
-     * in Durable Objects does not support nested transactions, so we fail
-     * loudly rather than silently flattening them.
-     *
-     * Drizzle queries issued inside the handler through
-     * `shardDrizzle(this.state.storage)` (`@lunora/do/drizzle`) participate in
-     * this transaction implicitly — drizzle writes through the same
-     * `state.storage.sql` handle the transaction below is opened on, and that
-     * transaction is connection-scoped, so the boundary is shared without any
-     * handle being threaded through. Do **not** call that handle's
-     * `transaction(...)` from inside a handler; that would attempt a nested
-     * SQLite transaction.
-     *
-     * Why `state.storage.transaction(closure)` and not raw BEGIN/COMMIT SQL, and
-     * not drizzle's `transaction(handler)` either:
-     *
-     * 1. workerd FORBIDS raw `BEGIN`/`COMMIT`/`SAVEPOINT` inside a Durable Object
-     * — it answers "please use the state.storage.transaction() … APIs
-     * instead", so issuing them fails every transactional mutation. (An
-     * earlier revision of this method did use raw SQL; do not go back.)
-     *
-     * 2. `transactionSync` is synchronous: it invokes the callback and does not
-     * await its return value, so an async handler would let the transaction
-     * commit before the handler resolves. Drizzle's `db.transaction()` has the
-     * same shape and the same problem.
-     *
-     * The async `state.storage.transaction(closure)` is the platform primitive
-     * that fits: atomic, rolled back automatically when the closure throws, and
-     * isolated from concurrent dispatch.
-     */
-
-    /**
      * Is an atomic write boundary open on this instance right now?
      *
      * Exposed for the generated `ctx.db`, whose `_commitSeq` allocation is only
@@ -5022,6 +4904,10 @@ abstract class ShardDO {
     }
 
     /**
+     * Run `handler` inside a SQLite transaction: commits if it resolves, rolls back if it throws. Nested calls are
+     * refused. Drizzle queries through `shardDrizzle(this.state.storage)` (`@lunora/do/drizzle`) participate
+     * implicitly; do **not** call that handle's `transaction(...)` from inside a handler.
+     *
      * `onRetry` runs whenever a `--remote-data` mirror abandons a run of `handler`: before running it again after
      * a write conflict, and before answering with the result an earlier run of the same request committed. A caller
      * that buffers per-run side effects (the generated mutation span's deferred object deletes) drops the run's.
@@ -5873,50 +5759,21 @@ abstract class ShardDO {
             return { changes: [], cursor: args.sinceSeq };
         }
 
-        // Rollback guard, ahead of both retention levels because it is the only
-        // one that says the cursor itself is meaningless rather than merely out
-        // of range.
-        //
-        // A consumer cannot legitimately hold a `seq` above the high-watermark:
-        // it is monotonic and outlives a trim (`readCdcCursor` reads
-        // `sqlite_sequence`). A cursor above it is therefore proof that the log
-        // rolled back under the consumer — a native point-in-time restore, which
-        // reverts this shard's whole SQLite database and with it every durable
-        // record of the pre-restore timeline, the `__cdc_meta` epoch included.
-        //
-        // Returning the empty page this read would otherwise produce tells that
-        // consumer it is caught up, and the shard's post-restore writes then
-        // climb back through seqs the consumer has already passed — skipped one
-        // by one, permanently, with nothing anywhere reporting it. So refuse,
-        // and seal the fork for everyone else at the same time: the subscription
-        // path already treats exactly this proof this way (see
-        // {@link ShardDO.sealForkedTimeline} and {@link ShardDO.evaluateResume}),
-        // and this path — the one warehouse connectors and `cdcSync` use — did
-        // not. The freshly minted epoch also re-prefixes the changelog archive,
-        // so the rewound timeline stops writing segments over the old one's.
+        // Rollback guard, first because it says the cursor is meaningless, not merely out of range. `seq` is
+        // monotonic and outlives a trim (`readCdcCursor` reads `sqlite_sequence`), so a cursor above the watermark
+        // proves the log rolled back under the consumer (a point-in-time restore, which reverts the `__cdc_meta`
+        // epoch too). An empty page would report it caught up and then skip post-restore writes for good, so
+        // refuse and seal the fork, as {@link ShardDO.evaluateResume} does. The new epoch also re-prefixes the
+        // changelog archive.
         const cursor = readCdcCursor(sql);
         // Read once: it gates the echo guard below AND is stamped on the page
         // this returns, so a served consumer never costs a second read.
         const epoch = this.cdcMeta.cachedCdcEpoch();
 
-        // Echo guard, ahead of the watermark one because it answers a strictly
-        // longer-lived question. The watermark proof expires — a rewound log
-        // re-issues the seqs it lost, and once post-restore writes have carried
-        // it back past this consumer's cursor there is nothing left to refuse
-        // it with. A mismatched epoch does not expire: it says the shard sealed
-        // a fork at some point after the page this consumer last read, whoever
-        // presented the proof.
-        //
-        // So this one does NOT seal. An epoch mismatch is not evidence of a new
-        // fork — it is evidence of one already detected and already sealed, and
-        // re-minting on it would invalidate every other consumer's resume for a
-        // fork they have already been told about. Only the watermark proof
-        // below is a fresh detection, and only it seals.
-        //
-        // A consumer echoing the CURRENT epoch with a cursor above the
-        // watermark falls through to that guard and seals there — the same
-        // ordering, and the same verdict, `evaluateResume` already applies to
-        // the same pair of claims.
+        // Echo guard: the watermark proof expires once post-restore writes climb past this consumer's cursor, a
+        // mismatched epoch does not. It does NOT seal: the mismatch shows a fork already detected and sealed, and
+        // re-minting would invalidate every other consumer's resume. Only the watermark proof seals, so a consumer
+        // echoing the CURRENT epoch with a cursor above the watermark falls through to that guard.
         if (args.sinceEpoch !== undefined && args.sinceEpoch !== epoch) {
             throw new LunoraError(
                 "CDC_TIMELINE_FORKED",
@@ -6112,10 +5969,6 @@ abstract class ShardDO {
         //     compacted away.
         const floor = minCdcSeq(sql);
 
-        // The `floor === undefined` half is this path's own, not the shared
-        // predicate's: an empty log with `sinceSeq < cursor` means the log was
-        // fully trimmed while the watermark lived on through `sqlite_sequence`,
-        // so every missed change is gone.
         if (floor === undefined || cursorBelowRetainedFloor(floor, sinceSeq)) {
             return { cursor, epoch, resumable: false };
         }
@@ -7120,20 +6973,9 @@ abstract class ShardDO {
         // is `id`, which we splice in below — cheaper than calling
         // JSON.stringify(...) for every (socket, sub) pair.
         //
-        // Wire-encode first, matching every sibling outbound path
-        // (`pushSubscriptionData`, poke frames, whisper, stream chunks):
-        // `delta.row` is the fully-decoded document a write just applied, which
-        // can carry `bigint`/`Date`/`ArrayBuffer` — a raw `JSON.stringify` drops
-        // an `ArrayBuffer` to `{}` and throws outright on a `bigint`.
-        //
-        // `encodeWire` is STRICT where the old raw `JSON.stringify` was lossy: a
-        // value the wire refuses (a `RegExp`, a class instance) used to broadcast
-        // as `{}` and now throws here. That is deliberate — a subscriber silently
-        // receiving `{}` for a row field is corruption it cannot detect — but it
-        // IS a behaviour change for a subclass or trigger that puts such a value
-        // in a row, and this runs after the write committed, so the throw
-        // surfaces on an otherwise-successful mutation. Keep rows to values the
-        // wire round-trips; every other outbound path already requires that.
+        // Wire-encoded like every other outbound path: `delta.row` is the decoded document and may carry
+        // `bigint`/`Date`/`ArrayBuffer`. `encodeWire` is strict and throws on a value the wire refuses (a
+        // `RegExp`, a class instance) after the write committed, so rows must hold wire-round-trippable values.
         const deltaJson = JSON.stringify(encodeWire(delta));
 
         // One clock read for the whole fan-out, shared by every socket's lapse check.
@@ -7759,9 +7601,7 @@ abstract class ShardDO {
      * poll) into the log ring without aborting the others.
      *
      * `trace` is the alarm's anchor, forwarded by the generated
-     * `pollExternalSources` override from the value it was handed. Optional so a
-     * subclass generated before this parameter existed still compiles and simply
-     * records an uncorrelated line.
+     * `pollExternalSources` override from the value it was handed.
      */
     protected recordExternalSourceError(table: string, error: unknown, trace?: TraceRefLike): void {
         this.recordShapeError(`source:${table}`, error, trace);
@@ -7773,11 +7613,8 @@ abstract class ShardDO {
      * `warn` and does NOT group as an Issue the way
      * {@link ShardDO.recordExternalSourceError} does.
      *
-     * Exists because the generated poll loop needs to write this line and the log
-     * ring is private: emitting `this.logs.push(...)` into the subclass does not
-     * compile, which went unnoticed only because no fixture or example declares a
-     * `.source()` table. A protected seam keeps the buffer encapsulated and gives
-     * the line the same trace correlation as its sibling above.
+     * The generated poll loop writes this line and the log ring is private, so this protected seam keeps the
+     * buffer encapsulated and gives the line the same trace correlation as its sibling above.
      */
     protected recordExternalSourceWarning(table: string, message: string, trace?: TraceRefLike): void {
         this.logs.push({
@@ -7976,32 +7813,14 @@ abstract class ShardDO {
                   null
                 : encoded;
 
-        // Wraps `run` so that, once the handler has actually executed and the
-        // footprint is final, every table it touched that `footprint.ranges()`
-        // could NOT narrow gets a whole-table `SCAN_DEP` stamped into the same
-        // tracker `deps` set the cache indexes by — mirroring the whole-table
-        // fallback `executeSubscription` gets for free from `footprint.tables`
-        // (see `writeTouchesMemo` in `subscription-range-gate.ts`, which treats
-        // any table in a subscription's memo without a narrowed range as
-        // "assume touched"). Two reads land here: a table read only through an
-        // unprovable path (scan / by-id), which the tracker already deps via
-        // `getCtxDbReadHook`, and — the gap this closes — a table read through
-        // BOTH a provable range (`onReadRange`, deps nothing on its own) AND a
-        // by-id read (`onRead`, which marks the table unnarrowable so
-        // `ReadFootprint.ranges()` drops its slices). That mix used to leave
-        // the cache entry with deps `{table:id}` and ranges `[]`: an insert of
-        // a NEW row into the range matched neither and the stale entry
-        // survived. A table `ranges()` DID narrow is deliberately left alone —
-        // adding a fallback there would defeat the range-precise invalidation
-        // this cache exists to provide. This does not touch `ReadFootprint`'s
-        // unnarrowable semantics (which subscriptions also rely on); it only
-        // changes what `runCachedQuery` derives FROM that footprint.
+        // Once the handler has run and the footprint is final, stamp a whole-table `SCAN_DEP` for every table
+        // `footprint.ranges()` could NOT narrow, matching the fallback `writeTouchesMemo` gives subscriptions.
+        // A table read both through a provable range (`onReadRange`, no dep of its own) and by id (`onRead`,
+        // which drops its slices) needs it, or an insert into the range matches neither and the entry goes stale.
+        // Narrowed tables are left alone so their invalidation stays range-precise.
         //
-        // Ordering relies on `ReactiveCache.run`'s own contract: it awaits
-        // `run()` in full, THEN calls the `ranges` thunk, and only THEN reads
-        // `deps` to index the entry. `tracker.collect()` below hands the cache
-        // a live `Set` reference, so stamping it here — after the real
-        // handler resolved but before either later step — lands in time.
+        // `ReactiveCache.run` awaits `run()`, then calls `ranges`, then reads `deps`. `tracker.collect()` hands it
+        // a live `Set`, so stamping here lands in time.
         const runWithRangeFallback = async (): Promise<R> => {
             const result = await run(scope);
 
@@ -8242,22 +8061,9 @@ abstract class ShardDO {
     }
 
     /**
-     * A fresh budget for a dispatch that brought none of its own.
-     *
-     * This used to hand back an INSTANCE FIELD stamped by `beginDispatch` — "the
-     * meter of whichever `/rpc` is in flight". Nothing that reaches it is that
-     * dispatch: the `/rpc` path value-threads its own tracker into `handleRpc`
-     * and never consults this. What reached it were the out-of-band callers —
-     * `dispatchLifecycle`'s `onConnect`/`onDisconnect` hooks, `dispatchFromAdmin`, the
-     * admin `runShardWrite` behind the studio's row editor — which either
-     * charged their writes to an unrelated in-flight mutation's budget (failing
-     * one of the two with a ceiling neither caused) or, with no dispatch in
-     * flight, ran completely unmetered.
-     *
-     * So: mint one, the same by-value answer {@link ShardDO.subscriptionHeadroom}
-     * and {@link ShardDO.alarmHeadroom} give their own out-of-band callers, and
-     * for the same reason — an ambient field says "a dispatch is in flight", not
-     * "this caller is that dispatch".
+     * A fresh budget for a dispatch that brought none of its own (lifecycle hooks, `dispatchFromAdmin`, the
+     * admin `runShardWrite`). Minted by value, like {@link ShardDO.subscriptionHeadroom} and
+     * {@link ShardDO.alarmHeadroom}: an ambient field says "a dispatch is in flight", not "this caller is it".
      */
     protected transactionHeadroom(functionPath = "transaction"): TransactionHeadroomTracker {
         return this.mintHeadroom(functionPath, { trace: this.currentRequestTrace, userId: this.getCurrentUserId() });
@@ -8441,7 +8247,7 @@ abstract class ShardDO {
         // One canonical event built once, fed to all three destinations. Only the
         // console event drops raw `args` (see emitLogEvent); the buffer and sink
         // get the full payload. Structured `fields` DO ride every destination.
-        const event: LogEventInput = {
+        const event: LogEvent = {
             args,
             ...(error === undefined ? {} : { error }),
             ...(eventName === undefined ? {} : { eventName }),
@@ -8945,9 +8751,7 @@ abstract class ShardDO {
             // that recorded the metric (matching recordFunctionMetric et al., which
             // all write through the raw handle for the same reason).
             const rawSql = this.shardHost.sql as unknown as SqlExec;
-            // Pass the tune object straight through: `recordMetricHistory` already
-            // coalesces every field with `?? DEFAULT`, so stripping `undefined`
-            // keys here bought nothing. `true` (no tuning) becomes `{}`.
+            // `true` (no tuning) becomes `{}`.
             const historyOptions: MetricHistoryOptions = typeof metricHistory === "object" ? metricHistory : {};
 
             bestEffort(() => {
@@ -9386,25 +9190,13 @@ abstract class ShardDO {
         // Hoisted so the `finally` releases it — after the tail's dedup row.
         let heldClaim: InFlightClaim | undefined;
 
-        // Hoisted for the `catch` in the same way and for the same reason: the
-        // error path files a durable `__lunora_reqlog__` row (and a Logpush/SIEM
-        // event with it) that reads the caller off `this`, after every await this
-        // dispatch took — so without a re-pin a failed request is attributed to
-        // whichever sibling's prologue ran last.
+        // Hoisted for the `catch`: the error path's request-log row reads the caller off `this` after every await,
+        // so without a re-pin a failed request is attributed to whichever sibling's prologue ran last.
         //
-        // Captured TWICE, deliberately, and this first one has to be here rather
-        // than at the second site: the relation fan-out branch below awaits a
-        // whole schema-aware child-table read before that site is reached, and a
-        // throw from inside it would otherwise find nothing to restore. Taken
-        // straight after `beginDispatch`, so it is exactly the prologue's own
-        // values (`mutatorClass` included — still `undefined` here, which is the
-        // truthful answer for a dispatch that has not been classified yet).
-        //
-        // The second capture, after the classification is stamped, is the one the
-        // replay gate and the tail re-pin: it is the only one that carries a real
-        // `currentMutatorClass`, so hoisting it in place of this would re-pin a
-        // blank classification over the real one and break the in-transaction
-        // watermark handshake.
+        // Captured TWICE, deliberately. This first capture covers a throw from the relation fan-out below
+        // (`mutatorClass` truthfully still `undefined`). The second, after classification, is what the replay gate
+        // and tail re-pin: it alone carries `currentMutatorClass`, so hoisting it in place of this one would
+        // re-pin a blank classification and break the in-transaction watermark handshake.
         let dispatchScope: RequestScope = this.captureRequestScope();
         // Declared out here so the `finally` can release it: the dispatch's records
         // (root span, wide event, request log) are written after the handler returns.
@@ -9430,8 +9222,7 @@ abstract class ShardDO {
             // fan-out 500s) and the second flattens to `{}` — a silently emptied
             // column in the parent's `with:` result. The consumer half is
             // `decodeWire` in `@lunora/runtime`'s `cross-shard-relations`; both
-            // codecs are the identity on pure-JSON payloads, so a relation with
-            // no exotic columns is byte-identical to before.
+            // codecs are the identity on pure-JSON payloads.
             if (payload.functionPath.startsWith(RELATION_FUNCTION_PREFIX)) {
                 const value = await this.runRelationFanoutRead(payload.functionPath, handlerArgs);
 
@@ -9501,10 +9292,9 @@ abstract class ShardDO {
             // write-side calls `handleRpc` makes via `commitMutationBookkeeping`
             // (persisting the result, advancing the client watermark), all read
             // them straight off `this`, so without the re-pin a dedup check (or
-            // its commit) could silently run under ANOTHER dispatch's identity —
-            // exactly the kind of corruption this fix exists to close, just moved
-            // one field over. (`dispatchTrace`/`dispatchHeadroom` above capture
-            // the same way, for the same reason, on the other side of `handleRpc`.)
+            // its commit) could silently run under ANOTHER dispatch's identity.
+            // (`dispatchTrace`/`dispatchHeadroom` above capture the same way, for
+            // the same reason, on the other side of `handleRpc`.)
             const requestScope = this.captureRequestScope();
 
             dispatchScope = requestScope;
@@ -10202,13 +9992,6 @@ abstract class ShardDO {
             }
         }
 
-        // Tell the client which user this socket was authenticated as, and
-        // "nobody" as an explicit `null`. A cookie-session client holds no
-        // token, so this answer is the only way it can tell a sign-out or a
-        // different user's sign-in from the session it already shows. Sent
-        // on every `connect`, including a re-sent one: the answer is the
-        // socket's, and repeating it costs one small frame.
-
         // Relay tier: a relay announces itself before the identity frame. The client names this
         // socket in a live subscribe as soon as it has the connection id, and the owner can only
         // forward that grant to a relay it already knows. A no-op on an owner.
@@ -10226,6 +10009,8 @@ abstract class ShardDO {
         // whole-attachment write below would otherwise put the copy from before it back.
         attachment = this.readAttachmentCopy(ws);
 
+        // `subject` names the socket's user on every `connect`, re-sent ones included, with an explicit `null` for
+        // nobody: a cookie-session client holds no token, so it cannot otherwise detect a sign-out or user switch.
         // The connection id rides here so the client can name this socket in a live
         // subscribe (`POST` to the stream's control route); the frame goes only to this socket.
         // `whisperAck` advertises that every live join is answered with `whisper_subscribed`, so a
@@ -10284,24 +10069,9 @@ abstract class ShardDO {
 
         attachment.connected = true;
 
-        // `connected` lives on the SAME object the `try` below persists —
-        // if `context` is what made it too large and the whole attachment
-        // fails to serialize, `connected` doesn't survive either, even
-        // though only `context` was ever documented as at-risk. A resent
-        // `connect` (the `identity` reply above is no ack — an older server
-        // sends none — so a client may legitimately retry after a
-        // timeout) would then re-enter this
-        // branch and re-fire `onConnect` — `webSocketClose` still only fires
-        // `onDisconnect` once, breaking the symmetry the `connected === true`
-        // check above exists to guarantee.
-        //
-        // Retry once with `context` omitted so `connected`/`clientId`/
-        // `pageDeltas` still persist even when `context` alone is what
-        // doesn't fit. Only if THAT also fails is nothing here persistable;
-        // in that case, don't fire `onConnect` at all — an unpersisted
-        // `connected` flag means the next `deserializeAttachment` read sees
-        // `connected: false`, so a resent `connect` frame correctly re-enters
-        // this branch and retries, rather than silently never firing again.
+        // `connected` lives on the object persisted below: if an oversized `context` fails the write, a resent
+        // `connect` would re-fire `onConnect`. So retry without `context`; if that fails too, skip `onConnect`,
+        // and a resent frame retries.
         let persisted = true;
 
         try {
@@ -10314,10 +10084,6 @@ abstract class ShardDO {
             try {
                 this.writeAttachment(ws, withoutContext);
             } catch {
-                // Neither attempt persisted. Roll back the in-memory flip so
-                // this local `attachment` object agrees with what's actually
-                // in storage — the same defensive move `subscribe`/
-                // `unsubscribe` above make on their own serialize failure.
                 attachment.connected = false;
                 persisted = false;
             }
@@ -10727,13 +10493,11 @@ abstract class ShardDO {
      * registry's stub carries no `perDispatch` until then, so the gate would wave a cold per-dispatch
      * query through and run it once. A failed load is left to the run that follows, which reports it.
      *
-     * The per-request fields are left alone: a socket path pins its identity around each run it
-     * makes, so it holds no scope here, and putting a snapshot back after the wait would overwrite
-     * those of a dispatch that ran meanwhile.
+     * The per-request fields are left alone: restoring a snapshot after the wait would overwrite those of a
+     * dispatch that ran meanwhile.
+     * @returns `undefined` when there is nothing to wait for (a warm function, or an admin path, which has no
+     * module), so the gate stays synchronous, as a warm `prepareFunction` promises.
      */
-    //
-    // `undefined` when there is nothing to wait for (a warm function, or an admin path, which has no
-    // module): the gate then stays synchronous, as a warm `prepareFunction` promises.
     private prepareForLiveQueryGate(functionPath: string): Promise<void> | undefined {
         if (functionPath.startsWith(ADMIN_FUNCTION_PREFIX)) {
             return undefined;
@@ -11159,7 +10923,7 @@ abstract class ShardDO {
         }
         const { functionPath } = payload;
         const identity: SubscriptionIdentity = {
-            identity: parseIdentityHeader(request.headers.get("x-lunora-identity")),
+            identity: decodeIdentityHeader(request.headers.get("x-lunora-identity")),
             userId: decodeUserIdHeader(request.headers.get("x-lunora-userid")),
             ip: request.headers.get("x-lunora-client-ip") ?? undefined,
         };
@@ -11260,13 +11024,7 @@ abstract class ShardDO {
      * frame — the same telemetry an RPC dispatch gets: its own trace anchor, a
      * dispatch root span, and a flush of the batching sink when it finishes.
      *
-     * These paths were previously invisible. An alarm can drive `.global()` shape
-     * refreshes and external-source ingest, and a socket frame can run a whole
-     * subscription re-evaluation, but neither produced a root span — so any
-     * `ctx.trace` span they created hung off a freshly-minted anchor with nothing
-     * above it, and a collector showed orphans with no bar explaining what caused
-     * them. Alarms are also precisely where a silent failure hides longest,
-     * because no client is waiting on a response to notice.
+     * Without a root span, the `ctx.trace` spans an alarm or socket frame creates are orphans.
      *
      * The anchor is published on `currentRequestTrace` ONLY when nothing else has
      * claimed it, and restored afterwards, so a concurrently-interleaved RPC
@@ -11672,35 +11430,12 @@ abstract class ShardDO {
     }
 
     /**
-     * Emit a one-shot console warning when the `__root__` DO's SQLite file
-     * crosses {@link ROOT_DO_SIZE_WARN_BYTES} (1 GiB = 10% of the per-DO
-     * ceiling). We deliberately avoid throwing — apps should keep working;
-     * the warning is the migration signal.
-     */
-
-    /**
-     * Assemble the health snapshot served by `__lunora_admin__:getMetrics`:
-     * lifetime request/error counts, the live SQLite size, and (when an opt-in
-     * reactive cache is configured) its hit/miss stats.
+     * Assemble the health snapshot served by `__lunora_admin__:getMetrics`.
      *
-     * `requests`/`errors` now report the **durable** lifetime totals from the
-     * `__lunora_metrics` table (source of truth) so they survive
-     * hibernation/restart; the in-memory counters are used only as a fallback
-     * when the durable read throws. The response is extended additively with
-     * `functions` (per-function persisted rows), `history` (the coarse
-     * time-series buckets), and `indexHits` (the per-`(table, index)` hit
-     * counts) so the studio can read durable per-function metrics, chart
-     * history, and feed the advisor dead-index lint without breaking existing
-     * fields. `indexHits` is shaped exactly as the advisor's `AdvisorIndexHit`
-     * (`{ table, index, reads }`), so the studio passes it straight to
-     * `runLints({ ..., indexHits })` after summing the per-shard arrays.
-     *
-     * `subscriptionRefreshErrors` (DO-01) rides along the same way: an
-     * in-memory-only lifetime count (no durable table, unlike `requests`/
-     * `errors`), incremented by `recordSubscriptionRefreshError` whenever a live
-     * query refresh or shape poke swallows a per-subscription error to protect
-     * its siblings. The field is on the wire so it is queryable/testable now;
-     * charting it in the studio's metrics panel is a follow-up.
+     * `requests`/`errors` are the durable lifetime totals from `__lunora_metrics`, falling back to the
+     * in-memory counters when that read throws. `indexHits` is shaped as the advisor's `AdvisorIndexHit`
+     * (`{ table, index, reads }`), so the studio passes it to `runLints` after summing the per-shard arrays.
+     * `subscriptionRefreshErrors` is in-memory only.
      */
     private collectMetrics(): {
         cache: null | { bytes: number; entries: number; evictions: number; hits: number; misses: number };
@@ -11824,6 +11559,7 @@ abstract class ShardDO {
         return this.runner.shardKey ?? ROOT_SHARD_NAME;
     }
 
+    /** Warns once when the `__root__` DO's SQLite file crosses {@link ROOT_DO_SIZE_WARN_BYTES}; never throws, the warning is the migration signal. */
     private maybeWarnRootSize(): void {
         if (ShardDO.rootSizeWarned) {
             return;
@@ -12156,17 +11892,8 @@ abstract class ShardDO {
         let applied = 0;
         let failedRow: string | undefined;
 
-        // ONE meter for the whole batch, threaded by value into every per-row
-        // `runShardWrite` — the same shape {@link ShardDO.pollTtlSweeps} uses for
-        // its own many-rows-under-one-ceiling pass, and for the same reason.
-        //
-        // Letting each row fall through to the override's
-        // `headroom ?? this.transactionHeadroom()` fallback minted a FRESH
-        // tracker per row: up to {@link SHARD_BULK_ROW_CAP} allocations and, more
-        // to the point, a ceiling that resets every row and therefore bounds
-        // nothing. A bulk op is precisely the unbounded-work case the meter
-        // exists for — 500 rows is where a clear-table can actually exhaust the
-        // isolate — so it gets one budget, charged across the batch.
+        // ONE meter for the whole batch, passed by value into every per-row `runShardWrite`: a per-row tracker
+        // would reset the ceiling each row and bound nothing.
         const headroom = this.transactionHeadroom();
 
         try {
@@ -12178,28 +11905,10 @@ abstract class ShardDO {
 
             if (isClear || functionPath === ADMIN_FUNCTIONS.deleteRows) {
                 const parsed = isClear ? parseClearTableArgs(args) : parseBulkDeleteArgs(args);
-                // `hard: true` — the admin bulk delete REMOVES rows, on a
-                // `.softDelete()` table too.
-                //
-                // Two reasons, and they agree. The first is that the whole
-                // cursorless delete path is built on "its own writes take the rows
-                // out of the match set" (see `selectMatchingIds` and `drainBulkOp`):
-                // a soft delete leaves the tombstone in the physical table the next
-                // batch's raw scan re-reads, so the scan re-matched what it had just
-                // stamped, every `apply` after the first page no-opped, `hasMore`
-                // never dropped, and the drain spun to its batch ceiling reporting
-                // rows it had not removed. The second is that this is the posture
-                // the rest of the admin plane already takes: `readTablePage` scans
-                // the physical table with no soft-delete scope (so the operator is
-                // looking at tombstones, marker column and all), `exportShardRows`
-                // passes `includeDeleted: true` because a snapshot is not a
-                // user-facing list read, and `wipeShard` — the whole-table erasure
-                // primitive — sweeps with `{ hard: true }`.
-                //
-                // The single-row `writeRow` delete is deliberately NOT changed: one
-                // row neither has a scan to converge nor a count to overstate, and
-                // it is the path that should keep a table's declared `.softDelete()`
-                // behaviour. The studio's confirm dialogs say which is which.
+                // `hard: true` even on a `.softDelete()` table: the cursorless drain relies on its own writes taking rows
+                // out of the match set (`drainBulkOp`). A tombstone stays in the physical table, so the next batch
+                // re-matches it, `hasMore` never drops, and the drain spins to its ceiling overstating the count. The
+                // single-row `writeRow` delete keeps the table's declared `.softDelete()` behaviour.
                 const result = await this.runShardBulkRowOp(parsed, async (id) => {
                     await this.runShardWrite({ hard: true, id, op: "delete", table: parsed.table }, headroom);
                     applied += 1;
@@ -12411,14 +12120,7 @@ abstract class ShardDO {
             return;
         }
 
-        // Stamp BEFORE the sweep, not after: the throttle guard is the
-        // only thing that stops this running again, so a trim that
-        // throws must still push the next attempt out by a full
-        // interval. Stamping after left a persistently failing
-        // full-scan DELETE re-running inside every subsequent
-        // mutation's write transaction, swallowed by the catch below
-        // and getting more expensive each time. Both siblings
-        // (`durable-stream-runner.trim`, `cdc-retention`) stamp first.
+        // Stamped before the sweep so a throwing trim is not retried inside every mutation.
         this.lastIdempotencyTrimAt = now;
 
         try {
@@ -12767,23 +12469,11 @@ abstract class ShardDO {
             throw new LunoraError("SQL_UNAVAILABLE", "storage.sql is not available on this ShardDO state", { status: 500 });
         }
 
-        // workerd FORBIDS raw `BEGIN`/`COMMIT`/`SAVEPOINT` SQL inside a Durable
-        // Object ("please use the state.storage.transaction() ... APIs instead")
-        // — issuing them throws and fails every transactional mutation. Both
-        // guarantees the handler needs are contract primitives:
-        // `ShardHost.runSerialized` is the single-writer gate and
-        // `ShardHost.transaction` the atomic, auto-rolling-back boundary, and
-        // `ShardRunner.runInTransaction` composes them in that order. The
-        // `storage.sql` guard above still ensures the handler's SQL has a
-        // connection.
-        //
-        // Only the depth bookkeeping stays here: it is `ShardDO` state, and the
-        // nested-transaction error above reads it.
-        // Opened INSIDE the gate, next to `transactionDepth`, so a dispatch still
-        // waiting on `runSerialized` cannot install its queue over the one the
-        // running transaction is filling. `queued` escapes to the flush below;
-        // when the transaction throws we never reach it and the work is dropped.
+        // workerd FORBIDS raw `BEGIN`/`COMMIT`/`SAVEPOINT` SQL inside a Durable Object, so the gate
+        // (`ShardHost.runSerialized`) and `ShardHost.transaction` are composed by `ShardRunner.runInTransaction`.
         const requestScope = this.captureRequestScope();
+        // Installed INSIDE the gate, next to `transactionDepth`, so a dispatch still waiting on `runSerialized`
+        // cannot put its queue over the running transaction's. Dropped if the transaction throws.
         let queued: (() => Promise<void> | void)[] = [];
         // This transaction's link in the shard-wide hook chain. Assigned by
         // `onCommitted` below, which the runner calls before it releases the gate.
@@ -12821,26 +12511,13 @@ abstract class ShardDO {
                     }
                 },
                 () => {
-                    // The hooks themselves must NOT run under the gate — one is a
-                    // remote embed plus a Vectorize upsert, and holding the gate for
-                    // that stalls every dispatch on the shard. But run loose, two of
-                    // them race: the gate admits the next mutation the moment this
-                    // one commits, so a slow hook for `body: "v1"` can land AFTER the
-                    // fast hook for the `"v2"` that overwrote it — and the row then
-                    // says "v2" while its vector says "v1", permanently, until the
-                    // next write to that row. Insert-then-delete is the worse shape:
-                    // the delete's hook lands first, the insert's upsert after it,
-                    // and the vector outlives the row it points at.
+                    // The hooks must NOT run under the gate: one is a remote embed plus a Vectorize upsert. Run loose,
+                    // though, two race, and a slow hook for an older write lands after the newer one's (a stale vector,
+                    // or one outliving a deleted row). So only the LINKING happens here, where commit order is knowable;
+                    // the work runs on the chain, outside the gate.
                     //
-                    // So only the LINKING happens here, inside the gate, where commit
-                    // order is the one thing that is knowable; the work itself runs
-                    // on the chain, outside it. Ordered, not serialized: the next
-                    // transaction still commits while this hook is in flight.
-                    // A transaction that queued nothing has no hooks to order, so it
-                    // takes no link: an empty one would grow the chain on every
-                    // mutation of a shard that has no hooks at all, and — the reason
-                    // it matters here — would make such a mutation inherit the wait
-                    // of a stalled hook it has nothing to do with.
+                    // A transaction that queued nothing takes no link: an empty one would grow the chain on a shard with
+                    // no hooks, and make the mutation inherit the wait of a stalled hook.
                     if (queued.length === 0) {
                         return;
                     }
@@ -12860,15 +12537,9 @@ abstract class ShardDO {
             throw error;
         }
 
-        // Wait for THIS transaction's link (and, transitively, every earlier one)
-        // rather than for `afterCommitTail`, which a later transaction may have
-        // already extended. The dispatch's response still implies its own hooks
-        // were attempted, as it did before the chain.
-        //
-        // Bounded, and bounded on the WAIT rather than on the chain — see
-        // {@link waitForAfterCommit} for why the distinction is the whole fix.
-        // A transaction that queued no hooks has no link and skips this outright;
-        // one arriving at an already-stalled chain links and skips it too.
+        // Wait for THIS transaction's link (and so every earlier one), not `afterCommitTail`, which a later
+        // transaction may have extended. The wait is bounded, not the chain: see {@link waitForAfterCommit}.
+        // A transaction with no link, or one arriving at an already-stalled chain, skips it.
         if (queued.length === 0 || this.afterCommitStalled) {
             return result;
         }
@@ -13241,12 +12912,8 @@ abstract class ShardDO {
             if (functionPath === ADMIN_FUNCTIONS.exportShard) {
                 const parsed = parseExportShardArgs(args);
 
-                // The export reads through the writer; producing a streaming
-                // body would require coordinating with the worker's
-                // `ReadableStream`. We instead materialize the rows here and
-                // let the worker stitch shard responses into one NDJSON stream
-                // — each shard's JSON envelope is small (bounded by
-                // `batchSize` × tables) and the worker pipes them serially.
+                // Materialized rather than streamed: each shard's envelope is bounded by `batchSize` × tables, and
+                // the worker stitches them into one NDJSON stream.
                 const rows = await this.runShardExport({ batchSize: parsed.batchSize, tables: parsed.tables });
 
                 return adminResponse({ rows });
@@ -13311,7 +12978,7 @@ abstract class ShardDO {
 
                 await this.flushChangedTables();
 
-                this.recordAudit(args, "applyCdc", { detail: { applied: result.applied } });
+                this.recordAuditBestEffort(args, "applyCdc", { detail: { applied: result.applied } });
 
                 return adminResponse(result);
             }
@@ -13341,22 +13008,10 @@ abstract class ShardDO {
      * mirroring `handlePitrAdminOp`.
      */
     private async handleExtraAdminOp(functionPath: string, args: Record<string, unknown>): Promise<Response | undefined> {
-        // One `path → handler` lookup rather than an arm per op: each of these is
-        // the same shape (take the decoded args, answer a Response), and growing
-        // the chain by one `if` per new op is what pushed this dispatcher past
-        // its complexity budget.
         const handler = this.simpleAdminHandlers()[functionPath];
 
         if (handler !== undefined) {
             return handler(args);
-        }
-
-        // The three AI-assistant writes share one shape (parse → call → audit →
-        // respond), so they dispatch from a map rather than three more arms.
-        const aiHandler = this.aiAdminHandlers()[functionPath];
-
-        if (aiHandler !== undefined) {
-            return aiHandler(args);
         }
 
         const triaged = await this.handleIssueTriageOp(functionPath, args);
@@ -13365,30 +13020,7 @@ abstract class ShardDO {
             return triaged;
         }
 
-        // `??` rather than another `if` arm: this method is a long dispatch chain
-        // held deliberately at the complexity budget, and each additional arm costs
-        // against it (which is why `handleIssueTriageOp` / `handleInspectAdminOp` /
-        // `handlePitrAdminOp` exist at all).
-        return this.handleInspectAdminOp(functionPath) ?? this.handlePitrAdminOp(functionPath, args);
-    }
-
-    /**
-     * Serve the argument-free, read-only inspection reads. A sibling of
-     * {@link ShardDO.handleIssueTriageOp} / {@link ShardDO.handlePitrAdminOp} for
-     * the same reason they exist: `handleExtraAdminOp` is a long `functionPath`
-     * chain, and every arm added to it costs a point of cognitive complexity
-     * against that method's budget.
-     *
-     * Synchronous, unlike its siblings — nothing here awaits, because these reads
-     * touch only this shard's own SQLite. Returns `undefined` for any path it does
-     * not own so the caller keeps walking the chain.
-     */
-    private handleInspectAdminOp(functionPath: string): Response | undefined {
-        if (functionPath === ADMIN_FUNCTIONS.listReactors) {
-            return this.handleListReactors();
-        }
-
-        return undefined;
+        return this.handlePitrAdminOp(functionPath, args);
     }
 
     /**
@@ -13511,7 +13143,7 @@ abstract class ShardDO {
 
         await this.flushChangedTables();
 
-        this.recordAudit(args, "setAlertState", { detail: { rule: ruleName, status, subject } });
+        this.recordAuditBestEffort(args, "setAlertState", { detail: { rule: ruleName, status, subject } });
 
         return adminResponse({ state: written.state });
     }
@@ -13534,7 +13166,7 @@ abstract class ShardDO {
             this.recordChangedTable(ALERT_STATE_TABLE);
             await this.flushChangedTables();
 
-            this.recordAudit(args, "requeueParkedAlerts", {
+            this.recordAuditBestEffort(args, "requeueParkedAlerts", {
                 detail: {
                     // `recordAudit` adds the name of a named admin token; the environment bearer has none, so say so.
                     ...(this.adminCallTokens.has(args) ? {} : { adminToken: "root" }),
@@ -13570,7 +13202,7 @@ abstract class ShardDO {
 
         const result = this.runShardSearchBackfill(budget);
 
-        this.recordAudit(args, "backfillSearch", { detail: { done: result.done, pages: result.pages } });
+        this.recordAuditBestEffort(args, "backfillSearch", { detail: { done: result.done, pages: result.pages } });
 
         return adminResponse(result);
     }
@@ -13905,12 +13537,7 @@ abstract class ShardDO {
         const instance = await binding.create({ id: parsed.id, params: parsed.params });
 
         // The instance is running from here on: nothing below may answer as a failed start, or a retry would start a second one.
-        try {
-            this.recordAudit(args, "createWorkflowInstance", { id: instance.id, detail: { exportName: parsed.exportName } });
-        } catch (error: unknown) {
-            // eslint-disable-next-line no-console -- server-side diagnostic: the instance was started, only its audit entry was lost
-            console.error("[@lunora/do] createWorkflowInstance audit write failed; the instance was started:", error);
-        }
+        this.recordAuditBestEffort(args, "createWorkflowInstance", { id: instance.id, detail: { exportName: parsed.exportName } });
 
         const snapshot = await instance.status().catch((): undefined => undefined);
         const result: CreateWorkflowInstanceResult = { id: instance.id, status: toWorkflowInstanceState(snapshot?.status) };
@@ -13984,12 +13611,7 @@ abstract class ShardDO {
         await instance.sendEvent({ payload, type: parsed.type });
 
         // The event is already delivered; a failed audit write must not read as a failed send, or a retry would deliver it twice.
-        try {
-            this.recordAudit(args, "sendWorkflowEvent", { id: parsed.id, detail: { exportName: parsed.exportName, type: parsed.type } });
-        } catch (error: unknown) {
-            // eslint-disable-next-line no-console -- server-side diagnostic: the event was delivered, only its audit entry was lost
-            console.error("[@lunora/do] sendWorkflowEvent audit write failed; the event was delivered:", error);
-        }
+        this.recordAuditBestEffort(args, "sendWorkflowEvent", { id: parsed.id, detail: { exportName: parsed.exportName, type: parsed.type } });
 
         return adminResponse({ sent: true });
     }
@@ -14509,6 +14131,12 @@ abstract class ShardDO {
      */
     private simpleAdminHandlers(): Record<string, (args: Record<string, unknown>) => Promise<Response> | Response> {
         return {
+            [ADMIN_FUNCTIONS.aiChartConfig]: async (args) => this.handleAiChartConfig(args),
+            [ADMIN_FUNCTIONS.aiCronExpression]: async (args) => this.handleAiCronExpression(args),
+            [ADMIN_FUNCTIONS.aiGenerateSql]: async (args) => this.handleGenerateSql(args),
+            [ADMIN_FUNCTIONS.aiNameQuery]: async (args) => this.handleAiNameQuery(args),
+            [ADMIN_FUNCTIONS.aiTableFilter]: async (args) => this.handleAiTableFilter(args),
+            [ADMIN_FUNCTIONS.listReactors]: () => this.handleListReactors(),
             [ADMIN_FUNCTIONS.backfillSearch]: (args) => this.handleBackfillSearch(args),
             [ADMIN_FUNCTIONS.backfillVectors]: (args) => this.handleBackfillVectors(args),
             [ADMIN_FUNCTIONS.findRelated]: (args) => this.handleFindRelated(args),
@@ -14632,17 +14260,6 @@ abstract class ShardDO {
         return adminResponse({ known: typeof name === "string" && adminTokenExists(this.shardHost.sql, name), ok: false });
     }
 
-    /** The AI-assistant admin writes, keyed by function path. */
-    private aiAdminHandlers(): Record<string, (args: Record<string, unknown>) => Promise<Response>> {
-        return {
-            [ADMIN_FUNCTIONS.aiChartConfig]: async (args) => this.handleAiChartConfig(args),
-            [ADMIN_FUNCTIONS.aiCronExpression]: async (args) => this.handleAiCronExpression(args),
-            [ADMIN_FUNCTIONS.aiGenerateSql]: async (args) => this.handleGenerateSql(args),
-            [ADMIN_FUNCTIONS.aiNameQuery]: async (args) => this.handleAiNameQuery(args),
-            [ADMIN_FUNCTIONS.aiTableFilter]: async (args) => this.handleAiTableFilter(args),
-        };
-    }
-
     /**
      * Serve `__lunora_admin__:aiNameQuery` — a title and one-line description for
      * a saved SQL query, drafted from the statement itself.
@@ -14730,8 +14347,7 @@ abstract class ShardDO {
      * second decision about what the level is. The one surface that REPORTS the
      * level to the operator — `__lunora_admin__:aiAvailable` — is served at the
      * worker (`@lunora/runtime`'s `ai-chat-rpc.ts`) off the same deps the chat gate
-     * reads, precisely so the readout cannot disagree with the gate. It used to be
-     * served here, narrowing `env` a second time.
+     * reads, precisely so the readout cannot disagree with the gate.
      */
     private async aiBinding(): Promise<unknown> {
         const { asOptInLevel } = await loadAiOptIn();
@@ -14867,8 +14483,9 @@ abstract class ShardDO {
      * field would name whoever's `/rpc` is parked on this shard.
      * Called on the success path, so a rejected/validated op leaves no trace; the
      * exceptions are a partly applied bulk op and a failed `runInternal`, whose
-     * effects can outlive the throw. Best-effort: the write happens after the
-     * op's own commit, so it never blocks or fails the response.
+     * effects can outlive the throw. The write happens after the op's own commit
+     * but can still throw (a full storage); a caller whose op is already applied
+     * and not safely repeatable goes through {@link ShardDO.recordAuditBestEffort}.
      */
     private recordAudit(call: Record<string, unknown>, op: string, fields: { detail?: Record<string, unknown>; id?: string; table?: string } = {}): void {
         const sql = this.shardHost.sql as unknown as SqlExec;
@@ -14948,7 +14565,6 @@ abstract class ShardDO {
             functionPath,
             identity: this.currentRequestIdentity,
             outcome,
-            // Same by-value capture as `traceId` below.
             ...(trace.rayId === undefined ? {} : { rayId: trace.rayId }),
             // Masked here, before `redactArgs` and before the dev `captureRaw` branch
             // either of them takes, so no sink can see a marked value.
@@ -14956,12 +14572,7 @@ abstract class ShardDO {
             shardKey: this.runner.shardKey,
             tablesRead: attribution.readTables === undefined ? [] : [...attribution.readTables],
             tablesWritten,
-            // Passed BY VALUE, never read off `currentRequestTrace` here: this
-            // method runs after the handler's awaits, by which point an
-            // interleaved dispatch may have re-set (or cleared) that shared
-            // field — which would file this row, and the Logpush event carrying
-            // it, under another request's trace. Same hazard, and same fix, as
-            // the dispatch root span's `dispatchTrace` capture.
+            // By value: this runs after the handler's awaits, when `currentRequestTrace` may be an interleaved dispatch's.
             traceId: trace.traceId,
             ts: Date.now(),
             userId: this.getCurrentUserId(),
@@ -14976,8 +14587,7 @@ abstract class ShardDO {
      * The single durable-row + Logpush write seam for `__lunora_reqlog__`. Both
      * the per-dispatch {@link recordRequestLog} and the container-crash path
      * ({@link handleRecordContainerEvent}) funnel through here so they can't
-     * drift — before this was extracted the container writer persisted the row
-     * but silently skipped the Logpush emit every other error got.
+     * drift.
      *
      * Best-effort by contract: a SQL failure (e.g. a test double with no `sql`
      * handle) or a serialization hiccup in the emit must NEVER turn a served
@@ -15206,12 +14816,12 @@ abstract class ShardDO {
      * (`LUNORA_REQUEST_LOG_SAMPLE`, 0..1, default 1.0 = all); errors always record.
      */
     private requestLogConfig(): { captureRaw: boolean; emit: boolean; retention: number | undefined; sampleRate: number } {
-        const env = (this.env ?? {}) as { LUNORA_REQUEST_LOG_EMIT?: string; LUNORA_REQUEST_LOG_RETENTION?: string; LUNORA_REQUEST_LOG_SAMPLE?: string };
+        const env = (this.env ?? {}) as { LUNORA_REQUEST_LOG_EMIT?: string; LUNORA_REQUEST_LOG_SAMPLE?: string };
 
         return {
             captureRaw: isDevEnvironment(this.env),
             emit: parseEmit(env.LUNORA_REQUEST_LOG_EMIT, isDevEnvironment(this.env)),
-            retention: parsePositiveInt(env.LUNORA_REQUEST_LOG_RETENTION),
+            retention: envOptionalPositiveInt(env, "LUNORA_REQUEST_LOG_RETENTION"),
             sampleRate: parseSampleRate(env.LUNORA_REQUEST_LOG_SAMPLE),
         };
     }
@@ -15408,8 +15018,7 @@ abstract class ShardDO {
         }
 
         // Batched sibling of `listTableIndexes` — one admin RPC for N tables
-        // instead of N, following `describeTables`'s exact shape: the fan-out
-        // this collapses used to cost a full admin RPC PER table.
+        // instead of N, following `describeTables`'s exact shape.
         if (functionPath === ADMIN_FUNCTIONS.listTablesIndexes) {
             const { byTable: indexesByTable, tables } = batchedTableLookup(args, (table) => this.tableIndexes(table));
 
@@ -15983,17 +15592,6 @@ abstract class ShardDO {
         return grant === undefined ? undefined : { scopes: grant.scopes, tokenName: grant.name };
     }
 
-    /**
-     * Drive a streaming-query iterator end-to-end:
-     * 1. Allocate a per-id {@link AbortController} so a later `unsubscribe`
-     * (or socket close) tears the user iterator down.
-     * 2. Send a `{type:"ack"}` so the client knows the stream started before
-     * any chunks land.
-     * 3. Pump every yielded chunk through a `{type:"chunk"}` frame.
-     * 4. On normal completion send `{type:"complete"}`; on throw send
-     * `{type:"error"}`. Either way drop the controller.
-     */
-
     private async handleStream(
         ws: ShardSocketLike,
         id: string,
@@ -16020,7 +15618,7 @@ abstract class ShardDO {
         try {
             await this.startStream(ws, id, functionPath, args, attachment, controller, sinceSeq, generation);
         } catch (error: unknown) {
-            if (!isStreamCancelled(controller)) {
+            if (!controller.signal.aborted) {
                 reportStreamError(ws, id, error, "unhandled stream error");
             }
         } finally {
@@ -16102,7 +15700,7 @@ abstract class ShardDO {
             try {
                 await preparation;
             } catch (error: unknown) {
-                if (!isStreamCancelled(controller)) {
+                if (!controller.signal.aborted) {
                     reportStreamError(ws, id, error, "stream preparation failed");
                 }
 
@@ -16171,13 +15769,13 @@ abstract class ShardDO {
             ws.send(JSON.stringify({ data: encodeWire(chunk), id, type: "chunk" }));
         }
 
-        if (!isStreamCancelled(controller)) {
+        if (!controller.signal.aborted) {
             ws.send(JSON.stringify({ id, type: "complete" }));
         }
     }
 
     private isStreamStopped(ws: ShardSocketLike, controller: AbortController): boolean {
-        return isStreamCancelled(controller) || this.closingSockets.has(ws);
+        return controller.signal.aborted || this.closingSockets.has(ws);
     }
 
     /** Free a stream's id on its socket, unless a later stream has taken it. */
@@ -16721,13 +16319,8 @@ abstract class ShardDO {
             this.persistSubscriptionTables(ws, subId);
         }
 
-        // A throwing subscription must not abort the refresh of its
-        // siblings, nor fail the mutation that triggered it. The memo
-        // is left untouched ("unknown deps"), so the subscription is
-        // retried — but not on every flush: a failure that repeats
-        // (a bad handler cast, say) is latched with a growing backoff
-        // and announced to the client once. See `noteFailingSubscription`.
-        // Errors a retry cannot fix end the subscription rather than latch it.
+        // The memo is left untouched ("unknown deps") so the subscription is retried (see `noteFailingSubscription`),
+        // and the throw aborts neither sibling refreshes nor the mutation. Errors a retry cannot fix end it instead.
         if (this.isDeterministicSubscriptionFailure(error)) {
             if (isDeliveryAccessDenied(error)) {
                 this.revokeSubscription(ws, subId);
@@ -16933,9 +16526,6 @@ abstract class ShardDO {
             for (const subId of Object.keys(subs)) {
                 const query = subs[subId];
 
-                // One guard, not two: a truthy `functionPath` already proves
-                // `query` is present, and splitting them pushed this function
-                // past the cognitive-complexity ceiling for no benefit.
                 if (!query?.functionPath) {
                     continue;
                 }
@@ -17462,12 +17052,8 @@ abstract class ShardDO {
      * Resolve the per-socket delivery facts a subscription push needs, from the
      * attachment the caller already holds.
      *
-     * Takes the attachment rather than the socket deliberately: neither field
-     * needs anything else from `ws`, and every caller has just read one. An
-     * earlier shape took `ws` with the attachment as an optional hint, which
-     * did not do what it claimed — `socketClientWatermark` read the attachment
-     * again internally, so the "already read it" fast path still deserialized
-     * twice on the refresh path and three times on the seed path.
+     * Takes the attachment rather than the socket: neither field needs anything
+     * else from `ws`, and every caller has just read one.
      */
     private socketDelivery(attachment: SocketAttachment): SocketDelivery {
         return {
@@ -17983,12 +17569,6 @@ abstract class ShardDO {
      * its own memo — so `collectShapePokeParts` advances them on every flush. The
      * asymmetry means a shard whose shapes are all relayed can still see retention
      * do nothing.
-     *
-     * The upgrade is a floor PER TABLE rather than one scalar: `readCdcChangeKeys`
-     * already filters by table, so a cohort watching a quiet table never needs the
-     * busy table's rows and should not be holding them. That is a real change to
-     * how the sweep is expressed, not a tweak here, so it waits for a deployment
-     * that needs it.
      */
     private retentionFloor(sql: SqlExec): number {
         const head = this.currentCdcCursor() ?? 0;
@@ -18039,31 +17619,14 @@ abstract class ShardDO {
                     continue;
                 }
 
-                // The shape's table saw no write in this flush, so its diff over
-                // `(memo, checkpoint]` is empty WITHOUT reading the log. Advance
-                // it anyway rather than skipping outright.
+                // No write to the shape's table in this flush: advance its cursor without reading the log. Every
+                // shape must advance every flush, because `retentionFloor` is a MIN over the poke cursors and one
+                // quiet subscriber would otherwise pin the whole log.
                 //
-                // That is not a micro-optimisation, it is what makes retention
-                // work at all. `retentionFloor` is a MIN over every
-                // `__shape_poke_cursor` row, so one subscriber to a quiet table —
-                // a profile shape on a tab left open overnight — used to hold the
-                // whole log's floor at its seed cursor forever, and an operator
-                // who set `LUNORA_CDC_LOG_RETENTION` watched the log keep growing
-                // with no error, no metric, and nothing to grep. Every flush
-                // advances every shape now, so a cursor lags only by the flushes
-                // that genuinely could not settle.
-                // …with one exception, and it is the whole reason this is a
-                // condition rather than a plain `changed.has`. "Empty WITHOUT
-                // reading the log" only holds while the memo is known to cover
-                // everything before this flush. It does not when the shape still
-                // owes rows a previous flush computed but never delivered
-                // ({@link ShapeMemo.owed}), and it cannot be known at all when
-                // there is no in-memory memo yet — a hibernation eviction drops
-                // `owed` with the rest of the map, and the durable cursor alone
-                // cannot say whether the wake before it settled. Either way, take
-                // one unconditional diff pass instead of advancing: a re-scan of a
-                // range the client already has costs a probe, while skipping one it
-                // does not is a silently incomplete view for the life of the socket.
+                // Only valid while the memo is known to cover everything before this flush: not when it still owes
+                // undelivered rows ({@link ShapeMemo.owed}), and not with no in-memory memo (a hibernation eviction
+                // drops `owed`, and the durable cursor cannot say whether the wake settled). Then diff once: a
+                // re-scan costs a probe, a skipped range is a silently incomplete view.
                 const memo = this.shapeMemos.get(ws)?.get(subId);
 
                 if (memo !== undefined && memo.owed !== true && !changed.has(resolved.table)) {
@@ -18095,20 +17658,9 @@ abstract class ShardDO {
                     emptyAdvanced.push(subId);
                 }
             } catch (error) {
-                // Counted and logged like the socket-level catch in the caller
-                // (see `recordSubscriptionRefreshError`) so a resolve/diff
-                // failure contained to one shape still shows up on
-                // `metrics.subscriptionRefreshErrors` and the structured
-                // telemetry event — not just the socket-level failures that
-                // escape this loop entirely.
-                //
-                // Marked owed for the same reason a failed send is: the memo did
-                // not advance, so the range this pass gave up on is unscanned, and
-                // the next flush on another table would otherwise advance straight
-                // over it. A shape that keeps throwing now retries every flush
-                // rather than only the ones touching its table — louder, but a
-                // shape that cannot resolve is already an error on every flush that
-                // does touch it.
+                // Counted like the caller's socket-level catch, so a failure contained to one shape still shows on
+                // `metrics.subscriptionRefreshErrors`. Marked owed because the memo did not advance: the range is
+                // unscanned, and the next flush on another table would otherwise advance straight over it.
                 this.markShapeOwed(ws, subId);
                 this.recordSubscriptionRefreshError(`${ADMIN_FUNCTION_PREFIX}pokeShapeSubscribers`, error, { subId });
             }
@@ -18401,8 +17953,7 @@ abstract class ShardDO {
     /**
      * Persist a socket's global-shape baseline to SQLite so the poll-loop diff
      * survives hibernation. A no-op for a connection-id-less socket (the in-memory
-     * cache then carries the baseline for the DO's lifetime, matching the
-     * pre-durable behavior).
+     * cache then carries the baseline for the DO's lifetime).
      *
      * A failure is LOGGED rather than swallowed, and the in-memory cache has
      * already advanced past it, so an unreported one would only surface as lost
@@ -18420,17 +17971,10 @@ abstract class ShardDO {
             writeGlobalShapeSnapshot(this.sql as SqlExec, connectionId, subId, snapshot);
             this.durableSnapshotStoreAvailable = true;
         } catch (error: unknown) {
-            // The over-cap refusal is raised by `writeGlobalShapeSnapshot` BEFORE
-            // it touches `sql`, so it can never be a stub-handle artifact — it is
-            // always a real, actionable failure and is always reported. Gating it
-            // on the availability flag hid it on exactly the path it was written
-            // for: an over-wide shape throws on its very first write, so the flag
-            // had never been set true and the message naming the subscription was
-            // swallowed until some later hibernation eviction happened to flip it.
-            //
-            // An untyped throw is the other case: a stub `sql` handle (unit
-            // harness) has no durable store at all, which is in-memory-only mode
-            // rather than a failure worth logging.
+            // A `LunoraError` (the over-cap refusal, raised before `sql` is touched) is always a real failure:
+            // an over-wide shape throws on its very first write, before the availability flag is ever set. An
+            // untyped throw counts only once the store has worked, since a stub `sql` handle (unit harness) is
+            // in-memory-only mode, not a failure.
             if (isLunoraError(error) || this.durableSnapshotStoreAvailable) {
                 this.recordShapeError(`shape:snapshot:${subId}`, error);
             }
@@ -18439,10 +17983,7 @@ abstract class ShardDO {
 
     /**
      * Arm the poll alarm if one isn't already pending. Idempotent — every
-     * global-shape seed calls it, but only the first arms the alarm. Degrades to
-     * a no-op when the runtime exposes no `setAlarm` (the unit harness): a global
-     * shape is then seed-only, which the poll-loop tests assert by driving
-     * {@link ShardDO.alarm} directly.
+     * global-shape seed calls it, but only the first arms the alarm.
      *
      * `atMs` lets {@link ShardDO.alarm} re-arm at a computed target — the
      * earlier of the fixed global-shape floor and the earliest external-source
@@ -18467,9 +18008,7 @@ abstract class ShardDO {
         this.globalPollArmedAt = target;
 
         try {
-            // `ShardHost.alarms` owns the "host cannot arm" case: it resolves
-            // silently rather than throwing, which is the same outcome the
-            // previous `if (!setAlarm) return` produced — no alarm, no crash.
+            // No guard: `alarms.set` resolves silently when the host cannot arm.
             await this.shardHost.alarms.set(target);
         } catch (error) {
             // A failed arm restores the previous pending time (not `undefined`)
@@ -18927,11 +18466,7 @@ abstract class ShardDO {
      *
      * `cdc` is the app's own opt-in, forwarded from the shard config so the two
      * logs are governed by ONE switch: a deployment that turns CDC on gets a
-     * changelog on both tiers, and one that leaves it off pays for neither. Until
-     * this was threaded, the global writer was built without it unconditionally —
-     * so the global `__cdc_log` was never written, and the poll's
-     * changed-tables fast path was unreachable in every generated app while
-     * looking, from the shard side, exactly like a backend that had CDC disabled.
+     * changelog on both tiers, and one that leaves it off pays for neither.
      *
      * `cdcRetentionMs` is read here rather than in the generated factory so every
      * deployment knob goes through one strict parser (see
@@ -19140,13 +18675,9 @@ abstract class ShardDO {
      * per-request capture the handler will fill.
      *
      * Split from {@link ShardDO.handleFetchCloudflare} together with
-     * {@link ShardDO.endDispatch}, and the pairing is the point: these two own
-     * the same set of fields, and the whole correctness story for them is that
-     * every field one sets, the other clears. Spread across a 479-line method
-     * the two ends were 350 lines apart, so a newly-added per-request field
-     * stamped here and forgotten there leaks into the NEXT request on the same
-     * DO instance — a cross-request identity bleed with no local symptom.
-     * `__tests__/dispatch-lifecycle.test.ts` asserts the symmetry directly.
+     * {@link ShardDO.endDispatch}: every field set here is cleared there, or it
+     * leaks into the NEXT request on the same DO instance (a cross-request
+     * identity bleed). `__tests__/dispatch-lifecycle.test.ts` asserts the symmetry.
      *
      * Returns the two values the caller must hold in locals rather than read
      * back off `this`: an `await`-interleaved concurrent dispatch can re-set the
@@ -19192,7 +18723,7 @@ abstract class ShardDO {
         // watermark advance all commit atomically (see `commitMutationBookkeeping`).
         this.currentMutatorClass = undefined;
         this.mutationBookkeeping = undefined;
-        this.currentRequestIdentity = parseIdentityHeader(request.headers.get("x-lunora-identity"));
+        this.currentRequestIdentity = decodeIdentityHeader(request.headers.get("x-lunora-identity"));
         // A garbled value reads as no caller. Only the worker sets this, from a verified token.
         this.currentRequestCaller = decodeCallerHeader(request.headers.get(CALLER_HEADER));
 
@@ -19358,12 +18889,8 @@ abstract class ShardDO {
      * of staleness for a change we could not see, against the full membership
      * re-read of every shape on every socket every two seconds that it replaces.
      *
-     * That same bound now covers a second case worth naming: a shape whose
-     * membership moves WITHOUT a write — a predicate over wall-clock, like
-     * `_creationTime > now - 1h`. It used to converge on the poll interval
-     * because every tick re-read it; it now converges on the resync interval,
-     * because no changelog row marks its table as having moved. Bounded and
-     * intended, but a different guarantee than the one this path used to give.
+     * The same bound covers a shape whose membership moves WITHOUT a write (a predicate over
+     * wall-clock, like `_creationTime > now - 1h`): no changelog row marks its table as moved.
      */
     private async openGlobalPollTick(trace?: TraceRefLike): Promise<GlobalPollRead> {
         const now = Date.now();
@@ -19397,9 +18924,6 @@ abstract class ShardDO {
             // shape whose table moved inside the swept range. Degrade to the
             // full pass — the same answer a changelog error already produces,
             // and self-healing rather than merely bounded.
-            //
-            // `+ 1` because a cursor sitting exactly at `floor - 1` has seen
-            // everything below the floor.
             const trimmedPastUs = cursorBelowRetainedFloor(changed.floor, this.globalPollCursor ?? 0);
 
             this.globalPollCursor = changed.cursor;
@@ -20648,24 +20172,6 @@ abstract class ShardDO {
             return true;
         }
 
-        return this.isAdminSocket(request);
-    }
-
-    /**
-     * Whether the upgrade presented an admin credential. Two shapes are admitted:
-     * a short-lived sub-token the worker minted (`POST /_lunora/admin/ws-token`)
-     * from either the `Authorization` header or the `?token=` query parameter
-     * (HMAC-verified statelessly here, since both isolates hold the master token
-     * in `env`), and the master `LUNORA_ADMIN_TOKEN` from the `Authorization`
-     * header only (constant-time compared). Browsers can't set that header on a
-     * WS upgrade, so the master token never rides a URL.
-     *
-     * The master token in `?token=` is never admitted: the query string is exactly
-     * where it leaks (access logs / history / `Referer`). Closed (resolves `false`)
-     * when the admin token is unset, mirroring `adminCaller` for the HTTP
-     * path so admin streaming is opt-in rather than exposed by default.
-     */
-    private async isAdminSocket(request: Request): Promise<boolean> {
         return (await this.adminSocketGrant(request)) !== undefined;
     }
 
@@ -20674,6 +20180,12 @@ abstract class ShardDO {
      * for with a signed signal (set only after it checked the token's ticket and revocation), or `undefined`. The signal's
      * own expiry is when the socket's authority ends. A named token's secret never reaches a shard, nor does its ticket
      * admit anything here: the signal is the only way in, so a revoked token's ticket opens at most an ordinary socket.
+     *
+     * Admin credentials come in two shapes: a short-lived sub-token the worker minted (`POST /_lunora/admin/ws-token`),
+     * from the `Authorization` header or `?token=` (HMAC-verified statelessly, since both isolates hold the master token),
+     * and the master `LUNORA_ADMIN_TOKEN` from the header only (constant-time compared). The master token is never
+     * admitted from `?token=`: the query string is where it leaks (access logs, history, `Referer`). Closed when the
+     * admin token is unset, mirroring `adminCaller`.
      */
     private async adminSocketGrant(request: Request): Promise<undefined | { name?: string; until?: number }> {
         if (await this.hasRootAdminCredential(request)) {
@@ -20827,7 +20339,7 @@ abstract class ShardDO {
             return jsonResponse({ error: { code: "BAD_REQUEST", message: "connectionId is required" } }, 400);
         }
 
-        const identity = parseIdentityHeader(request.headers.get("x-lunora-identity"));
+        const identity = decodeIdentityHeader(request.headers.get("x-lunora-identity"));
         const identityExpiry = decodeIdentityExpiryHeader(request.headers.get("x-lunora-identity-exp"));
 
         return this.handleLiveSocketControl({
@@ -20863,7 +20375,7 @@ abstract class ShardDO {
             return jsonResponse({ ok: true });
         }
 
-        if ((attachment.userId ?? "") !== call.callerId || credentialClaimsKey(attachment.identity) !== credentialClaimsKey(call.identity)) {
+        if (attachment.userId !== call.callerId || canonicalClaims(attachment.identity) !== canonicalClaims(call.identity)) {
             this.dropLapsedSocket(ws, IDENTITY_STALE_CLOSE_CODE, IDENTITY_CHANGED_CLOSE_REASON);
 
             return jsonResponse({ error: { code: "IDENTITY_CHANGED", message: "the user on this admin socket changed; reconnect" } }, 409);
@@ -20901,7 +20413,7 @@ abstract class ShardDO {
             return jsonResponse({ error: { code: "TOKEN_EXPIRED", message: "authentication token expired" } }, 401);
         }
 
-        if (credentialClaimsKey(attachment.identity) !== credentialClaimsKey(identity)) {
+        if (canonicalClaims(attachment.identity) !== canonicalClaims(identity)) {
             this.dropLapsedSocket(ws, IDENTITY_STALE_CLOSE_CODE, IDENTITY_CHANGED_CLOSE_REASON);
 
             return jsonResponse({ error: { code: "IDENTITY_CHANGED", message: "the credential's claims differ from the socket's; reconnect" } }, 409);
@@ -21026,13 +20538,7 @@ abstract class ShardDO {
         // for *authorization*: the `defineLiveStream` primitive runs the app's
         // `onSubscribe` in the worker before it forwards. This side owns the
         // subscriber registry and the fan-out, not the policy.
-        const live = await this.routeLive(url, request);
-
-        if (live !== undefined) {
-            return live;
-        }
-
-        return undefined;
+        return this.routeLive(url, request);
     }
 
     /**
@@ -21110,7 +20616,7 @@ abstract class ShardDO {
         // connect/close — including `webSocketClose`, when the socket carries no
         // request of its own.
         const userId = decodeUserIdHeader(request.headers.get("x-lunora-userid"));
-        const identity = parseIdentityHeader(request.headers.get("x-lunora-identity"));
+        const identity = decodeIdentityHeader(request.headers.get("x-lunora-identity"));
         const expiresAt = decodeIdentityExpiryHeader(request.headers.get("x-lunora-identity-exp"));
         // The subscriber's IP, forwarded on the upgrade exactly as it is on
         // `/rpc`. Captured HERE and nowhere else: the upgrade is the only request
@@ -21174,9 +20680,8 @@ abstract class ShardDO {
         // answer in O(1) after a wake instead of scanning the socket set —
         // accepting behind the host's back would leave both to fall back.
         //
-        // Accept and stamp are one call for the same reason they were adjacent
-        // before: the runtime only tracks attachments for sockets it has accepted,
-        // and no frame can arrive against an unstamped socket in between.
+        // Accept and stamp are one call: the runtime only tracks attachments for
+        // sockets it has accepted, and no frame can arrive against an unstamped one.
         // Named for the relay that holds it, so a re-auth can go straight there; see `holderConnectionId`.
         const connectionId = holderConnectionId(crypto.randomUUID(), parseRelayName(this.runner.shardKey ?? "")?.relayIndex);
         const accepted = this.socketHost.accept(server, {
@@ -22100,12 +21605,7 @@ abstract class ShardDO {
             try {
                 emit();
             } catch (error: unknown) {
-                this.logs.push({
-                    functionPath: route.functionPath,
-                    level: "error",
-                    message: error instanceof Error ? error.message : String(error),
-                    timestamp: Date.now(),
-                });
+                this.recordShapeError(route.functionPath, error);
             }
         }
 
@@ -22488,12 +21988,7 @@ abstract class ShardDO {
             try {
                 this.broadcastRoomMessage(topic, payload, kind === "join" ? ws : undefined);
             } catch (error: unknown) {
-                this.logs.push({
-                    functionPath,
-                    level: "error",
-                    message: error instanceof Error ? error.message : String(error),
-                    timestamp: Date.now(),
-                });
+                this.recordShapeError(functionPath, error);
             }
         }
     }
@@ -23235,8 +22730,9 @@ abstract class ShardDO {
                 continue;
             }
 
-            subscriber.enqueue(bytes);
-            delivered += 1;
+            if (subscriber.enqueue(bytes) === "queued") {
+                delivered += 1;
+            }
         }
 
         // A `live` frame, not a whisper: a peer's whisper on the same topic is a `whisper` frame, so a
@@ -23509,17 +23005,13 @@ export type {
     RunShardWriteArgs,
     RunShardWriteResult,
 } from "./admin-rpc-args";
-
-// Re-exported so existing import sites (`./index`, tests) keep their path; the
-// canonical home is `./subscription-delivery`.
-export { subscriptionListDeltas } from "@lunora/shard-engine";
+export { type SensitiveScope } from "@lunora/observability";
 
 export type {
     DispatchBookmark,
     HibernatableWebSocket,
     LiveStreamDeclaration,
     QueryReadScope,
-    SensitiveScope,
     ShardDOOptions,
     ShardDOState,
     SubscriptionOutcome,
@@ -23527,3 +23019,5 @@ export type {
     TraceRefLike,
     TransactionCaller,
 };
+
+export { subscriptionListDeltas } from "@lunora/shard-engine";

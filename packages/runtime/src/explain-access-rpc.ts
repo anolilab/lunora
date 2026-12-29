@@ -250,7 +250,7 @@ const buildExplainAccess =
                 : { ...input, rlsProtectedTables, ...(rlsProtectedTables.includes(input.table) ? { rlsRequired: true } : {}) };
 
         // Same envelope as the shard-served admin ops: `client.query()` reads `decodeWire(body.result)`.
-        return Response.json({ result: encodeWire(explain(guarded)) }, { headers: { "content-type": "application/json" }, status: 200 });
+        return Response.json({ result: encodeWire(explain(guarded)) });
     };
 
 export type { ExplainableFunction, ExplainAccessRequest };

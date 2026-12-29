@@ -125,7 +125,7 @@ export type {
     ContextLogLevel,
     ErrorIssue,
     IssuesResult,
-    LogEventInput,
+    LogEvent,
     ReadIssuesOptions,
     ReadRequestLogOptions,
     RequestLogDataSource,

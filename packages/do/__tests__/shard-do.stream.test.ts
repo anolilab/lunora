@@ -151,6 +151,31 @@ class StreamShard extends ShardDO {
     }
 }
 
+/** Start a `metrics:pending` stream and stop inside its lazy-module load, before the iterator exists. */
+const startPendingStream = async (state: ShardDOState) => {
+    const shard = new StreamShard(state, {});
+    const preparation = createDeferred();
+    const preparationStarted = createDeferred();
+    let iteratorStarted = false;
+
+    shard.prepare = async () => {
+        preparationStarted.resolve();
+        await preparation.promise;
+    };
+    shard.registered.set("metrics:pending", async function* pending() {
+        iteratorStarted = true;
+        yield "never";
+    });
+
+    const ws = createFakeWebSocket();
+
+    shard.registerSocket(ws, { subs: {} });
+    await shard.driveMessage(ws, { id: "pending", query: { functionPath: "metrics:pending" }, type: "stream" });
+    await preparationStarted.promise;
+
+    return { hasIteratorStarted: () => iteratorStarted, preparation, shard, ws };
+};
+
 describe("shardDO streaming queries", () => {
     let database: ReturnType<typeof createSqliteExec>;
     let sockets: FakeWebSocket[];
@@ -242,11 +267,8 @@ describe("shardDO streaming queries", () => {
 
         shard.registerSocket(ws, { subs: {} });
 
-        // Past `MAX_BIGINT_DIGITS`, so `decodeWire` throws a `RangeError`. It used
-        // to be called during ARGUMENT EVALUATION of `handleStream(...)` — before
-        // the promise existed, so the trailing `.catch()` could not see it — and
-        // neither `handleWebSocketMessage` nor `webSocketMessage` wraps this, so
-        // one malformed frame was fatal to the whole hibernatable socket.
+        // Past `MAX_BIGINT_DIGITS`, so `decodeWire` throws a `RangeError`. Thrown outside the stream's
+        // `.catch()`, one malformed frame would be fatal to the whole hibernatable socket.
         const overlong = { cursor: ["$lunora.wire$", "bigint", "1".repeat(2000)] };
 
         await expect(
@@ -435,19 +457,7 @@ describe("shardDO streaming queries", () => {
         shard.registered.set("metrics:reuse", async function* reuseGen(args, signal) {
             if (args.phase === "old") {
                 oldNextStarted.resolve();
-                await new Promise<void>((resolve) => {
-                    if (signal.aborted) {
-                        resolve();
-                    } else {
-                        signal.addEventListener(
-                            "abort",
-                            () => {
-                                resolve();
-                            },
-                            { once: true },
-                        );
-                    }
-                });
+                await parkUntilAborted(signal);
                 oldCancellationObserved.resolve();
                 await releaseOldFailure.promise;
                 throw new Error("old iterator failed after unsubscribe");
@@ -478,41 +488,17 @@ describe("shardDO streaming queries", () => {
     it("does not start a stream unsubscribed while its lazy module is loading", async () => {
         expect.assertions(2);
 
-        const shard = new StreamShard(state, {});
-        let releasePreparation: (() => void) | undefined;
-        let signalPreparationStarted: (() => void) | undefined;
-        const preparationStarted = new Promise<void>((resolve) => {
-            signalPreparationStarted = resolve;
-        });
-        const preparation = new Promise<void>((resolve) => {
-            releasePreparation = resolve;
-        });
-        let iteratorStarted = false;
-
-        shard.prepare = async () => {
-            signalPreparationStarted?.();
-            await preparation;
-        };
-        shard.registered.set("metrics:pending", async function* pending() {
-            iteratorStarted = true;
-            yield "never";
-        });
-
-        const ws = createFakeWebSocket();
-
-        shard.registerSocket(ws, { subs: {} });
-        await shard.driveMessage(ws, { id: "pending", query: { functionPath: "metrics:pending" }, type: "stream" });
-        await preparationStarted;
+        const { hasIteratorStarted, preparation, shard, ws } = await startPendingStream(state);
 
         // The active reservation makes a duplicate id visible even before a
         // stream iterator or ack exists.
         await shard.driveMessage(ws, { id: "pending", query: { functionPath: "metrics:pending" }, type: "stream" });
         await shard.driveMessage(ws, { id: "pending", type: "unsubscribe" });
-        releasePreparation?.();
+        preparation.resolve();
         await Promise.resolve();
         await Promise.resolve();
 
-        expect(iteratorStarted).toBe(false);
+        expect(hasIteratorStarted()).toBe(false);
         expect(parseFrames(ws).filter((frame) => frame.type === "error")).toContainEqual(
             expect.objectContaining({ error: expect.objectContaining({ code: "STREAM_ID_IN_USE" }), type: "error" }),
         );
@@ -521,37 +507,13 @@ describe("shardDO streaming queries", () => {
     it("does not resurrect a pending stream after its socket closes", async () => {
         expect.assertions(1);
 
-        const shard = new StreamShard(state, {});
-        let releasePreparation: (() => void) | undefined;
-        let signalPreparationStarted: (() => void) | undefined;
-        const preparationStarted = new Promise<void>((resolve) => {
-            signalPreparationStarted = resolve;
-        });
-        const preparation = new Promise<void>((resolve) => {
-            releasePreparation = resolve;
-        });
-        let iteratorStarted = false;
-
-        shard.prepare = async () => {
-            signalPreparationStarted?.();
-            await preparation;
-        };
-        shard.registered.set("metrics:pending", async function* pending() {
-            iteratorStarted = true;
-            yield "never";
-        });
-
-        const ws = createFakeWebSocket();
-
-        shard.registerSocket(ws, { subs: {} });
-        await shard.driveMessage(ws, { id: "pending", query: { functionPath: "metrics:pending" }, type: "stream" });
-        await preparationStarted;
+        const { hasIteratorStarted, preparation, shard, ws } = await startPendingStream(state);
         await shard.driveClose(ws);
-        releasePreparation?.();
+        preparation.resolve();
         await Promise.resolve();
         await Promise.resolve();
 
-        expect(iteratorStarted).toBe(false);
+        expect(hasIteratorStarted()).toBe(false);
     });
 
     it("returns NOT_FOUND error when the function isn't a registered stream", async () => {
@@ -597,11 +559,7 @@ describe("shardDO streaming queries", () => {
             // Yield once, then await an unresolved promise — the only way out
             // is the close-driven abort.
             yield 0;
-            await new Promise<void>((resolve) => {
-                signal.addEventListener("abort", () => {
-                    resolve();
-                });
-            });
+            await parkUntilAborted(signal);
         });
 
         const ws = createFakeWebSocket();

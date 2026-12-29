@@ -8,6 +8,7 @@
  * flow exists to make visible.
  */
 import type { ControllerContext } from "./config";
+import { statusAfterEdit } from "./create-form-controller";
 import { assertOk, mapAuthError } from "./map-error";
 import { createStore } from "./store";
 import type { Controller, FlowStatus } from "./types";
@@ -69,7 +70,7 @@ const createDeviceAuthorizationController = (context: ControllerContext, options
             approve: () => decide("approved"),
             deny: () => decide("denied"),
             setCode: (value: string) => {
-                store.update({ code: value, error: undefined, status: "idle" });
+                store.update({ code: value, error: undefined, status: statusAfterEdit(store.get().status) });
             },
         },
         destroy: store.clear,

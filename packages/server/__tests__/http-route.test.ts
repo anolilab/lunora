@@ -138,7 +138,11 @@ describe("httpRoute searchParams", () => {
         });
     });
 
-    it("a malformed scalar fails with a 400 naming the field", async () => {
+    // `Number("")` is `0`; without the empty-string guard `?limit=` would silently satisfy `v.number()` as 0.
+    it.each([
+        ["a malformed scalar", "?limit=abc"],
+        ["an empty-but-present numeric param (not coerced to 0)", "?limit="],
+    ])("%s fails with a 400 naming the field", async (_label, search) => {
         expect.assertions(2);
 
         const route = httpRoute
@@ -146,27 +150,7 @@ describe("httpRoute searchParams", () => {
             .searchParams({ limit: v.number() })
             .handler(({ searchParams }) => searchParams);
 
-        const response = await dispatch(route, "GET", "/api/items", new Request("https://x/api/items?limit=abc"));
-
-        expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toMatchObject({
-            code: "BAD_REQUEST",
-            docsUrl: "https://lunora.sh/docs/errors#bad_request",
-            error: expect.stringContaining("searchParams.limit"),
-        });
-    });
-
-    it("an empty-but-present numeric param fails with a 400 (not coerced to 0)", async () => {
-        expect.assertions(2);
-
-        const route = httpRoute
-            .get("/api/items")
-            .searchParams({ limit: v.number() })
-            .handler(({ searchParams }) => searchParams);
-
-        // `Number("")` is `0`; without the empty-string guard `?limit=` would
-        // silently satisfy `v.number()` as 0 instead of being rejected.
-        const response = await dispatch(route, "GET", "/api/items", new Request("https://x/api/items?limit="));
+        const response = await dispatch(route, "GET", "/api/items", new Request(`https://x/api/items${search}`));
 
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toMatchObject({
@@ -509,7 +493,7 @@ describe("httpRoute output", () => {
     });
 
     it("a result that violates .output() surfaces as a 500, not a 400", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const route = httpRoute
             .get("/api/me")
@@ -521,13 +505,12 @@ describe("httpRoute output", () => {
 
         expect(response.status).toBe(500);
         expect(body).toMatchObject({ code: "INTERNAL_SERVER_ERROR", error: "Internal error" });
-        expect(body.error).not.toContain("Response did not match the declared output schema");
     });
 });
 
 describe("httpRoute error redaction", () => {
     it("an internal-coded thrown LunoraError is redacted to a generic message on the wire", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const route = httpRoute.get("/api/boom").handler(() => {
             throw new LunoraError("INTERNAL_SERVER_ERROR", "leaky details");
@@ -538,7 +521,6 @@ describe("httpRoute error redaction", () => {
 
         expect(response.status).toBe(500);
         expect(body).toEqual({ code: "INTERNAL_SERVER_ERROR", error: "Internal error" });
-        expect(body.error).not.toContain("leaky details");
     });
 
     it("a non-internal thrown LunoraError still echoes its message", async () => {

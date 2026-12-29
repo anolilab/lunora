@@ -19,7 +19,7 @@ function WelcomePage() {
     const [theme, setTheme] = createSignal<"dark" | "light">("dark");
 
     onMount(() => {
-        if (typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: light)").matches) {
+        if (window.matchMedia("(prefers-color-scheme: light)").matches) {
             setTheme("light");
         }
     });

@@ -14,7 +14,7 @@
 import { bm25Idf, bm25TermScore, tokenize, tokenizeQuery } from "./bm25";
 import matchesMetadataFilter from "./metadata-filter";
 import type { RagSqlExec } from "./sql";
-import { assertSafeIdentifier, IN_LIST_BUDGET, inListBatches, placeholderList, readJsonColumn } from "./sql";
+import { assertSafeIdentifier, IN_LIST_BUDGET, inListBatches, namespaceKey, placeholderList, readJsonColumn, SQL_NULL } from "./sql";
 import type { LexicalMatch, RagLexicalStore } from "./types";
 
 /** Options for {@link sqlLexicalStore}. */
@@ -31,13 +31,6 @@ interface SqlLexicalStoreOptions {
 
 const DEFAULT_TABLE = "lunora_rag_lexical";
 
-/** The value bound for a SQL NULL — see the note in `sqlite-vector-store.ts`. */
-// eslint-disable-next-line unicorn/no-null -- a SQL NULL binding; `undefined` is not accepted by the drivers
-const SQL_NULL = null;
-
-/** `undefined` and `""` are the same namespace — the un-namespaced one. */
-const namespaceKey = (namespace: string | undefined): string => namespace ?? "";
-
 /** Read an integer column defensively — drivers disagree on whether counts come back as numbers or strings. */
 const readCount = (value: unknown): number => {
     const parsed = typeof value === "number" ? value : Number(value);
@@ -50,9 +43,6 @@ const sqlLexicalStore = (options: SqlLexicalStoreOptions): RagLexicalStore => {
         throw new TypeError("@lunora/ai/rag: sqlLexicalStore requires an `exec` function");
     }
 
-    // Keyed by (namespace, id), not id alone: chunk ids are unique only WITHIN
-    // a namespace, so a bare `id` primary key lets one tenant's chunk collide
-    // with — and overwrite — another's.
     const documents = assertSafeIdentifier(options.table ?? DEFAULT_TABLE, "sqlLexicalStore `table`");
     const terms = `${documents}_terms`;
     const { exec } = options;
@@ -61,6 +51,7 @@ const sqlLexicalStore = (options: SqlLexicalStoreOptions): RagLexicalStore => {
 
     const ensureTables = async (): Promise<void> => {
         ready ??= (async (): Promise<void> => {
+            // Chunk ids are unique only within a namespace: a bare `id` key lets one tenant overwrite another.
             await exec(
                 `CREATE TABLE IF NOT EXISTS ${documents} (id TEXT NOT NULL, namespace TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, length INTEGER NOT NULL, metadata TEXT, PRIMARY KEY (namespace, id))`,
                 [],

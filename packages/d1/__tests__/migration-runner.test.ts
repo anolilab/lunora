@@ -37,23 +37,14 @@ const sha256Hex = async (text: string): Promise<string> => {
     return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 };
 
-const createDatabase = async (initiallyAppliedSql: string[] = []): Promise<FakeDatabase> => {
-    const appliedHashes = await Promise.all(initiallyAppliedSql.map((s) => sha256Hex(s)));
+const createDatabase = async (): Promise<FakeDatabase> => {
+    const appliedHashes: string[] = [];
     const executed: { binds: unknown[]; sql: string }[] = [];
 
     const makeStmt = (sql: string): D1PreparedStatementLike => {
         const binds: unknown[] = [];
         const stmt: D1PreparedStatementLike = {
             all: async () => {
-                if (sql.includes("SELECT hash FROM __drizzle_migrations")) {
-                    return {
-                        results: appliedHashes.map((h) => {
-                            return { hash: h };
-                        }) as never[],
-                        success: true,
-                    };
-                }
-
                 return { results: [], success: true };
             },
             bind: (...values) => {
@@ -368,9 +359,6 @@ describe("migrationRunner", () => {
         await expect(backtick.run()).resolves.toMatchObject({ applied: [{ version: 1 }] });
     });
 
-    // Finding 2: a trailing comment after the terminator used to survive the
-    // regex trim and reach D1 (which rejects content past the statement). The
-    // body submitted must be the bare statement — no `;`, no trailing comment.
     it("strips the terminating `;` and any trailing comment from the submitted body", async () => {
         expect.assertions(2);
 
@@ -386,9 +374,6 @@ describe("migrationRunner", () => {
         expect(body?.sql).toBe("SELECT 1");
     });
 
-    // Finding 2: `SELECT 1;;` used to pass the lexer (the second `;` hit the
-    // terminator branch before any guard) — now a stray second `;` is a second
-    // statement.
     it("rejects a stray second `;` (`SELECT 1;;`) as multi-statement", async () => {
         expect.assertions(1);
 
@@ -398,8 +383,6 @@ describe("migrationRunner", () => {
         await expect(runner.run()).rejects.toThrow(MULTI_STATEMENT_RE);
     });
 
-    // Finding 2: an opening quote after the terminator used to enter string mode
-    // (the string-open branch preceded the guard) and slip past validation.
     it("rejects executable content after the terminator (`SELECT 1; 'stray'`)", async () => {
         expect.assertions(1);
 

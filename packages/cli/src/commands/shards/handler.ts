@@ -2,7 +2,7 @@ import { displaySafe } from "../../../../../shared/display-safe";
 import { resolveAdminCredential } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
-import { defineHandler } from "../../util/command";
+import { defineHandler, failure } from "../../util/command";
 import { EXIT_CODE, exitCodeForStatus } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { OutputFormat } from "../../util/output-format";
@@ -52,11 +52,12 @@ interface ShardsCommandResult {
     result?: ShardRegistryPruneResult;
 }
 
-const shardsFailure = (logger: Logger, error: string, code: number): ShardsCommandResult => {
-    logger.error(error);
-
-    return { code, error };
-};
+const isPruneResult = (value: unknown): value is ShardRegistryPruneResult =>
+    typeof value === "object" &&
+    value !== null &&
+    Array.isArray((value as ShardRegistryPruneResult).failed) &&
+    Array.isArray((value as ShardRegistryPruneResult).kept) &&
+    Array.isArray((value as ShardRegistryPruneResult).released);
 
 /** Print the prune outcome for a human: one line per released and unreachable shard, then the totals. */
 const reportPrune = (logger: Logger, result: ShardRegistryPruneResult, dryRun: boolean): void => {
@@ -87,11 +88,11 @@ const runShardsCommand = async (options: ShardsCommandOptions): Promise<ShardsCo
     const { logger } = options;
 
     if (!SHARDS_SUBCOMMANDS.includes(options.subcommand as (typeof SHARDS_SUBCOMMANDS)[number])) {
-        return shardsFailure(logger, `shards: unknown subcommand "${options.subcommand ?? ""}" — expected ${SHARDS_SUBCOMMANDS.join(" | ")}`, EXIT_CODE.USAGE);
+        return failure(logger, `shards: unknown subcommand "${options.subcommand ?? ""}" — expected ${SHARDS_SUBCOMMANDS.join(" | ")}`, EXIT_CODE.USAGE);
     }
 
     if (options.prod && options.url === undefined) {
-        return shardsFailure(
+        return failure(
             logger,
             "--prod needs --url or a project linked to production with `lunora link` (refusing to prune the implicit localhost worker)",
             EXIT_CODE.USAGE,
@@ -108,7 +109,7 @@ const runShardsCommand = async (options: ShardsCommandOptions): Promise<ShardsCo
     const { token } = await resolveAdminCredential({ cwd: options.cwd ?? process.cwd(), token: options.token, url: baseUrl });
 
     if (!token) {
-        return shardsFailure(
+        return failure(
             logger,
             "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only); behind Cloudflare Access, `lunora access login <url> --client-id <id>`",
             EXIT_CODE.AUTH,
@@ -135,7 +136,7 @@ const runShardsCommand = async (options: ShardsCommandOptions): Promise<ShardsCo
 
     // 207 is the route's "some shards were unreachable" answer: a result, not a failure.
     if (!response.ok) {
-        return shardsFailure(logger, `shards prune failed: HTTP ${String(response.status)}: ${displaySafe(text)}`, exitCodeForStatus(response.status));
+        return failure(logger, `shards prune failed: HTTP ${String(response.status)}: ${displaySafe(text)}`, exitCodeForStatus(response.status));
     }
 
     let result: ShardRegistryPruneResult;
@@ -143,7 +144,11 @@ const runShardsCommand = async (options: ShardsCommandOptions): Promise<ShardsCo
     try {
         result = JSON.parse(text) as ShardRegistryPruneResult;
     } catch {
-        return shardsFailure(logger, `shards prune failed: worker returned non-JSON: ${displaySafe(text)}`, 1);
+        return failure(logger, `shards prune failed: worker returned non-JSON: ${displaySafe(text)}`, 1);
+    }
+
+    if (!isPruneResult(result)) {
+        return failure(logger, `shards prune failed: worker returned an unexpected body: ${displaySafe(text)}`, 1);
     }
 
     if (options.format !== "json") {

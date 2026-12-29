@@ -255,11 +255,13 @@ const expireExports = async (scope: Scope): Promise<ReadonlyArray<RequestRecord>
     const open = await listOpen(scope);
     const due = open.filter((record) => record.status === "ready" && record.expiresAt !== undefined && record.expiresAt.getTime() < now);
 
-    await Promise.all(due.map(async (record) => expireRequestFiles(scope.ports, record)));
+    const won = await Promise.all(due.map(async (record) => expireRequestFiles(scope.ports, record)));
 
-    return due.map((record) => {
-        return { ...record, status: "expired" as const };
-    });
+    return due
+        .filter((_record, index) => won[index] === true)
+        .map((record) => {
+            return { ...record, status: "expired" as const };
+        });
 };
 
 /** Whether any dataset keeps rows under a retention rule, so erasure moves rows into the archive. */

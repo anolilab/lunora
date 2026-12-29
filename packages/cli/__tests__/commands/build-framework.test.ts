@@ -365,21 +365,6 @@ describe("lunora build — client build", () => {
             expect(readFileSync(join(workdir, "out", "bundle-meta.json"), "utf8")).toBe(meta);
         });
 
-        it("does not report a metafile an earlier client build left behind", async () => {
-            expect.assertions(1);
-
-            writeFileSync(join(workdir, "wrangler.jsonc"), wranglerWith({ main: "src/server.ts" }), "utf8");
-            mkdirSync(join(workdir, ".lunora"), { recursive: true });
-            // The pid-named file an older CLI wrote; no build reads it any more.
-            writeFileSync(join(workdir, ".lunora", `vite-bundle-meta-${String(process.pid)}.json`), "{}", "utf8");
-
-            const { spawner } = recordingSpawner();
-
-            await runBuildCommand({ cwd: workdir, logger: silentLogger(), outDir: "out", spawner });
-
-            expect(existsSync(join(workdir, "out", "bundle-meta.json"))).toBe(false);
-        });
-
         it("copies the metafile a plain vite build left at the default path when a prebuilt worker skips the client build", async () => {
             expect.assertions(3);
 

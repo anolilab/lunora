@@ -1,8 +1,9 @@
-import type { SchemaLike, TriggerEventLike, ValidatorLike } from "@lunora/shard-engine";
+import type { SchemaLike, TriggerEventLike } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SqlCtxExec } from "../src/ctx-db";
 import { createSqlCtxDb, sweepSqlCdcRetention } from "../src/ctx-db";
+import col from "./_helpers/col";
 import { createSqliteBatchHarness, makeSqliteDialect } from "./_helpers/sqlite";
 
 /**
@@ -10,10 +11,6 @@ import { createSqliteBatchHarness, makeSqliteDialect } from "./_helpers/sqlite";
  * regression is a round trip or a full scan rather than a wrong answer. On D1 every statement here is a network
  * call from the Worker, so the count is the latency.
  */
-
-const col = (kind: string): ValidatorLike => {
-    return { _meta: { column: { notNull: true } }, kind };
-};
 
 const dialect = makeSqliteDialect();
 

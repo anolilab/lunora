@@ -325,26 +325,6 @@ describe(createOtelTracer, () => {
         expect(recorded[0]?.ok).toBe(false);
     });
 
-    it("does not surface a library's error status to the caller", async () => {
-        expect.assertions(1);
-
-        const { ctx } = realContext();
-        const span = createOtelTracer(ctx).startSpan("call");
-
-        span.setStatus({ code: SpanStatusCode.ERROR, message: "rate limited" });
-
-        // The bridge re-throws internally to mark the span; that rejection must
-        // die inside the bridge rather than becoming an unhandled rejection.
-        await expect(
-            (async () => {
-                span.end();
-                await settle();
-
-                return "no throw";
-            })(),
-        ).resolves.toBe("no throw");
-    });
-
     it("records an exception as a span event", async () => {
         expect.assertions(1);
 

@@ -5,7 +5,7 @@
  * guarded write, so "is this refund counted" is a read of the row and "count it" is one conditional write. Every writer
  * (the webhook, `refundPayment`, the unbooked-refund settlement, reconcile) computes its write here.
  */
-import { addMoney, compareMoney, maxMoney, zeroMoney } from "./money";
+import { addMoney, compareMoney, disputedAmountOf, maxMoney } from "./money";
 import type { BookedRefund, Money, PaymentSession } from "./types";
 
 /** One refund a provider reports on its own, by its id. */
@@ -57,8 +57,6 @@ const isBlankId = (id: string): boolean => id.trim() === "";
 
 const minMoney = (a: Money, b: Money): Money => (compareMoney(a, b) < 0 ? a : b);
 
-const disputedOf = (row: PaymentSession): Money => row.disputedAmount ?? zeroMoney(row.refundedAmount.currency);
-
 const isRefundBooked = (row: Pick<PaymentSession, "bookedRefunds">, id: string): boolean => row.bookedRefunds?.some((refund) => refund.id === id) ?? false;
 
 /**
@@ -97,7 +95,7 @@ const bookRefundDelta = (row: PaymentSession, delta: RefundDelta): RefundDeltaOu
     return {
         bookedRefunds: appendBooked(row.bookedRefunds, [{ amount, id: delta.id, ...(delta.reversal === "dispute" ? { reversal: "dispute" as const } : {}) }]),
         // The dispute total is a part of the refunded total, so a capped dispute is capped there too.
-        ...(delta.reversal === "dispute" ? { disputedAmount: minMoney(addMoney(disputedOf(row), amount), refundedAmount) } : {}),
+        ...(delta.reversal === "dispute" ? { disputedAmount: minMoney(addMoney(disputedAmountOf(row), amount), refundedAmount) } : {}),
         kind: "booked",
         refundedAmount,
     };
@@ -117,7 +115,7 @@ const bookRefundTotal = (row: PaymentSession, input: RefundTotal): RefundTotalOu
         return REFUSED;
     }
 
-    const reversed = maxMoney(addMoney(total, disputedOf(row)), row.refundedAmount);
+    const reversed = maxMoney(addMoney(total, disputedAmountOf(row)), row.refundedAmount);
     const refundedAmount = compareMoney(reversed, row.capturedAmount) > 0 ? row.capturedAmount : reversed;
     const added: BookedRefund[] = [];
 

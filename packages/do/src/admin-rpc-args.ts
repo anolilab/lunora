@@ -1,17 +1,7 @@
 /**
  * Argument parsing and validation for `ShardDO`'s admin RPC surface.
  *
- * Every admin RPC arrives as `unknown` over the wire, so each one needs the same
- * shape of work: read a field, check its type, clamp or reject it, and hand back
- * something typed. That is ~1,100 lines of it, and none of it touches the
- * Durable Object — it is pure `unknown` → typed, throwing `badRequest` on a
- * violation.
- *
- * Lifted out of `shard-do.ts` verbatim. Plan 114 §5.2 asked for the god-file
- * split to be done "as a move-only refactor first (no logic edits), then the
- * host-interface cut" — this is that first step for the largest coherent block.
- * Nothing here changed except its file, which is what makes the diff reviewable
- * and the behaviour provably identical.
+ * Pure `unknown` → typed parsing of each admin RPC's arguments, throwing a 400 `LunoraError` on a violation.
  */
 
 import { LunoraError } from "@lunora/errors";
@@ -30,10 +20,9 @@ import type {
     RecordQueueMessageInput,
     WorkflowInstanceStatusResult,
 } from "@lunora/shard-engine";
-import { ADMIN_FUNCTION_PREFIX, isVacuousFilterClause, tableFromDepKey } from "@lunora/shard-engine";
+import { ADMIN_FUNCTION_PREFIX, isVacuousFilterClause, parseFindRelatedOptions, tableFromDepKey } from "@lunora/shard-engine";
 
 import { BRANCH_MARKER_REJECTION, hasBranchMarker } from "../../../shared/branch-marker";
-import { decodeIdentityHeader } from "../../../shared/identity-header";
 
 /** Recovers the process exit code embedded in a container `stop` message as `(exit <n>)`. */
 const CONTAINER_EXIT_CODE_PATTERN = /\(exit (\d+)\)/;
@@ -329,6 +318,20 @@ const parseRunMigrationArgs = (args: Record<string, unknown>): RunShardMigration
     };
 };
 
+/** Throw a uniform 400 `LunoraError` for a malformed admin payload field. */
+const badRequest = (message: string): never => {
+    throw new LunoraError("BAD_REQUEST", message);
+};
+
+/** Narrow a required non-blank string admin arg, returned untrimmed, or 400 with `<op>: <field> is required`. */
+const requireNonEmptyString = (value: unknown, op: string, field: string): string => {
+    if (typeof value !== "string" || value.trim() === "") {
+        badRequest(`${op}: \`${field}\` is required`);
+    }
+
+    return value as string;
+};
+
 /**
  * Validate the `__lunora_admin__:writeRow` payload. Enforces that `id` is
  * present for ops that target an existing row and that `doc` is present for ops
@@ -337,15 +340,11 @@ const parseRunMigrationArgs = (args: Record<string, unknown>): RunShardMigration
  */
 const parseWriteRowArgs = (args: Record<string, unknown>): RunShardWriteArgs => {
     const { op } = args;
-    const table = typeof args["table"] === "string" ? args["table"] : "";
-
     if (op !== "insert" && op !== "patch" && op !== "replace" && op !== "delete") {
         throw new LunoraError("BAD_REQUEST", "writeRow: `op` must be insert|patch|replace|delete");
     }
 
-    if (table.trim() === "") {
-        throw new LunoraError("BAD_REQUEST", "writeRow: `table` is required");
-    }
+    const table = requireNonEmptyString(args["table"], "writeRow", "table");
 
     const id = typeof args["id"] === "string" ? args["id"] : undefined;
     const record =
@@ -369,15 +368,7 @@ const isIssueStatus = (value: unknown): value is IssueStatus => typeof value ===
 const isIssueSeverity = (value: unknown): value is IssueSeverity => typeof value === "string" && (ISSUE_SEVERITIES as ReadonlyArray<string>).includes(value);
 
 /** Extract the required non-empty fingerprint `hash` an issue-triage write targets, else 400. */
-const parseIssueHash = (args: Record<string, unknown>): string => {
-    const hash = typeof args["hash"] === "string" ? args["hash"].trim() : "";
-
-    if (hash === "") {
-        throw new LunoraError("BAD_REQUEST", "issue triage: `hash` is required");
-    }
-
-    return hash;
-};
+const parseIssueHash = (args: Record<string, unknown>): string => requireNonEmptyString(args["hash"], "issue triage", "hash").trim();
 
 const isSettableAlertStatus = (value: unknown): value is SettableAlertStatus => (SETTABLE_ALERT_STATUSES as ReadonlyArray<unknown>).includes(value);
 
@@ -482,11 +473,7 @@ interface CreateWorkflowInstanceArgs {
  * by); `id` and `params` are optional. Throws a 400 `LunoraError` on a bad shape.
  */
 const parseCreateWorkflowInstanceArgs = (args: Record<string, unknown>): CreateWorkflowInstanceArgs => {
-    const exportName = typeof args["exportName"] === "string" ? args["exportName"].trim() : "";
-
-    if (exportName === "") {
-        throw new LunoraError("BAD_REQUEST", "createWorkflowInstance: `exportName` is required");
-    }
+    const exportName = requireNonEmptyString(args["exportName"], "createWorkflowInstance", "exportName").trim();
 
     // Trimmed like the status and send-event parses, so the id a create returns is the one the others look up.
     const trimmedId = typeof args["id"] === "string" ? args["id"].trim() : "";
@@ -515,16 +502,8 @@ interface GetWorkflowInstanceStatusArgs {
  * `LunoraError` otherwise.
  */
 const parseGetWorkflowInstanceStatusArgs = (args: Record<string, unknown>): GetWorkflowInstanceStatusArgs => {
-    const exportName = typeof args["exportName"] === "string" ? args["exportName"].trim() : "";
-    const id = typeof args["id"] === "string" ? args["id"].trim() : "";
-
-    if (exportName === "") {
-        throw new LunoraError("BAD_REQUEST", "getWorkflowInstanceStatus: `exportName` is required");
-    }
-
-    if (id === "") {
-        throw new LunoraError("BAD_REQUEST", "getWorkflowInstanceStatus: `id` is required");
-    }
+    const exportName = requireNonEmptyString(args["exportName"], "getWorkflowInstanceStatus", "exportName").trim();
+    const id = requireNonEmptyString(args["id"], "getWorkflowInstanceStatus", "id").trim();
 
     return { exportName, id };
 };
@@ -553,22 +532,10 @@ const RESERVED_WORKFLOW_EVENT_PREFIX = "lunora:";
  * 400 `LunoraError` on a bad shape.
  */
 const parseSendWorkflowEventArgs = (args: Record<string, unknown>): SendWorkflowEventArgs => {
-    const exportName = typeof args["exportName"] === "string" ? args["exportName"].trim() : "";
-    const id = typeof args["id"] === "string" ? args["id"].trim() : "";
+    const exportName = requireNonEmptyString(args["exportName"], "sendWorkflowEvent", "exportName").trim();
+    const id = requireNonEmptyString(args["id"], "sendWorkflowEvent", "id").trim();
     // Untrimmed: delivery matches the type a workflow waits for byte for byte, so only emptiness is judged on the trimmed value.
-    const type = typeof args["type"] === "string" ? args["type"] : "";
-
-    if (exportName === "") {
-        throw new LunoraError("BAD_REQUEST", "sendWorkflowEvent: `exportName` is required");
-    }
-
-    if (id === "") {
-        throw new LunoraError("BAD_REQUEST", "sendWorkflowEvent: `id` is required");
-    }
-
-    if (type.trim() === "") {
-        throw new LunoraError("BAD_REQUEST", "sendWorkflowEvent: `type` is required");
-    }
+    const type = requireNonEmptyString(args["type"], "sendWorkflowEvent", "type");
 
     if (type.startsWith(RESERVED_WORKFLOW_EVENT_PREFIX)) {
         throw new LunoraError(
@@ -694,32 +661,14 @@ const parseTablePageOrderBy = (raw: unknown): OrderByClause | undefined => {
  * Throws a 400 `LunoraError` on a missing table, keeping the error shape uniform.
  */
 const parseBulkDeleteArgs = (args: Record<string, unknown>): RunShardBulkRowArgs => {
-    const table = typeof args["table"] === "string" ? args["table"] : "";
-
-    if (table.trim() === "") {
-        throw new LunoraError("BAD_REQUEST", "deleteRows: `table` is required");
-    }
+    const table = requireNonEmptyString(args["table"], "deleteRows", "table");
 
     const filters = parseTablePageFilters(args["filters"]);
     const search = typeof args["search"] === "string" ? args["search"] : undefined;
 
-    // A predicate is REQUIRED. Without one this op is indistinguishable from
-    // `clearTable` — same effect, but reached through the path an operator
-    // confirmed as "delete N matching" rather than the one that asks "clear all
-    // N rows?". The studio could send it during its search debounce, when the
-    // button was already on screen and the debounced value was still empty; that
-    // half is fixed client-side, and this is the boundary that makes the two
-    // operations distinguishable no matter who calls them.
-    //
-    // Same shape as `parseBulkPatchArgs` refusing an empty `doc` two functions
-    // below, rather than treating it as a no-op.
-    //
-    // `search` is tested TRIMMED because the reader normalises it the same way
-    // (`options.search?.trim() ?? ""`): a blank-but-not-empty term compiles to no
-    // search conjunct at all, so it would walk past a raw `=== ""` guard and run
-    // the predicate-free scan — a full `clearTable` recorded under the
-    // `deleteRows` audit verb. A guard that tests the raw value while the reader
-    // normalises it is not a guard.
+    // A predicate is REQUIRED, or `deleteRows` acts as `clearTable` under the "delete N matching" confirmation
+    // and audit verb. `search` is tested TRIMMED because the reader normalises it the same way
+    // (`options.search?.trim() ?? ""`): a blank term adds no search conjunct and would scan every row.
     if ((filters === undefined || filters.length === 0) && (search === undefined || search.trim() === "")) {
         throw new LunoraError("BAD_REQUEST", "deleteRows: a predicate (`filters` or `search`) is required — use `clearTable` to empty the table");
     }
@@ -744,11 +693,7 @@ const parseBulkDeleteArgs = (args: Record<string, unknown>): RunShardBulkRowArgs
  * say which field it is setting.
  */
 const parseBulkPatchArgs = (args: Record<string, unknown>): RunShardBulkPatchArgs => {
-    const table = typeof args["table"] === "string" ? args["table"] : "";
-
-    if (table.trim() === "") {
-        throw new LunoraError("BAD_REQUEST", "patchRows: `table` is required");
-    }
+    const table = requireNonEmptyString(args["table"], "patchRows", "table");
 
     const raw = args["doc"];
     const fields = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : undefined;
@@ -774,11 +719,7 @@ const parseBulkPatchArgs = (args: Record<string, unknown>): RunShardBulkPatchArg
  * Throws a 400 `LunoraError` on a missing table.
  */
 const parseClearTableArgs = (args: Record<string, unknown>): RunShardBulkRowArgs => {
-    const table = typeof args["table"] === "string" ? args["table"] : "";
-
-    if (table.trim() === "") {
-        throw new LunoraError("BAD_REQUEST", "clearTable: `table` is required");
-    }
+    const table = requireNonEmptyString(args["table"], "clearTable", "table");
 
     return { limit: typeof args["limit"] === "number" ? args["limit"] : undefined, table };
 };
@@ -958,11 +899,7 @@ interface AdminDispatchTarget {
  * plane from a dispatch is never allowed. `args` defaults to `{}`.
  */
 const parseDispatchTarget = (op: string, args: Record<string, unknown>): AdminDispatchTarget => {
-    const functionPath = typeof args["functionPath"] === "string" ? args["functionPath"] : "";
-
-    if (functionPath.trim() === "") {
-        throw new LunoraError("BAD_REQUEST", `${op}: \`functionPath\` is required`);
-    }
+    const functionPath = requireNonEmptyString(args["functionPath"], op, "functionPath");
 
     if (functionPath.startsWith(ADMIN_FUNCTION_PREFIX)) {
         throw new LunoraError("BAD_REQUEST", `${op}: cannot target a reserved admin function`);
@@ -998,11 +935,7 @@ const parseRunInternalArgs = (args: Record<string, unknown>): AdminDispatchTarge
  */
 const parseRunAsArgs = (args: Record<string, unknown>): RunAsArgs => {
     const target = parseDispatchTarget("runAs", args);
-    const userId = typeof args["userId"] === "string" ? args["userId"] : "";
-
-    if (userId.trim() === "") {
-        throw new LunoraError("BAD_REQUEST", "runAs: `userId` is required");
-    }
+    const userId = requireNonEmptyString(args["userId"], "runAs", "userId");
 
     const rawIdentity = args["identity"];
 
@@ -1199,11 +1132,7 @@ const parseRecordQueueMessageArgs = (args: Record<string, unknown>): RecordQueue
  * a 400 `LunoraError` on a bad shape.
  */
 const parseSendQueueMessageArgs = (args: Record<string, unknown>): SendQueueMessageArgs => {
-    const exportName = typeof args["exportName"] === "string" ? args["exportName"].trim() : "";
-
-    if (exportName === "") {
-        throw new LunoraError("BAD_REQUEST", "sendQueueMessage: `exportName` is required");
-    }
+    const exportName = requireNonEmptyString(args["exportName"], "sendQueueMessage", "exportName").trim();
 
     const delayRaw = args["delaySeconds"];
 
@@ -1235,11 +1164,7 @@ const parseSendQueueMessageArgs = (args: Record<string, unknown>): SendQueueMess
  * `LunoraError` on a bad shape.
  */
 const parseReplayQueueMessageArgs = (args: Record<string, unknown>): { id: string; target?: string } => {
-    const id = typeof args["id"] === "string" ? args["id"].trim() : "";
-
-    if (id === "") {
-        throw new LunoraError("BAD_REQUEST", "replayQueueMessage: `id` is required");
-    }
+    const id = requireNonEmptyString(args["id"], "replayQueueMessage", "id").trim();
 
     const target = typeof args["target"] === "string" && args["target"].trim() !== "" ? args["target"].trim() : undefined;
 
@@ -1251,11 +1176,7 @@ const parseReplayQueueMessageArgs = (args: Record<string, unknown>): { id: strin
  * entry's job id. Throws a 400 `LunoraError` when it is missing.
  */
 const parseScheduleOutboxEntryArgs = (op: string, args: Record<string, unknown>): { id: string } => {
-    const id = typeof args["id"] === "string" ? args["id"].trim() : "";
-
-    if (id === "") {
-        throw new LunoraError("BAD_REQUEST", `${op}: \`id\` is required`);
-    }
+    const id = requireNonEmptyString(args["id"], op, "id").trim();
 
     return { id };
 };
@@ -1308,17 +1229,8 @@ const parseReleaseShardRegistrationArgs = (args: Record<string, unknown>): Relea
  * coordinator surfaces a uniform error rather than a downstream SQL failure.
  */
 const parseRankBeforeArgs = (args: Record<string, unknown>): RunShardRankBeforeArgs => {
-    const table = typeof args["table"] === "string" ? args["table"] : "";
-    const index = typeof args["index"] === "string" ? args["index"] : "";
-    const rowId = typeof args["rowId"] === "string" ? args["rowId"] : "";
-
-    if (table.trim() === "") {
-        throw new LunoraError("BAD_REQUEST", "rankBefore: `table` is required");
-    }
-
-    if (index.trim() === "") {
-        throw new LunoraError("BAD_REQUEST", "rankBefore: `index` is required");
-    }
+    const table = requireNonEmptyString(args["table"], "rankBefore", "table");
+    const index = requireNonEmptyString(args["index"], "rankBefore", "index");
 
     // `partitionKey` is the encoded partition tuple — `""` is legitimate for a
     // rankIndex with no `partitionBy`, so only the type is enforced, not
@@ -1327,9 +1239,7 @@ const parseRankBeforeArgs = (args: Record<string, unknown>): RunShardRankBeforeA
         throw new LunoraError("BAD_REQUEST", "rankBefore: `partitionKey` must be a string");
     }
 
-    if (rowId.trim() === "") {
-        throw new LunoraError("BAD_REQUEST", "rankBefore: `rowId` is required");
-    }
+    const rowId = requireNonEmptyString(args["rowId"], "rankBefore", "rowId");
 
     if (!Array.isArray(args["sortValues"])) {
         throw new LunoraError("BAD_REQUEST", "rankBefore: `sortValues` must be an array");
@@ -1339,104 +1249,14 @@ const parseRankBeforeArgs = (args: Record<string, unknown>): RunShardRankBeforeA
 };
 
 /**
- * Narrow `findRelated`'s optional `edges` allowlist, 400ing on anything that is
- * not an array of strings.
- *
- * A non-array used to fall back to "every edge" and a non-string ENTRY used to
- * be filtered out, both silently — so `edges: "orders.customerId"` (the string a
- * model reaches for first) walked the whole graph instead of one relation.
- * @returns the validated edge names, or `undefined` when the caller named none
- */
-const parseFindRelatedEdges = (raw: unknown): string[] | undefined => {
-    if (raw === undefined) {
-        return undefined;
-    }
-
-    if (!Array.isArray(raw) || !raw.every((entry): entry is string => typeof entry === "string")) {
-        throw new LunoraError("BAD_REQUEST", "findRelated: `edges` must be an array of edge-name strings");
-    }
-
-    return raw;
-};
-
-/**
- * Validate the `__lunora_admin__:findRelated` payload. `table` and `id` are
- * required; each traversal option is either absent or the right SHAPE, and a
- * wrong one is a 400 rather than a silent fallback to its default.
- *
- * Rejecting matters more here than in the other read parsers because every
- * default this op has is the WIDEST setting, so dropping a malformed narrowing
- * option runs a bigger traversal than the caller asked for:
- *
- * - `direction: "sideways"` fell back to `"both"` — both directions instead of one.
- * - `edges: "orders.customerId"` (a string, not an array) fell back to EVERY edge.
- * - `limit: "1"` and `depth: "1"` fell back to the defaults.
- *
- * The caller is an AI agent composing JSON (`@lunora/mcp`'s
- * `lunora_find_related`), which is exactly the caller most likely to send
- * `"1"` for a number, and the traversal reads through the ADMIN writer with RLS
- * and column masks bypassed. Silently widening its blast radius on malformed
- * input is the wrong direction to fail. Non-string `edges` entries are rejected
- * for the same reason rather than filtered away: a caller that asked for three
- * edges and named two of them wrongly gets told, not quietly given one.
- *
- * Ranges are still the writer's to enforce — an out-of-range `depth`/`limit` or
- * an unknown edge name fails there with the message that names the cap, rather
- * than one invented here.
+ * Validate the `__lunora_admin__:findRelated` payload. `table` and `id` are required; the narrowing options are
+ * checked by `parseFindRelatedOptions`, which `@lunora/mcp` shares.
  */
 const parseFindRelatedArgs = (args: Record<string, unknown>): RunShardFindRelatedArgs => {
-    const table = typeof args["table"] === "string" ? args["table"] : "";
-    const id = typeof args["id"] === "string" ? args["id"] : "";
+    const table = requireNonEmptyString(args["table"], "findRelated", "table");
+    const id = requireNonEmptyString(args["id"], "findRelated", "id");
 
-    if (table.trim() === "") {
-        throw new LunoraError("BAD_REQUEST", "findRelated: `table` is required");
-    }
-
-    if (id.trim() === "") {
-        throw new LunoraError("BAD_REQUEST", "findRelated: `id` is required");
-    }
-
-    const { cursor, depth, direction, edges, limit } = args;
-
-    if (cursor !== undefined && cursor !== null && typeof cursor !== "string") {
-        throw new LunoraError("BAD_REQUEST", "findRelated: `cursor` must be a string");
-    }
-
-    if (depth !== undefined && typeof depth !== "number") {
-        throw new LunoraError("BAD_REQUEST", "findRelated: `depth` must be a number");
-    }
-
-    if (direction !== undefined && direction !== "both" && direction !== "in" && direction !== "out") {
-        throw new LunoraError("BAD_REQUEST", 'findRelated: `direction` must be one of "in", "out" or "both"');
-    }
-
-    if (limit !== undefined && typeof limit !== "number") {
-        throw new LunoraError("BAD_REQUEST", "findRelated: `limit` must be a number");
-    }
-
-    return {
-        cursor: typeof cursor === "string" ? cursor : undefined,
-        depth,
-        direction,
-        edges: parseFindRelatedEdges(edges),
-        id,
-        limit,
-        table,
-    };
-};
-
-/** Throw a uniform 400 `LunoraError` for a malformed admin payload field. */
-const badRequest = (message: string): never => {
-    throw new LunoraError("BAD_REQUEST", message);
-};
-
-/** Narrow a required non-empty string admin arg or 400 with `<field> is required`. */
-const requireNonEmptyString = (value: unknown, field: string): string => {
-    if (typeof value !== "string" || value.trim() === "") {
-        badRequest(`rankPage: \`${field}\` is required`);
-    }
-
-    return value as string;
+    return { ...parseFindRelatedOptions(args), id, table };
 };
 
 /**
@@ -1473,8 +1293,8 @@ const parseRankPageAfter = (raw: unknown): RunShardRankPageArgs["after"] => {
  * SQL failure.
  */
 const parseRankPageArgs = (args: Record<string, unknown>): RunShardRankPageArgs => {
-    const table = requireNonEmptyString(args["table"], "table");
-    const index = requireNonEmptyString(args["index"], "index");
+    const table = requireNonEmptyString(args["table"], "rankPage", "table");
+    const index = requireNonEmptyString(args["index"], "rankPage", "index");
 
     if (args["take"] !== undefined && typeof args["take"] !== "number") {
         badRequest("rankPage: `take` must be a number");
@@ -1534,17 +1354,9 @@ interface RunShardCdcSyncArgs {
      * The CDC epoch this consumer last saw on a served page, echoed back so the
      * shard can prove the cursor beside it still indexes the same timeline.
      *
-     * Optional, and that is the contract rather than an oversight: absent means
-     * the consumer carries no epoch (it predates the field, or has never been
-     * served a page), and the read falls back to the high-watermark proof alone
-     * — exactly the guarantee it had before.
-     *
-     * Same spelling and same meaning as the `sinceEpoch` the subscribe/resume
-     * path already takes (`ShardDO.evaluateResume`), with one deliberate
-     * difference on ABSENCE: a resume treats a missing epoch as
-     * unprovable and falls back to a full snapshot, which costs a snapshot.
-     * Here the equivalent fallback is a refusal, and refusing every connector
-     * that has not been updated is not a cost this may impose.
+     * Optional by contract: absent means the consumer carries no epoch, and the read relies on the
+     * high-watermark proof alone. Unlike a resume (`ShardDO.evaluateResume`), which answers a missing epoch
+     * with a full snapshot, the equivalent here would be refusing every connector not yet updated.
      */
     sinceEpoch?: string;
     sinceSeq: number;
@@ -1575,6 +1387,10 @@ const parseApplyCdcArgs = (args: Record<string, unknown>): RunShardApplyCdcArgs 
     }
 
     const changes = raw.map((entry, index): CdcChange => {
+        if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+            throw new LunoraError("BAD_REQUEST", `applyCdc: changes[${String(index)}] must be an object`);
+        }
+
         const record = entry as Record<string, unknown>;
         const { op } = record;
         const table = typeof record["table"] === "string" ? record["table"] : "";
@@ -1648,28 +1464,6 @@ const parseCdcSyncArgs = (args: Record<string, unknown>): RunShardCdcSyncArgs =>
 const bookmarkHeaders = (bookmark: string | undefined): Record<string, string> | undefined => (bookmark ? { "x-d1-bookmark": bookmark } : undefined);
 
 /**
- * Decode the envelope shipped on the `x-lunora-identity` header. Malformed
- * payloads collapse to `undefined` rather than throwing — the shard should
- * still serve requests whose identity claims didn't round-trip.
- *
- * Delegates to {@link decodeIdentityHeader} (base64url-encoded, with a
- * fail-soft sniffing fallback for a legacy raw-JSON header value — see
- * shared/identity-header.ts). Kept as a named wrapper — rather than importing
- * `decodeIdentityHeader` directly at call sites — so this file's own
- * name/signature stays the stable public surface for `shard-do.ts` and
- * anything else depending on it.
- * @returns the decoded identity object, or `undefined` when the header is absent or malformed
- */
-const parseIdentityHeader = (raw: string | null): Record<string, unknown> | undefined => decodeIdentityHeader(raw);
-
-/**
- * Parse the `x-lunora-client-seq` header into a positive integer mutation
- * sequence, or `undefined` when absent / non-numeric / non-positive. A
- * malformed value disables the watermark path for that call rather than
- * throwing — the call then rides the legacy idempotency dedup.
- */
-
-/**
  * Parse the `x-lunora-base-seq` header into a CDC baseline cursor, or
  * `undefined` when absent / non-numeric / negative.
  *
@@ -1712,6 +1506,7 @@ const parseSampleErrorsHeader = (raw: string | null): boolean | undefined => {
     return raw !== "0";
 };
 
+/** Parse the `x-lunora-client-seq` header into a positive mutation sequence; a malformed one disables the watermark path rather than throwing. */
 const parseClientSeqHeader = (raw: string | null): number | undefined => {
     if (!raw) {
         return undefined;
@@ -1740,20 +1535,6 @@ const tablesFromDeps = (deps: Set<string>): Set<string> => {
     }
 
     return tables;
-};
-
-/**
- * Parse a positive-integer env override (e.g. `LUNORA_REQUEST_LOG_RETENTION`); `undefined` when unset/invalid so the caller keeps its default.
- * @returns the parsed positive integer, or `undefined` when unset or invalid
- */
-const parsePositiveInt = (raw: string | undefined): number | undefined => {
-    if (raw === undefined) {
-        return undefined;
-    }
-
-    const value = Number.parseInt(raw, 10);
-
-    return Number.isFinite(value) && value > 0 ? value : undefined;
 };
 
 /**
@@ -1849,9 +1630,7 @@ export {
     parseEmit,
     parseFindRelatedArgs,
     parseGetWorkflowInstanceStatusArgs,
-    parseIdentityHeader,
     parseIssueHash,
-    parsePositiveInt,
     parseRankBeforeArgs,
     parseRankPageArgs,
     parseRecordAuthEventArgs,

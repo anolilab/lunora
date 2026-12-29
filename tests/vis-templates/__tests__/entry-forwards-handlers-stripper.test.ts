@@ -32,16 +32,12 @@ describe("assert-entry-forwards-handlers — comment stripper", () => {
     it("keeps a declaration sharing its line with a URL", () => {
         expect.assertions(1);
 
-        // `//` inside a string is not a comment. Cutting the line here left the
-        // gate seeing no crons at all.
         expect(declaresCron(`const docs = "https://lunora.dev/crons";\nconst crons = cronJobs();`)).toBe(true);
     });
 
     it("keeps a declaration between two strings that look like comment delimiters", () => {
         expect.assertions(1);
 
-        // Stripping block comments before strings let the first literal open a
-        // comment that closed in the third, taking the declaration with it.
         expect(declaresCron(`const open = "/*";\nconst crons = cronJobs();\nconst close = "*/";`)).toBe(true);
     });
 
@@ -148,12 +144,10 @@ describe("assert-entry-forwards-handlers — naming the default export", () => {
         ["a function declaration", "export default function handler() {}"],
         ["a class declaration", "export default class Worker {}"],
     ])("captures the keyword for %s, which stays inert", (_label, source) => {
-        expect.assertions(2);
+        expect.assertions(1);
 
-        // Captured, but it names no imported default and binds no object
-        // literal, so the gate falls through exactly as it did before.
+        // Captured, but it names no imported default, so the gate falls through.
         expect(reExportsImportedDefault(source, defaultExportName(source) ?? "")).toBe(false);
-        expect(/(?:const|let|var)\s+(?:function|class)\s*=/u.test(source)).toBe(false);
     });
 });
 

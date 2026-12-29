@@ -84,7 +84,7 @@ const runMetricHistoryScenarios = (factory: () => SqlHarness): void => {
                 expect(point?.sum).toBe(50);
             });
 
-            it("does not resurrect a bucket the retention trim removed (late out-of-window sample)", () => {
+            it("trims a bucket past retention and does not resurrect it on a late sample", () => {
                 expect.assertions(2);
 
                 const sql = makeSql();
@@ -165,22 +165,6 @@ const runMetricHistoryScenarios = (factory: () => SqlHarness): void => {
                 recordMetricHistory(sql, event({ kind: "counter", name: "orders.placed", ts: base + 3000, value: 1 }));
 
                 expect(readMetricHistory(sql).series[0]?.points[0]?.exemplarTraceId).toBe("trace-b");
-            });
-
-            it("trims buckets older than the retention window", () => {
-                expect.assertions(2);
-
-                const sql = makeSql();
-                const base = Math.floor(1_749_300_000_000 / MINUTE) * MINUTE;
-
-                // One ancient bucket, then one 2000 minutes later (past the 1440 retention).
-                recordMetricHistory(sql, event({ kind: "counter", name: "orders.placed", ts: base, value: 1 }));
-                recordMetricHistory(sql, event({ kind: "counter", name: "orders.placed", ts: base + 2000 * MINUTE, value: 1 }));
-
-                const points = readMetricHistory(sql).series[0]?.points ?? [];
-
-                expect(points).toHaveLength(1);
-                expect(points[0]?.bucketMs).toBe(base + 2000 * MINUTE);
             });
 
             it("reads one metric in full where all of them together are cut at the row limit", () => {

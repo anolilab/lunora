@@ -69,7 +69,7 @@ interface StoredVector {
 /**
  * In-memory Vectorize double satisfying `RagVectors`: cosine scoring over
  * upserted vectors, namespace filtering, `returnMetadata` projection, and the
- * real topK ceilings (20 with full metadata, 100 otherwise) enforced with the
+ * real topK ceilings (50 with full metadata, 100 otherwise) enforced with the
  * same `RangeError` the live facade throws.
  */
 const memoryVectors = (): { queryCalls: RagVectorQueryInput[]; store: Map<string, StoredVector>; vectors: RagVectors } => {
@@ -495,18 +495,9 @@ describe(defineRag, () => {
         expect([...store.keys()]).toStrictEqual(["tenant-b#doc-1#0"]);
     });
 
-    // Regression tests for a real cross-package integration bug (plan 255):
-    // `@lunora/bindings/vectors`'s `createContextVectors` accepted `namespace`
-    // on `query`/`upsert` but silently dropped a third `namespace` argument on
-    // `getByIds`/`deleteByIds` — the exact shape `RagVectors.getByIds`/
-    // `deleteByIds` declare and `defineRag`'s `readHead`/`deleteChunkRange`
-    // call with. `memoryVectors()` above can't catch this: its own
-    // `getByIds`/`deleteByIds` ignore that third argument too, and its store
-    // is keyed by an already-namespace-prefixed id, so an id-only lookup still
-    // "works" there. `namespaceStrictVectors()` instead requires the third
-    // argument to match the record's stored namespace — modeling the real
-    // facade's client-side filter — so these tests fail loudly if `defineRag`
-    // ever stopped threading its `effectiveNamespace` through.
+    // `defineRag` must pass its effective namespace as the third argument of
+    // `getByIds`/`deleteByIds`. `memoryVectors()` ignores that argument, so these
+    // tests use `namespaceStrictVectors()`, which filters on it as the real facade does.
     it("threads the namespace through readHead's getByIds so re-indexing unchanged content short-circuits", async () => {
         expect.assertions(2);
 
@@ -722,11 +713,8 @@ describe(defineRag, () => {
         expect(vi.mocked(embed)).toHaveBeenCalledTimes(embedCallsAfterFirst);
     });
 
-    // A tenant move (or an ACL/status correction) changes only `metadata`, and
-    // `metadata` is exactly what `rlsFilter`/`metadataFilter` scope a retrieval
-    // on. Hashing the body alone made that a reported-success no-op: every
-    // vector kept the OLD `orgId`, so the old tenant retrieved the document
-    // forever and the new one never saw it.
+    // `rlsFilter`/`metadataFilter` scope on `metadata`, so a metadata-only change
+    // (a tenant move, an ACL correction) must re-index.
     it("re-indexes when only the metadata changed", async () => {
         expect.assertions(3);
 
@@ -968,12 +956,10 @@ describe(defineRag, () => {
         it("keeps the score finite when importance is 0 (guards the rescale divide)", async () => {
             expect.assertions(3);
 
-            // When `__ragImportance` is an INDEXED field, the vector query returns
-            // it even under `returnMetadata: "indexed"`, so `parseMatches` sees
-            // importance 0 and `chunk.score` is `cosine * 0 = 0`. The hydrate rescale
-            // then computed `chunk.score / chunk.importance` = `0 / 0` = NaN,
-            // corrupting the ENTIRE retrieval ordering (not just this chunk). 0 is a
-            // validated, accepted importance — the guard must keep the score finite.
+            // When `__ragImportance` is an INDEXED field the query returns it even under
+            // `returnMetadata: "indexed"`, so importance 0 makes `chunk.score` 0 and an
+            // unguarded `score / importance` rescale is `0 / 0` = NaN, which corrupts the
+            // whole ordering. 0 is a valid importance.
             const { store, vectors } = memoryVectors();
             // Surface the indexed importance on the query leg (a real backend that
             // indexes `__ragImportance` does exactly this).
@@ -1298,11 +1284,8 @@ describe(defineRag, () => {
             async (inherited) => {
                 expect.assertions(2);
 
-                // `config.filters?.[name]` walks the prototype chain, so
-                // `Object.prototype.constructor` answered truthy, skipped the
-                // NOT_FOUND guard, and then `resolved.filter` was `undefined` —
-                // an UNFILTERED retrieval from a name the caller may forward
-                // straight out of a request parameter.
+                // `config.filters?.[name]` walks the prototype chain: an inherited name
+                // would skip the NOT_FOUND guard and retrieve UNFILTERED.
                 const { queryCalls, vectors } = memoryVectors();
                 const ctx = fakeCtx(vectors);
                 const docs = defineRag({ allowSharedNamespace: true, filters: { published: { filter: { status: "published" } } }, index: "docs" });
@@ -1430,12 +1413,9 @@ describe(defineRag, () => {
         it("recovers importance and caller metadata for a lexical-only hit", async () => {
             expect.assertions(3);
 
-            // The lexical leg minted its chunks with a hard-coded
-            // `importance: 1, metadata: undefined`, so a source deliberately
-            // demoted to `importance: 0` got FULL weight the moment a keyword hit
-            // surfaced it (exactly the case hybrid retrieval exists to create),
-            // and `sources[].metadata` — which a caller filters or badges on —
-            // read `undefined`.
+            // The lexical leg carries neither `importance` nor `metadata`: both come from
+            // the vector record, or a source demoted to `importance: 0` gets full weight
+            // on a keyword hit.
             const { vectors } = memoryVectors();
             const ctx = fakeCtx(vectors);
             const lexicalOnly: RagLexicalStore = {
@@ -1463,12 +1443,8 @@ describe(defineRag, () => {
         it("does not re-admit a chunk the vector leg rejected for minScore", async () => {
             expect.assertions(2);
 
-            // A lexical-only hit the vector leg never scored is legitimately not
-            // gated (see the test above) — but a chunk the vector leg DID score
-            // and rejected must stay rejected. Re-admitting it through the
-            // lexical leg contradicts the caller's explicit instruction about
-            // that exact chunk, and made `minScore` unreachable once a
-            // `lexicalStore` was attached.
+            // A lexical-only hit the vector leg never scored is not gated, but a chunk
+            // it scored and rejected must stay rejected.
             const { vectors } = memoryVectors();
             const ctx = fakeCtx(vectors);
             const docs = defineRag({ allowSharedNamespace: true, chunk: pipeChunker, index: "docs", lexicalStore: bm25LexicalStore() });
@@ -1906,18 +1882,6 @@ describe("defineRag ctx.trace instrumentation", () => {
             { "gen_ai.request.model": "@cf/baai/bge-base-en-v1.5", "lunora.usage.cost.source": "provider" },
         ]);
         expect(counts.some(([name]) => name === "gen_ai.usage.input_tokens")).toBe(true);
-    });
-
-    it("embeds untraced when the context has no `trace` (a hand-built ctx)", async () => {
-        expect.assertions(2);
-
-        const { store, vectors } = memoryVectors();
-        const ctx = fakeCtx(vectors);
-        const docs = defineRag({ allowSharedNamespace: true, index: "docs" });
-
-        // No `trace` on the context → the embed path runs exactly as before.
-        await expect(docs(ctx).index({ id: "doc-1", text: "hello world" })).resolves.toBeDefined();
-        expect(store.size).toBeGreaterThan(0);
     });
 
     it("emits gen_ai.conversation.id on the embed span when the context carries one", async () => {

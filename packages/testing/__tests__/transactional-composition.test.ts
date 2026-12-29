@@ -19,9 +19,10 @@
  * behavioural half of the emitter's `emit-shard-transactional-run.test.ts`.
  */
 import { defineSchema, defineTable, initLunora, v } from "@lunora/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { lunoraTest } from "../src/index";
+import trackHarnesses from "./harness-tracker";
 
 const { action, mutation, query } = initLunora.dataModel().create();
 
@@ -86,23 +87,22 @@ const composeScheduleThenThrow = action.action(async ({ ctx }) => {
     return "no throw";
 });
 
-const harness = (): ReturnType<typeof lunoraTest> => lunoraTest(schema);
+const harnesses = trackHarnesses();
+const harness = (): ReturnType<typeof lunoraTest> => harnesses.track(lunoraTest(schema));
 
 describe("mutation composed from an action", () => {
+    afterEach(harnesses.closeAll);
+
     it("rolls back every write when the composed mutation throws", async () => {
         expect.assertions(2);
 
         const t = harness();
 
-        try {
-            await expect(t.action(composeFailing, {})).resolves.toBe("caught: boom after two inserts");
+        await expect(t.action(composeFailing, {})).resolves.toBe("caught: boom after two inserts");
 
-            // The whole point of the documented recipe: the two inserts are one
-            // atomic unit even though the caller is an action.
-            await expect(t.query(list, {})).resolves.toHaveLength(0);
-        } finally {
-            t.close();
-        }
+        // The whole point of the documented recipe: the two inserts are one
+        // atomic unit even though the caller is an action.
+        await expect(t.query(list, {})).resolves.toHaveLength(0);
     });
 
     it("commits the composed mutation's writes when it returns", async () => {
@@ -110,12 +110,8 @@ describe("mutation composed from an action", () => {
 
         const t = harness();
 
-        try {
-            await expect(t.action(composeSucceeding, {})).resolves.toBe("ok");
-            await expect(t.query(list, {})).resolves.toHaveLength(1);
-        } finally {
-            t.close();
-        }
+        await expect(t.action(composeSucceeding, {})).resolves.toBe("ok");
+        await expect(t.query(list, {})).resolves.toHaveLength(1);
     });
 
     it("discards jobs the composed mutation scheduled before it threw", async () => {
@@ -123,32 +119,26 @@ describe("mutation composed from an action", () => {
 
         const t = harness();
 
-        try {
-            await expect(t.action(composeScheduleThenThrow, {})).resolves.toBe("caught");
-            await expect(t.query(list, {})).resolves.toHaveLength(0);
-            expect(t.scheduler.list()).toHaveLength(0);
-        } finally {
-            t.close();
-        }
+        await expect(t.action(composeScheduleThenThrow, {})).resolves.toBe("caught");
+        await expect(t.query(list, {})).resolves.toHaveLength(0);
+        expect(t.scheduler.list()).toHaveLength(0);
     });
 });
 
 describe("ctx.scheduler inside a mutation", () => {
+    afterEach(harnesses.closeAll);
+
     it("drops the job when the mutation rolls back", async () => {
         expect.assertions(3);
 
         const t = harness();
 
-        try {
-            await expect(t.mutation(scheduleThenThrow, {})).rejects.toThrow("boom after runAfter");
-            await expect(t.query(list, {})).resolves.toHaveLength(0);
+        await expect(t.mutation(scheduleThenThrow, {})).rejects.toThrow("boom after runAfter");
+        await expect(t.query(list, {})).resolves.toHaveLength(0);
 
-            // The row is gone; a receipt job for a write that never landed must go
-            // with it.
-            expect(t.scheduler.list()).toHaveLength(0);
-        } finally {
-            t.close();
-        }
+        // The row is gone; a receipt job for a write that never landed must go
+        // with it.
+        expect(t.scheduler.list()).toHaveLength(0);
     });
 
     it("enqueues the job under the id the handler was given once the mutation commits", async () => {
@@ -156,18 +146,14 @@ describe("ctx.scheduler inside a mutation", () => {
 
         const t = harness();
 
-        try {
-            const id = await t.mutation(scheduleThenCommit, {});
-            const pending = t.scheduler.list();
+        const id = await t.mutation(scheduleThenCommit, {});
+        const pending = t.scheduler.list();
 
-            expect(pending).toHaveLength(1);
-            expect(pending[0]?.functionPath).toBe("messages:noop");
-            // The handler stores this id on the row it just wrote so it can cancel
-            // later, so a buffered call must answer the id the job really gets.
-            expect(pending[0]?.id).toBe(id);
-        } finally {
-            t.close();
-        }
+        expect(pending).toHaveLength(1);
+        expect(pending[0]?.functionPath).toBe("messages:noop");
+        // The handler stores this id on the row it just wrote so it can cancel
+        // later, so a buffered call must answer the id the job really gets.
+        expect(pending[0]?.id).toBe(id);
     });
 
     it("flushes buffered jobs in declaration order", async () => {
@@ -175,13 +161,9 @@ describe("ctx.scheduler inside a mutation", () => {
 
         const t = harness();
 
-        try {
-            await t.mutation(scheduleTwice, {});
+        await t.mutation(scheduleTwice, {});
 
-            expect(t.scheduler.list().map((job) => job.functionPath)).toStrictEqual(["messages:first", "messages:second"]);
-        } finally {
-            t.close();
-        }
+        expect(t.scheduler.list().map((job) => job.functionPath)).toStrictEqual(["messages:first", "messages:second"]);
     });
 
     it("still rejects a negative delay at the call site, not at the flush", async () => {
@@ -192,18 +174,16 @@ describe("ctx.scheduler inside a mutation", () => {
             await ctx.scheduler.runAfter(-1, "messages:noop", {});
         });
 
-        try {
-            // Buffered, the guard would not fire until after the COMMIT — turning a
-            // caller's bad argument into a failure on a mutation that succeeded.
-            await expect(t.mutation(badDelay, {})).rejects.toThrow("non-negative finite number");
-            expect(t.scheduler.list()).toHaveLength(0);
-        } finally {
-            t.close();
-        }
+        // Buffered, the guard would not fire until after the COMMIT — turning a
+        // caller's bad argument into a failure on a mutation that succeeded.
+        await expect(t.mutation(badDelay, {})).rejects.toThrow("non-negative finite number");
+        expect(t.scheduler.list()).toHaveLength(0);
     });
 });
 
 describe("ctx.scheduler inside an action", () => {
+    afterEach(harnesses.closeAll);
+
     it("schedules immediately — an action has no transaction to wait for", async () => {
         expect.assertions(1);
 
@@ -216,10 +196,6 @@ describe("ctx.scheduler inside an action", () => {
             return ctx.scheduler.list();
         });
 
-        try {
-            await expect(t.action(observe, {})).resolves.toHaveLength(1);
-        } finally {
-            t.close();
-        }
+        await expect(t.action(observe, {})).resolves.toHaveLength(1);
     });
 });

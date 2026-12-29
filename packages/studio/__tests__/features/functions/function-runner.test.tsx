@@ -343,7 +343,6 @@ describe("functionRunner run-as identity", () => {
 
         render(renderRunner(createMockClient()));
 
-        // The dev gate is off, so no identity control is rendered.
         expect(screen.queryByTestId("run-as-field")).toBeNull();
     });
 
@@ -356,8 +355,6 @@ describe("functionRunner run-as identity", () => {
             </LunoraProvider>,
         );
 
-        // `getByTestId` throws when the element is absent, so reaching the
-        // assertion already proves the control rendered.
         expect(screen.getByTestId("run-as-input").getAttribute("placeholder")).toBe("Leave empty to run as admin");
     });
 
@@ -626,7 +623,7 @@ describe("functionRunner with a v.sensitive argument", () => {
         expect(shown).toContain("primary");
     });
 
-    it("masks a sensitive value nested deeper than the old walk limit, in a failed run's message", async () => {
+    it("masks a sensitive value nested 40 levels deep", async () => {
         expect.assertions(2);
 
         const DEEP = "p@ss-very-deep-7";

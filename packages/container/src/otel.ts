@@ -20,10 +20,7 @@
  * an injected `fetch`. Spans and logs are BATCHED per signal by
  * `shared/otlp-batch.ts` (the same buffer the worker `otlpSink` uses), so a job
  * emitting twenty spans and thirty log lines pays two round-trips rather than
- * fifty. Each POST is bounded by a per-request timeout (`timeoutMs`) so a hung
- * collector can never pin a send in flight; `flush()` drains both buffers and
- * awaits the in-flight sends, and MUST be called before the process exits — an
- * exit that skips it drops whatever is still buffered.
+ * fifty.
  * Reaching the collector still requires the container's egress allow-list to
  * include its host (declare it on `defineContainer({ allowedHosts })` or via
  * `handle.egress.allow(host)`).
@@ -215,13 +212,6 @@ interface ContainerTelemetryOptions {
     traceparent?: string;
 }
 
-/**
- * Read a tail-bias toggle from a header value or env var: absent means nobody
- * said, which is keep — the same reading every other tier applies to an absent
- * verdict.
- */
-const resolveSampleErrors = (raw: string | undefined): boolean => raw === undefined || raw !== "0";
-
 /** Default {@link ContainerTelemetryOptions.timeoutMs} — the OTLP-exporter-conventional 10s. */
 const DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -270,10 +260,6 @@ const detectContainerResource = (): OtlpResourceAttributes => {
 
     return mergeResourceAttributes(detectServiceResource(readEnv), detectHostResource(readEnv, pid));
 };
-
-/** Resolve the `fetch` to use: the injected one, else the runtime global, else undefined. */
-const resolveFetch = (injected: OtelFetchLike | undefined): OtelFetchLike | undefined =>
-    injected ?? (typeof globalThis.fetch === "function" ? globalThis.fetch : undefined);
 
 /**
  * Encode one container span as an OTLP span object. The `resourceSpans`
@@ -381,29 +367,18 @@ const createContainerTelemetry = (options: ContainerTelemetryOptions = {}): Cont
     const enabled = endpoint !== undefined && endpoint.length > 0;
     const token = options.token ?? readEnv("LUNORA_OTLP_TOKEN");
     const serviceName = options.serviceName ?? readEnv("LUNORA_SERVICE_NAME") ?? "lunora-container";
-    // Precedence for both halves of the propagated verdict, stated once so there
-    // is no question which source wins: an EXPLICIT option (the caller knows
-    // best), else the INBOUND REQUEST (what this dispatch was told), else the
-    // ENV (a one-shot container started with a fixed context and no request to
-    // read), else the tier default.
+    // Precedence for both halves of the propagated verdict: explicit option, inbound request, env, tier default.
     const inbound = options.request?.headers;
     const parent = parseTraceparent(options.traceparent ?? inbound?.get("traceparent") ?? readEnv("LUNORA_TRACEPARENT"));
-    // The head decision was settled by the worker and propagated on the
-    // `traceparent`; a container re-derives NOTHING, it reads the verdict. Exporting
-    // regardless leaves the collector holding container spans for traces whose
-    // worker and shard spans were dropped — the "middle of a trace" the sampling
-    // model promises cannot happen. No inbound verdict (no traceparent, or a
-    // malformed one) reads as keep, exactly like every other tier. Logs are not
-    // sampled and keep flowing either way. The one exception is the tail bias
-    // below, which every tier applies: an ERRORED span is kept regardless.
+    // The head verdict is read off the `traceparent`, never re-derived; absent or malformed means keep.
     const headSampled = parent?.sampled !== false;
     // The tail-bias toggle, down the same precedence chain. `!== "0"` is how the
     // shard reads the header too, so all three tiers land on keep by default —
     // and, when the worker propagated a verdict, on the SAME answer because they
     // were told it rather than because their defaults happen to coincide.
-    const keepErrors = options.alwaysSampleErrors ?? resolveSampleErrors(inbound?.get(SAMPLE_ERRORS_HEADER) ?? readEnv("LUNORA_SAMPLE_ERRORS"));
+    const keepErrors = options.alwaysSampleErrors ?? (inbound?.get(SAMPLE_ERRORS_HEADER) ?? readEnv("LUNORA_SAMPLE_ERRORS")) !== "0";
     const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    const fetchImpl = resolveFetch(options.fetch);
+    const fetchImpl = options.fetch ?? (typeof globalThis.fetch === "function" ? globalThis.fetch : undefined);
     const headers = mergeHeaders({ "content-type": "application/json" }, options.headers, token);
 
     // Build the OTLP resource bag: detected first, then explicit convenience
@@ -518,9 +493,7 @@ const createContainerTelemetry = (options: ContainerTelemetryOptions = {}): Cont
     const emitSpan = (span: ContainerSpanInput): void => {
         // `shouldExportTrace` is the SAME decision the worker's `emitRpcEvent`
         // and the shard's dispatch `finally` take — one implementation of the
-        // head-verdict-plus-tail-bias rule, not a third opinion. Previously this
-        // checked the head verdict alone, so a container failure inside a
-        // sampled-out trace was the one failure sampling silently hid.
+        // head-verdict-plus-tail-bias rule, not a third opinion.
         if (!enabled || !shouldExportTrace({ isTraced: headSampled, keepErrors }, span.error !== undefined)) {
             return;
         }

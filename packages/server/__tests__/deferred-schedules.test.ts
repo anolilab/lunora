@@ -76,9 +76,7 @@ describe("withDeferredSchedules — types", () => {
             runAt: (_timestampMs: number, _target: string): Promise<string> => Promise.resolve("job-1"),
         };
 
-        // `unknown` in / `unknown` out discarded the contract the docblock
-        // explains and forced every caller to cast the facade back — including
-        // the generated shard, where the cast is emitted as source.
+        // The facade keeps the scheduler's own type, so callers (the generated shard included) need no cast.
         expectTypeOf(withDeferredSchedules(scheduler)).toEqualTypeOf<typeof scheduler>();
         expectTypeOf(beginDeferredSchedules({ scheduler })).toEqualTypeOf<(committed: boolean) => Promise<void>>();
 
@@ -86,11 +84,9 @@ describe("withDeferredSchedules — types", () => {
     });
 
     it("lets a ctx.scheduler caller name the dedup key the facade honours", () => {
-        expect.assertions(1);
+        expect.assertions(0);
 
         expectTypeOf<ScheduleRunOptions>().toHaveProperty("dedupKey").toEqualTypeOf<string | undefined>();
-
-        expect(true).toBe(true);
     });
 
     it("accepts a scheduler whose `args` is required — the shape `createScheduler()` actually returns", () => {
@@ -265,8 +261,7 @@ describe("withDeferredSchedules", () => {
         await first(true);
         await second(false);
 
-        // `second` rolled back; `first` committed. A single shared buffer with a
-        // depth counter answered that by discarding both.
+        // `second` rolled back and `first` committed: each window owns its own buffer.
         expect(calls.map((entry) => entry.target)).toStrictEqual(["first:job"]);
         expect(log).toStrictEqual(["schedule:first:job"]);
     });
@@ -369,9 +364,8 @@ describe("withDeferredSchedules", () => {
     it("schedules the job whose id it handed out for a fractional delay", async () => {
         expect.assertions(3);
 
-        // The real client over the real SchedulerDO, whose time index takes whole
-        // milliseconds. A fractional delay used to pass the call-site guard, hand
-        // the handler an id, and then be refused at the flush, after the commit.
+        // The real client over the real SchedulerDO, whose time index takes whole milliseconds: a fractional
+        // delay must not pass the call-site guard only to be refused at the flush, after the commit.
         const storage = new Map<string, unknown>();
         let alarm: number | null = null;
         const durableObject = new SchedulerDO(

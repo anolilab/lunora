@@ -19,8 +19,8 @@
  * This is a *semijoin via `IN`*, the same batched-fetch idiom `resolveWith`
  * uses, pointed the other way. It is universal — it works for cross-backend and
  * cross-shard relations where a single correlated `EXISTS` subquery (which can
- * only span one SQLite database) is impossible. A same-shard `EXISTS` fast path
- * can be layered on top later; the pushability decision lives in `ctx-db.ts`.
+ * only span one SQLite database) is impossible. The pushability decision for the
+ * same-shard `EXISTS` push-down lives in `ctx-db.ts`.
  *
  * The resolver is pure with respect to its input tree (it returns a fresh tree,
  * never mutates) and recurses for both nested boolean groups and multi-hop
@@ -130,7 +130,7 @@ const joinColumns = (relation: KeyedRelationDefinitionLike): { clause: string; p
  * back. A broad `some: {}` over a large child table would otherwise build an
  * unbounded `IN (...)`; past the cap we fail **closed** (a clear error) rather
  * than silently truncating, which would under- or over-match. The same-shard
- * `EXISTS` fast path (Phase 2) is the real fix for genuinely large sets.
+ * `EXISTS` push-down is the real fix for genuinely large sets.
  */
 const DEFAULT_MAX_RELATION_KEYS = 5000;
 
@@ -164,8 +164,8 @@ interface RelationExistsMarker {
  * exactly one axis — it has no key cap. `"auto"` spends the cheap path on the
  * common small/indexed set and reserves the pricier-but-unbounded push-down for
  * the genuinely large set that would otherwise fail closed.
- * - `"always"` — push every pushable node inline regardless of size (the old
- * Phase 2 default; kept for EXISTS-path test coverage and benchmarking).
+ * - `"always"` — push every pushable node inline regardless of size (kept
+ * for EXISTS-path test coverage and benchmarking).
  * - A relation is only ever a push candidate when {@link
  * ResolveRelationPredicatesOptions.canPushExists} reports it co-located; absent
  * that gate every node takes the semijoin and a cap overflow fails closed.
@@ -174,7 +174,7 @@ type ExistsPushMode = "always" | "auto";
 
 interface ResolveRelationPredicatesOptions {
     /**
-     * Phase 2 push-down gate. When supplied and it returns `true` for a
+     * EXISTS push-down gate. When supplied and it returns `true` for a
      * relation, that relation node is *eligible* for a correlated-EXISTS marker
      * (compiled inline by the SQL layer) instead of a semijoin child fetch —
      * subject to {@link ExistsPushMode}. Returning `false` (or omitting the
@@ -572,7 +572,7 @@ const compileThroughOperator = async (
 };
 
 /**
- * Phase 2: rewrite a pushable relation operator into a correlated-EXISTS marker
+ * EXISTS push-down: rewrite a pushable relation operator into a correlated-EXISTS marker
  * instead of a semijoin (no child fetch). The child predicate is RLS-merged
  * (`relationBaseWhere`) and recursively resolved — so a co-located grandchild
  * pushes down too. `every` ("no readable child violates W") negates only `W`,
@@ -725,7 +725,7 @@ const resolveForTable = async (where: WhereInput, tableName: string, context: Re
  * and issues no extra query).
  */
 const resolveRelationPredicates = async (where: WhereInput | undefined, options: ResolveRelationPredicatesOptions): Promise<WhereInput | undefined> => {
-    // Before any child read: a caller's `where` may not carry the key the marker used to be written under.
+    // Before any child read: a caller's `where` must not carry the reserved marker key.
     assertNoForgedRelationMarker(where);
 
     if (!where || !containsRelationPredicate(where, options.schema, options.tableName)) {
@@ -928,7 +928,7 @@ const inspectKey = (key: string, value: WhereInput[string], schema: ResolveConte
     }
 
     // A many-to-many predicate reads the join table too, so the join table must be observable as well.
-    const reached = relation.through === undefined ? [relation.table] : [relation.table, relation.through.table];
+    const reached = relationTargets(relation);
     const sharded = reached.find((table) => schema.tables[table]?.shardMode?.kind === "shardBy");
 
     if (sharded !== undefined) {

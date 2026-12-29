@@ -24,6 +24,30 @@ const indexNames = (database: DatabaseSync): string[] =>
 const optionsFor = (database: DatabaseSync) =>
     resolveAuthOptions({ database, emailAndPassword: { enabled: true }, secret: "migrate-race-test-secret-x".repeat(2) });
 
+/** `raw`, running `onFirst` once, just before the first statement that starts with `prefix` is prepared. */
+const racingDatabase = (raw: DatabaseSync, prefix: string, onFirst: () => void): DatabaseSync => {
+    let raced = false;
+
+    return new Proxy(raw, {
+        get(target, property) {
+            if (property === "prepare") {
+                return (sql: string) => {
+                    if (!raced && sql.startsWith(prefix)) {
+                        raced = true;
+                        onFirst();
+                    }
+
+                    return target.prepare(sql);
+                };
+            }
+
+            const value = Reflect.get(target, property, target) as unknown;
+
+            return typeof value === "function" ? value.bind(target) : value;
+        },
+    });
+};
+
 describe.skipIf(!hasStatementColumns)("ensureMigrated against real SQLite", () => {
     it("recovers from a concurrent migration without losing any index", async () => {
         expect.assertions(4);
@@ -49,27 +73,12 @@ describe.skipIf(!hasStatementColumns)("ensureMigrated against real SQLite", () =
         const planB = statements.slice(2).filter((statement) => !statement.includes('on "session"'));
         const raw = new DatabaseSync(":memory:");
         let raced = false;
+        const racing = racingDatabase(raw, 'create table "account"', () => {
+            raced = true;
 
-        const racing = new Proxy(raw, {
-            get(target, property) {
-                if (property === "prepare") {
-                    return (sql: string) => {
-                        if (!raced && sql.startsWith('create table "account"')) {
-                            raced = true;
-
-                            for (const statement of planB) {
-                                target.exec(statement);
-                            }
-                        }
-
-                        return target.prepare(sql);
-                    };
-                }
-
-                const value = Reflect.get(target, property, target) as unknown;
-
-                return typeof value === "function" ? value.bind(target) : value;
-            },
+            for (const statement of planB) {
+                raw.exec(statement);
+            }
         });
 
         await ensureMigrated({ options: optionsFor(racing) });
@@ -88,24 +97,9 @@ describe.skipIf(!hasStatementColumns)("ensureMigrated against real SQLite", () =
         const narrowUser = userDdl?.replace('"image" text, ', "") ?? "";
         const raw = new DatabaseSync(":memory:");
         let raced = false;
-
-        const racing = new Proxy(raw, {
-            get(target, property) {
-                if (property === "prepare") {
-                    return (sql: string) => {
-                        if (!raced && sql.startsWith('create table "user"')) {
-                            raced = true;
-                            target.exec(narrowUser);
-                        }
-
-                        return target.prepare(sql);
-                    };
-                }
-
-                const value = Reflect.get(target, property, target) as unknown;
-
-                return typeof value === "function" ? value.bind(target) : value;
-            },
+        const racing = racingDatabase(raw, 'create table "user"', () => {
+            raced = true;
+            raw.exec(narrowUser);
         });
 
         await ensureMigrated({ options: optionsFor(racing) });

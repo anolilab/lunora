@@ -1,17 +1,7 @@
 /**
- * The cross-shard orchestration admin routes, extracted from `create-worker.ts`
- * (mirroring `./auth-admin-routes`). These are the admin-gated endpoints that
- * fan a primitive out across every live shard of a `.shardBy(...)` table via the
- * query coordinator — migrate, rank, rankPage, shard-traffic — plus single-shard
- * PITR. Each one validates at the HTTP edge (the `parse*` helpers below),
- * forwards the inbound admin bearer so the per-shard admin gate accepts the
- * fanned-out RPC, and hands off to the coordinator (or, for PITR, a single shard).
- *
- * Every handler reaches the admin gate, the coordinator, the shard namespace, and
- * the forward-context / shard-forward helpers through the injected
- * {@link OrchestrationAdminRouteDeps}, so this module imports no runtime values
- * from `create-worker` — only the shared `./body-readers` and the coordinator /
- * resolve-shard types.
+ * Admin-gated routes that fan a primitive out across every live shard of a `.shardBy(...)`
+ * table, plus single-shard PITR. Each validates at the HTTP edge and forwards the inbound
+ * admin bearer so the per-shard admin gate accepts the fanned-out RPC.
  */
 import { readJsonBodyWithLimit, readLooseJsonBody } from "./body-readers";
 import { LunoraError } from "./errors";
@@ -299,7 +289,7 @@ const buildOrchestrationAdminRoutes = (deps: OrchestrationAdminRouteDeps): Recor
         }
 
         if (!isAdmin(request)) {
-            throw new LunoraError("Admin auth required", { code: "FORBIDDEN", status: 403 });
+            throw new LunoraError("Admin auth required", { code: "ADMIN_FORBIDDEN", status: 403 });
         }
     };
 
@@ -320,10 +310,7 @@ const buildOrchestrationAdminRoutes = (deps: OrchestrationAdminRouteDeps): Recor
             table: migrate.table,
         });
 
-        return Response.json(result, {
-            headers: { "content-type": "application/json" },
-            status: 200,
-        });
+        return Response.json(result);
     };
 
     /**
@@ -334,10 +321,7 @@ const buildOrchestrationAdminRoutes = (deps: OrchestrationAdminRouteDeps): Recor
      * the `__lunora_admin__:rankBefore` primitive out via the coordinator and
      * summing `Σbefore + 1` / `Σtotal`.
      *
-     * Admin-gated like the other orchestrators, since the per-shard `rankBefore`
-     * RPC it fans out is itself admin-gated — the inbound `Authorization` bearer
-     * is forwarded so each shard's admin gate accepts the fanned-out call. The
-     * caller passes the EXPLICIT key tuple (built off the row via `rankKeyFromDoc`).
+     * The caller passes the EXPLICIT key tuple (built off the row via `rankKeyFromDoc`).
      */
     const handleRank = async (request: Request, env: unknown): Promise<Response> => {
         assertAdminPost(request, "Rank");
@@ -354,10 +338,7 @@ const buildOrchestrationAdminRoutes = (deps: OrchestrationAdminRouteDeps): Recor
             table: rank.table,
         });
 
-        return Response.json(result, {
-            headers: { "content-type": "application/json" },
-            status: 200,
-        });
+        return Response.json(result);
     };
 
     /**
@@ -367,10 +348,6 @@ const buildOrchestrationAdminRoutes = (deps: OrchestrationAdminRouteDeps): Recor
      * slice, not the global order); this is the path that produces the correct
      * globally-ranked page by fanning `__lunora_admin__:rankPage` out via the
      * coordinator and k-way merging the per-shard slices by the rank-key tuple.
-     *
-     * Admin-gated like the other orchestrators, since the per-shard `rankPage`
-     * RPC it fans out is itself admin-gated — the inbound `Authorization` bearer
-     * is forwarded so each shard's admin gate accepts the fanned-out call.
      */
     const handleRankPage = async (request: Request, env: unknown): Promise<Response> => {
         assertAdminPost(request, "Rank page");
@@ -383,10 +360,7 @@ const buildOrchestrationAdminRoutes = (deps: OrchestrationAdminRouteDeps): Recor
             headers: forwardedHeaders,
         });
 
-        return Response.json(result, {
-            headers: { "content-type": "application/json" },
-            status: 200,
-        });
+        return Response.json(result);
     };
 
     /**
@@ -396,10 +370,6 @@ const buildOrchestrationAdminRoutes = (deps: OrchestrationAdminRouteDeps): Recor
      * can't reveal cross-shard skew, so this fans the cheap metrics read out via
      * the coordinator and returns the whole shard set's `{ shardKey, requests }`
      * totals.
-     *
-     * Admin-gated like the other orchestrators, since the per-shard `getMetrics`
-     * RPC it fans out is itself admin-gated — the inbound `Authorization` bearer
-     * is forwarded so each shard's admin gate accepts the fanned-out call.
      */
     const handleShardTraffic = async (request: Request, env: unknown): Promise<Response> => {
         assertAdminPost(request, "Shard-traffic");
@@ -412,10 +382,7 @@ const buildOrchestrationAdminRoutes = (deps: OrchestrationAdminRouteDeps): Recor
             table: trafficRequest.table,
         });
 
-        return Response.json(result, {
-            headers: { "content-type": "application/json" },
-            status: 200,
-        });
+        return Response.json(result);
     };
 
     /**

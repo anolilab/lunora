@@ -4,14 +4,12 @@ import { useState } from "react";
 import { Checkbox } from "../../components/ui/checkbox";
 import { useT } from "../../i18n/i18n-context";
 import type { ColumnMeta } from "../../lib/admin";
+import { TIMESTAMP_RE } from "../../lib/internal";
 import { cn } from "../../lib/utils";
 import { CONTROL_TOGGLE_BTN } from "./control-button";
 
 /** Shared text-ish input class. */
 const FIELD_INPUT = "w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-xs outline-none focus-visible:border-ring";
-
-/** Numeric columns whose name reads as an epoch-ms timestamp get a date picker. */
-const TIMESTAMP_RE = /(?:_creationtime|(?:^|[a-z])(?:time|at))$/iu;
 
 /** The widget a field renders as. */
 type FieldKind = "boolean" | "date" | "enum" | "json" | "number" | "text";
@@ -101,8 +99,6 @@ interface FieldProps {
     readonly onChange: (column: string, value: unknown) => void;
     readonly value: unknown;
 }
-
-/** Boolean field → a checkbox toggle. */
 
 /**
  * The clear option's value. A sentinel rather than `""`, because `""` is itself a

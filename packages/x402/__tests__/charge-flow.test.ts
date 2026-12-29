@@ -68,6 +68,7 @@ const failureSettlement = {
 
 describe("createChargeMiddleware", () => {
     afterEach(() => {
+        vi.restoreAllMocks();
         vi.unstubAllGlobals();
     });
 
@@ -84,13 +85,15 @@ describe("createChargeMiddleware", () => {
         expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
-    it("settle-first: a settlement failure never runs the handler (no committed-but-unpaid write)", async () => {
+    it("settles before the handler BY DEFAULT: a settlement failure never runs it (no committed-but-unpaid write)", async () => {
         vi.spyOn(X402HTTPResourceServer.prototype, "initialize").mockResolvedValue(undefined);
         vi.spyOn(X402HTTPResourceServer.prototype, "processHTTPRequest").mockResolvedValue(paymentVerifiedResult as never);
 
         const processSettlement = vi.spyOn(X402HTTPResourceServer.prototype, "processSettlement").mockResolvedValue(failureSettlement as never);
 
-        const middleware = await createChargeMiddleware(chargeConfig, undefined, { settleBeforeHandler: true });
+        // No options at all — `verifyPayment` checks the signed intent, not solvency, so settle-after would run the
+        // handler's side effects for free.
+        const middleware = await createChargeMiddleware(chargeConfig);
         const handler = vi.fn<() => Response>(() => new Response("mutated"));
 
         const response = await middleware.handle(new Request("https://api.example/report"), handler);
@@ -107,26 +110,6 @@ describe("createChargeMiddleware", () => {
         const transportContext = processSettlement.mock.calls[0]?.[3];
 
         expect(transportContext).not.toHaveProperty("responseHeaders");
-
-        vi.restoreAllMocks();
-    });
-
-    it("settles before the handler BY DEFAULT — a verify-passing but unsettleable payment runs nothing", async () => {
-        vi.spyOn(X402HTTPResourceServer.prototype, "initialize").mockResolvedValue(undefined);
-        vi.spyOn(X402HTTPResourceServer.prototype, "processHTTPRequest").mockResolvedValue(paymentVerifiedResult as never);
-        vi.spyOn(X402HTTPResourceServer.prototype, "processSettlement").mockResolvedValue(failureSettlement as never);
-
-        // No options at all — `verifyPayment` checks the signed intent, not
-        // solvency, so settle-after would run the handler's side effects for free.
-        const middleware = await createChargeMiddleware(chargeConfig);
-        const handler = vi.fn<() => Response>(() => new Response("side effects"));
-
-        const response = await middleware.handle(new Request("https://api.example/report"), handler);
-
-        expect(handler).not.toHaveBeenCalled();
-        expect(response.status).toBe(402);
-
-        vi.restoreAllMocks();
     });
 
     it("settle-first: on success, reports the receipt via the injected waitUntil before running the handler", async () => {
@@ -150,8 +133,6 @@ describe("createChargeMiddleware", () => {
         expect(onReceipt).toHaveBeenCalledTimes(1);
         expect(waitUntil).toHaveBeenCalledTimes(1);
         expect(waitUntil.mock.calls[0]?.[0]).toBeInstanceOf(Promise);
-
-        vi.restoreAllMocks();
     });
 
     it("delivers the receipt sink without a waitUntil when none is injected (non-Workers fallback)", async () => {
@@ -168,8 +149,6 @@ describe("createChargeMiddleware", () => {
 
         expect(response.status).toBe(200);
         expect(onReceipt).toHaveBeenCalledTimes(1);
-
-        vi.restoreAllMocks();
     });
 
     it("preserves the original handler error when payment cancellation also fails", async () => {
@@ -199,13 +178,12 @@ describe("createChargeMiddleware", () => {
         // Cancellation was attempted and its failure was surfaced, not thrown.
         expect(cancel).toHaveBeenCalledWith({ error: handlerError, reason: "handler_threw" });
         expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("failed to cancel payment"), expect.any(Error));
-
-        vi.restoreAllMocks();
     });
 });
 
 describe("withX402", () => {
     afterEach(() => {
+        vi.restoreAllMocks();
         vi.unstubAllGlobals();
     });
 
@@ -239,8 +217,6 @@ describe("withX402", () => {
         expect(onReceipt).toHaveBeenCalledTimes(1);
         expect(waitUntil).toHaveBeenCalledTimes(1);
         expect(waitUntil.mock.calls[0]?.[0]).toBeInstanceOf(Promise);
-
-        vi.restoreAllMocks();
     });
 
     it("calls waitUntil through the context so a receiver-bound one does not throw", async () => {
@@ -271,8 +247,6 @@ describe("withX402", () => {
 
         expect(response.status).toBe(200);
         expect(registered).toHaveLength(1);
-
-        vi.restoreAllMocks();
     });
 
     it("does not cache a failed initialisation", async () => {

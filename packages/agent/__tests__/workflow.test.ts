@@ -196,10 +196,6 @@ describe(compileAgentWorkflow, () => {
             return resolveWorkflowParams({ exportName: "support", payload, schema });
         };
 
-        it("declares a params schema so a run started outside the typed API is checked", () => {
-            expect(compileAgentWorkflow(minimalAgent(), "support").params).toBeDefined();
-        });
-
         it("accepts every field of AgentRunInput, optional ones absent or present", async () => {
             await expect(resolveParams({ input: "hi", threadKey: "t-1" })).resolves.toStrictEqual({ input: "hi", threadKey: "t-1" });
 

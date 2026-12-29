@@ -12,12 +12,12 @@ import { LunoraError } from "@lunora/errors";
 
 import { abortDeadline } from "../../../../shared/abort-deadline";
 import { parseDurationSeconds, resolveContainerEnvVars as resolveContainerEnvVariables } from "../define-container";
-import { CONTAINER_EXEC_PATH, pathMatchesAnyDecoding } from "../exec";
+import { CONTAINER_EXEC_PATH, pathMatchesAnyDecoding, RESERVED_PATH_SEGMENT, withoutSegmentParams } from "../exec";
+import type { DurableObjectJurisdiction } from "../jurisdiction";
 import { classifyContainerStop, emitContainerLifecycle } from "../lifecycle-event";
 import type { ContainerSpawnRequest } from "../spawn";
 import type { ContainerDefinition, ContainerReadinessCheck, ContainerSnapshot } from "../types";
 import runNativeExec from "./native-exec";
-import type { DurableObjectJurisdiction } from "./report-lifecycle";
 import { reportContainerLifecycle } from "./report-lifecycle";
 import type { SpawnedProcess } from "./spawn";
 import { spawnNative } from "./spawn";
@@ -66,18 +66,8 @@ const HARD_TIMEOUT_GENERATION_KEY = "__lunoraHardTimeoutGeneration";
  */
 type LunoraStartOptions = NonNullable<Parameters<Container["start"]>[0]> & Pick<StartOverride, "image" | "instanceType"> & { snapshot?: ContainerSnapshot };
 
-/** Lower-cased marker of Lunora's reserved container namespace (`/__lunora/*`). */
-const RESERVED_PATH_MARKER = "__lunora";
-
 /** Path separators a router may split on — `/`, and `\` for the ones that normalise it. */
 const PATH_SEPARATORS = /[/\\]/u;
-
-/** A path segment without its `;params` suffix (`__lunora;x` → `__lunora`). */
-const withoutSegmentParams = (segment: string): string => {
-    const semicolon = segment.indexOf(";");
-
-    return semicolon === -1 ? segment : segment.slice(0, semicolon);
-};
 
 /**
  * Whether a path could reach Lunora's reserved container routes under a
@@ -89,7 +79,7 @@ const withoutSegmentParams = (segment: string): string => {
  */
 const touchesReservedNamespace = (pathname: string): boolean => {
     const hasReservedSegment = (path: string): boolean =>
-        path.split(PATH_SEPARATORS).some((segment) => withoutSegmentParams(segment).toLowerCase() === RESERVED_PATH_MARKER);
+        path.split(PATH_SEPARATORS).some((segment) => withoutSegmentParams(segment).toLowerCase() === RESERVED_PATH_SEGMENT);
 
     return pathMatchesAnyDecoding(pathname, hasReservedSegment);
 };
@@ -197,9 +187,7 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
         }
 
         // Multi-port + egress-firewall fields are `Container` instance
-        // properties (not constructor options), applied here from the
-        // definition. Each is guarded so an un-set field leaves the
-        // `@cloudflare/containers` default in place.
+        // properties, not constructor options.
         if (definition.requiredPorts !== undefined) {
             this.requiredPorts = [...definition.requiredPorts];
         }
@@ -581,7 +569,7 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
             return undefined;
         }
 
-        return new Response(`container "${this.lunoraName}": /${RESERVED_PATH_MARKER}/* is reserved for Lunora's own container routes; use exec.`, {
+        return new Response(`container "${this.lunoraName}": /${RESERVED_PATH_SEGMENT}/* is reserved for Lunora's own container routes; use exec.`, {
             status: 403,
         });
     }
@@ -1026,17 +1014,9 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
         }
     }
 
-    /**
-     * Best-effort push of `envelope` into the root ShardDO's log buffer so it
-     * also appears in the Studio Logs panel (the terminal already has it via
-     * `emitContainerLifecycle`). Fire-and-forget and fully swallowed: a missing
-     * `SHARD` binding, a missing admin token, or a fetch failure NEVER throws
-     * out of a lifecycle hook — the `console` path stays the source of truth.
-     */
+    /** Best-effort push of `envelope` to the Studio Logs panel; the console line stays the source of truth. */
     private surfaceInStudioLogs(envelope: ReturnType<typeof emitContainerLifecycle>): void {
-        // Fire-and-forget. `reportContainerLifecycle` already swallows every
-        // failure internally; the trailing `.catch` is belt-and-suspenders so a
-        // rejected promise can never become an unhandled rejection out of a hook.
+        // The `.catch` guarantees a hook can never raise an unhandled rejection.
         reportContainerLifecycle(this.env, envelope, this.lunoraJurisdiction).catch(() => {});
     }
 
@@ -1057,18 +1037,8 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
 }
 
 export { LunoraContainer };
-// Re-exported so the generated `_generated/containers.ts` can surface it from the
-// worker entry: the `Container` outbound-interception path (egress allow/deny
-// lists, `interceptHttps`, runtime egress controls) routes container traffic
-// through this WorkerEntrypoint, which the deployed worker must therefore export.
-// Funneling it through `@lunora/container/do` keeps the app depending only on
-// `@lunora/container`, never on `@cloudflare/containers` directly.
+// The worker entry must export this: the `Container` outbound-interception path routes traffic through it.
 export { ContainerProxy } from "@cloudflare/containers";
-// Custom outbound-interception handlers (cloudflare/containers#135). These let a
-// subclass of `LunoraContainer` rewrite/route a container's egress in worker
-// code (e.g. inject auth, mock an upstream, enforce a proxy). They're worker-side
-// functions, so they don't fit the data-only `defineContainer` config — surface
-// the upstream types/helper here so an advanced app can wire them on its own
-// generated subclass without depending on `@cloudflare/containers` directly.
+// Surfaced so apps can wire outbound-interception handlers without depending on `@cloudflare/containers`.
 export type { OutboundHandler, OutboundHandlerContext, OutboundHandlerParams, OutboundHandlerParamsOf, OutboundHandlers } from "@cloudflare/containers";
 export { outboundParams } from "@cloudflare/containers";

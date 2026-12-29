@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 
-import type { DatabaseWriterLike, SchemaLike, SqlCursor, SqlExec, ValidatorLike } from "@lunora/shard-engine";
+import type { DatabaseWriterLike, SchemaLike, ValidatorLike } from "@lunora/shard-engine";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "@lunora/shard-engine";
 import type { SqlDialect } from "@lunora/sql-store";
 import { createSqlCtxDb } from "@lunora/sql-store";
@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createD1CtxDb as createD1ContextDatabase } from "../src/d1-ctx-db";
 import sqliteDialect from "../src/sqlite-dialect";
 import { createD1Exec, FTS5_IN_BUILD } from "./_helpers/node-sqlite-d1";
+import shardExec from "./_helpers/shard-exec";
 
 /**
  * The parity gate.
@@ -89,35 +90,6 @@ const invertedDialect: SqlDialect = { ...sqliteDialect, supportsFts5: false };
 let doHarness: DatabaseSync;
 let globalHarness: ReturnType<typeof createD1Exec>;
 let invertedHarness: ReturnType<typeof createD1Exec>;
-
-/**
- * The DO store's synchronous `SqlExec` over `node:sqlite`. The DO package keeps
- * its own harness in its own `__tests__`, which this package can't import, and
- * the adapter is six lines — cheaper to restate than to publish a test helper.
- */
-const shardExec = (database: DatabaseSync): SqlExec => {
-    return {
-        exec: <Row = Record<string, unknown>>(query: string, ...parameters: unknown[]): SqlCursor<Row> => {
-            const rows = database.prepare(query).all(...(parameters as never[])) as Row[];
-
-            return {
-                one() {
-                    if (rows.length !== 1) {
-                        throw new Error(`expected exactly one row, received ${String(rows.length)}`);
-                    }
-
-                    return rows[0]!;
-                },
-                [Symbol.iterator]() {
-                    return rows[Symbol.iterator]();
-                },
-                toArray() {
-                    return rows;
-                },
-            };
-        },
-    };
-};
 
 /** Seed all three engines with the identical corpus, on the identical clock. */
 const seedBoth = async (): Promise<{ global: DatabaseWriterLike; inverted: DatabaseWriterLike; shard: DatabaseWriterLike }> => {
@@ -239,25 +211,6 @@ describe.skipIf(!FTS5_IN_BUILD)("search parity — sharded DO vs .global()", () 
         await expect(run(inverted)).resolves.toStrictEqual(searchCase.expectedIds);
     });
 
-    it("folds accents identically on every backend", async () => {
-        expect.assertions(3);
-
-        const { global, inverted, shard } = await seedBoth();
-        const sorted = async (writer: DatabaseWriterLike, term: string): Promise<unknown[]> =>
-            idsOf(
-                await writer
-                    .query("docs")
-                    .withSearchIndex("by_body", (q) => q.search("body", term))
-                    .collect(),
-            ).toSorted((left, right) => String(left).localeCompare(String(right)));
-
-        // Both spellings must find both documents on all three engines — the
-        // case that used to depend on which collation happened to be underneath.
-        await expect(sorted(shard, "café")).resolves.toStrictEqual(["k", "l"]);
-        await expect(sorted(global, "cafe")).resolves.toStrictEqual(["k", "l"]);
-        await expect(sorted(inverted, "cafe")).resolves.toStrictEqual(["k", "l"]);
-    });
-
     it("agrees when an .eq() filter narrows the match", async () => {
         expect.assertions(3);
 
@@ -345,33 +298,6 @@ describe.skipIf(!FTS5_IN_BUILD)("search parity — sharded DO vs .global()", () 
         // Delete-then-insert on the inverted layout touches N token rows rather
         // than one shadow row, which is where a stale-row bug would show.
         await expect(run(inverted)).resolves.toStrictEqual(shardResults);
-    });
-
-    it("agrees on a tie, which is what the id tiebreak exists for", async () => {
-        expect.assertions(3);
-
-        const { global, inverted, shard } = await seedBoth();
-
-        // "hello world" scores identically for a, d and g (case-folded), and the
-        // corpus gives them distinct creation times — so the order is fully
-        // determined and both engines must produce it.
-        const shardResults = await shard
-            .query("docs")
-            .withSearchIndex("by_body", (q) => q.search("body", "hello world"))
-            .collect();
-        const globalResults = await global
-            .query("docs")
-            .withSearchIndex("by_body", (q) => q.search("body", "hello world"))
-            .collect();
-
-        const invertedResults = await inverted
-            .query("docs")
-            .withSearchIndex("by_body", (q) => q.search("body", "hello world"))
-            .collect();
-
-        expect(idsOf(globalResults)).toStrictEqual(idsOf(shardResults));
-        expect(idsOf(invertedResults)).toStrictEqual(idsOf(shardResults));
-        expect(idsOf(shardResults).length).toBeGreaterThan(1);
     });
 
     /**

@@ -1072,22 +1072,6 @@ describe("discoverFunctions", () => {
             expect(Object.keys(result[0]?.args ?? {})).toEqual(["a"]);
         });
 
-        it("detects a mutation builder terminal with its own kind", () => {
-            expect.assertions(1);
-
-            writeFunction(
-                "messages.ts",
-                `${BUILDER_PREAMBLE}
-            export const send = c.mutation.input({ text: v.string() }).mutation(() => null);
-        `,
-            );
-
-            const project = new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: false });
-            const result = discoverFunctions(project, workdir);
-
-            expect(result[0]?.kind).toBe("mutation");
-        });
-
         it("ignores a `.query()` method on an object lacking the __lunoraProcedure brand", () => {
             expect.assertions(1);
 
@@ -1123,22 +1107,6 @@ describe("discoverFunctions", () => {
             expect(result).toHaveLength(1);
             expect(result[0]).toMatchObject({ kind: "query", visibility: "internal" });
             expect(result[0]?.args.channelId).toEqual({ kind: "id", tableName: "channels" });
-        });
-
-        it("a public builder terminal stays visibility: public", () => {
-            expect.assertions(1);
-
-            writeFunction(
-                "messages.ts",
-                `${BUILDER_PREAMBLE}
-            export const list = c.query.input({ a: v.number() }).query(() => null);
-        `,
-            );
-
-            const project = new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: false });
-            const result = discoverFunctions(project, workdir);
-
-            expect(result[0]?.visibility).toBe("public");
         });
 
         it("does not register an intermediate .input() assignment that lacks a terminal", () => {

@@ -14,12 +14,10 @@ interface InsertModel {
     users: { name: string };
 }
 
-interface Relations {
+interface Rel {
     posts: { author: { __field: "authorId"; __relationKind: "one"; __target: "users" } };
     users: { posts: { __relationKind: "many"; __target: "posts" } };
 }
-
-type Rel = Relations;
 
 const check = (): unknown[] => {
     const toOne: RelationWrites<DataModel, Rel, "posts"> = { author: { connect: "u" as Id<"users"> } };

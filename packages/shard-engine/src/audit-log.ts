@@ -3,10 +3,7 @@
  *
  * A reserved, append-only table that records admin state-changing operations
  * (`writeRow`, `runMigration`, `importShard`, `applyCdc`) so an operator can
- * answer "who changed what, when" after the fact. Modelled on the CDC-log
- * helpers in `ctx-db.ts` (`migrateCdcLog`/`appendCdcChange`/`readCdcChanges`/
- * `trimCdcChanges`) and the reserved-table pattern in `data-migration.ts`
- * (`ensureStateTable`).
+ * answer "who changed what, when" after the fact.
  *
  * Unlike CDC — which captures every committed row mutation for streaming-export
  * and PITR — the audit log captures only the handful of admin RPCs that mutate
@@ -40,13 +37,7 @@ interface AuditEntry {
 }
 
 /** Fields accepted when appending one audit entry; `seq` is assigned by the table. */
-interface AppendAuditEntry {
-    detail?: Record<string, unknown>;
-    id?: string;
-    op: string;
-    table?: string;
-    ts: number;
-}
+type AppendAuditEntry = Omit<AuditEntry, "seq">;
 
 /**
  * Create the `__lunora_audit__` table. `seq` is an `AUTOINCREMENT` primary key,
@@ -88,8 +79,6 @@ const appendAuditEntry = (sql: SqlExec, entry: AppendAuditEntry): void => {
         entry.detail === undefined ? null : JSON.stringify(entry.detail),
     );
 
-    // Bounded retention: drop every row older than the most recent
-    // `AUDIT_LOG_RETENTION` by `seq`, mirroring `trimCdcChanges`.
     runSql(sql, `DELETE FROM "${AUDIT_LOG_TABLE}" WHERE seq <= (SELECT MAX(seq) - ? FROM "${AUDIT_LOG_TABLE}")`, AUDIT_LOG_RETENTION);
 };
 
@@ -97,7 +86,7 @@ const appendAuditEntry = (sql: SqlExec, entry: AppendAuditEntry): void => {
  * Read audit entries newest-first, optionally only those after `sinceSeq`, up to
  * `limit` (clamped to [1, 10000]). Parses each row's `detail` JSON back into an
  * object. Creates the table first so reads on a never-audited shard return `[]`
- * instead of throwing. Mirrors `readCdcChanges`.
+ * instead of throwing.
  */
 const readAuditLog = (sql: SqlExec, options: { limit?: number; sinceSeq?: number } = {}): AuditEntry[] => {
     ensureAuditTable(sql);

@@ -41,7 +41,8 @@ interface LintReply {
 const useSqlDiagnostics = (draft: string, schema: SqlSchema, shardKey: string): ReadonlyArray<SqlDiagnostic> => {
     const client = useStudioClient();
 
-    const [serverDiagnostics, setServerDiagnostics] = useState<ReadonlyArray<SqlDiagnostic>>([]);
+    // Tagged with the text it was computed for: offsets only mean something against that text.
+    const [server, setServer] = useState<{ diagnostics: ReadonlyArray<SqlDiagnostic>; sql: string }>({ diagnostics: [], sql: "" });
 
     // Pure, synchronous, and the only pass that gates. Memoized so a re-render
     // that changes neither the draft nor the schema doesn't re-scan the text.
@@ -61,13 +62,13 @@ const useSqlDiagnostics = (draft: string, schema: SqlSchema, shardKey: string): 
                 const reply = (await client.query(LINT_SQL, { sql: settledDraft }, callOptions(shardKey))) as LintReply;
 
                 if (!token.cancelled) {
-                    setServerDiagnostics(reply.diagnostics ?? []);
+                    setServer({ diagnostics: reply.diagnostics ?? [], sql: settledDraft });
                 }
             } catch {
                 // Best-effort: an older worker has no `lintSql`, and a transient
                 // failure is not worth a banner. Drop back to client-only.
                 if (!token.cancelled) {
-                    setServerDiagnostics([]);
+                    setServer({ diagnostics: [], sql: settledDraft });
                 }
             }
         },
@@ -77,7 +78,7 @@ const useSqlDiagnostics = (draft: string, schema: SqlSchema, shardKey: string): 
     useEffect(() => {
         if (skipServer) {
             // react-doctor-disable-next-line react-hooks-js/set-state-in-effect -- async lint with a supersede token so a stale reply cannot underline moved text
-            setServerDiagnostics([]);
+            setServer({ diagnostics: [], sql: "" });
 
             return undefined;
         }
@@ -93,15 +94,12 @@ const useSqlDiagnostics = (draft: string, schema: SqlSchema, shardKey: string): 
         };
     }, [lint, skipServer]);
 
-    // Server diagnostics are dropped while the draft is mid-edit (the debounced
-    // text has diverged from what is on screen), because their offsets refer to
-    // the settled text and would underline the wrong characters.
-    const serverIsCurrent = settledDraft === draft;
+    // Server diagnostics are dropped unless they were computed for the text on
+    // screen: their offsets would underline the wrong characters, both while the
+    // draft is mid-edit and between the debounce settling and the next reply.
+    const serverIsCurrent = server.sql === draft;
 
-    return useMemo(
-        () => (serverIsCurrent ? [...clientDiagnostics, ...serverDiagnostics] : clientDiagnostics),
-        [clientDiagnostics, serverDiagnostics, serverIsCurrent],
-    );
+    return useMemo(() => (serverIsCurrent ? [...clientDiagnostics, ...server.diagnostics] : clientDiagnostics), [clientDiagnostics, server, serverIsCurrent]);
 };
 
-export { SERVER_LINT_DELAY, useSqlDiagnostics };
+export default useSqlDiagnostics;

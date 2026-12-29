@@ -2,6 +2,7 @@ import type { SchemaLike, ValidatorLike } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runSqlGlobalTableMigrations } from "../src/ctx-db-global-provisioning";
+import col from "./_helpers/col";
 import { createSqliteHarness, makeSqliteDialect } from "./_helpers/sqlite";
 
 /**
@@ -9,10 +10,6 @@ import { createSqliteHarness, makeSqliteDialect } from "./_helpers/sqlite";
  * add is rejected on a populated table), so existing rows must be given the field's declared default or they read
  * NULL for a field the validator says is never null.
  */
-const col = (kind: string, column: Record<string, unknown> = {}): ValidatorLike => {
-    return { _meta: { column: { notNull: true, ...column } }, kind };
-};
-
 const OLD: SchemaLike = { tables: { notes: { indexes: [], shape: { body: col("string") }, shardMode: { kind: "global" } } } };
 
 const withFields = (fields: Record<string, ValidatorLike>, indexes: { fields: string[]; name: string; unique: boolean }[] = []): SchemaLike => {

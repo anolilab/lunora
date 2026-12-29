@@ -3,27 +3,22 @@
  * package) and the platform's `backupCron` (`@lunora/runtime`) — against each
  * other, in one bucket.
  *
- * They were written separately, and nothing compared them: the cron tier
- * shipped without a checksum, so `restore --verify` refused the snapshots
- * nobody was watching being taken. That is the class of defect this file
- * exists to catch. Anything true of a hand-run snapshot has to be true of a
- * cron-run one — same manifest shape, same recorded digest, same restore, and
- * the same `v.bigint()` / `v.bytes()` fidelity.
+ * Anything true of a hand-run snapshot has to be true of a cron-run one: same manifest shape, same recorded
+ * digest, same restore, and the same `v.bigint()` / `v.bytes()` fidelity.
  */
-import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { BackupStore, QueryCoordinator, ShardNamespaceLike } from "@lunora/runtime";
 import { backupObjectKey, createWorker } from "@lunora/runtime";
-import { decodeWire, encodeWire } from "@lunora/wire";
+import { encodeWire } from "@lunora/wire";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { exportEndLine } from "../../../../shared/export-end";
 import { runBackupCommand } from "../../src/commands/backup/handler";
 import type { StreamingFetchLike } from "../../src/commands/data-transfer";
-import type { Logger } from "../../src/util/logger";
+import { capturingLogger, importedDocuments, sha256, stream } from "../helpers/backup-doubles";
 
 const ADMIN_TOKEN = "admin-bear";
 const CRON = "0 3 * * *";
@@ -40,30 +35,6 @@ const DOCUMENTS = [
 const EXPORT_ROWS = DOCUMENTS.map((document_) => encodeWire({ doc: document_, table: "users" }) as { doc: Record<string, unknown>; table: string });
 
 const NDJSON = `${EXPORT_ROWS.map((row) => JSON.stringify(row)).join("\n")}\n${exportEndLine(EXPORT_ROWS.length)}`;
-
-const capturingLogger = (): { logger: Logger; logs: string[] } => {
-    const logs: string[] = [];
-
-    return {
-        logger: {
-            error: (message) => logs.push(`error: ${message}`),
-            info: (message) => logs.push(`info: ${message}`),
-            success: (message) => logs.push(`success: ${message}`),
-            warn: (message) => logs.push(`warn: ${message}`),
-        },
-        logs,
-    };
-};
-
-const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
-
-const stream = (bytes: Buffer): ReadableStream<Uint8Array> =>
-    new ReadableStream<Uint8Array>({
-        start(controller) {
-            controller.enqueue(new Uint8Array(bytes));
-            controller.close();
-        },
-    });
 
 /** One bucket, shared by both writers. Keys are object keys; values are the stored bytes. */
 type Bucket = Map<string, Buffer>;
@@ -238,13 +209,6 @@ const workerDoubleOver = (bucket: Bucket): { fetchImpl: StreamingFetchLike; impo
 
     return { fetchImpl, imported, puts };
 };
-
-/** Every document the import endpoint received, decoded back out of the wire form. */
-const importedDocuments = (imported: ReadonlyArray<string>): unknown[] =>
-    imported
-        .flatMap((body) => body.split("\n"))
-        .filter((line) => line.trim().length > 0)
-        .map((line) => (decodeWire(JSON.parse(line)) as { doc: unknown }).doc);
 
 /** Fire the platform's backup cron into `bucket`. */
 const runScheduledBackup = async (bucket: Bucket): Promise<void> => {

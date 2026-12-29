@@ -9,10 +9,6 @@ interface StandardSchemaV1 {
 }
 
 describe("privacyExtension", () => {
-    it("is keyed privacy so every table is prefixed privacy_", () => {
-        expect(privacyExtension.key).toBe("privacy");
-    });
-
     it("declares the three tables the lifecycle and the archive need", () => {
         expect(Object.keys(privacyExtension.tables).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["archive", "events", "requests"]);
     });

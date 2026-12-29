@@ -34,7 +34,8 @@ export const holdInvitationSeat = internalMutation
         const address = email.trim().toLowerCase();
         const holds = await holdsOf(ctx, organizationId);
         const expiresAt = ctx.now + INVITATION_EXPIRES_SECONDS * 1000;
-        const existing = holds.find((hold) => hold.email === address);
+        // A lapsed hold is not renewed: it is cleared below and the re-invite takes the limit check.
+        const existing = holds.find((hold) => hold.email === address && hold.expiresAt > ctx.now);
 
         // An organisation's holds are bounded by its seats, so clearing its lapsed ones here
         // keeps the table from growing without a sweep.

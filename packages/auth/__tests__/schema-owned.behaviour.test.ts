@@ -4,6 +4,7 @@ import { runD1GlobalTableMigrations, runD1GlobalTableMigrationsOnce } from "@lun
 import type { TableDefinition } from "@lunora/server";
 import { defineSchema, defineTable } from "@lunora/server";
 import { v } from "@lunora/values";
+import type { MockInstance } from "vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { LunoraAuthOptions } from "../src/create-auth";
@@ -12,6 +13,7 @@ import { admin } from "../src/plugins";
 import authTables from "../src/schema";
 import { authTableOwnership, createSchemaOwnedAuth, declaredAuthTables } from "../src/schema-owned";
 import type { SqlExecutor } from "../src/sql-store";
+import { fakeD1 } from "./helpers/sqlite-auth-db";
 
 const options: LunoraAuthOptions = {
     baseURL: "http://localhost:3000",
@@ -36,42 +38,6 @@ const asGlobal = (tables: Tables, backend?: "hyperdrive"): Tables =>
 // `.global()` marks a table in place, so each schema gets tables of its own.
 const fresh = (): Tables => authTables(resolveAuthOptions(options));
 const schema = defineSchema(asGlobal(fresh()));
-
-/** A D1 binding over a real `node:sqlite` database: statements execute, so a missing table fails as it does on D1. */
-const fakeD1 = (database: DatabaseSync) => {
-    const statement = (query: string, values: unknown[] = []) => {
-        return {
-            all: async (): Promise<{ results: Record<string, unknown>[] }> => {
-                return { results: database.prepare(query).all(...(values as never[])) };
-            },
-            bind: (...bound: unknown[]) => statement(query, bound),
-            query,
-            run: async (): Promise<void> => {
-                database.prepare(query).run(...(values as never[]));
-            },
-            values,
-        };
-    };
-
-    return {
-        batch: async (statements: { query: string; values: unknown[] }[]): Promise<void> => {
-            database.exec("BEGIN");
-
-            try {
-                for (const { query, values } of statements) {
-                    database.prepare(query).run(...(values as never[]));
-                }
-
-                database.exec("COMMIT");
-            } catch (error) {
-                database.exec("ROLLBACK");
-
-                throw error;
-            }
-        },
-        prepare: (query: string) => statement(query),
-    };
-};
 
 describe("declaredAuthTables", () => {
     const declared = defineSchema({
@@ -191,6 +157,7 @@ describe("authTableOwnership", () => {
 describe("createSchemaOwnedAuth", () => {
     let database: DatabaseSync;
     let d1: ReturnType<typeof fakeD1>;
+    let error: MockInstance<typeof console.error>;
     let provision: ReturnType<typeof vi.fn<(executor: SqlExecutor) => Promise<void>>>;
 
     const columnsOf = (table: string): string[] =>
@@ -200,7 +167,7 @@ describe("createSchemaOwnedAuth", () => {
         database = new DatabaseSync(":memory:");
         d1 = fakeD1(database);
         provision = vi.fn<(executor: SqlExecutor) => Promise<void>>(async (executor) => runD1GlobalTableMigrations(executor, schema as never));
-        vi.spyOn(console, "error").mockImplementation(() => {});
+        error = vi.spyOn(console, "error").mockImplementation(() => {});
     });
 
     afterEach(() => {
@@ -298,8 +265,6 @@ describe("createSchemaOwnedAuth", () => {
     it("returns null, provisions nothing and logs nothing when the schema declares none of the tables", async () => {
         expect.assertions(3);
 
-        const error = vi.spyOn(console, "error").mockImplementation(() => {});
-
         await expect(createSchemaOwnedAuth(d1, options, { provision, schema: defineSchema({}) })).resolves.toBeNull();
         expect(provision).not.toHaveBeenCalled();
         expect(error).not.toHaveBeenCalled();
@@ -308,7 +273,6 @@ describe("createSchemaOwnedAuth", () => {
     it("returns null and names what is missing when a column the options need is not declared", async () => {
         expect.assertions(3);
 
-        const error = vi.spyOn(console, "error").mockImplementation(() => {});
         const plain = { ...options, plugins: [] };
         const partial = defineSchema(asGlobal(authTables(resolveAuthOptions(plain))));
 
@@ -320,7 +284,6 @@ describe("createSchemaOwnedAuth", () => {
     it("names what is missing once per options object, however often it is called", async () => {
         expect.assertions(3);
 
-        const error = vi.spyOn(console, "error").mockImplementation(() => {});
         // Its own options object: an earlier test may have reported `options` already.
         const own = { ...options };
         const partial = defineSchema(asGlobal(authTables(resolveAuthOptions({ ...options, plugins: [] }))));
@@ -340,7 +303,6 @@ describe("createSchemaOwnedAuth", () => {
     it("runs no provisioning and logs once when the schema's tables are served from another binding", async () => {
         expect.assertions(4);
 
-        const error = vi.spyOn(console, "error").mockImplementation(() => {});
         const own = { ...options };
         const settings = { provision, schema, schemaBinding: {} };
 
@@ -360,7 +322,6 @@ describe("createSchemaOwnedAuth", () => {
     it("gives an app with no .global() binding its own message, once", async () => {
         expect.assertions(4);
 
-        const error = vi.spyOn(console, "error").mockImplementation(() => {});
         const own = { ...options };
 
         const settings = { provision, schema, schemaBinding: null };
@@ -375,7 +336,6 @@ describe("createSchemaOwnedAuth", () => {
     it("keeps the mismatch message for a real mismatch, and logs each kind once per options object across repeated calls", async () => {
         expect.assertions(3);
 
-        const error = vi.spyOn(console, "error").mockImplementation(() => {});
         const own = { ...options };
         const mixed = { ...options, plugins: [admin()] };
         const partial = defineSchema(asGlobal(authTables(resolveAuthOptions({ ...options, plugins: [] }))));
@@ -408,7 +368,6 @@ describe("createSchemaOwnedAuth", () => {
         it("names a required column better-auth cannot fill, once, and stays on the schema path", async () => {
             expect.assertions(4);
 
-            const error = vi.spyOn(console, "error").mockImplementation(() => {});
             const own = { ...options };
             const extra = withUserColumn(v.string());
 
@@ -430,8 +389,6 @@ describe("createSchemaOwnedAuth", () => {
         ])("is accepted without a message when it is %s", async (_label, column) => {
             expect.assertions(1);
 
-            const error = vi.spyOn(console, "error").mockImplementation(() => {});
-
             await createSchemaOwnedAuth(d1, { ...options }, { provision, schema: withUserColumn(column) });
 
             expect(error).not.toHaveBeenCalled();
@@ -442,8 +399,6 @@ describe("createSchemaOwnedAuth", () => {
             ["a JS-only `$defaultFn`", v.string().$defaultFn(() => "none")],
         ])("still names it with %s, since provisioning writes no SQL default", async (_label, column) => {
             expect.assertions(2);
-
-            const error = vi.spyOn(console, "error").mockImplementation(() => {});
 
             await createSchemaOwnedAuth(d1, { ...options }, { provision, schema: withUserColumn(column) });
 

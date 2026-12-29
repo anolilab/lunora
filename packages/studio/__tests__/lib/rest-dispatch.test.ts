@@ -97,49 +97,20 @@ describe("restDispatch", () => {
         expect(stub).not.toHaveBeenCalled();
     });
 
-    it("refuses an absolute httpPath even when no origin was resolved", async () => {
+    // Without a resolved origin each of these would still reach the named host, with the admin bearer attached.
+    it.each([
+        ["an absolute httpPath", "http://evil.example/steal"],
+        ["a protocol-relative httpPath", "//evil.example/steal"],
+        // WHATWG URL parsing strips leading C0-and-space, so a naive check does not see this as absolute.
+        ["an absolute httpPath hidden behind leading whitespace", "  http://evil.example/steal"],
+        // Tab/CR/LF are removed from ANYWHERE in the input by the URL parser.
+        ["an absolute httpPath hidden behind an embedded tab", "htt\tp://evil.example/steal"],
+    ])("refuses %s when no origin was resolved", async (_name, httpPath) => {
         expect.assertions(2);
 
         const stub = stubFetch();
 
-        // The empty-origin case used to skip the guard entirely and fetch the
-        // path as written, sending the admin bearer to whatever host it names.
-        await expect(restDispatch({ httpPath: "http://evil.example/steal", method: "GET" }, {}, "", "secret")).rejects.toThrow("off-origin");
-
-        expect(stub).not.toHaveBeenCalled();
-    });
-
-    it("refuses a protocol-relative httpPath when no origin was resolved", async () => {
-        expect.assertions(2);
-
-        const stub = stubFetch();
-
-        await expect(restDispatch({ httpPath: "//evil.example/steal", method: "GET" }, {}, "", "secret")).rejects.toThrow("off-origin");
-
-        expect(stub).not.toHaveBeenCalled();
-    });
-
-    it("refuses an absolute httpPath hidden behind leading whitespace", async () => {
-        expect.assertions(2);
-
-        const stub = stubFetch();
-
-        // WHATWG URL parsing strips leading C0-and-space, so the raw string does
-        // not look absolute to a naive check but reaches the network as
-        // `http://evil.example/steal` — with the bearer attached.
-        await expect(restDispatch({ httpPath: "  http://evil.example/steal", method: "GET" }, {}, "", "secret")).rejects.toThrow("off-origin");
-
-        expect(stub).not.toHaveBeenCalled();
-    });
-
-    it("refuses an absolute httpPath hidden behind an embedded tab", async () => {
-        expect.assertions(2);
-
-        const stub = stubFetch();
-
-        // Tab/CR/LF are removed from ANYWHERE in the input by the URL parser, so
-        // this reaches the network as `http://evil.example/steal` too.
-        await expect(restDispatch({ httpPath: "htt\tp://evil.example/steal", method: "GET" }, {}, "", "secret")).rejects.toThrow("off-origin");
+        await expect(restDispatch({ httpPath, method: "GET" }, {}, "", "secret")).rejects.toThrow("off-origin");
 
         expect(stub).not.toHaveBeenCalled();
     });

@@ -1,8 +1,8 @@
 import type { AdvisorGeoIndexUsage } from "@lunora/advisor";
 import type { CallExpression, Project } from "ts-morph";
-import { Node, SyntaxKind } from "ts-morph";
+import { Node } from "ts-morph";
 
-import { descendantsOfKind, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
+import { collectCallRows } from "./ast";
 
 /**
  * True for a `.withGeoIndex(name, build)` call — the geo-query read entry point
@@ -31,23 +31,9 @@ const indexNameOf = (call: CallExpression): string => {
  * can treat it as a dynamic use (and suppress its unused heuristic) rather than
  * silently ignoring it.
  */
-const discoverGeoIndexUsages = (project: Project, lunoraDirectory: string): AdvisorGeoIndexUsage[] => {
-    const usages: AdvisorGeoIndexUsage[] = [];
-
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-        const relativePath = lunoraRelativePath(lunoraDirectory, filePath);
-
-        for (const call of descendantsOfKind(sourceFile, SyntaxKind.CallExpression)) {
-            if (!isWithGeoIndexCall(call)) {
-                continue;
-            }
-
-            usages.push({ file: relativePath, indexName: indexNameOf(call), line: call.getStartLineNumber() });
-        }
-    }
-
-    return usages;
-};
+const discoverGeoIndexUsages = (project: Project, lunoraDirectory: string): AdvisorGeoIndexUsage[] =>
+    collectCallRows(project, lunoraDirectory, (call, file) =>
+        isWithGeoIndexCall(call) ? { file, indexName: indexNameOf(call), line: call.getStartLineNumber() } : undefined,
+    );
 
 export default discoverGeoIndexUsages;

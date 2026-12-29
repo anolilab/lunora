@@ -153,7 +153,7 @@ const parseManifest = (raw: unknown, itemName: string): RegistryManifest => {
                       typeof value === "object" && value !== null && typeof (value as { module?: unknown }).module === "string",
               )
               .map((entry) => {
-                  if (entry.module.includes("..") || entry.module.startsWith("/") || !VALID_MODULE_PATH.test(entry.module)) {
+                  if (entry.module.includes("..") || !VALID_MODULE_PATH.test(entry.module)) {
                       throw new LunoraError(
                           "INTERNAL",
                           `registry.json "${itemName}": entrypointReexports[].module "${entry.module}" must be a safe relative module path without path traversal or unsafe characters`,

@@ -111,7 +111,7 @@ describe("shardDO external-source poke (alarm materialize reaches subscribers)",
     });
 
     it("pokes a sourced table's shape subscriber with the inserts the poll materializes", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const sockets: FakeWebSocket[] = [];
         const shard = new SourcedShapeShard(makeState(sockets), {});
@@ -133,7 +133,6 @@ describe("shardDO external-source poke (alarm materialize reaches subscribers)",
         const ops = pokeOps(ws);
 
         expect(ops.map((op) => `${op.op}:${op.key}`).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["insert:d1", "insert:d2"]);
-        expect(ops).toHaveLength(2);
     });
 
     it("pokes update + delete on a later poll, not just inserts", async () => {

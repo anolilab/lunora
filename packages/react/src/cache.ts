@@ -4,7 +4,7 @@ import { replaceEqualDeep } from "@tanstack/react-query";
 
 import { isPlainObject } from "../../../shared/is-plain-object";
 import { ID_FIELD } from "../../../shared/page-result";
-import { keyHash } from "./query-key";
+import { serializeQueryKey } from "./query-key";
 
 /**
  * Per-key bookkeeping: a single WS subscription is shared across every hook
@@ -217,8 +217,7 @@ const nextPush = async (live: LiveValue, signal: AbortSignal, watch: (giveUp: ()
 /**
  * Per-client subscription dedup layer that sits *next to* TanStack Query.
  *
- * Where the old `QueryCache` owned both the data *and* the subscription
- * lifecycle, this adapter only owns the subscription side: data lives in the
+ * This adapter owns only the subscription side: data lives in the
  * TanStack {@link QueryClient}. The flow on every push is
  * `client.subscribe(fn, args, value => qc.setQueryData(queryKey, value))`.
  *
@@ -230,9 +229,8 @@ const nextPush = async (live: LiveValue, signal: AbortSignal, watch: (giveUp: ()
  * `client.subscribe` is NOT caught here. A missing WebSocket does not throw —
  * `ensureSocket` returns silently and the subscription simply stays unfed — so
  * the only throws reachable are a closed client and args the wire codec cannot
- * encode. Both are programming errors that no amount of retrying fixes, and the
- * 5s `invalidateQueries` loop that used to swallow them just hid the stack
- * behind a silently-degraded query.
+ * encode. Both are programming errors that no amount of retrying fixes, so they
+ * surface with their stack instead of leaving a silently-degraded query.
  */
 class LunoraSubscriptionRegistry {
     private readonly entries = new Map<string, RegistryEntry>();
@@ -258,7 +256,7 @@ class LunoraSubscriptionRegistry {
      * being fed through.
      */
     public hasConsumers(queryKey: QueryKey): boolean {
-        return this.entries.has(keyHash(queryKey));
+        return this.entries.has(serializeQueryKey(queryKey));
     }
 
     /**
@@ -288,7 +286,7 @@ class LunoraSubscriptionRegistry {
             return fetch();
         }
 
-        const key = keyHash(queryKey);
+        const key = serializeQueryKey(queryKey);
         const live = this.liveFor(key);
         // Read back, not handed through the waiter: a frame processed before this
         // continuation runs is newer still. And a push alone is not enough — an
@@ -448,7 +446,7 @@ class LunoraSubscriptionRegistry {
         shardKey: string | undefined,
         options: { keepWarmMs?: number; onAnswered?: SubscriptionAnswerCallback; onError?: SubscriptionErrorCallback } = {},
     ): () => void {
-        const key = keyHash(queryKey);
+        const key = serializeQueryKey(queryKey);
         let entry = this.entries.get(key);
         const isOpening = entry === undefined;
 
@@ -593,7 +591,7 @@ class LunoraSubscriptionRegistry {
      * snapshot (`LunoraClient.resnapshot`).
      */
     public awaitFreshPush(queryKey: QueryKey): void {
-        const live = this.live.get(keyHash(queryKey));
+        const live = this.live.get(serializeQueryKey(queryKey));
 
         if (live?.state.status === "pushed") {
             live.state = IDLE;

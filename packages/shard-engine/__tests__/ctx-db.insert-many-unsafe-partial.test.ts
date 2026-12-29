@@ -29,6 +29,12 @@ const schema: SchemaLike = {
 const ROWS = 40;
 const DUPLICATE_AT = 35;
 
+/** `ROWS` rows; with `failing`, the one at `DUPLICATE_AT` repeats the first row's `_id`. */
+const makeDocuments = (failing = true): Record<string, unknown>[] =>
+    Array.from({ length: ROWS }, (_, index) => {
+        return { _id: failing && index === DUPLICATE_AT ? "r0" : `r${String(index)}`, body: "hello", bucket: "b", score: index };
+    });
+
 const sortedIds = (ids: ReadonlyArray<unknown>): string[] => ids.map(String).toSorted((left, right) => left.localeCompare(right));
 
 describe("insertManyUnsafe — a later chunk fails", () => {
@@ -58,9 +64,7 @@ describe("insertManyUnsafe — a later chunk fails", () => {
             sql: harness.sql,
         });
 
-        const documents = Array.from({ length: ROWS }, (_, index) => {
-            return { _id: index === DUPLICATE_AT ? "r0" : `r${String(index)}`, body: "hello", bucket: "b", score: index };
-        });
+        const documents = makeDocuments();
 
         await expect(writer.insertManyUnsafe?.("items", documents, { allowExplicitId: true })).rejects.toThrow('unique constraint violation on "items"');
 
@@ -105,9 +109,7 @@ describe("insertManyUnsafe — a later chunk fails", () => {
             sql: harness.sql,
         });
 
-        const documents = Array.from({ length: ROWS }, (_, index) => {
-            return { _id: failing && index === DUPLICATE_AT ? "r0" : `r${String(index)}`, body: "hello", bucket: "b", score: index };
-        });
+        const documents = makeDocuments(failing);
         const [inserted] = await Promise.allSettled([writer.insertManyUnsafe?.("items", documents, { allowExplicitId: true })]);
 
         expect(inserted?.status).toBe(failing ? "rejected" : "fulfilled");
@@ -150,9 +152,7 @@ describe("insertManyUnsafe — a later chunk fails", () => {
             sql: harness.sql,
         });
 
-        const documents = Array.from({ length: ROWS }, (_, index) => {
-            return { _id: index === DUPLICATE_AT ? "r0" : `r${String(index)}`, body: "hello", bucket: "b", score: index };
-        });
+        const documents = makeDocuments();
 
         await expect(writer.insertManyUnsafe?.("items", documents, { allowExplicitId: true })).rejects.toThrow('unique constraint violation on "items"');
 
@@ -172,9 +172,7 @@ describe("insertManyUnsafe — a later chunk fails", () => {
             sql: harness.sql,
         });
 
-        const documents = Array.from({ length: ROWS }, (_, index) => {
-            return { _id: index === DUPLICATE_AT ? "r0" : `r${String(index)}`, body: "hello", bucket: "b", score: index };
-        });
+        const documents = makeDocuments();
 
         harness.sql.exec("BEGIN");
 
@@ -207,9 +205,7 @@ describe("insertManyUnsafe — a later chunk fails", () => {
             sql: harness.sql,
         });
 
-        const documents = Array.from({ length: ROWS }, (_, index) => {
-            return { _id: index === DUPLICATE_AT ? "r0" : `r${String(index)}`, body: "hello", bucket: "b", score: index };
-        });
+        const documents = makeDocuments();
 
         harness.sql.exec("BEGIN");
 
@@ -254,9 +250,7 @@ describe("insertManyUnsafe — a later chunk fails", () => {
             sql: harness.sql,
         });
 
-        const documents = Array.from({ length: ROWS }, (_, index) => {
-            return { _id: index === DUPLICATE_AT ? "r0" : `r${String(index)}`, body: "hello", bucket: "b", score: index };
-        });
+        const documents = makeDocuments();
 
         await expect(writer.insertManyUnsafe?.("items", documents, { allowExplicitId: true })).rejects.toThrow('unique constraint violation on "items"');
 

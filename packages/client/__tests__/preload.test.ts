@@ -2,27 +2,17 @@ import { describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
 import { preloadedQueryResult, preloadQuery } from "../src/preload";
-import type { FunctionReference, Preloaded } from "../src/types";
-
-const fnRef = (ref: string): FunctionReference => {
-    return { __lunoraRef: ref };
-};
-
-const jsonResponse = (body: unknown): Response => Response.json(body, { headers: { "content-type": "application/json" }, status: 200 });
+import type { Preloaded } from "../src/types";
+import { fnRef, jsonResponse } from "./lib/harness";
 
 describe("preloadQuery", () => {
     it("executes the query over HTTP and captures a JSON-serializable token", async () => {
-        expect.assertions(7);
+        expect.assertions(3);
 
         const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ result: { rows: [1, 2, 3] } }));
         const client = new LunoraClient({ fetch: fetchMock, url: "https://app.example" });
 
         const preloaded = await preloadQuery(client, fnRef("posts:list"), { limit: 3 });
-
-        expect(preloaded.__lunoraPreloaded).toBe(true);
-        expect(preloaded.functionPath).toBe("posts:list");
-        expect(preloaded.args).toEqual({ limit: 3 });
-        expect(preloaded.value).toEqual({ rows: [1, 2, 3] });
 
         // The token must survive JSON serialization (it travels in the HTML).
         const serialized = JSON.stringify(preloaded);

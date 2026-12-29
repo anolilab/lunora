@@ -257,7 +257,7 @@ interface AuthUserFieldSpec {
 /**
  * A rich, read-only description of the deployment's auth configuration for the
  * studio's config panel and dynamic create-user form. Unlike
- * {@link AuthCapabilities} (five booleans that gate panels), this exposes *what*
+ * {@link AuthCapabilities} (the capability booleans that gate panels), this exposes *what*
  * is configured — enabled plugins, email/password + social sign-in, the
  * user-settable fields, organization sub-features (teams / custom roles), and
  * the session + rate-limit policy — without ever leaking a secret.
@@ -484,8 +484,8 @@ interface AuthAdmin {
 interface CreateAuthAdminOptions {
     /**
      * Force individual {@link AuthCapabilities} on or off regardless of which
-     * plugins are detected — e.g. `{ impersonate: false }`-style opt-outs by
-     * setting `admin: false`, or hiding linked accounts with `accounts: false`.
+     * plugins are detected — e.g. opting out with `admin: false`, or hiding
+     * linked accounts with `accounts: false`.
      * A capability is reported only when both its plugin is enabled *and* its
      * override isn't `false`.
      */
@@ -1006,7 +1006,7 @@ const demoteUserOwnerships = async (context_: AuthContext, userId: string): Prom
  * every adapter supports an `in` operator. Teams are looked up by `organizationId`
  * so another organization's memberships are left alone.
  */
-const deleteOrganizationTeamMemberships = async (context_: Awaited<LunoraAuth["$context"]>, organizationId: string, userId: string): Promise<void> => {
+const deleteOrganizationTeamMemberships = async (context_: AuthContext, organizationId: string, userId: string): Promise<void> => {
     const teams = await findAll<{ id: string }>(context_.adapter, {
         model: "team",
         where: [{ field: "organizationId", value: organizationId }],
@@ -1125,8 +1125,8 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
     const context = auth.$context;
     const features = options.features ?? {};
 
-    /** Derive the five capability booleans from the enabled plugin ids + `features` overrides. Single source shared by `capabilities()` and `config()` so the config panel and the capability gate can't drift. */
-    const deriveCapabilities = (authOptions: Awaited<LunoraAuth["$context"]>["options"]): AuthCapabilities => {
+    /** Derive the capability booleans from the enabled plugin ids + `features` overrides. Single source shared by `capabilities()` and `config()` so the config panel and the capability gate can't drift. */
+    const deriveCapabilities = (authOptions: AuthContext["options"]): AuthCapabilities => {
         const ids = new Set((authOptions.plugins ?? []).map((plugin) => plugin.id));
         const has = (id: string): boolean => ids.has(id);
 
@@ -1144,7 +1144,7 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
     };
 
     /** Resolve the better-auth context once, then run `fn`, normalizing any thrown `APIError`. */
-    const withContext = async <R>(function_: (context_: Awaited<LunoraAuth["$context"]>) => Promise<R>): Promise<R> => {
+    const withContext = async <R>(function_: (context_: AuthContext) => Promise<R>): Promise<R> => {
         try {
             return await function_(await context);
         } catch (error) {
@@ -1156,7 +1156,7 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
 
     /** Page a model via the raw adapter with optional where/sort; shared by every list endpoint. */
     const page = async <T>(
-        context_: Awaited<LunoraAuth["$context"]>,
+        context_: AuthContext,
         model: string,
         options_: { limit?: number; offset?: number; sortBy?: { direction: "asc" | "desc"; field: string }; where?: WhereClause[] },
     ): Promise<AuthPage<T>> => {
@@ -1564,15 +1564,13 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
                     where: [{ field: "id", value: memberId }],
                 });
 
+                if (!current) {
+                    throw new LunoraAuthAdminError("member not found", "MEMBER_NOT_FOUND");
+                }
+
                 let member: Record<string, unknown> | null;
 
-                if (
-                    current &&
-                    typeof current.organizationId === "string" &&
-                    typeof current.role === "string" &&
-                    isOwnerRole(current.role) &&
-                    !isOwnerRole(nextRole)
-                ) {
+                if (typeof current.organizationId === "string" && typeof current.role === "string" && isOwnerRole(current.role) && !isOwnerRole(nextRole)) {
                     const demotion = await demoteOwner(context_, { id: memberId, organizationId: current.organizationId, role: current.role }, nextRole);
 
                     member = demotion.row;
@@ -1589,7 +1587,7 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
                 // updated row from the inputs rather than treat it as not-found. The
                 // organization comes from the row read above: the audit entry has no
                 // other source for it.
-                return normalizeRow(member ?? { id: memberId, organizationId: current?.organizationId, role: nextRole }) as AuthMember;
+                return normalizeRow(member ?? { id: memberId, organizationId: current.organizationId, role: nextRole }) as AuthMember;
             }),
 
         updateOrganization: ({ logo, metadata, name, organizationId, slug }) =>
@@ -1627,9 +1625,7 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
                     where: [{ field: "id", value: organizationId }],
                 });
 
-                // A `null` result means the adapter didn't echo the row, NOT that no row
-                // matched `organizationId` — synthesize a minimal success row rather than
-                // treat it as not-found.
+                // Not echoed is not not-found: synthesize a minimal success row.
                 return normalizeRow(organization ?? { id: organizationId }) as AuthOrganization;
             }),
 
@@ -1641,11 +1637,9 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
                     where: [{ field: "id", value: roleId }],
                 });
 
-                // A `null` result means the adapter didn't echo the row, NOT that no row
-                // matched `roleId`. Read it back, since the inputs do not name the
-                // organization the audit entry records; synthesize from the inputs when
-                // that read finds nothing or fails. The update has already committed, so a
-                // failed read must not turn it into a reported failure.
+                // Read an un-echoed row back, since the inputs do not name the organization the
+                // audit entry records; synthesize from the inputs when that read finds nothing or
+                // fails. The update has committed, so a failed read must not report a failure.
                 const row =
                     updated ??
                     (await context_.adapter
@@ -1663,9 +1657,8 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
                     where: [{ field: "id", value: teamId }],
                 });
 
-                // A `null` result means the adapter didn't echo the row, NOT that no row
-                // matched `teamId`. Read it back for the organization, tolerating a failed
-                // read as `updateOrgRole` does.
+                // Read an un-echoed row back for the organization, tolerating a failed read as
+                // `updateOrgRole` does.
                 const row =
                     team ??
                     (await context_.adapter
@@ -1719,10 +1712,8 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
                     const hashed = await context_.password.hash(password);
 
                     await context_.internalAdapter.linkAccount({
-                        // An account is scoped by `accountId` alone. 1.7.0 briefly added a
-                        // required `issuer` and scoped by `(issuer, accountId)`, and its
-                        // prereleases briefly renamed this field to `providerAccountId`;
-                        // 1.7.3 reverted both, so neither appears here.
+                        // `accountId` alone scopes an account. Do not add `issuer` or `providerAccountId`
+                        // from better-auth 1.7.0-era docs: 1.7.3 reverted both.
                         accountId: user.id,
                         password: hashed,
                         providerId: "credential",
@@ -2243,9 +2234,6 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
                         await context_.internalAdapter.updatePassword(userId, hashed);
                     } else {
                         await context_.internalAdapter.linkAccount({
-                            // Same shape as the create-user path above: `accountId`, no
-                            // `issuer`, and not the `providerAccountId` 1.7.0's prereleases
-                            // briefly used.
                             accountId: userId,
                             password: hashed,
                             providerId: "credential",

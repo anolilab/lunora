@@ -71,11 +71,7 @@ const withEveryFlow = (enabled: boolean): Required<PluginFlags> => {
  * want the cards to follow its plugin set.
  */
 const registerAuthClientPlugins = (authClient: unknown, plugins: PluginFlags = {}): void => {
-    if (typeof authClient !== "object" && typeof authClient !== "function") {
-        return;
-    }
-
-    if (authClient === null) {
+    if (authClient === null || (typeof authClient !== "object" && typeof authClient !== "function")) {
         return;
     }
 

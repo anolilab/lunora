@@ -122,6 +122,22 @@ const stubOrganizationLimit = (limit: number): void => {
     );
 };
 
+/** The client the `SignInCard` and `AuthView` tests drive. */
+const signInStubClient = (): AuthClient =>
+    ({
+        emailOtp: { sendVerificationOtp: vi.fn(() => ok()) },
+        requestPasswordReset: vi.fn(() => ok()),
+        resetPassword: vi.fn(() => ok()),
+        signIn: {
+            email: vi.fn(() => ok({ user: { email: "a@b.co" } })),
+            emailOtp: vi.fn(() => ok()),
+            magicLink: vi.fn(() => ok()),
+            social: vi.fn(() => ok()),
+        },
+        signUp: { email: vi.fn(() => ok()) },
+        twoFactor: { disable: vi.fn(), enable: vi.fn(), verifyOtp: vi.fn(), verifyTotp: vi.fn() },
+    }) as unknown as AuthClient;
+
 /** The router bridge every provider requires. */
 const fakeNav = (): { navigate: (to: string) => void; replace: (to: string) => void } => {
     return {
@@ -131,4 +147,4 @@ const fakeNav = (): { navigate: (to: string) => void; replace: (to: string) => v
 };
 
 export type { FakeClient };
-export { accountClient, bareClient, fakeNav, impersonationClient, ok, organizationClient, pluginClient, stubOrganizationLimit };
+export { accountClient, bareClient, fakeNav, impersonationClient, ok, organizationClient, pluginClient, signInStubClient, stubOrganizationLimit };

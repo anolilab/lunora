@@ -4,12 +4,8 @@ import { rateLimit } from "lunorash/ratelimit";
 import type { Doc as Document_ } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { mutation, query, v } from "./_generated/server";
+import { byUser, mutationLimiter } from "./limits";
 import { requireMember } from "./membership";
-import { makeRateLimiter } from "./ratelimit/schema";
-
-/** Signed-in app, so limits key on the user rather than the IP. */
-const mutationLimiter = (ctx: MutationCtx) => makeRateLimiter(ctx);
-const byUser = { key: (ctx: { auth: { userId?: string | null }; ip?: string }): string => ctx.auth.userId ?? ctx.ip ?? "anon" };
 
 /**
  * Everyone with a presence row in this channel, stale rows included.

@@ -10,6 +10,13 @@ const REF = { __lunoraRef: "messages:send" };
 
 const okJson = async (): Promise<Response> => Response.json({ result: { ok: 1 } }, { status: 200 });
 
+/** What `promise` rejected with, or `undefined` when it resolved. */
+const rejectionOf = async (promise: Promise<unknown>): Promise<unknown> =>
+    promise.then(
+        () => undefined,
+        (error: unknown) => error,
+    );
+
 const captureCall = (fetchImpl: ReturnType<typeof vi.fn<typeof fetch>>): { body: Record<string, unknown>; headers: Record<string, string>; url: string } => {
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
 
@@ -134,10 +141,7 @@ describe("createDispatchRunner error propagation", () => {
         expect.assertions(3);
 
         const fetchImpl = (async () => Response.json({ error: { code: "VALIDATION_ERROR", message: "bad args" } }, { status: 400 })) as unknown as typeof fetch;
-        const caught: unknown = await createDispatchRunner({ env: ENV, fetchImpl, label: "@lunora/queue" })(REF).then(
-            () => undefined,
-            (error: unknown) => error,
-        );
+        const caught: unknown = await rejectionOf(createDispatchRunner({ env: ENV, fetchImpl, label: "@lunora/queue" })(REF));
 
         // Consumers key retry/no-retry decisions off isLunoraError + status, so
         // the rebuilt error must satisfy the structural guard.
@@ -150,10 +154,7 @@ describe("createDispatchRunner error propagation", () => {
         expect.assertions(2);
 
         const fetchImpl = (async () => Response.json({ error: { code: "FORBIDDEN", message: 42 } }, { status: 403 })) as unknown as typeof fetch;
-        const caught: unknown = await createDispatchRunner({ env: ENV, fetchImpl, label: "@lunora/queue" })(REF).then(
-            () => undefined,
-            (error: unknown) => error,
-        );
+        const caught: unknown = await rejectionOf(createDispatchRunner({ env: ENV, fetchImpl, label: "@lunora/queue" })(REF));
 
         expect((caught as { code: string }).code).toBe("FORBIDDEN");
         expect((caught as Error).message).toBe("FORBIDDEN");
@@ -163,10 +164,7 @@ describe("createDispatchRunner error propagation", () => {
         expect.assertions(2);
 
         const fetchImpl = (async () => Response.json({ error: { code: 500, message: "nope" } }, { status: 500 })) as unknown as typeof fetch;
-        const caught: unknown = await createDispatchRunner({ env: ENV, fetchImpl, label: "@lunora/workflow" })(REF).then(
-            () => undefined,
-            (error: unknown) => error,
-        );
+        const caught: unknown = await rejectionOf(createDispatchRunner({ env: ENV, fetchImpl, label: "@lunora/workflow" })(REF));
 
         expect((caught as { code: string }).code).toBe("INTERNAL");
         expect((caught as Error).message).toMatch(/@lunora\/workflow: function dispatch failed \(500\)/);
@@ -176,10 +174,7 @@ describe("createDispatchRunner error propagation", () => {
         expect.assertions(2);
 
         const fetchImpl = (async () => new Response("Service Unavailable", { status: 503 })) as unknown as typeof fetch;
-        const caught: unknown = await createDispatchRunner({ env: ENV, fetchImpl, label: "@lunora/queue" })(REF).then(
-            () => undefined,
-            (error: unknown) => error,
-        );
+        const caught: unknown = await rejectionOf(createDispatchRunner({ env: ENV, fetchImpl, label: "@lunora/queue" })(REF));
 
         expect(isLunoraError(caught)).toBe(true);
         expect((caught as { status: number }).status).toBe(503);

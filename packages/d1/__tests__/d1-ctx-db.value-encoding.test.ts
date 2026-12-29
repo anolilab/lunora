@@ -5,15 +5,9 @@ import { createD1CtxDb } from "../src/d1-ctx-db";
 import { createD1Exec } from "./_helpers/node-sqlite-d1";
 
 /**
- * End-to-end value encoding on the `.global()` plane: what a document holds on
- * the way in is what `get`/`findMany` hand back on the way out.
- *
- * Every case here went in as one JS value and came out as another — a number as
- * the text `"1.0"`, an explicitly written `null` as a missing field, a user
- * string as the number it happened to spell. Each ran against a real SQLite
- * engine through the auto-provisioned table, because all three defects live in
- * the seam between the column TYPE the schema picks and the codec pair the read
- * runs, and neither half is wrong on its own.
+ * End-to-end value encoding on the `.global()` plane: what `get`/`findMany` return equals what was written. Runs
+ * against real SQLite through the auto-provisioned table, because the defects live in the seam between the column
+ * type the schema picks and the codec pair the read runs.
  */
 
 const literalCol = (value: bigint | boolean | null | number | string): ValidatorLike => {
@@ -100,53 +94,17 @@ describe("d1 ctx-db value encoding", () => {
     });
 
     describe("a v.literal() column round-trips its payload's JS type", () => {
-        it('returns the number 1, not the text "1.0"', async () => {
-            expect.assertions(1);
+        it("returns every literal as written and provisions its column with the payload's affinity", async () => {
+            expect.assertions(8);
 
-            // A literal used to answer `"literal"` for its storage kind, which
-            // is no kind at all: the column was provisioned TEXT, SQLite's TEXT
-            // affinity rewrote the bound `1` as `"1.0"`, and the decode had
-            // nothing to reverse it with. The row was written, read back wrong,
-            // and then unpatchable — `expected literal 1, received "1.0"`.
             const read = await roundTrip(openDb(), {});
 
+            // TEXT affinity would rewrite a bound `1` (and a boolean's 1/0) as "1.0".
             expect(read["litNumber"]).toBe(1);
-        });
-
-        it('returns true, not the text "1.0"', async () => {
-            expect.assertions(1);
-
-            // The same defect one type over: `sqliteEncode` maps a boolean to
-            // 1/0 (SQLite has no boolean), and TEXT affinity then made that
-            // `"1.0"` too.
-            const read = await roundTrip(openDb(), {});
-
             expect(read["litBoolean"]).toBe(true);
-        });
-
-        it("returns 7n, not 40 characters of sort key", async () => {
-            expect.assertions(1);
-
-            // A bigint literal was stored as the order-preserving key a declared
-            // `v.bigint()` gets — correct on the way in, never decoded on the
-            // way out.
-            const read = await roundTrip(openDb(), {});
-
+            // A bigint literal is stored as its sort key, which the read must decode.
             expect(read["litBigint"]).toBe(7n);
-        });
-
-        it("still returns a string literal verbatim", async () => {
-            expect.assertions(1);
-
-            const read = await roundTrip(openDb(), {});
-
             expect(read["litString"]).toBe("x");
-        });
-
-        it("provisions each literal column with its payload's affinity", async () => {
-            expect.assertions(4);
-
-            await roundTrip(openDb(), {});
 
             const columns = await harness.exec.all(`PRAGMA table_info("docs")`, []);
             const typeOf = (name: string): unknown => columns.find((column) => column["name"] === name)?.["type"];
@@ -162,10 +120,7 @@ describe("d1 ctx-db value encoding", () => {
         it("keeps a null written to v.optional(v.any())", async () => {
             expect.assertions(2);
 
-            // `v.any()` accepts `null`, so a stored NULL there is a value the
-            // caller wrote, not a field they left unset. Reading it as ABSENT
-            // discarded it — and the DO plane, which keeps documents as JSON,
-            // kept it.
+            // A stored NULL under `any` or a nullable type is a written value, not an absent field.
             const read = await roundTrip(openDb(), { optAny: null });
 
             expect("optAny" in read).toBe(true);
@@ -192,10 +147,7 @@ describe("d1 ctx-db value encoding", () => {
         it("keeps a null written to v.optional(v.string().nullable())", async () => {
             expect.assertions(1);
 
-            // The case that already worked — `.nullable()` clears `notNull`, the
-            // one signal the old test read. Pinned so widening the test does not
-            // regress it.
-
+            // `.nullable()` is the one modifier that clears `notNull`.
             const read = await roundTrip(openDb(), { optNullableString: null });
 
             expect(read["optNullableString"]).toBeNull();
@@ -204,10 +156,7 @@ describe("d1 ctx-db value encoding", () => {
         it("still reads an unset v.optional(v.string()) as ABSENT, not null", async () => {
             expect.assertions(1);
 
-            // `v.optional(v.string())` is `string | undefined` — never `null`.
-            // Decoding its NULL as `null` is a lie about the declared type and
-            // breaks the export/import round trip outright, because the importer
-            // runs `optional(string).parse(null)` and that throws.
+            // `string | undefined`, never `null`: the importer's `optional(string).parse(null)` throws.
             const read = await roundTrip(openDb(), {});
 
             expect("optString" in read).toBe(false);

@@ -318,6 +318,22 @@ const UNRELATED_TRY_UNGUARDED_FETCH = `
     });
 `;
 
+/** A `try`/`finally` with no `catch`: the rejection still propagates, so the call is not guarded. */
+const TRY_FINALLY_FETCH = `
+    import { action } from "@lunora/server";
+
+    export const notify = action({
+        args: {},
+        handler: async (ctx) => {
+            try {
+                return await ctx.fetch("https://example.com/hook");
+            } finally {
+                console.log("done");
+            }
+        },
+    });
+`;
+
 /** A bare-factory public action whose outbound call sits inside a `try` that actually wraps it — still recognized as guarded. */
 const TRY_GUARDED_FETCH = `
     import { action } from "@lunora/server";
@@ -971,14 +987,13 @@ describe("discoverProcedureMiddleware", () => {
     });
 
     it("records a scheduler fan-out from a public mutation", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         writeFileSync(join(workdir, "lunora", "enqueue.ts"), FANOUT, "utf8");
 
         const found = discoverProcedureMiddleware(project, join(workdir, "lunora"));
 
         expect(found[0]).toMatchObject({ exportName: "enqueue", fanOut: true, usesRateLimit: false, visibility: "public" });
-        expect(found[0]).not.toMatchObject({ fanOut: false });
     });
 
     it("records a public topic publish as a fan-out", () => {
@@ -1103,6 +1118,16 @@ describe("discoverProcedureMiddleware", () => {
         expect.assertions(1);
 
         writeFileSync(join(workdir, "lunora", "notify.ts"), UNRELATED_TRY_UNGUARDED_FETCH, "utf8");
+
+        const found = discoverProcedureMiddleware(project, join(workdir, "lunora"));
+
+        expect(found[0]).toMatchObject({ exportName: "notify", handlesErrors: false, reachesOutbound: true });
+    });
+
+    it("does not treat `try`/`finally` without a `catch` as guarding the outbound call", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(workdir, "lunora", "notify.ts"), TRY_FINALLY_FETCH, "utf8");
 
         const found = discoverProcedureMiddleware(project, join(workdir, "lunora"));
 

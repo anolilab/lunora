@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -12,13 +12,8 @@ import { createNodeShardHost } from "../src/node-shard-host";
 import { createNodeSocketHost } from "../src/node-socket-host";
 
 /**
- * Covers the lifecycle-owner cluster: nothing previously closed the
- * `better-sqlite3` handle or cleared pending timers, and a caller that set a
- * future alarm and then closed the database out from under it hit an
- * uncaught `TypeError` from inside a `setTimeout` callback — a crash `try`/
- * `catch` at the call site cannot intercept, since the throw happens on a
- * later turn of the event loop, not synchronously under the caller's call
- * stack.
+ * Disposers must stop timers before the connection closes: a late timer's throw
+ * cannot be caught at the call site.
  */
 describe("lifecycle disposers", () => {
     let workdir: string;
@@ -41,10 +36,8 @@ describe("lifecycle disposers", () => {
                 const { database, host } = createNodeShardHost();
 
                 await host.alarms.set(Date.now() + 1000);
-                // Simulate a caller that closes the connection without going
-                // through this host's own disposer — the exact shape of the P1
-                // finding: nothing stopped the alarm timer from outliving the
-                // connection it depends on.
+                // A caller closing the connection without this host's disposer
+                // leaves the alarm timer alive.
                 database.close();
 
                 expect(() => vi.advanceTimersByTime(1001)).not.toThrow();
@@ -395,8 +388,8 @@ describe("lifecycle disposers", () => {
             platform[Symbol.dispose]();
         });
 
-        it("removes the WAL/SHM sidecar files a real database file leaves behind", () => {
-            expect.assertions(2);
+        it("leaves a reopenable database file after close", () => {
+            expect.assertions(1);
 
             const path = join(workdir, "platform.sqlite3");
             const platform = createNodePlatform({ path });
@@ -404,11 +397,6 @@ describe("lifecycle disposers", () => {
             platform.shard.sql.exec("CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY)");
             platform.close();
 
-            // Not asserting the sidecar files are gone (WAL mode leaves them
-            // until the last connection closes cleanly, which `close()` now
-            // does) — asserting the main file is still a valid, reopenable
-            // SQLite database is the caller-observable guarantee: the process
-            // did not crash mid-write and the file was not left corrupt.
             const reopened = new Database(path);
 
             try {
@@ -416,8 +404,6 @@ describe("lifecycle disposers", () => {
             } finally {
                 reopened.close();
             }
-
-            expect(readdirSync(workdir)).toContain("platform.sqlite3");
         });
 
         it("makes schedule() throw instead of arming a fresh, never-cleared timer", async () => {

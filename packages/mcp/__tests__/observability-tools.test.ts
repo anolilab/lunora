@@ -40,7 +40,7 @@ const mockClient = (
 };
 
 describe("observability tool definitions", () => {
-    it("declares seven tools, each read-only and carrying an outputSchema", () => {
+    it("declares every tool, each read-only and carrying an outputSchema", () => {
         expect.assertions(3);
 
         expect(OBSERVABILITY_TOOL_DEFINITIONS.map((tool) => tool.name)).toStrictEqual(OBSERVABILITY_NAMES);

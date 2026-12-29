@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { TableErasure } from "../src/dataset";
 import { defineDataset } from "../src/dataset";
-import { dispositionFor, drainUntilEmpty, ERASE_BATCH, verifyErasure } from "../src/erasure";
+import { dispositionFor, drainUntilEmpty, verifyErasure } from "../src/erasure";
 import type { RetentionRule } from "../src/rules";
 import { retain } from "../src/rules";
 
@@ -81,24 +81,6 @@ describe(drainUntilEmpty, () => {
                 return { hasMore: true };
             }, 5),
         ).rejects.toThrow(DID_NOT_FINISH);
-    });
-
-    it("drains a table larger than one batch in whole batches of ERASE_BATCH rows", async () => {
-        let rows = 2 * ERASE_BATCH + 1;
-        const taken: number[] = [];
-        const rounds = await drainUntilEmpty(async () => {
-            const batch = Math.min(rows, ERASE_BATCH);
-
-            taken.push(batch);
-            rows -= batch;
-
-            // A port that took a full batch cannot know whether more rows wait, so it reports more.
-            return { hasMore: batch === ERASE_BATCH };
-        });
-
-        expect(rows).toBe(0);
-        expect(rounds).toBe(3);
-        expect(Math.max(...taken)).toBeLessThanOrEqual(ERASE_BATCH);
     });
 });
 

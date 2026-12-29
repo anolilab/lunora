@@ -157,16 +157,14 @@ export interface QueryReadIR {
     /**
      * The fields the chain's `.filter()` predicate reads off its row parameter
      * (`(r) => r.a < cutoff && r.b === x` → `["a", "b"]`). `undefined` when the
-     * chain has no filter or the predicate is not a function literal. Optional so
-     * a feeder predating this field still typechecks.
+     * chain has no filter or the predicate is not a function literal.
      */
     filterFields?: string[];
 
     /**
      * True when the chain's `.filter()` predicate compares `_id`
      * (`(d) => d._id === args.id`) — a full scan for a row that `ctx.db.get`
-     * addresses directly. Optional so a feeder predating this field still
-     * typechecks; absent is treated as "not a primary-key filter".
+     * addresses directly. Absent is treated as "not a primary-key filter".
      */
     filtersPrimaryKey?: boolean;
     /** The chain calls `.filter(...)`. */
@@ -195,10 +193,8 @@ export interface QueryReadIR {
      * the read actually loads.
      *
      * `undefined` when the chain reaches no recognised terminal (a reader passed
-     * on, a bare `query(...)`) AND when a feeder predating this field produced
-     * the read. The two are deliberately not distinguished: no consumer could act
-     * on the difference, so the terminal-shaped lints skip the read either way
-     * rather than guessing a terminal.
+     * on, a bare `query(...)`), and the terminal-shaped lints then skip the read
+     * rather than guessing one.
      */
     terminal?: string;
 
@@ -407,18 +403,6 @@ export interface KvKeyAccessIR {
 }
 
 /**
- * One `ctx.db` write (`insert` / `replace` / `patch` / `insertManyUnsafe`) that sets
- * an ownership / identity column — `userId`, `ownerId`, `tenantId`, and the like —
- * from the handler's `args` instead of the server-trusted identity. The
- * `owner_field_from_args_not_auth` lint input: the ownership column decides who a
- * row belongs to, so a value taken from request input lets any caller write rows
- * owned by another user or tenant (the act-as-any-user / cross-tenant IDOR vector).
- * A column stamped from `ctx.*`, or set to a fixed literal, is not recorded; only an
- * arg-derived identity write reaches here. Structurally identical to
- * `AdvisorOwnerFieldWrite`.
- */
-
-/**
  * One branching `defineShape({ where })` / `definePolicy({ when })` predicate arm
  * that returns an unrestricted predicate — the `unrestricted_where_branch` lint
  * input. A denial arm must match NO rows (`deny()` / `{ OR: [] }`); `{}` matches
@@ -439,6 +423,17 @@ export interface UnrestrictedWhereBranchIR {
     owner: string;
 }
 
+/**
+ * One `ctx.db` write (`insert` / `replace` / `patch` / `insertManyUnsafe`) that sets
+ * an ownership / identity column — `userId`, `ownerId`, `tenantId`, and the like —
+ * from the handler's `args` instead of the server-trusted identity. The
+ * `owner_field_from_args_not_auth` lint input: the ownership column decides who a
+ * row belongs to, so a value taken from request input lets any caller write rows
+ * owned by another user or tenant (the act-as-any-user / cross-tenant IDOR vector).
+ * A column stamped from `ctx.*`, or set to a fixed literal, is not recorded; only an
+ * arg-derived identity write reaches here. Structurally identical to
+ * `AdvisorOwnerFieldWrite`.
+ */
 export interface OwnerFieldWriteIR {
     /**
      * Every procedure that reaches the write carries `.use(platformAdmin(...))`

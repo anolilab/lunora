@@ -154,4 +154,4 @@ const runStudioCodegen = (request: StudioCodegenRequest, written: StudioSourceWr
 };
 
 export type { StudioCodegenRequest, StudioSourceWrite };
-export { runStudioCodegen, studioCodegenOptions };
+export { runStudioCodegen };

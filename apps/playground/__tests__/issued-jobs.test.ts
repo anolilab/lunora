@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 
 import type { D1DatabaseLike } from "@lunora/d1";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 /**
  * `/test/job-status` must recognise an id `/test/schedule` issued even when the
@@ -25,10 +25,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /** The subset of a prepared statement this double implements, without the generics the real type carries. */
 interface FakeStatement {
-    all: () => Promise<{ results: unknown[]; success: boolean }>;
     bind: (...values: unknown[]) => FakeStatement;
     first: () => Promise<unknown>;
-    raw: () => Promise<unknown[][]>;
     run: () => Promise<{ success: boolean }>;
 }
 
@@ -39,16 +37,12 @@ const openDatabase = (): { close: () => void; database: D1DatabaseLike } => {
         const bound: unknown[] = [];
 
         const statement: FakeStatement = {
-            all: async () => {
-                return { results: sqlite.prepare(sql).all(...(bound as never[])), success: true };
-            },
             bind: (...values: unknown[]) => {
                 bound.push(...values);
 
                 return statement;
             },
             first: async () => sqlite.prepare(sql).get(...(bound as never[])) ?? null,
-            raw: async () => [],
             run: async () => {
                 sqlite.prepare(sql).run(...(bound as never[]));
 
@@ -75,10 +69,6 @@ const loadIsolate = async (): Promise<typeof import("../src/server/issued-jobs")
 };
 
 describe("issued-job record", () => {
-    beforeEach(() => {
-        vi.resetModules();
-    });
-
     it("recognises an id across isolates that share only the database", async () => {
         expect.assertions(2);
 

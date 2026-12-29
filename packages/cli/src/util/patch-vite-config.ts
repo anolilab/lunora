@@ -83,12 +83,6 @@ const findPlainExportObject = (sf: SourceFile): ObjectLiteralExpression | undefi
 /**
  * Whether the config already CALLS `lunora(...)` — parsed, so a comment or a
  * string naming the plugin is not a call.
- *
- * This decides whether the file is left alone, and the caller then reports the
- * plugin present. A substring match therefore handed a project whose config
- * merely mentions `lunora()` — a commented-out line, a note explaining the
- * plugin — a dev server with no Lunora plugin in it at all, and said the config
- * was already wired.
  */
 const callsLunoraPlugin = (sf: SourceFile): boolean =>
     sf.getDescendantsOfKind(SyntaxKind.CallExpression).some((call) => call.getExpression().getText() === LUNORA_PLUGIN);
@@ -133,19 +127,12 @@ const patchPluginsArray = (ms: MagicString, configObject: ObjectLiteralExpressio
 
     if (pluginsProp === undefined) {
         // No plugins key — add one as the first property.
-        const properties = configObject.getProperties();
-        const openBrace = configObject.getStart() + 1;
-
-        if (properties.length === 0) {
-            ms.appendLeft(openBrace, ` plugins: [${LUNORA_CALL}] `);
-
-            return undefined;
-        }
-
-        const firstProp = properties[0];
+        const [firstProp] = configObject.getProperties();
 
         if (firstProp === undefined) {
-            return "could not locate the start of the Vite config object's first property";
+            ms.appendLeft(configObject.getStart() + 1, ` plugins: [${LUNORA_CALL}] `);
+
+            return undefined;
         }
 
         ms.appendLeft(firstProp.getStart(), `plugins: [${LUNORA_CALL}],\n    `);
@@ -160,18 +147,12 @@ const patchPluginsArray = (ms: MagicString, configObject: ObjectLiteralExpressio
         return "the Vite config's `plugins` is not an array literal — add `lunora()` to it by hand";
     }
 
-    const elements = arrayLit.getElements();
+    const [firstElement] = arrayLit.getElements();
 
-    if (elements.length === 0) {
+    if (firstElement === undefined) {
         ms.appendLeft(arrayLit.getStart() + 1, LUNORA_CALL);
 
         return undefined;
-    }
-
-    const firstElement = elements[0];
-
-    if (firstElement === undefined) {
-        return "could not locate the first entry of the Vite config's `plugins` array";
     }
 
     ms.appendLeft(firstElement.getStart(), `${LUNORA_CALL}, `);
@@ -205,11 +186,7 @@ const patchViteConfig = (source: string): PatchViteConfigResult => {
         addImport(ms, sf);
     }
 
-    // The splice can decline (a `plugins` that is not an array literal — a spread,
-    // a helper call, an imported constant). That used to be a bare `return` from
-    // the splice, leaving `changed: true` over a `code` identical to the input:
-    // the caller wrote the file back and reported the config patched, and the
-    // project's dev server then ran with no Lunora plugin at all.
+    // Declines when `plugins` is not an array literal; nothing is written then.
     const declined = patchPluginsArray(ms, configObject);
 
     if (declined !== undefined) {

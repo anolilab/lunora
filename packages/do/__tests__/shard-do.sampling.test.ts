@@ -3,9 +3,9 @@ import { readRequestLog } from "@lunora/observability";
 import { describe, expect, it } from "vitest";
 
 import type { SpanEvent } from "../../../shared/span-event";
-import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import createSqliteExec from "./_helpers/node-sqlite";
+import makeState from "./_helpers/shard-state";
 
 // A fixed W3C trace id + parent span id used to build the inbound `traceparent`.
 const TRACE_ID = "0af7651916cd43dd8448eb211c80319c";
@@ -70,16 +70,6 @@ class TraceparentProbeShard extends SamplingShard {
         return super.handleRpc(functionPath);
     }
 }
-
-const makeState = (database: ReturnType<typeof createSqliteExec>): ShardDOState => {
-    return {
-        acceptWebSocket() {},
-        getWebSockets() {
-            return [];
-        },
-        storage: { sql: database.sql as unknown as ShardDOState["storage"]["sql"] },
-    };
-};
 
 /**
  * A `/rpc` request carrying the runtime's sampling signals: the `traceparent`
@@ -317,14 +307,8 @@ describe("shardDO trace sampling", () => {
         try {
             const shard = new SamplingShard(makeState(database), {});
 
-            let markRecorded!: () => void;
-            const slowRecorded = new Promise<void>((resolve) => {
-                markRecorded = resolve;
-            });
-            let releaseSlow!: () => void;
-            const slowGate = new Promise<void>((resolve) => {
-                releaseSlow = resolve;
-            });
+            const slowRecorded = Promise.withResolvers<undefined>();
+            const slowGate = Promise.withResolvers<undefined>();
 
             shard.plan = async (trace, functionPath) => {
                 if (functionPath === "slow:out") {
@@ -332,10 +316,10 @@ describe("shardDO trace sampling", () => {
                     await trace("slow-error", () => {
                         throw new Error("boom");
                     }).catch(() => undefined);
-                    markRecorded();
+                    slowRecorded.resolve(undefined);
                     // Park before returning, so this dispatch's `finally` (which
                     // flushes the held error span) runs AFTER the sibling below.
-                    await slowGate;
+                    await slowGate.promise;
 
                     return;
                 }
@@ -347,16 +331,15 @@ describe("shardDO trace sampling", () => {
             // hold its error span, then park on the gate.
             const slow = shard.fetch(request("slow:out", { keepErrors: true, sampled: false, traceId: TRACE_ID }));
 
-            await slowRecorded;
+            await slowRecorded.promise;
 
             // Run a sibling sampled-in dispatch (a DIFFERENT traceId) to completion.
-            // Its `finally` must not wipe the slow trace's held sink/verdict — the
-            // race the per-instance fields used to lose. It streams its own span live.
+            // Its `finally` must not wipe the slow trace's held sink/verdict. It streams its own span live.
             await shard.fetch(request("fast:in", { sampled: true, traceId: TRACE_ID_B }));
 
             // Now let the slow dispatch finish; its `finally` must still flush its
             // own held error span (keyed by its traceId), not silently drop it.
-            releaseSlow();
+            slowGate.resolve(undefined);
             await slow;
 
             expect(shard.exportedSpans.filter((span) => span.traceId === TRACE_ID).map((span) => span.name)).toContain("slow-error");
@@ -414,41 +397,33 @@ describe("shardDO trace sampling", () => {
         try {
             const shard = new SamplingShard(makeState(database), {});
 
-            let markStarted!: () => void;
-            const slowStarted = new Promise<void>((resolve) => {
-                markStarted = resolve;
-            });
-            let releaseSlow!: () => void;
-            const slowGate = new Promise<void>((resolve) => {
-                releaseSlow = resolve;
-            });
+            const slowStarted = Promise.withResolvers<undefined>();
+            const slowGate = Promise.withResolvers<undefined>();
 
             shard.plan = async (_trace, functionPath) => {
                 if (functionPath === "slow:ok") {
-                    markStarted();
+                    slowStarted.resolve(undefined);
                     // Park inside the handler, so the sibling below runs its whole
                     // dispatch — including the `finally` that CLEARS the shared
                     // `currentRequestTrace` — before this one records its row.
-                    await slowGate;
+                    await slowGate.promise;
                 }
             };
 
             const slow = shard.fetch(request("slow:ok", { sampled: true, traceId: TRACE_ID }));
 
-            await slowStarted;
+            await slowStarted.promise;
             await shard.fetch(request("fast:ok", { sampled: true, traceId: TRACE_ID_B }));
 
-            releaseSlow();
+            slowGate.resolve(undefined);
             await slow;
             shard.flushRequestLog();
 
             const rows = readRequestLog(database.sql);
             const byPath = new Map(rows.map((row) => [row.functionPath, row.traceId]));
 
-            // The regression: `recordRequestLog` runs after the handler's awaits, so
-            // reading the shared anchor there stamped the sibling's trace — or
-            // `undefined`, once the sibling's `finally` had cleared it. The anchor is
-            // threaded by value precisely so each row carries its own dispatch's id.
+            // `recordRequestLog` runs after the handler's awaits, when the sibling has overwritten or cleared
+            // the shared anchor, so the anchor is threaded by value.
             expect(byPath.get("slow:ok")).toBe(TRACE_ID);
             expect(byPath.get("fast:ok")).toBe(TRACE_ID_B);
         } finally {
@@ -464,14 +439,8 @@ describe("shardDO trace sampling", () => {
         try {
             const shard = new SamplingShard(makeState(database), {});
 
-            let markRecorded!: () => void;
-            const slowRecorded = new Promise<void>((resolve) => {
-                markRecorded = resolve;
-            });
-            let releaseSlow!: () => void;
-            const slowGate = new Promise<void>((resolve) => {
-                releaseSlow = resolve;
-            });
+            const slowRecorded = Promise.withResolvers<undefined>();
+            const slowGate = Promise.withResolvers<undefined>();
 
             shard.plan = async (trace, functionPath) => {
                 if (functionPath === "slow:out") {
@@ -479,10 +448,10 @@ describe("shardDO trace sampling", () => {
                     await trace("slow-error", () => {
                         throw new Error("boom");
                     }).catch(() => undefined);
-                    markRecorded();
+                    slowRecorded.resolve(undefined);
                     // Park so this dispatch's `finally` (which flushes the held error
                     // span) runs AFTER the flood below has evicted it from the ring.
-                    await slowGate;
+                    await slowGate.promise;
 
                     return;
                 }
@@ -500,13 +469,13 @@ describe("shardDO trace sampling", () => {
 
             const slow = shard.fetch(request("slow:out", { keepErrors: true, sampled: false, traceId: TRACE_ID }));
 
-            await slowRecorded;
+            await slowRecorded.promise;
 
             // Sampled-in flood on its own trace: streams live AND fills the ring past
             // capacity, evicting the slow trace's held error span from the ring.
             await shard.fetch(request("flood:in", { sampled: true, traceId: TRACE_ID_B }));
 
-            releaseSlow();
+            slowGate.resolve(undefined);
             await slow;
 
             expect(shard.exportedSpans.filter((span) => span.traceId === TRACE_ID).map((span) => span.name)).toContain("slow-error");
@@ -515,7 +484,16 @@ describe("shardDO trace sampling", () => {
         }
     });
 
-    it("does not export a span that ends after its sampled-out dispatch tore down (late-span verdict snapshot)", async () => {
+    it.each([
+        {
+            // The dispatch's `finally` has deleted the sampling entry, so only the verdict snapshotted when
+            // the span opened can drop it. Exporting it would orphan a child of a sampled-out trace.
+            expected: [],
+            title: "does not export a span that ends after its sampled-out dispatch tore down (late-span verdict snapshot)",
+            traffic: { keepErrors: true, sampled: false },
+        },
+        { expected: ["late"], title: "still exports a span that ends after a sampled-in dispatch tore down", traffic: { sampled: true } },
+    ])("$title", async ({ expected, traffic }) => {
         expect.assertions(2);
 
         const database = createSqliteExec();
@@ -523,14 +501,8 @@ describe("shardDO trace sampling", () => {
         try {
             const shard = new SamplingShard(makeState(database), {});
 
-            let markStarted!: () => void;
-            const started = new Promise<void>((resolve) => {
-                markStarted = resolve;
-            });
-            let releaseLate!: () => void;
-            const lateGate = new Promise<void>((resolve) => {
-                releaseLate = resolve;
-            });
+            const started = Promise.withResolvers<undefined>();
+            const lateGate = Promise.withResolvers<undefined>();
             let latePromise!: Promise<void>;
 
             shard.plan = async (trace) => {
@@ -538,67 +510,21 @@ describe("shardDO trace sampling", () => {
                 // its `finally` deletes the traceSampling entry — while the span is
                 // still open. This is the streaming-AI-SDK / detached-hook shape.
                 latePromise = trace("late", async () => {
-                    markStarted();
-                    await lateGate;
+                    started.resolve(undefined);
+                    await lateGate.promise;
                 });
-                await started;
+                await started.promise;
             };
 
-            await shard.fetch(request("a:b", { keepErrors: true, sampled: false }));
+            await shard.fetch(request("a:b", traffic));
 
             // Dispatch settled, entry gone; the span has not recorded yet.
             expect(shard.exportedSpans).toHaveLength(0);
 
-            releaseLate();
+            lateGate.resolve(undefined);
             await latePromise;
 
-            // The late span records now, with NO live traceSampling entry. The verdict
-            // snapshotted when it opened (sampled out) is honoured — it is dropped, not
-            // exported. Before the fix a missing entry fell through to an unconditional
-            // export, leaking an orphan child of a sampled-out trace.
-            expect(shard.exportedSpans).toHaveLength(0);
-        } finally {
-            database.close();
-        }
-    });
-
-    it("still exports a span that ends after a sampled-in dispatch tore down", async () => {
-        expect.assertions(2);
-
-        const database = createSqliteExec();
-
-        try {
-            const shard = new SamplingShard(makeState(database), {});
-
-            let markStarted!: () => void;
-            const started = new Promise<void>((resolve) => {
-                markStarted = resolve;
-            });
-            let releaseLate!: () => void;
-            const lateGate = new Promise<void>((resolve) => {
-                releaseLate = resolve;
-            });
-            let latePromise!: Promise<void>;
-
-            shard.plan = async (trace) => {
-                latePromise = trace("late", async () => {
-                    markStarted();
-                    await lateGate;
-                });
-                await started;
-            };
-
-            await shard.fetch(request("a:b", { sampled: true }));
-
-            // Parked span hasn't recorded yet.
-            expect(shard.exportedSpans).toHaveLength(0);
-
-            releaseLate();
-            await latePromise;
-
-            // No live entry now, but the open-time snapshot (sampled in) keeps it — a
-            // kept trace's late span still exports.
-            expect(shard.exportedSpans.map((span) => span.name)).toContain("late");
+            expect(shard.exportedSpans.map((span) => span.name)).toStrictEqual(expected);
         } finally {
             database.close();
         }

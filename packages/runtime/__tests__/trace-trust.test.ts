@@ -14,10 +14,6 @@ const requestWith = (headers: Record<string, string> = {}, cf?: unknown): Reques
 };
 
 describe("resolveTraceTrust", () => {
-    afterEach(() => {
-        vi.restoreAllMocks();
-    });
-
     it.each([
         ["undefined (the default)", undefined],
         ["an explicit false", false],
@@ -50,15 +46,8 @@ describe("resolveTraceTrust", () => {
             expect(resolveTraceTrust("mtls")(requestWith({}, cf))).toBe(false);
         });
 
-        // Off Cloudflare there is no `cf` bag; the signal must read as absent
-        // rather than throw on the dispatch path.
-        it("distrusts a request with no cf bag", () => {
-            expect.assertions(1);
-
-            expect(resolveTraceTrust("mtls")(requestWith())).toBe(false);
-        });
-
         // A header cannot forge this one — that is the whole point of preferring it.
+        // Off Cloudflare there is no `cf` bag: it reads as absent and never throws on the dispatch path.
         it("cannot be spoofed by a header", () => {
             expect.assertions(1);
 

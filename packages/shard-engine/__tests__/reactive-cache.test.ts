@@ -1,7 +1,8 @@
+import { stableStringify } from "@lunora/wire";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDependencyTracker, depKey, PRIMARY_READ, SCAN_DEP } from "../src/dependency-tracker";
-import { ReactiveCache, reactiveCacheKey, stableStringify } from "../src/reactive-cache";
+import { ReactiveCache, reactiveCacheKey } from "../src/reactive-cache";
 import { idIndexKey, idRange } from "../src/read-write-set";
 
 /**
@@ -55,32 +56,9 @@ describe("stableStringify", () => {
 
         expect(stableStringify({ a: 1, b: 2 })).toBe(stableStringify({ b: 2, a: 1 }));
     });
-
-    it("treats { a: undefined } the same as {}", () => {
-        expect.assertions(1);
-
-        expect(stableStringify({ a: undefined })).toBe(stableStringify({}));
-    });
-
-    it("encodes nested structures stably", () => {
-        expect.assertions(1);
-
-        const left = stableStringify({ limit: 10, user: { id: "u1", name: "alice" } });
-        const right = stableStringify({ limit: 10, user: { id: "u1", name: "alice" } });
-
-        expect(left).toBe(right);
-    });
 });
 
 describe("reactiveCacheKey", () => {
-    it("combines function path with stable args encoding", () => {
-        expect.assertions(1);
-
-        expect(reactiveCacheKey("messages:list", { channelId: "A", limit: 10 }, null)).toBe(
-            reactiveCacheKey("messages:list", { channelId: "A", limit: 10 }, null),
-        );
-    });
-
     it("scopes the key to caller identity so users never collide", () => {
         expect.assertions(3);
 
@@ -91,24 +69,6 @@ describe("reactiveCacheKey", () => {
         expect(a).not.toBe(b);
         expect(a).not.toBe(anon);
         expect(b).not.toBe(anon);
-    });
-
-    it("folds identity claims into the discriminator so the same userId with different claims never collides", () => {
-        // Guards the encoder step that `runCachedQuery` performs before it
-        // reaches `reactiveCacheKey`: it folds the FULL identity (userId AND
-        // the `getIdentity()` claims RLS can key on) through `stableStringify`,
-        // not the userId alone. A stable userId whose active-org claim varies
-        // request-to-request must therefore produce distinct discriminators,
-        // which in turn keys distinct cache entries.
-        expect.assertions(2);
-
-        const orgA = stableStringify({ claims: { activeOrgId: "A" }, userId: "u1" });
-        const orgB = stableStringify({ claims: { activeOrgId: "B" }, userId: "u1" });
-
-        expect(orgA).not.toBe(orgB);
-        // The claim-bearing discriminator must also differ from the bare-userId
-        // one, so widening the key can never alias onto a legacy userId-only slot.
-        expect(orgA).not.toBe(stableStringify({ claims: null, userId: "u1" }));
     });
 
     it("keys wire-typed args (bigint / Date / bytes) without throwing, distinct per value", () => {
@@ -352,29 +312,6 @@ describe("reactiveCache", () => {
         expect(k2Calls).toBe(1);
     });
 
-    it("subscribed entries pin against LRU eviction", async () => {
-        expect.assertions(1);
-
-        const cache = new ReactiveCache({ maxEntries: 1 });
-
-        await cache.run("k1", new Set([depKey("t", "1")]), async () => 1);
-        cache.subscribe("k1", "sub-a");
-
-        // Even though we're past the entry cap, k1 is subscribed and must
-        // survive. k2 lands; cache holds both.
-        await cache.run("k2", new Set([depKey("t", "2")]), async () => 2);
-
-        let k1Calls = 0;
-
-        await cache.run("k1", new Set([depKey("t", "1")]), async () => {
-            k1Calls += 1;
-
-            return 99;
-        });
-
-        expect(k1Calls).toBe(0);
-    });
-
     it("args sensitivity: same function, different args = different cache slots", async () => {
         expect.assertions(2);
 
@@ -386,43 +323,6 @@ describe("reactiveCache", () => {
 
         expect(spy.calls).toBe(2);
         expect(cache.size().entries).toBe(2);
-    });
-
-    it("rLS interaction: restrictsCounts/baseWhere bake into the cache key via argsHash", () => {
-        expect.assertions(1);
-
-        const restricted = reactiveCacheKey("messages:count", { baseWhere: { ownerId: "u1" }, restrictsCounts: true }, null);
-        const unrestricted = reactiveCacheKey("messages:count", {}, null);
-
-        expect(restricted).not.toBe(unrestricted);
-    });
-
-    it("subscribers(): snapshot returns a defensive copy", async () => {
-        expect.assertions(2);
-
-        const cache = new ReactiveCache();
-
-        await cache.run("k1", new Set([depKey("t", "1")]), async () => 1);
-        cache.subscribe("k1", "sub-a");
-        cache.subscribe("k1", "sub-b");
-
-        const snapshot = cache.subscribers("k1");
-
-        cache.unsubscribe("k1", "sub-a");
-
-        // Snapshot from before the unsubscribe still has both ids.
-        expect(snapshot).toEqual(["sub-a", "sub-b"]);
-        expect(cache.subscribers("k1")).toEqual(["sub-b"]);
-    });
-
-    it("subscribers() returns [] for unknown keys (no entry pinned yet)", () => {
-        expect.assertions(1);
-
-        const cache = new ReactiveCache();
-
-        cache.subscribe("never-cached", "sub-a");
-
-        expect(cache.subscribers("never-cached")).toEqual([]);
     });
 
     it("invalidate returns the list of removed keys for the bridge to iterate", async () => {

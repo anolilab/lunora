@@ -179,11 +179,16 @@ const discoverAuthConfig = (basePath: string): DiscoveryHandle => {
 
     handles.set(url, handle);
 
+    /** Report failure and drop the cache entry, so a later mount can retry. */
+    const unavailable = (): void => {
+        handles.delete(url);
+        store.update({ status: "unavailable" });
+    };
+
     const fetcher = (globalThis as { fetch?: typeof fetch }).fetch;
 
     if (typeof fetcher !== "function") {
-        handles.delete(url);
-        store.update({ status: "unavailable" });
+        unavailable();
 
         return handle;
     }
@@ -208,17 +213,10 @@ const discoverAuthConfig = (basePath: string): DiscoveryHandle => {
     }
 
     if (requestUrl === undefined) {
-        handles.delete(url);
-        store.update({ status: "unavailable" });
+        unavailable();
 
         return handle;
     }
-
-    /** Report failure and drop the cache entry, so a later mount can retry. */
-    const unavailable = (): void => {
-        handles.delete(url);
-        store.update({ status: "unavailable" });
-    };
 
     void (async () => {
         try {

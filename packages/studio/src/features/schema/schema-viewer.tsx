@@ -5,11 +5,11 @@ import { StorageTierBadge, TIER_META } from "../../components/storage-tier";
 import { Badge } from "../../components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
 import { EmptyState } from "../../components/ui/empty-state";
+import { ChevronRight } from "../../components/ui/icon";
 import { Input } from "../../components/ui/input";
 import { useT } from "../../i18n/i18n-context";
 import type { TableIndexInfo } from "../../lib/admin";
 import { fireAndForget } from "../../lib/internal";
-import type { SchemaEditTable } from "../../lib/schema-edit";
 import { cn } from "../../lib/utils";
 import { useSchemaExplorer } from "./hooks/use-schema-explorer";
 import { SchemaDiagram } from "./schema-diagram";
@@ -42,18 +42,7 @@ interface SchemaViewerProps {
 const EMPTY_COLUMN_NAMES: ReadonlyArray<string> = [];
 /** A right-pointing chevron that rotates down when its row is expanded. */
 const ChevronIcon = ({ open }: { readonly open: boolean }): ReactElement => (
-    <svg
-        aria-hidden="true"
-        className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150", open && "rotate-90")}
-        fill="none"
-        stroke="currentColor"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={1.8}
-        viewBox="0 0 24 24"
-    >
-        <path d="m9 6 6 6-6 6" />
-    </svg>
+    <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150", open && "rotate-90")} strokeWidth={1.8} />
 );
 
 interface TableEntryProps {
@@ -198,7 +187,7 @@ export const SchemaViewer = ({ initialShardKey, initialTable, schemaEditable }: 
     // re-list the shard so the new table/column/index shows. The schema-edit
     // endpoint's returned tables describe the SOURCE schema; the studio reads the
     // live DO via `refresh`, which now reflects the regenerated shape.
-    const onSchemaApplied = (_tables: ReadonlyArray<SchemaEditTable>): void => {
+    const onSchemaApplied = (): void => {
         fireAndForget(refresh(shardKey));
     };
 

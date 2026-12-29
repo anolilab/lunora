@@ -1,6 +1,8 @@
 import { env, evictDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+import waitFor from "./wait-for";
+
 /**
  * Plan 075 Phase 3 (slice B.1) — a reactive shape subscribed on a RELAY is seeded
  * through the owner. The relay holds no op-log, so it forwards the `shape_subscribe`
@@ -13,23 +15,6 @@ interface OpenSocket {
     received: string[];
     ws: WebSocket;
 }
-
-const waitFor = async (predicate: () => boolean, attempts = 120, intervalMs = 15): Promise<void> => {
-    for (let index = 0; index < attempts; index += 1) {
-        if (predicate()) {
-            return;
-        }
-
-        // eslint-disable-next-line no-await-in-loop -- polling loop must wait between predicate checks
-        await new Promise((resolve) => {
-            setTimeout(resolve, intervalMs);
-        });
-    }
-
-    if (!predicate()) {
-        throw new Error("waitFor: predicate never became true");
-    }
-};
 
 const openRelaySocket = async (stub: DurableObjectStub, room: string): Promise<OpenSocket> => {
     const upgrade = await stub.fetch(`https://${room}.internal/_ws`, { headers: { Upgrade: "websocket", "x-lunora-shard-binding": "SYNC" } });
@@ -211,17 +196,21 @@ describe("relay shape seed (workerd e2e)", () => {
         return { checkpointSig, first, pokeEnd, relay, room };
     };
 
-    /** A second socket reconnects at the first one's checkpoint with no writes in between, presenting `sinceCheckpointSig`. */
-    const resumeOnSecondSocket = async (seeded: Awaited<ReturnType<typeof seededRelaySocket>>, sinceCheckpointSig: string | undefined) => {
+    /** A second socket reconnects at `resumeFrom` (the seed's checkpoint by default), presenting `sinceCheckpointSig`. */
+    const resumeOnSecondSocket = async (
+        seeded: Awaited<ReturnType<typeof seededRelaySocket>>,
+        sinceCheckpointSig: string | undefined,
+        resumeFrom = seeded.pokeEnd,
+    ) => {
         const second = await openRelaySocket(seeded.relay, `${seeded.room}-relay-0`);
 
         second.ws.send(
             JSON.stringify({
                 id: "s1",
                 shape: { args: { channelId: "c1" }, name: "messagesByChannel" },
-                sinceCheckpoint: seeded.pokeEnd?.checkpoint,
+                sinceCheckpoint: resumeFrom?.checkpoint,
                 ...(sinceCheckpointSig === undefined ? {} : { sinceCheckpointSig }),
-                sinceEpoch: seeded.pokeEnd?.epoch,
+                sinceEpoch: resumeFrom?.epoch,
                 type: "shape_subscribe",
             }),
         );
@@ -267,21 +256,7 @@ describe("relay shape seed (workerd e2e)", () => {
         expect(part?.checkpointSig).toBeDefined();
 
         // The reconnect presents the live poke's checkpoint and signature; the owner verifies what the relay signed.
-        const second = await openRelaySocket(seeded.relay, `${seeded.room}-relay-0`);
-
-        second.ws.send(
-            JSON.stringify({
-                id: "s1",
-                shape: { args: { channelId: "c1" }, name: "messagesByChannel" },
-                sinceCheckpoint: end?.checkpoint,
-                sinceCheckpointSig: part?.checkpointSig,
-                sinceEpoch: end?.epoch,
-                type: "shape_subscribe",
-            }),
-        );
-        await waitFor(() => frameTypes(second).includes("ack"));
-
-        const start = second.received.map((raw) => JSON.parse(raw) as { baseCheckpoint?: number; type: string }).find((frame) => frame.type === "pokeStart");
+        const { second, start } = await resumeOnSecondSocket(seeded, part?.checkpointSig, end);
 
         expect(start?.baseCheckpoint).toBe(end?.checkpoint);
         expect(pokeOps(second)).toHaveLength(0);
@@ -332,17 +307,9 @@ describe("relay shape seed (workerd e2e)", () => {
 });
 
 /**
- * The owner's relayed-shape registry across an owner EVICTION.
- *
- * This is the transition the registry table was built for, and the one a
- * `RelayHost` double cannot produce: an owner in relay mode holds no sockets of
- * its own, so nothing keeps it warm between writes and it is freely evictable.
- * While the registry lived in in-memory `Map`s, that eviction silently emptied
- * it — the multicast then returned at its empty-registry guard and NO relayed
- * subscriber heard anything again, for any write, until it happened to
- * reconnect. Nothing logged and nothing retried, so nothing noticed.
- *
- * Both tests drain every owner response before evicting; see `sendDrained`.
+ * The owner's relayed-shape registry must survive an owner EVICTION: a relay-mode owner holds no sockets, so it is freely
+ * evictable, and losing the registry silences every relayed subscriber with nothing logged. A `RelayHost` double cannot
+ * produce this. Both tests drain every owner response before evicting; see `sendDrained`.
  */
 describe("relay shape registry across owner eviction (workerd e2e)", () => {
     it("still multicasts to a relayed cohort after the owner is evicted from memory", async () => {

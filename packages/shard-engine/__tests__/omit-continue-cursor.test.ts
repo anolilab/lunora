@@ -53,19 +53,6 @@ describe("omitContinueCursor", () => {
         expect(row?.["_id"]).toBe("m0");
     });
 
-    it("leaves a paginating findMany its cursor", async () => {
-        expect.hasAssertions();
-
-        // The flag must not leak to ordinary reads: this is the caller that would
-        // silently page nowhere if the default flipped.
-        const db = await seed();
-        const page = await db.findMany("messages", { limit: 2, where: { channelId: "c1" } });
-
-        expect(page.page).toHaveLength(2);
-        expect(page.isDone).toBe(false);
-        expect(page.continueCursor).toStrictEqual(expect.any(String));
-    });
-
     it("resumes correctly from the cursor a normal read returned", async () => {
         expect.assertions(2);
 

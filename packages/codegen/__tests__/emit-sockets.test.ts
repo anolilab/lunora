@@ -44,7 +44,7 @@ describe("emitShard — socketRoute override", () => {
 
 describe("emitFunctions — LUNORA_SOCKETS registry", () => {
     it("keys the registry on the route's declared path", () => {
-        expect.assertions(5);
+        expect.assertions(4);
 
         const emitted = emitFunctions({ functions: [socketFunction] });
 
@@ -53,7 +53,6 @@ describe("emitFunctions — LUNORA_SOCKETS registry", () => {
         expect(emitted).toContain("registry[fn.socketPath] = { auth: fn.auth === true, functionPath: path };");
         // Two routes on one path fail at module load rather than overwrite each other.
         expect(emitted).toContain("socket paths must be unique");
-        expect(emitted).toContain("auth: fn.auth === true");
         // The lifecycle union carries the new member only when a route exists.
         expect(emitted).toContain('lifecycle?: "connect" | "disconnect" | "init" | "reactor" | "whisper" | "socket";');
     });

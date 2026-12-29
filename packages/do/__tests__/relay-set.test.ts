@@ -260,7 +260,7 @@ describe("relay collapse (detach on drain)", () => {
     });
 
     it("a drained relay detaches from its owner, and re-arms to re-attach", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         // Capture the owner↔relay control messages the relay POSTs to siblings.
         const posts: { body: { relayIndex?: number; type: string }; name: string }[] = [];
@@ -298,8 +298,8 @@ describe("relay collapse (detach on drain)", () => {
 
         const detach = posts.find((post) => post.body.type === "relay_detach");
 
+        // Addressed to the owner, not a relay.
         expect(detach).toStrictEqual({ body: { relayIndex: 0, seq: expect.any(Number), type: "relay_detach" }, name: "room-1" });
-        expect(detach?.name).toBe("room-1"); // forwarded to the owner, not a relay
     });
 
     it("keeps a known binding when a later request carries an empty one", async () => {

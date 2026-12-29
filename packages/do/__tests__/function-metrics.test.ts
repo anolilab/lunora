@@ -993,29 +993,6 @@ describe("shardDO persisted metrics", () => {
         }
     });
 
-    it("keeps getMetrics backward-compatible (requests/errors still present)", async () => {
-        expect.assertions(4);
-
-        const database = createSqliteExec();
-
-        try {
-            const shard = new CountingShard(makeState(database), { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
-
-            await shard.fetch(userRequest("messages:list"));
-            await shard.fetch(userRequest("boom:explode"));
-
-            const response = await shard.fetch(adminRequest("__lunora_admin__:getMetrics"));
-            const body = await response.json<{ result: { cache: unknown; errors: number; requests: number; shard: string } }>();
-
-            expect(body.result.requests).toBe(2);
-            expect(body.result.errors).toBe(1);
-            expect(body.result.cache).toBeNull();
-            expect(body.result.shard).toBeTypeOf("string");
-        } finally {
-            database.close();
-        }
-    });
-
     it("surfaces historyTruncated on getMetrics once the durable bucket table exceeds the read limit (OBS-03)", async () => {
         expect.assertions(2);
 

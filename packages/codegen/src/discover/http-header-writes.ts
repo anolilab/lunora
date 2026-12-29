@@ -1,9 +1,9 @@
-import type { CallExpression, NewExpression, Node as TsNode, ObjectLiteralExpression, Project, SourceFile } from "ts-morph";
+import type { CallExpression, NewExpression, Node as TsNode, ObjectLiteralExpression, Project } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import { isRequestInputDerived, referencesRequestInput, singleHopInitializer } from "../argument-taint";
 import type { CallSiteScope, HttpHeaderWriteIR } from "../ir";
-import { descendantsOfKind, findObjectProperty, listLunoraSourceFiles, lunoraRelativePath, propertyKeyName } from "./ast";
+import { collectCallRows, findObjectProperty, propertyKeyName } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { calleeName } from "./callee";
 import type { InspectableHandler } from "./functions/handler";
@@ -114,7 +114,7 @@ const collectFromHeadersObject = (headersObject: ObjectLiteralExpression, via: H
                 context.rows.push({
                     scope: context.scope,
                     file: context.relativePath,
-                    headerName: staticHeaderName(property.getNameNode()),
+                    headerName: propertyKeyName(property),
                     line: valueNode.getStartLineNumber(),
                     via,
                 });
@@ -256,17 +256,6 @@ const headerWritesFromCall = (call: CallExpression, relativePath: string): HttpH
     return rows;
 };
 
-/** Collect every request-tainted response-header write from one `lunora/` source file. */
-const headerWritesInSourceFile = (sourceFile: SourceFile, relativePath: string): HttpHeaderWriteIR[] => {
-    const rows: HttpHeaderWriteIR[] = [];
-
-    for (const call of descendantsOfKind(sourceFile, SyntaxKind.CallExpression)) {
-        rows.push(...headerWritesFromCall(call, relativePath));
-    }
-
-    return rows;
-};
-
 /**
  * Discover response-header writes, inside `httpAction` handlers under `lunora/`,
  * whose value is derived from raw request input with no CR/LF sanitizer — the
@@ -274,16 +263,7 @@ const headerWritesInSourceFile = (sourceFile: SourceFile, relativePath: string):
  * type-checker dependency, so it runs pre-`pnpm install`) and fail-safe: a handler
  * whose request parameter or header value can't be statically resolved is skipped.
  */
-const discoverHttpHeaderWrites = (project: Project, lunoraDirectory: string): HttpHeaderWriteIR[] => {
-    const rows: HttpHeaderWriteIR[] = [];
-
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-
-        rows.push(...headerWritesInSourceFile(sourceFile, lunoraRelativePath(lunoraDirectory, filePath)));
-    }
-
-    return rows;
-};
+const discoverHttpHeaderWrites = (project: Project, lunoraDirectory: string): HttpHeaderWriteIR[] =>
+    collectCallRows(project, lunoraDirectory, headerWritesFromCall);
 
 export default discoverHttpHeaderWrites;

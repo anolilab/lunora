@@ -138,10 +138,6 @@ const toSendOptions = (payload: unknown): SendOptions => {
 
     const candidate = payload as Record<string, unknown>;
 
-    // Shape-check the message body before handing it to the transport — the
-    // queue is an untrusted boundary (workers can land arbitrary JSON) and a
-    // malformed payload here would otherwise surface as an obscure provider
-    // error downstream.
     if (typeof candidate.subject !== "string") {
         throw malformed("queue message must have a string `subject`");
     }
@@ -170,10 +166,7 @@ const toSendOptions = (payload: unknown): SendOptions => {
             return undefined;
         }
 
-        // A lone string is accepted for convenience and normalized to a
-        // single-element list — `bcc`/`cc` are `string[]` downstream and the
-        // address parser treats `"a"` and `["a"]` identically, so wrapping is
-        // behavior-preserving while keeping the return type uniform.
+        // `bcc`/`cc` are `string[]` downstream, so a lone string is wrapped.
         if (typeof value === "string") {
             return [value];
         }
@@ -207,10 +200,7 @@ const toSendOptions = (payload: unknown): SendOptions => {
 
     assertValidIdempotencyKey(idempotencyKey);
 
-    // Build a typed payload from the validated fields rather than blindly
-    // casting the untrusted body — the cast would defeat the type system at
-    // exactly the boundary this function exists to guard.
-    const options: SendOptions = {
+    return {
         bcc: assertOptionalStringList("bcc", candidate.bcc),
         cc: assertOptionalStringList("cc", candidate.cc),
         from: assertOptionalString("from", candidate.from),
@@ -222,8 +212,6 @@ const toSendOptions = (payload: unknown): SendOptions => {
         text: assertOptionalString("text", candidate.text),
         to: candidate.to as string | string[],
     };
-
-    return options;
 };
 
 /**
@@ -366,18 +354,10 @@ const markFailed = async (sent: SentMailStore, key: string, delivery: number, se
  * Cloudflare Queues' at-least-once redelivery: a key already in the store
  * returns its recorded id with `deduplicated: true` and sends nothing, and a
  * successful send records its key. Only a success is recorded, so a retryable
- * or outcome-unknown failure never blocks a later attempt. Beside the key it
- * keeps attempt marks, one pair per delivery `n` (pass `attempts`): `sending`
- * just before it asks the provider, `failed` once that send is known not to have
- * gone out, each under its own key and kept 15 days. A redelivery past the
- * provider's dedupe window is refused while any earlier delivery has `sending`
- * without `failed`, so a message whose earlier deliveries never reached the
- * provider is still sent; a mark that cannot be written fails the send as
- * retryable. A store that cannot
- * be read, or does not answer within 10 seconds, fails the send as retryable,
- * since nothing has gone out; a store that cannot be written after the send, or
- * does not answer within 10 seconds, is logged and the id still returned, because throwing then would redeliver a
- * message the provider already accepted.
+ * or outcome-unknown failure never blocks a later attempt. With a store it also
+ * keeps per-delivery attempt marks (see {@link ConsumeQueuedSendOptions}). A
+ * store that cannot be read fails the send as retryable; one that cannot be
+ * written after the send is only logged, so an accepted message is not redelivered.
  *
  * This NARROWS the duplicate window; it does not close it, and nothing on this
  * path can. The mark is written after the provider accepted the message, so a

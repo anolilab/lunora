@@ -37,7 +37,7 @@ const tusOver = (endpoint?: string, partsPerPage?: number): { s3: FakeR2S3; tus:
 
     vi.stubGlobal("fetch", s3.fetch);
 
-    return { s3, tus: tusDriver(createUploadHandler({ silent: true, storage: r2Storage(endpoint) })) };
+    return { s3, tus: tusDriver(createUploadHandler({ public: true, storage: r2Storage(endpoint) })) };
 };
 
 const keyOf = (location: string): string => new URL(location).pathname.split("/").pop() ?? "";
@@ -177,7 +177,7 @@ describe("createR2UploadStorage", () => {
 
     it.each([
         ["upstream's own Rest handler", (): ChunkedRestRoute => new Rest({ storage: r2Storage() })],
-        ["createUploadHandler", (): ChunkedRestRoute => createUploadHandler({ protocol: "chunked-rest", silent: true, storage: r2Storage() })],
+        ["createUploadHandler", (): ChunkedRestRoute => createUploadHandler({ protocol: "chunked-rest", public: true, storage: r2Storage() })],
     ])("lets the bundled chunked-REST client complete an upload through %s, with no HEAD after the completing PATCH", async (_, route) => {
         expect.hasAssertions();
 
@@ -234,7 +234,7 @@ describe("createR2UploadStorage", () => {
                 await s3.fetch(new Request(`https://acct.r2.cloudflarestorage.com/uploads/${key}`, { body: "SECRET", method: "PUT" }));
             }
 
-            const route = createUploadHandler({ protocol, silent: true, storage: r2Storage() });
+            const route = createUploadHandler({ protocol, public: true, storage: r2Storage() });
 
             return { route, s3 };
         };

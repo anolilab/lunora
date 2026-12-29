@@ -14,10 +14,6 @@ import type { ConnectionStatus } from "./connection-state";
 import { withDeferredNotifications } from "./optimistic-layers";
 import type { SubscriptionError } from "./subscription";
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
 interface TabCoordinatorOptions {
     /**
      * BroadcastChannel name. Defaults to `"lunora-bridge"`.
@@ -172,12 +168,6 @@ type WsLeaderMessage =
 
 type TabCoordinatorMessage = WsFollowerMessage | WsLeaderMessage;
 
-// ---------------------------------------------------------------------------
-// TabCoordinator
-// ---------------------------------------------------------------------------
-
-let nextTabId = 0;
-
 const DEFAULT_CHANNEL = "lunora-bridge";
 const DEFAULT_HEARTBEAT_MS = 1000;
 const DEFAULT_LEADER_TIMEOUT_MS = 3000;
@@ -236,13 +226,9 @@ class TabCoordinator {
         | undefined;
 
     public constructor(options: TabCoordinatorOptions = {}) {
-        // A random UUID suffix makes `tabId` globally unique across tabs/realms,
-        // so the `message.tabId < this.tabId` leader-election tie-break is a
-        // total order — two tabs opened in the same millisecond can't collide
-        // into a split-brain (the `nextTabId` counter resets per realm, and a
-        // millisecond timestamp alone doesn't disambiguate).
-        nextTabId += 1;
-        this.tabId = `tab_${String(nextTabId)}_${crypto.randomUUID()}`;
+        // A random UUID makes `tabId` unique across tabs/realms, so the `message.tabId < this.tabId`
+        // leader-election tie-break is a total order and two tabs cannot collide into a split-brain.
+        this.tabId = `tab_${crypto.randomUUID()}`;
         this.heartbeatInterval = options.heartbeatInterval ?? DEFAULT_HEARTBEAT_MS;
         this.leaderTimeout = options.leaderTimeout ?? DEFAULT_LEADER_TIMEOUT_MS;
         this.onBecomeLeader = options.onBecomeLeader;
@@ -266,10 +252,6 @@ class TabCoordinator {
             this.handleMessage(event.data);
         });
     }
-
-    // -----------------------------------------------------------------------
-    // Public API
-    // -----------------------------------------------------------------------
 
     /**
      * Start the coordinator: attempt to claim leadership and begin the
@@ -391,10 +373,6 @@ class TabCoordinator {
         return this.running;
     }
 
-    // -----------------------------------------------------------------------
-    // Broadcasting
-    // -----------------------------------------------------------------------
-
     /**
      * Broadcast subscription data to all follower tabs. Only the leader should
      * call this. `cursor`/`epoch` are omitted from the wire frame when
@@ -460,12 +438,8 @@ class TabCoordinator {
      * should call this.
      *
      * `identity` is this tab's own `identityFingerprint()`, stamped so a
-     * follower can drop a frame minted under a different credential — the same
-     * guard `broadcastSubscriptionData` and `broadcastSubscriptionSettled`
-     * carry. This one lacked it, which was harmless only because nothing called
-     * it; once the leader started fanning errors, an unstamped frame could
-     * deliver one caller's rejection to a tab that had since signed in as
-     * someone else.
+     * follower drops a frame minted under a different credential: one caller's
+     * rejection must not reach a tab since signed in as someone else.
      */
     public broadcastSubscriptionError(key: string, error: SubscriptionError, identity?: string | null, claims?: string): void {
         if (!this.leader) {
@@ -533,10 +507,6 @@ class TabCoordinator {
 
         this.broadcast({ type: "connection-status", tabId: this.tabId, shards, status, ...(identity === undefined ? {} : { identity }) });
     }
-
-    // -----------------------------------------------------------------------
-    // Internal
-    // -----------------------------------------------------------------------
 
     private broadcast(message: TabCoordinatorMessage): void {
         // Anything else posted for a key goes out BEHIND that key's pending snapshot:
@@ -706,18 +676,9 @@ class TabCoordinator {
             return;
         }
 
-        // We're the current leader — assert our position with a heartbeat so
-        // the claimant defers to us, and re-announce our connection status.
-        //
-        // The status broadcast is not redundant: `emitConnectionStatus` fires
-        // only on a CHANGE, and `onBecomeLeader` announces once. A tab opened
-        // later therefore heard nothing, left `leader.status` undefined, and
-        // `computeStatus()` answered `"idle"` forever — reporting disconnected
-        // while the app was fully live, and never producing the
-        // transitioned-to-connected edge that flushes an offline queue, so a
-        // client using `queueBeforeFirstConnect` queued writes on that tab that
-        // were never sent. A claim is the one moment we know a new tab is
-        // listening.
+        // A leader answers with a heartbeat and re-announces its status: that is announced only on a change, so a
+        // claim is the one moment a new tab is known to be listening. Without it the tab stays "idle" and never
+        // flushes its offline queue.
         if (this.leader) {
             this.broadcast({ type: "heartbeat", tabId: this.tabId, ts: Date.now() });
             this.onLeaderClaimAnswered?.();

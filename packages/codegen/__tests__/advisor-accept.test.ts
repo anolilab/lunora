@@ -2,7 +2,7 @@ import type { Finding } from "@lunora/advisor";
 import { describe, expect, it } from "vitest";
 
 import type { AcceptedFinding } from "../src/advisor-accept";
-import { applyAcceptedFindings, isAcceptanceOutcome, unreadableAcceptance } from "../src/advisor-accept";
+import { applyAcceptedFindings, isAcceptanceOutcome } from "../src/advisor-accept";
 
 const finding = (overrides: Partial<Finding> & { metadata?: Record<string, unknown> }): Finding => {
     return {
@@ -190,11 +190,5 @@ describe("applyAcceptedFindings", () => {
 
         expect(result.map((advisory) => advisory.name)).toStrictEqual(["advisor_accept_unused"]);
         expect(result[0]?.level).toBe("WARN");
-    });
-
-    it("keeps the advisor_accept_invalid warning out of the matcher's path", () => {
-        expect.assertions(1);
-
-        expect(unreadableAcceptance().name).toBe("advisor_accept_invalid");
     });
 });

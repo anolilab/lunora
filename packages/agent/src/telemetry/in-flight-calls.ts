@@ -1,4 +1,4 @@
-import { readField } from "./common";
+import { failedTurnEvent, readField } from "./common";
 
 /**
  * How long an open call may sit unreported before the next `open` sweeps it out.
@@ -43,6 +43,19 @@ export interface InFlightCalls<T> {
      * than double-counted.
      */
     close: (callId: string, ok: boolean, message: string | undefined, event: unknown) => void;
+
+    /**
+     * Close the call an `onAbort` / `onError` event names, as a failure described
+     * by `raw`. An event without a `callId` closes nothing rather than charging
+     * the failure to an unrelated run's still-open call.
+     */
+    closeFailed: (event: unknown, raw: unknown, fallbackMessage: string) => void;
+
+    /**
+     * Close a call whose `execute()` threw. That IS the end of the call: no end
+     * event follows.
+     */
+    closeThrown: (callId: string, error: unknown) => void;
 
     /**
      * Close a call that is still open when the SDK reports the step, or the whole
@@ -110,6 +123,29 @@ export const createInFlightCalls = <T>(
 
     return {
         close,
+        closeFailed: (event: unknown, raw: unknown, fallbackMessage: string): void => {
+            const callId = readField(event, "callId");
+
+            if (typeof callId !== "string") {
+                return;
+            }
+
+            // Only a real message is preferred over the fallback: `String(unknown)`
+            // renders an event object as "[object Object]", which is worse than
+            // saying nothing. A DOMException abort reason IS an Error here.
+            let message = fallbackMessage;
+
+            if (raw instanceof Error) {
+                message = raw.message;
+            } else if (typeof raw === "string" && raw.length > 0) {
+                message = raw;
+            }
+
+            close(callId, false, message, failedTurnEvent(raw));
+        },
+        closeThrown: (callId: string, error: unknown): void => {
+            close(callId, false, error instanceof Error ? error.message : String(error), failedTurnEvent(error));
+        },
         fromLifecycle: (event: unknown): void => {
             const callId = readField(event, "callId");
 

@@ -3,15 +3,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createShardCtxDb as createShardContextDatabase } from "../src/ctx-db";
 import { runShardMigrations } from "../src/ctx-db-migrations";
 import { readSourceCursor } from "../src/external-source-cursor";
+import { liftSourceId, normalizeSourceValue } from "../src/external-source-lift";
 import type { ExternalSourceLike, SourceClientLike } from "../src/external-source-pull";
-import {
-    isSoftDeleted,
-    isSourceDue,
-    liftSourceId,
-    normalizeSourceValue,
-    pullExternalSourceIncrementalTick,
-    pullExternalSourceTick,
-} from "../src/external-source-pull";
+import { isSoftDeleted, isSourceDue, pullExternalSourceIncrementalTick, pullExternalSourceTick } from "../src/external-source-pull";
 import type { DatabaseWriterLike, SchemaLike } from "../src/schema-types";
 import createSqliteExec from "./_helpers/node-sqlite";
 
@@ -201,9 +195,6 @@ describe("pullExternalSourceTick", () => {
             tenantBy: (shardKey) => [shardKey],
         };
 
-        // Previously threw a TypeError out of `stableStringify` (Date/bigint
-        // aren't JSON-safe) before the watermark/membership could ever be
-        // established — bricking ingest for this table on the very first tick.
         const result = await pullExternalSourceTick(harness.sql, writer, client, "documents", source, "tenant-a");
 
         expect(result.applied).toBe(1);
@@ -321,7 +312,7 @@ describe("pullExternalSourceIncrementalTick", () => {
     };
 
     it("first poll is a full-pull seed that records the watermark and reconcile time", async () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
         const writer = setupWriter();
         const { calls, client } = scriptedClient([
@@ -340,7 +331,6 @@ describe("pullExternalSourceIncrementalTick", () => {
             { id: "d2", title: "Two" },
         ]);
         expect(readSourceCursor(harness.sql, "documents", "__root__")).toStrictEqual({ lastReconcileMs: 5000, watermark: "n:250" });
-        expect(rows()).toHaveLength(2);
     });
 
     it("steady-state pulls only past the watermark and upserts (no delete of absent rows)", async () => {

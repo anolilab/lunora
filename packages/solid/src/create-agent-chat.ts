@@ -1,5 +1,20 @@
-import type { FunctionReference, OptimisticMessage, SubscriptionErrorCallback } from "@lunora/client";
-import { maxSeq, reconcileOptimistic } from "@lunora/client";
+import type {
+    AgentApprovalGrant,
+    AgentApprovalGrantsReference,
+    AgentApprovalReference,
+    AgentApprovalTarget,
+    AgentChatMessage,
+    AgentDeclineSecretReference,
+    AgentMessagesReference,
+    AgentRevokeApprovalGrantReference,
+    AgentSupplySecretReference,
+    AgentThreadReference,
+    AgentTokenStreamReference,
+    FunctionReference,
+    OptimisticMessage,
+    SubscriptionErrorCallback,
+} from "@lunora/client";
+import { maxSeq, mergeOptimistic, reconcileOptimistic } from "@lunora/client";
 import type { Accessor } from "solid-js";
 import { createMemo, createSignal } from "solid-js";
 
@@ -10,118 +25,6 @@ import { createMutation } from "./create-mutation";
 import { createStream } from "./create-stream";
 import { createSubscription } from "./create-subscription";
 import { trackedEffect } from "./solid-compat";
-
-/**
- * One persisted (or optimistic) thread message, as `agents:agentMessages`
- * surfaces it. Client-safe mirror of `@lunora/agent`'s `AgentMessageRow` —
- * re-declared here (rather than imported) so this Solid entry never pulls in the
- * server-only `@lunora/agent` module graph. Keep in sync with the
- * `agent_messages` table in `packages/agent/src/component.ts`.
- */
-interface AgentChatMessage {
-    /** On an `awaiting_approval` message: the slot its run waits under, which a decision must name. */
-    approvalSlot?: string;
-    content: string;
-    createdAt?: number;
-
-    /**
-     * `true` for a client-side optimistic user message not yet acknowledged by
-     * the server. Cleared once the durable history carries the matching user turn.
-     */
-    optimistic?: boolean;
-    role: "assistant" | "system" | "tool" | "user";
-    seq: number;
-    /** Approval or secret-request lifecycle marker on a human-in-the-loop tool message. */
-    status?: "approved" | "awaiting_approval" | "awaiting_secret" | "rejected";
-    toolCallId?: string;
-    toolCalls?: ReadonlyArray<{ id: string; input: unknown; name: string }>;
-    toolName?: string;
-}
-
-/**
- * A live token delta streamed while a turn is generating. Client-safe mirror of
- * `@lunora/agent`'s `AgentTokenDelta`. Ephemeral — deltas feed
- * {@link CreateAgentChatResult.streamingText} live and are never replayed; the
- * persisted assistant message stays the single source of truth.
- */
-interface AgentTokenDelta {
-    /** Discriminates the token arm of {@link AgentLiveEvent}; unset on the wire (token is the default). */
-    kind?: "token";
-    /** The incremental text chunk the model just produced. */
-    text: string;
-    /** The thread this delta belongs to. */
-    threadKey: string;
-    /** The zero-based index of the turn producing the delta. */
-    turn: number;
-}
-
-/**
- * A live tool-progress event streamed via `ctx.reportProgress(...)`. Client-safe
- * mirror of `@lunora/agent`'s `AgentProgressEvent`. Ephemeral and `toolCallId`-keyed;
- * surfaced by `createAgentToolEvents`, ignored by {@link CreateAgentChatResult.streamingText}.
- */
-interface AgentProgressEvent {
-    /** The arbitrary, JSON-serializable payload the tool reported. */
-    data: unknown;
-    /** Discriminates the progress arm of {@link AgentLiveEvent}. */
-    kind: "progress";
-    /** The thread this event belongs to. */
-    threadKey: string;
-    /** The tool call this progress belongs to. */
-    toolCallId: string;
-}
-
-/**
- * A single event on the agent's live-only channel — a streamed token delta or a
- * tool progress event. Client-safe mirror of `@lunora/agent`'s `AgentLiveEvent`.
- * Discriminate on `kind` (`"progress"` for the progress arm; token deltas leave
- * it unset).
- */
-type AgentLiveEvent = AgentProgressEvent | AgentTokenDelta;
-
-/** The `agents:agentMessages` reference — live durable thread history. */
-type AgentMessagesReference = FunctionReference<"query", { key: string; limit?: number }, ReadonlyArray<Record<string, unknown>>>;
-
-/** The `agents:agentResolveApproval` reference — resolves a human-in-the-loop tool approval. */
-type AgentApprovalReference = FunctionReference<
-    "mutation",
-    { approvalSlot: string; decision: "approve" | "approve_for_thread" | "reject"; instanceId: string; note?: string; threadKey: string; toolCallId: string },
-    { resolved: boolean }
->;
-
-/**
- * The pending approval a decision answers: its `awaiting_approval` message, its `awaiting-approval` tool event or its
- * inbox item. A provider can reuse a tool-call id in a later turn, so a decision names the approval's slot as well.
- */
-type AgentApprovalTarget = Pick<AgentChatMessage, "approvalSlot" | "toolCallId">;
-
-/** The `agents:agentSupplySecret` reference — stores a person's value for a paused `requestSecretTool` call. */
-type AgentSupplySecretReference = FunctionReference<"mutation", { secret: string; threadKey: string; toolCallId: string }, { resolved: boolean }>;
-
-/** The `agents:agentDeclineSecret` reference — refuses a paused `requestSecretTool` call. */
-type AgentDeclineSecretReference = FunctionReference<"mutation", { threadKey: string; toolCallId: string }, { resolved: boolean }>;
-
-/** The `agents:agentThread` reference — live thread status + in-flight `instanceId`. */
-type AgentThreadReference = FunctionReference<"query", { key: string }, Record<string, unknown> | undefined>;
-
-/** A tool approved for the rest of a thread, as `agents:agentApprovalGrants` lists it. */
-interface AgentApprovalGrant {
-    createdAt: number;
-    toolName: string;
-}
-
-/** The `agents:agentApprovalGrants` reference — live thread-scoped approval grants. */
-type AgentApprovalGrantsReference = FunctionReference<"query", { key: string }, ReadonlyArray<AgentApprovalGrant>>;
-
-/** The `agents:agentRevokeApprovalGrant` reference — removes a thread-scoped approval grant. */
-type AgentRevokeApprovalGrantReference = FunctionReference<"mutation", { threadKey: string; toolName: string }, { revoked: boolean }>;
-
-/**
- * An app stream reference that tees the agent's in-flight live events, keyed by
- * thread. Carries token deltas and — since `ctx.reportProgress` rides the same
- * sink — tool progress events; this primitive consumes only the token arm.
- */
-type AgentTokenStreamReference = FunctionReference<"stream", { key: string }, AgentLiveEvent>;
 
 /**
  * The `agents.*` reference surface the chat primitive reads. A structural subset
@@ -227,7 +130,7 @@ interface CreateAgentChatResult {
 
 /**
  * A placeholder stream reference so `createStream` is called unconditionally even
- * when the caller supplies no token stream. Paired with `"skip"` args, it never
+ * when the caller supplies no live stream. Paired with `"skip"` args, it never
  * opens a stream.
  */
 const NO_STREAM_REF: AgentTokenStreamReference = { __lunoraRef: "" };
@@ -281,8 +184,6 @@ const createAgentChat = (options: CreateAgentChatOptions): CreateAgentChatResult
         },
         { onError },
     );
-    // Named for the return key it feeds; `error` itself is taken by the `catch`
-    // binding in `send` below.
     const subscriptionError = createMemo(() => historyError() ?? threadError() ?? grantsError());
 
     // The token stream is optional: with no reference we pass the sentinel + "skip"
@@ -327,31 +228,7 @@ const createAgentChat = (options: CreateAgentChatOptions): CreateAgentChatResult
 
     // Merge durable history with the optimistic user turns the server hasn't
     // acknowledged yet (reconciled purely in the memo — no effect churn).
-    const messages = createMemo<ReadonlyArray<AgentChatMessage>>(() => {
-        const rows = durable();
-        const visible = reconcileOptimistic(optimistic(), rows);
-
-        if (visible.length === 0) {
-            return rows;
-        }
-
-        // Base synthetic seqs above the highest real durable seq (not just
-        // `rows.length`, which can under-count when durable rows have gaps) so an
-        // optimistic row's placeholder seq never collides with a real one.
-        const maxDurableSeq = maxSeq(rows);
-
-        return [
-            ...rows,
-            ...visible.map<AgentChatMessage>((pending, index) => {
-                return {
-                    content: pending.content,
-                    optimistic: true,
-                    role: "user",
-                    seq: maxDurableSeq + 1 + index,
-                };
-            }),
-        ];
-    });
+    const messages = createMemo<ReadonlyArray<AgentChatMessage>>(() => mergeOptimistic(durable(), optimistic()));
 
     // The in-flight turn is the one whose assistant message hasn't persisted yet:
     // each completed turn persists exactly one assistant row, so `turn >= <count of
@@ -464,15 +341,14 @@ const createAgentChat = (options: CreateAgentChatOptions): CreateAgentChatResult
     };
 };
 
-export type {
-    AgentApprovalGrant,
-    AgentApprovalTarget,
-    AgentChatMessage,
-    AgentLiveEvent,
-    AgentProgressEvent,
-    AgentTokenDelta,
-    CreateAgentChatApi,
-    CreateAgentChatOptions,
-    CreateAgentChatResult,
-};
+export type { CreateAgentChatApi, CreateAgentChatOptions, CreateAgentChatResult };
 export { createAgentChat };
+
+export {
+    type AgentApprovalGrant,
+    type AgentApprovalTarget,
+    type AgentChatMessage,
+    type AgentLiveEvent,
+    type AgentProgressEvent,
+    type AgentTokenDelta,
+} from "@lunora/client";

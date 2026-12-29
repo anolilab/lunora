@@ -297,15 +297,7 @@ describe("rateLimit middleware", () => {
     });
 });
 
-/**
- * Consuming budget is an effect of the REQUEST, not of the response, so a
- * memoized answer cannot stand in for it. The mark is what tells the rest of the
- * stack that: the builder hoists it onto the registered function and the emitted
- * `isCacheableQuery` keeps such a query out of the reactive cache. Without it a
- * cache hit answers without running the `.use()` chain at all, and one dispatch's
- * charge covered every request the memo served — each of which still reached the
- * Durable Object.
- */
+// Without the mark, a reactive-cache hit answers without charging the limiter (see `tagPerDispatchMiddleware`).
 describe("rateLimit middleware — per-dispatch mark", () => {
     it("marks the middleware it returns", () => {
         expect.assertions(1);

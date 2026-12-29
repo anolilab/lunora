@@ -1,6 +1,7 @@
 import type { FocusEvent, KeyboardEvent, MouseEvent, ReactElement } from "react";
 import { useState } from "react";
 
+import { Icon } from "../../components/ui/icon";
 import { useT } from "../../i18n/i18n-context";
 import { cn } from "../../lib/utils";
 import type { SqlTab } from "./sql-tabs";
@@ -30,7 +31,6 @@ const TabRenameInput = ({
     testId: string;
 }): ReactElement => {
     const t = useT();
-    // Callback ref: focus + select the moment it mounts (fires once on open, not per render).
     const onBlur = (event: FocusEvent<HTMLInputElement>): void => {
         onCommit(event.currentTarget.value.trim());
     };
@@ -80,18 +80,7 @@ const TabCloseConfirm = ({
                 title={t("Discard changes")}
                 type="button"
             >
-                <svg
-                    aria-hidden="true"
-                    className="size-3"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2.4}
-                    viewBox="0 0 24 24"
-                >
-                    <path d="M5 13l4 4L19 7" />
-                </svg>
+                <Icon className="size-3" d="M5 13l4 4L19 7" strokeWidth={2.4} />
             </button>
             <button
                 aria-label={t("Keep editing")}
@@ -101,18 +90,7 @@ const TabCloseConfirm = ({
                 title={t("Keep editing")}
                 type="button"
             >
-                <svg
-                    aria-hidden="true"
-                    className="size-3"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2.4}
-                    viewBox="0 0 24 24"
-                >
-                    <path d="M6 6l12 12M18 6 6 18" />
-                </svg>
+                <Icon className="size-3" d="M6 6l12 12M18 6 6 18" strokeWidth={2.4} />
             </button>
         </span>
     );
@@ -217,18 +195,7 @@ const TabButton = ({ active, canClose, onClose, onMenu, onRename, onSelect, tab 
                         title={t("Close tab")}
                         type="button"
                     >
-                        <svg
-                            aria-hidden="true"
-                            className="size-3"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={2}
-                            viewBox="0 0 24 24"
-                        >
-                            <path d="M6 6l12 12M18 6 6 18" />
-                        </svg>
+                        <Icon className="size-3" d="M6 6l12 12M18 6 6 18" strokeWidth={2} />
                     </button>
                 ))}
         </div>

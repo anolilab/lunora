@@ -82,7 +82,7 @@ describe("vectorizeStore", () => {
     });
 
     it("binds every operation to its index name", async () => {
-        expect.assertions(4);
+        expect.assertions(1);
 
         const calls: string[] = [];
         const store = vectorizeStore(
@@ -117,9 +117,6 @@ describe("vectorizeStore", () => {
         await store.upsert({ id: "a", input: "x" });
 
         expect(calls).toStrictEqual(["get:docs", "delete:docs", "query:docs", "upsert:docs"]);
-        expect(store.capabilities.maxTopKWithMetadata).toBe(50);
-        expect(store.capabilities.maxDimensions).toBe(1536);
-        expect(store.capabilities.maxMetadataBytes).toBe(10 * 1024);
     });
 });
 
@@ -166,6 +163,17 @@ describe("a custom store's capabilities replace Vectorize's", () => {
         await expect(docs({}).index({ id: "a", text: "hello" })).rejects.toThrow(/produces 768-dimension vectors, over the 512-dimension ceiling/u);
     });
 
+    it("keeps refusing an oversized embedding on every call of the same bound context", async () => {
+        expect.assertions(2);
+
+        const { store } = fakeStore({ ...UNLIMITED, maxDimensions: 512 });
+        const docs = defineRag({ allowSharedNamespace: true, embeddingModel: modelOfWidth(768), index: "docs", store: () => store });
+        const bound = docs({});
+
+        await expect(bound.index({ id: "a", text: "hello" })).rejects.toThrow(/512-dimension ceiling/u);
+        await expect(bound.index({ id: "b", text: "hello" })).rejects.toThrow(/512-dimension ceiling/u);
+    });
+
     it("lets an explicit maxEmbeddingDimensions override the store", async () => {
         expect.assertions(1);
 
@@ -182,7 +190,7 @@ describe("a custom store's capabilities replace Vectorize's", () => {
     });
 
     it("is built once per bound context, with that context", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const seen: unknown[] = [];
         const { store } = fakeStore(UNLIMITED);
@@ -203,7 +211,6 @@ describe("a custom store's capabilities replace Vectorize's", () => {
         docs({ auth: { orgId: "org-2" } });
 
         expect(seen).toStrictEqual([{ orgId: "org-1" }, { orgId: "org-2" }]);
-        expect(seen).toHaveLength(2);
     });
 
     it("skips the define-time chunkSize check that only Vectorize's budget justifies", () => {

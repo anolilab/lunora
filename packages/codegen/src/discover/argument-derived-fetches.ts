@@ -1,4 +1,4 @@
-import type { CallExpression, Node as TsNode, Project } from "ts-morph";
+import type { CallExpression, Project } from "ts-morph";
 
 import { isArgumentDerived } from "../argument-taint";
 import type { ArgumentDerivedFetchIR } from "../ir";
@@ -6,16 +6,9 @@ import { collectCallRows } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { isContextSurface } from "./context-root";
 
-/**
- * True when `node` is a `ctx.fetch` member access — the action-only outbound-request
- * escape hatch. Matched by shape (`ctx.fetch`), the same `import`-agnostic, fail-closed
- * convention the other feeders use, so a re-export or alias still resolves.
- */
-const isContextFetchCallee = (node: TsNode): boolean => isContextSurface(node, ["fetch"]);
-
 /** The IR row for a `ctx.fetch(url, …)` call whose URL argument is arg-derived, or `undefined`. */
 const fetchInCall = (call: CallExpression, relativePath: string): ArgumentDerivedFetchIR | undefined => {
-    if (!isContextFetchCallee(call.getExpression())) {
+    if (!isContextSurface(call.getExpression(), ["fetch"])) {
         return undefined;
     }
 

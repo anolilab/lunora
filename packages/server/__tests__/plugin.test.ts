@@ -185,19 +185,6 @@ describe("mergeSchemaExtension", () => {
         expect(() => mergeSchemaExtension(intermediate, second)).toThrow(/table "rl_buckets" already exists/);
     });
 
-    it("preserves vectorIndexes from the base", () => {
-        expect.assertions(1);
-
-        const base = defineSchema({ todos: defineTable({ title: v.string() }) });
-        const extension = defineSchemaExtension("x", { tables: { thing: defineTable({ k: v.string() }) } });
-
-        const merged = mergeSchemaExtension(base, extension);
-
-        // The merge returns a fresh object (never mutates the input), so the
-        // base vector indexes are preserved by value, not reference.
-        expect(merged.vectorIndexes).toStrictEqual(base.vectorIndexes);
-    });
-
     it("merges + prefixes vectorIndexes contributed by the extension, rewriting the table reference", () => {
         expect.assertions(4);
 
@@ -332,11 +319,8 @@ describe("defineSchema(...).extend(...)", () => {
         expect(() => intermediate.extend(second)).toThrow(/extend\("dupes"\): table "dupes_same" already exists/);
     });
 
-    // Plan 258 §5 S3: `defineSchema` only validates the tables it was called
-    // with — an extension's tables never passed through it, so without
-    // re-running `validateIndexFields` on the merged set, a bad
-    // extension-contributed index was never checked at all (it only failed
-    // later, at migration time, as an opaque SQLite error).
+    // Extension tables never pass through `defineSchema`, so the merge must re-validate their indexes, or a bad one
+    // only fails at migration time as an opaque SQLite error.
     it("re-validates the merged schema, throwing for an extension-contributed index naming a column absent from its table's shape", () => {
         expect.assertions(1);
 
@@ -465,9 +449,7 @@ describe("installPlugins", () => {
         expect(() => installPlugins(schema, [ratelimit])).toThrow(/table "ratelimit_buckets" already exists/);
     });
 
-    // Plan 258 §5 S3: `installPlugins` shares `mergeSchemaExtension` with
-    // `.extend(...)`, so it gets the same re-validation for free — a plugin's
-    // bad index is caught here too, not just on the `.extend(...)` chain.
+    // `installPlugins` shares `mergeSchemaExtension` with `.extend(...)`, so a plugin's bad index is caught too.
     it("re-validates a plugin's contributed index too, throwing for a column absent from the plugin table's shape", () => {
         expect.assertions(1);
 

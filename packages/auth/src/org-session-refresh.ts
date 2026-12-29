@@ -107,4 +107,4 @@ const withOrgSessionRefresh = (options: LunoraAuthOptions): LunoraAuthOptions =>
     return { ...options, plugins: [...plugins, orgSessionRefresh()] };
 };
 
-export { orgSessionRefresh, withOrgSessionRefresh };
+export default withOrgSessionRefresh;

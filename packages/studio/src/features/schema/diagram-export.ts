@@ -61,6 +61,20 @@ const triggerDownload = (href: string, filename: string): void => {
     link.remove();
 };
 
+/** Trigger a browser download of `blob` through a short-lived object URL. */
+const downloadBlob = (blob: Blob, filename: string): void => {
+    // eslint-disable-next-line n/no-unsupported-features/node-builtins -- browser-only file download; this file is studio-side only
+    const url = globalThis.URL.createObjectURL(blob);
+
+    triggerDownload(url, filename);
+    // Defer revocation off the click's synchronous turn: some browsers fetch blob:
+    // URLs asynchronously, so revoking in the same tick can abort the download.
+    globalThis.setTimeout(() => {
+        // eslint-disable-next-line n/no-unsupported-features/node-builtins -- browser-only; pairs with createObjectURL above
+        globalThis.URL.revokeObjectURL(url);
+    }, 0);
+};
+
 /**
  * Serialise `nodes` + `edges` to a JSON blob and trigger a browser download.
  * Pure function: does not depend on any DOM element beyond `document.body`.
@@ -72,19 +86,7 @@ const exportDiagramAsJson = (nodes: Node[], edges: Edge[], filename = "schema-di
         nodes,
     };
     const json = JSON.stringify(payload, undefined, 2);
-    // eslint-disable-next-line n/no-unsupported-features/node-builtins -- browser-only file download; this file is studio-side only
-    const url = globalThis.URL.createObjectURL(new globalThis.Blob([json], { type: "application/json" }));
-
-    triggerDownload(url, filename);
-    // Defer revocation off the click's synchronous turn so the browser has a chance
-    // to start consuming the blob before the URL is released. Revoking in the same
-    // tick as the click can abort the download in some browsers because the fetch of
-    // the blob URL is initiated asynchronously. A brief setTimeout is the standard
-    // approach (used by FileSaver.js and the MDN download-blob pattern).
-    globalThis.setTimeout(() => {
-        // eslint-disable-next-line n/no-unsupported-features/node-builtins -- browser-only; pairs with createObjectURL above
-        globalThis.URL.revokeObjectURL(url);
-    }, 0);
+    downloadBlob(new globalThis.Blob([json], { type: "application/json" }), filename);
 };
 
 /**
@@ -99,6 +101,22 @@ const viewportForExport = (nodes: Node[], width: number, height: number, padding
     const { x, y, zoom } = getViewportForBounds(bounds, width, height, 0.1, 2, padding);
 
     return { transform: [x, y, zoom], zoom };
+};
+
+/** The `html-to-image` options both image formats share: every node framed on a fixed-size canvas. */
+const captureOptions = (nodes: Node[]): NonNullable<Parameters<typeof toSvg>[1]> => {
+    const [tx, ty, scale] = viewportForExport(nodes, IMAGE_WIDTH, IMAGE_HEIGHT, IMAGE_PADDING).transform;
+
+    return {
+        backgroundColor: "#ffffff",
+        height: IMAGE_HEIGHT,
+        style: {
+            transform: `translate(${tx.toString()}px, ${ty.toString()}px) scale(${scale.toString()})`,
+            transformOrigin: "top left",
+            width: `${IMAGE_WIDTH.toString()}px`,
+        },
+        width: IMAGE_WIDTH,
+    };
 };
 
 const withPngExportTimeout = async <T>(work: Promise<T>): Promise<T> => {
@@ -125,23 +143,13 @@ const withPngExportTimeout = async <T>(work: Promise<T>): Promise<T> => {
  * @param filename Suggested filename (default `schema-diagram.png`).
  */
 const exportDiagramAsPng = async (viewportElement: HTMLElement, nodes: Node[], filename = "schema-diagram.png"): Promise<void> => {
-    const { transform } = viewportForExport(nodes, IMAGE_WIDTH, IMAGE_HEIGHT, IMAGE_PADDING);
-    const [tx, ty, scale] = transform;
+    const options = captureOptions(nodes);
 
     if (pendingRasterisation !== undefined) {
         throw new LunoraError("INTERNAL", "A PNG export is still running");
     }
 
-    const rasterisation = toBlob(viewportElement, {
-        backgroundColor: "#ffffff",
-        height: IMAGE_HEIGHT,
-        style: {
-            transform: `translate(${tx.toString()}px, ${ty.toString()}px) scale(${scale.toString()})`,
-            transformOrigin: "top left",
-            width: `${IMAGE_WIDTH.toString()}px`,
-        },
-        width: IMAGE_WIDTH,
-    });
+    const rasterisation = toBlob(viewportElement, options);
     const release = (): void => {
         pendingRasterisation = undefined;
     };
@@ -155,17 +163,7 @@ const exportDiagramAsPng = async (viewportElement: HTMLElement, nodes: Node[], f
         throw new LunoraError("INTERNAL", "html-to-image produced no blob");
     }
 
-    // eslint-disable-next-line n/no-unsupported-features/node-builtins -- browser-only file download; this file is studio-side only
-    const url = globalThis.URL.createObjectURL(blob);
-
-    triggerDownload(url, filename);
-    // Defer revocation off the click's synchronous turn — same reason as the JSON
-    // path above: some browsers fetch blob: URLs asynchronously after the anchor
-    // click returns, so revoking in the same tick can abort the download.
-    globalThis.setTimeout(() => {
-        // eslint-disable-next-line n/no-unsupported-features/node-builtins -- browser-only; pairs with createObjectURL above
-        globalThis.URL.revokeObjectURL(url);
-    }, 0);
+    downloadBlob(blob, filename);
 };
 
 /**
@@ -175,19 +173,7 @@ const exportDiagramAsPng = async (viewportElement: HTMLElement, nodes: Node[], f
  * @param filename Suggested filename (default `schema-diagram.svg`).
  */
 const exportDiagramAsSvg = async (viewportElement: HTMLElement, nodes: Node[], filename = "schema-diagram.svg"): Promise<void> => {
-    const { transform } = viewportForExport(nodes, IMAGE_WIDTH, IMAGE_HEIGHT, IMAGE_PADDING);
-    const [tx, ty, scale] = transform;
-
-    const svgDataUrl = await toSvg(viewportElement, {
-        backgroundColor: "#ffffff",
-        height: IMAGE_HEIGHT,
-        style: {
-            transform: `translate(${tx.toString()}px, ${ty.toString()}px) scale(${scale.toString()})`,
-            transformOrigin: "top left",
-            width: `${IMAGE_WIDTH.toString()}px`,
-        },
-        width: IMAGE_WIDTH,
-    });
+    const svgDataUrl = await toSvg(viewportElement, captureOptions(nodes));
 
     triggerDownload(svgDataUrl, filename);
 };

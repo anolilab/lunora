@@ -76,7 +76,7 @@ const serializeTransform = (transform: TransformOptions): string =>
         .join(",");
 
 /** Percent-encode a source path segment-by-segment, leaving `/` separators intact. */
-const encodeKey = (key: string): string =>
+export const encodeKey = (key: string): string =>
     key
         .split("/")
         .map((segment) => encodeURIComponent(segment))

@@ -69,7 +69,6 @@ interface ApiOperation {
     /** The full request-body JSON schema (the RPC envelope for an RPC op), used for code samples. */
     requestSchema?: SchemaNode;
     responses: ApiResponse[];
-    summary: string;
     tags: string[];
     title: string;
 }
@@ -145,7 +144,6 @@ const flattenOperation = (pathKey: string, httpPath: string, method: string, ope
         parameters,
         requestSchema,
         responses: buildResponses(operation, document),
-        summary: operation.summary ?? operationId,
         tags: operation.tags ?? [],
         title: operation.summary ?? operationId,
     };

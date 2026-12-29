@@ -2,14 +2,7 @@ import type { Telemetry } from "ai";
 import { describe, expect, it, vi } from "vitest";
 
 import { combineTelemetry } from "../../src/telemetry/combine";
-
-/**
- * The ai@7 `Telemetry` event shapes are broad and churn across patch releases;
- * these tests intentionally pass minimal fixtures to exercise the fan-out and
- * isolation behaviour. `evt` widens a fixture to the callback's event type
- * without fabricating (and then having to maintain) every unrelated field.
- */
-const evt = (fixture: Record<string, unknown>): never => fixture as unknown as never;
+import { evt } from "./model-fixtures";
 
 /** A tool-execution wrapper that brackets `execute` with named markers. */
 const bracketTool = (order: string[], label: string): Telemetry => {

@@ -41,11 +41,7 @@ const FNV1A_PRIME = 0x01_00_01_93;
  *
  * Iterates UTF-16 code UNITS (`charCodeAt`), which is what
  * `@lunora/client`'s `hashToken` and the Dart SDK's `_hashToken` do — the three
- * are the same digest and must stay byte-for-byte identical. The earlier
- * `codePointAt`-per-index walk folded an astral character TWICE (its full code
- * point at the first index, then its trailing low surrogate at the second), so
- * `fnv1aHex("😀")` produced `0faeabcd` where every other implementation of the
- * algorithm produces `cb31c4b8`.
+ * are the same digest and must stay byte-for-byte identical.
  *
  * `offset` exists only so `shared/content-digest.ts` can run the same hash under
  * a second basis and concatenate the two. It is not a salt — FNV-1a is unkeyed,
@@ -70,14 +66,7 @@ const hex4 = (limb: number): string => limb.toString(16).padStart(4, "0");
 /**
  * FNV-1a (64-bit) digest of `input`, as 16 lowercase hex digits.
  *
- * Iterates UTF-16 code UNITS (`charCodeAt`), like {@link fnv1aHex}. It used to
- * walk `codePointAt` PER INDEX, which is neither units nor points: an astral
- * character was folded twice — its whole code point at the first index, then its
- * trailing low surrogate at the second — the exact defect the 32-bit digest
- * above records having fixed. Two digests in one file may not disagree about
- * what they iterate, and there is no cross-language port of this one to hold to
- * the old answer. Digests of BMP-only input (every ASCII, Latin or CJK key) are
- * unchanged; one containing an emoji is not.
+ * Iterates UTF-16 code UNITS (`charCodeAt`), like {@link fnv1aHex}.
  *
  * The hash state is held as four 16-bit limbs in plain `number`s rather than a
  * `BigInt`. BigInt allocates a heap object per operation, and this runs once per
@@ -133,4 +122,23 @@ const fnv1a64Hex = (input: string): string => {
     /* eslint-enable no-bitwise */
 };
 
-export { FNV1A_OFFSET_BASIS, FNV1A_PRIME, fnv1a64Hex, fnv1aHex };
+/**
+ * The `"hash"` mask strategy for one cell, shared by the server's mask middleware
+ * and the studio preview so both produce the same token. `null`/`undefined` pass
+ * through; a `bigint` is hashed over its decimal form (`JSON.stringify` throws on
+ * one); anything else over its string or JSON form. A value `JSON.stringify`
+ * cannot serialise throws, and the callers fail closed on that.
+ */
+const hashMaskedValue = (value: unknown): unknown => {
+    if (value === null || value === undefined) {
+        return value;
+    }
+
+    if (typeof value === "bigint") {
+        return fnv1aHex(value.toString());
+    }
+
+    return fnv1aHex(typeof value === "string" ? value : JSON.stringify(value));
+};
+
+export { FNV1A_OFFSET_BASIS, FNV1A_PRIME, fnv1a64Hex, fnv1aHex, hashMaskedValue };

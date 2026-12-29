@@ -105,12 +105,6 @@ const createUsernameAvailabilityController = (context: ControllerContext, option
                     return;
                 }
 
-                if (typeof setTimeout !== "function") {
-                    void ask(trimmed);
-
-                    return;
-                }
-
                 timer = setTimeout(() => {
                     void ask(trimmed);
                 }, debounceMs);

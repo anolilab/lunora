@@ -19,32 +19,39 @@ const Host = () => {
     return <DataBrowser editable onSelectTable={setTable} tableParam={table} />;
 };
 
+/** Open `messages` on the root shard and wait for its row, returning the mock. */
+const openMessages = async () => {
+    const mock = createMockClient({
+        query: (reference, _args, options): unknown => {
+            if (reference === ADMIN_FUNCTIONS.listTables) {
+                return [{ name: "messages", rowCount: 1 }];
+            }
+
+            const rows = ROWS[(options as { shardKey?: string } | undefined)?.shardKey ?? ""] ?? [];
+
+            return { columns: ["__id__", "text"], rows, total: rows.length };
+        },
+    });
+
+    render(
+        <LunoraProvider client={mock.asClient}>
+            <Host />
+        </LunoraProvider>,
+    );
+
+    fireEvent.click(await screen.findByTestId("db-table-messages"));
+    await waitFor(() => {
+        expect(screen.getByTestId("db-cell-cfg-text").textContent).toBe("root-value");
+    });
+
+    return mock;
+};
+
 describe("data browser — manual shard switch", () => {
     it("drops edits staged on the previous shard instead of committing them to the new one", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient({
-            query: (reference, _args, options): unknown => {
-                if (reference === ADMIN_FUNCTIONS.listTables) {
-                    return [{ name: "messages", rowCount: 1 }];
-                }
-
-                const rows = ROWS[(options as { shardKey?: string } | undefined)?.shardKey ?? ""] ?? [];
-
-                return { columns: ["__id__", "text"], rows, total: rows.length };
-            },
-        });
-
-        render(
-            <LunoraProvider client={mock.asClient}>
-                <Host />
-            </LunoraProvider>,
-        );
-
-        fireEvent.click(await screen.findByTestId("db-table-messages"));
-        await waitFor(() => {
-            expect(screen.getByTestId("db-cell-cfg-text").textContent).toBe("root-value");
-        });
+        const mock = await openMessages();
 
         // Stage an edit on the ROOT shard's row.
         fireEvent.doubleClick(screen.getByTestId("db-cell-cfg-text"));
@@ -72,28 +79,7 @@ describe("data browser — manual shard switch", () => {
     it("drops an edit staged on the old shard's rows inside the shard-input debounce window", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient({
-            query: (reference, _args, options): unknown => {
-                if (reference === ADMIN_FUNCTIONS.listTables) {
-                    return [{ name: "messages", rowCount: 1 }];
-                }
-
-                const rows = ROWS[(options as { shardKey?: string } | undefined)?.shardKey ?? ""] ?? [];
-
-                return { columns: ["__id__", "text"], rows, total: rows.length };
-            },
-        });
-
-        render(
-            <LunoraProvider client={mock.asClient}>
-                <Host />
-            </LunoraProvider>,
-        );
-
-        fireEvent.click(await screen.findByTestId("db-table-messages"));
-        await waitFor(() => {
-            expect(screen.getByTestId("db-cell-cfg-text").textContent).toBe("root-value");
-        });
+        const mock = await openMessages();
 
         // Retype the shard box FIRST: the grid still shows the root shard's rows
         // until the input settles (~400ms), and the operator edits one of them.

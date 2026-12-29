@@ -1,5 +1,6 @@
+import { quoteIdentifier } from "../../../shared/quote-identifier";
 import type { BackfillExecutor, DuplicateRow } from "./canonical-email";
-import { authCanonicalEmailColumn, BACKFILL_STATE_TABLE, canonicalEmail, duplicateRows, MAX_REPORTED_DUPLICATES, quote } from "./canonical-email";
+import { authCanonicalEmailColumn, BACKFILL_STATE_TABLE, canonicalEmail, duplicateRows, MAX_REPORTED_DUPLICATES } from "./canonical-email";
 import type { LunoraAuthOptions } from "./create-auth";
 import { resolveAuthOptions } from "./create-auth";
 import { invitationEmailColumns } from "./invitation-email-backfill";
@@ -38,7 +39,7 @@ const hasSavedPosition = async (executor: BackfillExecutor, name: string): Promi
         return false;
     }
 
-    const rows = await executor.all(`SELECT 1 FROM ${quote(BACKFILL_STATE_TABLE)} WHERE "name" = ?`, [name]);
+    const rows = await executor.all(`SELECT 1 FROM ${quoteIdentifier(BACKFILL_STATE_TABLE)} WHERE "name" = ?`, [name]);
 
     return rows.length > 0;
 };
@@ -68,13 +69,14 @@ const authBackfillStatus = async (executor: BackfillExecutor, options: LunoraAut
     const status: AuthBackfillStatus = {};
 
     if (column !== undefined) {
-        const table = quote(column.table);
-        const canonical = quote(column.canonical);
+        const table = quoteIdentifier(column.table);
+        const canonical = quoteIdentifier(column.canonical);
         const [counted] = await executor.all(`SELECT count(*) AS "unfilled" FROM ${table} WHERE ${canonical} IS NULL`, []);
         const unfilled = Number(counted?.["unfilled"] ?? 0);
-        const rows = await executor.all(`SELECT "id", ${quote(column.email)} AS "email" FROM ${table} WHERE ${canonical} IS NULL ORDER BY rowid LIMIT ?`, [
-            MAX_REPORTED_DUPLICATES,
-        ]);
+        const rows = await executor.all(
+            `SELECT "id", ${quoteIdentifier(column.email)} AS "email" FROM ${table} WHERE ${canonical} IS NULL ORDER BY rowid LIMIT ?`,
+            [MAX_REPORTED_DUPLICATES],
+        );
         const unfilledRows = rows
             .filter((row) => typeof row["email"] === "string")
             .map((row) => {

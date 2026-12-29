@@ -16,7 +16,7 @@ import { LunoraError } from "@lunora/errors";
 import { parse } from "csv-parse";
 
 import type { Logger } from "../../../util/logger";
-import { readAuthDump } from "./auth";
+import readAuthDump from "./auth";
 import type { DumpFile } from "./dump-directory";
 import { listDumpFiles, readDumpFiles } from "./dump-directory";
 import type { ImportSourceMapping, TableMapping } from "./mapping";
@@ -85,10 +85,6 @@ const listSupabaseTables = async (directory: string, mapping: ImportSourceMappin
         {
             authFiles: authFilesFor(mapping),
             emptyMessage: "holds no .csv files — export each table with `COPY <table> TO STDOUT WITH CSV HEADER` first",
-            // The `auth.` schema is excluded by SHAPE, not just by what the
-            // mapping names: the mapping is optional, and keying the exclusion off
-            // it meant a dump imported without one sent every credential column
-            // over the wire as an ordinary row.
             matches: (name) => name.toLowerCase().endsWith(".csv") && !name.toLowerCase().startsWith(AUTH_SCHEMA_PREFIX),
             tableNameOf: (name) => basename(name, ".csv"),
         },
@@ -157,16 +153,10 @@ const toDocument = (row: Record<string, string | null>, tableMapping: TableMappi
     return document;
 };
 
-/**
- * Decode one table's CSV into documents.
- *
- * `cast` distinguishes NULL from the empty string the way Postgres CSV does: an
- * unquoted* empty field is NULL, a quoted `""` is a genuine empty string.
- * Collapsing the two would turn every empty text column into a null.
- */
+/** Decode one table's CSV into documents. */
 const readSupabaseTable = async function* (dumpFile: DumpFile, mapping: ImportSourceMapping | undefined): AsyncGenerator<Record<string, unknown>> {
     const tableMapping = mapping?.tables?.[dumpFile.table];
-    const parser = createReadStream(dumpFile.file).pipe(parse({ cast: castPostgresCsv, columns: true, relaxColumnCountLess: false, skipEmptyLines: true }));
+    const parser = createReadStream(dumpFile.file).pipe(parse({ cast: castPostgresCsv, columns: true, skipEmptyLines: true }));
     let lineNumber = 0;
 
     const iterator = parser[Symbol.asyncIterator]();

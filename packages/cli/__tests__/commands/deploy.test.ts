@@ -22,25 +22,14 @@ import type { Logger } from "../../src/util/logger";
 import type { RecordedSpawn, Spawner } from "../../src/util/spawn";
 import { createRecordingSpawner } from "../../src/util/spawn";
 
-// A pass-through wrapper around the real `runCodegen` — every existing test in
-// this file runs the genuine codegen pass unmodified. Only the platform-
-// diagnostics / advisory gate tests below override a single call's result (via
-// `mockImplementationOnce`, layered on the REAL result so the rest of the
-// deploy pipeline still gets a valid `CodegenResult`) to exercise a diagnostic
-// shape the shipped `cloudflare` capability matrix can never actually produce
-// (it rates every feature `native`/`emulated`, never `unsupported`).
+// `runCodegen` runs for real. The advisory-gate tests override single calls with a diagnostic the `cloudflare`
+// capability matrix never produces, since it rates no feature `unsupported`.
 // eslint-disable-next-line vitest/prefer-import-in-mock -- `vi.mock(import("@lunora/codegen"), ...)` type-checks the mock's shape against the module's `default`-bearing type, which this partial re-export doesn't satisfy
 vi.mock("@lunora/codegen", async (importOriginal) => {
     const actual = await importOriginal<typeof import("@lunora/codegen")>();
 
     return { ...actual, runCodegen: vi.fn<typeof actual.runCodegen>(actual.runCodegen) };
 });
-
-// Keep the deploy suite hermetic: the deploy-time missing-secret gate lists the
-// target's remote secrets via `wrangler secret list`, which would shell out to a
-// real wrangler. Stub it to "can't determine" (ok: false) so the gate is a no-op
-// and the deploy proceeds, exactly as before the gate existed. Cases that
-// exercise the gate inject their own lister.
 
 /**
  * The fixture schema has a `.shardBy()` table, so codegen writes a shard registry and the
@@ -189,6 +178,31 @@ const silentLogger = (): { errors: string[]; infos: string[]; logger: Logger; su
 
 let workdir: string;
 
+/** A container built by Railpack from `./services/worker`; the caller decides whether that directory exists. */
+const writeRailpackContainer = (): void => {
+    writeFileSync(
+        join(workdir, "lunora", "containers.ts"),
+        `import { defineContainer } from "@lunora/container";
+export const worker = defineContainer({ image: { build: "./services/worker" } });
+`,
+        "utf8",
+    );
+};
+
+/** A Cloudflare API with no Hyperdrive config yet: lists none, and records each create. */
+const hyperdriveApi = () => {
+    const posts: string[] = [];
+    const fetchStub = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+        if (init?.method === "POST") {
+            posts.push(init.body as string);
+        }
+
+        return Response.json({ errors: [], result: init?.method === "POST" ? { id: "created-id" } : [], success: true });
+    });
+
+    return { fetchStub, posts };
+};
+
 describe("lunora deploy", () => {
     beforeEach(() => {
         workdir = mkdtempSync(join(tmpdir(), "lunora-cli-deploy-"));
@@ -241,9 +255,7 @@ describe("lunora deploy", () => {
 
                 const result = await runDeployCommand({ cwd: workdir, logger, secretLister: noRemoteSecrets, spawner });
 
-                // Deploy used to read only the `--target` flag, so a typo in the
-                // committed config failed `codegen`/`prepare`/`dev` and shipped
-                // fine from here — the one command where the fallback matters.
+                // The committed config is checked too, not only the `--target` flag.
                 expect(result.code).toBe(EXIT_CODE.USAGE);
                 expect(result.error).toMatch(/unknown deploy target "clouflare"/);
 
@@ -833,9 +845,7 @@ describe("lunora deploy", () => {
                     vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
                     vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
 
-                    const fetchStub = vi.fn<typeof globalThis.fetch>(async (_url, init) =>
-                        Response.json({ errors: [], result: init?.method === "POST" ? { id: "created-id" } : [], success: true }),
-                    );
+                    const { fetchStub } = hyperdriveApi();
 
                     vi.stubGlobal("fetch", fetchStub);
 
@@ -949,9 +959,7 @@ describe("lunora deploy", () => {
                     vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
                     vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
 
-                    const fetchStub = vi.fn<typeof globalThis.fetch>(async (_url, init) =>
-                        Response.json({ errors: [], result: init?.method === "POST" ? { id: "created-id" } : [], success: true }),
-                    );
+                    const { fetchStub } = hyperdriveApi();
 
                     vi.stubGlobal("fetch", fetchStub);
 
@@ -1015,12 +1023,7 @@ describe("lunora deploy", () => {
                     vi.stubEnv("LUNORA_HYPERDRIVE_URL", "postgres://u:p@h/db");
                     vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
                     vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
-                    vi.stubGlobal(
-                        "fetch",
-                        vi.fn<typeof globalThis.fetch>(async (_url, init) =>
-                            Response.json({ errors: [], result: init?.method === "POST" ? { id: "created-id" } : [], success: true }),
-                        ),
-                    );
+                    vi.stubGlobal("fetch", hyperdriveApi().fetchStub);
 
                     const { spawner } = createRecordingSpawner();
                     const { logger } = silentLogger();
@@ -1061,9 +1064,7 @@ describe("lunora deploy", () => {
                     vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
                     vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
 
-                    const fetchStub = vi.fn<typeof globalThis.fetch>(async (_url, init) =>
-                        Response.json({ errors: [], result: init?.method === "POST" ? { id: "created-id" } : [], success: true }),
-                    );
+                    const { fetchStub } = hyperdriveApi();
 
                     vi.stubGlobal("fetch", fetchStub);
 
@@ -1190,18 +1191,6 @@ describe("lunora deploy", () => {
                     }),
                     "utf8",
                 );
-            };
-            const hyperdriveApi = () => {
-                const posts: string[] = [];
-                const fetchStub = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
-                    if (init?.method === "POST") {
-                        posts.push(init.body as string);
-                    }
-
-                    return Response.json({ errors: [], result: init?.method === "POST" ? { id: "created-id" } : [], success: true });
-                });
-
-                return { fetchStub, posts };
             };
 
             afterEach(() => {
@@ -1577,13 +1566,7 @@ describe("lunora deploy", () => {
             expect.assertions(3);
 
             writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER, "utf8");
-            writeFileSync(
-                join(workdir, "lunora", "containers.ts"),
-                `import { defineContainer } from "@lunora/container";
-export const worker = defineContainer({ image: { build: "./services/worker" } });
-`,
-                "utf8",
-            );
+            writeRailpackContainer();
             mkdirSync(join(workdir, "services", "worker"), { recursive: true });
 
             const { calls, spawner } = createRecordingSpawner();
@@ -1608,13 +1591,7 @@ export const worker = defineContainer({ image: { build: "./services/worker" } })
             expect.assertions(2);
 
             writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER, "utf8");
-            writeFileSync(
-                join(workdir, "lunora", "containers.ts"),
-                `import { defineContainer } from "@lunora/container";
-export const worker = defineContainer({ image: { build: "./services/worker" } });
-`,
-                "utf8",
-            );
+            writeRailpackContainer();
             mkdirSync(join(workdir, "services", "worker"), { recursive: true });
 
             const { calls, spawner } = createRecordingSpawner();
@@ -1642,13 +1619,7 @@ export const worker = defineContainer({ image: { build: "./services/worker" } })
             expect.assertions(2);
 
             writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER, "utf8");
-            writeFileSync(
-                join(workdir, "lunora", "containers.ts"),
-                `import { defineContainer } from "@lunora/container";
-export const worker = defineContainer({ image: { build: "./services/worker" } });
-`,
-                "utf8",
-            );
+            writeRailpackContainer();
             mkdirSync(join(workdir, "services", "worker"), { recursive: true });
 
             const { calls, spawner } = createRecordingSpawner();
@@ -1671,13 +1642,7 @@ export const worker = defineContainer({ image: { build: "./services/worker" } })
             expect.assertions(3);
 
             writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER, "utf8");
-            writeFileSync(
-                join(workdir, "lunora", "containers.ts"),
-                `import { defineContainer } from "@lunora/container";
-export const worker = defineContainer({ image: { build: "./services/worker" } });
-`,
-                "utf8",
-            );
+            writeRailpackContainer();
             // NOTE: ./services/worker is deliberately NOT created.
 
             const { calls, spawner } = createRecordingSpawner();
@@ -1819,10 +1784,7 @@ export const agentComputer = defineContainer({ schedulingPolicy: "durable_object
             it("blocks --env production when the SHARD binding exists only at the top level (env.production has none)", async () => {
                 expect.assertions(3);
 
-                // Top-level-only bindings, `env.production` declares nothing —
-                // the exact shape a `deploy --env production` gate used to wave
-                // through despite wrangler deploying with NO bindings at all for
-                // that environment (durable_objects is non-inheritable).
+                // `durable_objects` is non-inheritable: an `env.production` declaring nothing deploys with no bindings at all.
                 writeFileSync(
                     join(workdir, "wrangler.jsonc"),
                     `{
@@ -1861,12 +1823,8 @@ export const agentComputer = defineContainer({ schedulingPolicy: "durable_object
                 expect(result.code).toBe(0);
             });
 
-            // `vars`, `d1_databases` and `containers` are all non-inheritable in
-            // wrangler: `deploy --env <name>` uses the env block's value and
-            // ignores the top level. The three read-only preflights used to read
-            // the TOP LEVEL regardless of `--env`, so an env-scoped placeholder /
-            // loopback origin shipped silently, and the reverse layout (real
-            // values in the env block, dev values at the top) was falsely blocked.
+            // `vars`, `d1_databases` and `containers` are non-inheritable in wrangler: `deploy --env <name>` uses the
+            // env block and ignores the top level, so the read-only preflights must do the same.
             it("blocks a placeholder database_id declared only in env.production", async () => {
                 expect.assertions(2);
 
@@ -1938,10 +1896,7 @@ export const agentComputer = defineContainer({ schedulingPolicy: "durable_object
             it("blocks a localhost var the old name allowlist did not cover", async () => {
                 expect.assertions(3);
 
-                // The gate used to be a list of names (`LUNORA_ORIGIN_URL`, `AUTH_URL`).
-                // Neither of these is on it, and both shipped a localhost default from a
-                // registry item — so the check has to key on the VALUE being loopback,
-                // not on recognising the variable.
+                // The check keys on the VALUE being loopback, not on recognising the variable name.
                 writeFileSync(
                     join(workdir, "wrangler.jsonc"),
                     `{
@@ -1977,11 +1932,7 @@ export const agentComputer = defineContainer({ schedulingPolicy: "durable_object
             it("blocks a loopback address outside 127.0.0.1, and only a real one", async () => {
                 expect.assertions(4);
 
-                // The whole 127.0.0.0/8 block is loopback, so a deployed Worker cannot
-                // reach 127.0.0.2 either — the gate keyed on the literal `127.0.0.1` and
-                // let the rest of the range through. `127.example.com` is the other half
-                // of the invariant: a dotted quad is an address, a "127."-prefixed NAME is
-                // a routable host and blocking it would be a false alarm.
+                // All of 127.0.0.0/8 is loopback, but a "127."-prefixed NAME such as `127.example.com` is a routable host.
                 writeFileSync(
                     join(workdir, "wrangler.jsonc"),
                     `{
@@ -2052,10 +2003,7 @@ export const agentComputer = defineContainer({ schedulingPolicy: "durable_object
             it("blocks the deploy when the entry does not export a declared class", async () => {
                 expect.assertions(2);
 
-                // wrangler refuses to bundle this Worker, so shipping it can only
-                // fail — the validator now parses the entry rather than scanning
-                // it, which is what makes the finding certain enough to block on
-                // the one command that ships.
+                // wrangler refuses to bundle this Worker. The validator parses the entry, so the finding is certain enough to block.
                 writeFileSync(
                     join(workdir, "wrangler.jsonc"),
                     `{
@@ -2203,22 +2151,6 @@ export const agentComputer = defineContainer({ schedulingPolicy: "durable_object
             expect(calls.at(-1)?.descriptor.command).toBe("celld");
         });
 
-        it("proceeds when D1 binding has a real database_id (not the placeholder)", async () => {
-            expect.assertions(3);
-
-            // Wrangler already has all bindings, including a real D1 database_id.
-            writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER, "utf8");
-
-            const { calls, spawner } = createRecordingSpawner();
-            const { logger } = silentLogger();
-
-            const result = await runDeployCommand({ cwd: workdir, secretLister: noRemoteSecrets, logger, spawner });
-
-            expect(result.code).toBe(0);
-            expect(calls).toHaveLength(1);
-            expect(result.error).toBeUndefined();
-        });
-
         it("aborts when wrangler has a problem inference cannot fix", async () => {
             expect.assertions(3);
 
@@ -2362,10 +2294,8 @@ export const agentComputer = defineContainer({ schedulingPolicy: "durable_object
         it("clears a cron it generated but keeps the entry the user hand-wrote", async () => {
             expect.assertions(3);
 
-            // `backupCron` and `createWorker({ crons })` are documented as needing a
-            // hand-written `triggers.crons` entry and are invisible to codegen, so a
-            // deploy that replaced the array wholesale silently stopped the nightly
-            // backup of every app that followed the docs.
+            // `backupCron` and `createWorker({ crons })` need a hand-written `triggers.crons` entry that codegen cannot
+            // see, so a deploy must not replace the array wholesale.
             writeFileSync(
                 join(workdir, "wrangler.jsonc"),
                 VALID_WRANGLER.replace('"d1_databases"', '"triggers": { "crons": ["0 0 * * *"] },\n    "d1_databases"'),
@@ -3567,22 +3497,29 @@ export const backfillNames = defineMigration({
         });
 
         describe("missing-secret gate", () => {
+            /** An interactive deploy that confirms every prompt, against a target that has only the registry secrets. */
+            const deployInteractive = (options: Partial<Parameters<typeof runDeployCommand>[0]> & { spawner: Spawner }): Promise<DeployCommandResult> =>
+                runDeployCommand({
+                    cwd: workdir,
+                    interactive: true,
+                    logger: silentLogger().logger,
+                    secretConfirm: () => Promise.resolve(true),
+                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
+                    ...options,
+                });
+
             it("mints a missing secret, records it in .dev.vars, and never logs the value", async () => {
-                expect.assertions(6);
+                expect.assertions(7);
 
                 writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER, "utf8");
 
                 const { calls, spawner } = createRecordingSpawner();
                 const { errors, infos, logger, successes } = silentLogger();
 
-                const result = await runDeployCommand({
-                    cwd: workdir,
-                    interactive: true,
+                const result = await deployInteractive({
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
                     // Remote has no secrets → the core LUNORA_ADMIN_TOKEN is missing + mintable,
                     // and .dev.vars has no value for it yet → a fresh value is minted.
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
                     spawner,
                 });
 
@@ -3596,6 +3533,7 @@ export const backfillNames = defineMigration({
                 // `wrangler secret put` is write-only — the ONLY place this value can
                 // still be read back from is the file it was disclosed into.
                 expect(secretPush?.descriptor.input).toMatch(/^[a-f0-9]{64}$/u);
+                expect(calls.some((call) => call.descriptor.args.join(" ").includes("wrangler deploy"))).toBe(true);
 
                 const mintedValue = secretPush?.descriptor.input ?? "";
 
@@ -3615,12 +3553,8 @@ export const backfillNames = defineMigration({
                 const { spawner } = createRecordingSpawner();
                 const { infos, logger } = silentLogger();
 
-                await runDeployCommand({
-                    cwd: workdir,
-                    interactive: true,
+                await deployInteractive({
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
                     spawner,
                 });
 
@@ -3638,13 +3572,9 @@ export const backfillNames = defineMigration({
                 const { spawner } = createRecordingSpawner();
                 const { infos, logger } = silentLogger();
 
-                await runDeployCommand({
-                    cwd: workdir,
+                await deployInteractive({
                     env: "production",
-                    interactive: true,
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
                     spawner,
                 });
 
@@ -3661,12 +3591,8 @@ export const backfillNames = defineMigration({
                 const { spawner } = createRecordingSpawner();
                 const { logger } = silentLogger();
 
-                await runDeployCommand({
-                    cwd: workdir,
-                    interactive: true,
+                await deployInteractive({
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
                     spawner,
                 });
 
@@ -3690,12 +3616,8 @@ export const backfillNames = defineMigration({
                 const { calls, spawner } = createRecordingSpawner();
                 const { logger } = silentLogger();
 
-                const result = await runDeployCommand({
-                    cwd: workdir,
-                    interactive: true,
+                const result = await deployInteractive({
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
                     spawner,
                 });
 
@@ -3718,12 +3640,8 @@ export const backfillNames = defineMigration({
                 const { calls, spawner } = createRecordingSpawner();
                 const { logger } = silentLogger();
 
-                const result = await runDeployCommand({
-                    cwd: workdir,
-                    interactive: true,
+                const result = await deployInteractive({
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
                     spawner,
                 });
 
@@ -3752,12 +3670,8 @@ export const backfillNames = defineMigration({
                 };
                 const { logger } = silentLogger();
 
-                const result = await runDeployCommand({
-                    cwd: workdir,
-                    interactive: true,
+                const result = await deployInteractive({
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
                     spawner,
                 });
 
@@ -3796,12 +3710,8 @@ export const backfillNames = defineMigration({
                 };
                 const { logger, warns } = silentLogger();
 
-                const result = await runDeployCommand({
-                    cwd: workdir,
-                    interactive: true,
+                const result = await deployInteractive({
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
                     spawner,
                 });
 
@@ -3835,11 +3745,8 @@ export const backfillNames = defineMigration({
                 const { calls, spawner } = createRecordingSpawner();
                 const { logger } = silentLogger();
 
-                const result = await runDeployCommand({
-                    cwd: workdir,
-                    interactive: true,
+                const result = await deployInteractive({
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
                     // The bulk request did set the admin token; AUTH_SECRET never reached the target.
                     secretLister: () => Promise.resolve({ names: [...REGISTRY_SECRET_DEPLOYED, "LUNORA_ADMIN_TOKEN"], ok: true }),
                     spawner,
@@ -3867,11 +3774,8 @@ export const backfillNames = defineMigration({
                 const { calls, spawner } = createRecordingSpawner();
                 const { logger } = silentLogger();
 
-                const result = await runDeployCommand({
-                    cwd: workdir,
-                    interactive: true,
+                const result = await deployInteractive({
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
                     // The earlier uncertain push never reached the target, so AUTH_SECRET is re-minted and lands.
                     secretLister: () => Promise.resolve({ names: [...REGISTRY_SECRET_DEPLOYED, "LUNORA_ADMIN_TOKEN"], ok: true }),
                     spawner,
@@ -3911,13 +3815,9 @@ export const backfillNames = defineMigration({
                 const { spawner } = createRecordingSpawner();
                 const { logger } = silentLogger();
 
-                await runDeployCommand({
-                    cwd: workdir,
+                await deployInteractive({
                     discoveryCache,
-                    interactive: true,
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
                     spawner,
                 });
 
@@ -3942,13 +3842,9 @@ export const backfillNames = defineMigration({
                 const { calls, spawner } = createRecordingSpawner();
                 const { logger } = silentLogger();
 
-                const result = await runDeployCommand({
-                    cwd: workdir,
+                const result = await deployInteractive({
                     env: "production",
-                    interactive: true,
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
                     spawner,
                 });
 
@@ -3975,13 +3871,9 @@ export const backfillNames = defineMigration({
                 const { spawner } = createRecordingSpawner();
                 const { logger } = silentLogger();
 
-                const result = await runDeployCommand({
-                    cwd: workdir,
+                const result = await deployInteractive({
                     env: "production",
-                    interactive: true,
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
                     spawner,
                 });
 
@@ -4003,13 +3895,9 @@ export const backfillNames = defineMigration({
                 const { calls, spawner } = createRecordingSpawner();
                 const { errors, logger } = silentLogger();
 
-                const result = await runDeployCommand({
-                    cwd: workdir,
+                const result = await deployInteractive({
                     env: "production",
-                    interactive: true,
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
                     spawner,
                 });
 
@@ -4030,13 +3918,9 @@ export const backfillNames = defineMigration({
                 const { calls, spawner } = createRecordingSpawner();
                 const { errors, logger } = silentLogger();
 
-                const result = await runDeployCommand({
-                    cwd: workdir,
+                const result = await deployInteractive({
                     env: "production",
-                    interactive: true,
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
                     spawner,
                 });
 
@@ -4056,12 +3940,8 @@ export const backfillNames = defineMigration({
                 const { spawner } = createRecordingSpawner();
                 const { logger } = silentLogger();
 
-                const result = await runDeployCommand({
-                    cwd: workdir,
-                    interactive: true,
+                const result = await deployInteractive({
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
                     spawner,
                 });
 
@@ -4082,13 +3962,9 @@ export const backfillNames = defineMigration({
                 const { spawner } = createRecordingSpawner();
                 const { logger } = silentLogger();
 
-                const result = await runDeployCommand({
-                    cwd: workdir,
+                const result = await deployInteractive({
                     env: "production",
-                    interactive: true,
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
                     spawner,
                 });
 
@@ -4102,32 +3978,6 @@ export const backfillNames = defineMigration({
                 expect(patterns.lastIndexOf("!.dev.vars.example")).toBeGreaterThan(patterns.lastIndexOf(".dev.vars.*"));
             });
 
-            it("interactively generates + pushes a missing mintable secret before deploying", async () => {
-                expect.assertions(3);
-
-                writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER, "utf8");
-
-                const { calls, spawner } = createRecordingSpawner();
-                const { logger } = silentLogger();
-
-                const result = await runDeployCommand({
-                    cwd: workdir,
-                    interactive: true,
-                    logger,
-                    secretConfirm: () => Promise.resolve(true),
-                    // Remote has no secrets → the core LUNORA_ADMIN_TOKEN is missing + mintable.
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
-                    spawner,
-                });
-
-                const argv = calls.map((call) => call.descriptor.args.join(" "));
-
-                expect(result.code).toBe(0);
-                // The mintable secret was generated + pushed (via stdin) before the deploy spawn.
-                expect(argv.some((line) => line.includes("wrangler secret put LUNORA_ADMIN_TOKEN"))).toBe(true);
-                expect(argv.some((line) => line.includes("wrangler deploy"))).toBe(true);
-            });
-
             it("records a single key whose `secret put` failed, since the write may still have landed", async () => {
                 expect.assertions(3);
 
@@ -4137,12 +3987,8 @@ export const backfillNames = defineMigration({
                 const { calls, spawner } = createRecordingSpawner(1);
                 const { logger, warns } = silentLogger();
 
-                const result = await runDeployCommand({
-                    cwd: workdir,
-                    interactive: true,
+                const result = await deployInteractive({
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
                     spawner,
                 });
 
@@ -4163,12 +4009,8 @@ export const backfillNames = defineMigration({
                 const { calls, spawner } = createRecordingSpawner(1);
                 const { errors, logger } = silentLogger();
 
-                const result = await runDeployCommand({
-                    cwd: workdir,
-                    interactive: true,
+                const result = await deployInteractive({
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
                     spawner,
                 });
 
@@ -4196,12 +4038,8 @@ export const backfillNames = defineMigration({
                 const { calls, spawner } = createRecordingSpawner();
                 const { logger } = silentLogger();
 
-                const result = await runDeployCommand({
-                    cwd: workdir,
-                    interactive: true,
+                const result = await deployInteractive({
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
                     spawner,
                 });
 
@@ -4246,13 +4084,7 @@ export const backfillNames = defineMigration({
                 expect.assertions(3);
 
                 writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER, "utf8");
-                writeFileSync(
-                    join(workdir, "lunora", "containers.ts"),
-                    `import { defineContainer } from "@lunora/container";
-export const worker = defineContainer({ image: { build: "./services/worker" } });
-`,
-                    "utf8",
-                );
+                writeRailpackContainer();
                 mkdirSync(join(workdir, "services", "worker"), { recursive: true });
 
                 const { calls, spawner } = createRecordingSpawner();
@@ -4418,13 +4250,10 @@ export default defineNotify({ fcm: ${fcmValue}, webPush: (env) => webPushFromEnv
                 const { logger } = silentLogger();
                 const confirm = vi.fn<(message: string) => Promise<boolean>>(() => Promise.resolve(true));
 
-                const result = await runDeployCommand({
-                    cwd: workdir,
+                const result = await deployInteractive({
                     env: "example",
-                    interactive: true,
                     logger,
                     secretConfirm: confirm,
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
                     spawner,
                 });
 
@@ -4460,12 +4289,8 @@ export default defineNotify({ fcm: ${fcmValue}, webPush: (env) => webPushFromEnv
                 };
                 const { logger } = silentLogger();
 
-                const result = await runDeployCommand({
-                    cwd: workdir,
-                    interactive: true,
+                const result = await deployInteractive({
                     logger,
-                    secretConfirm: () => Promise.resolve(true),
-                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
                     spawner,
                 });
                 const bulkBody = JSON.parse(calls.find((call) => call.descriptor.args.includes("bulk"))?.descriptor.input ?? "{}") as Record<string, string>;

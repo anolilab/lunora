@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { AdminSubscriptionRow } from "../../src/core/admin-subscriptions";
 import { selectSubscriptions, subscriptionsSubtitle, subscriptionStateOptions, subscriptionTotals, withPastDueFirst } from "../../src/core/admin-subscriptions";
-import type { AdminUserRow, AdminUsersClient, AuthClientResult } from "../../src/core/admin-users";
+import type { AdminUserRow, AuthClientResult } from "../../src/core/admin-users";
 import {
     adminUsersPage,
     createAdminUsersController,
@@ -15,6 +15,7 @@ import {
 } from "../../src/core/admin-users";
 import type { Plan } from "../../src/core/billing";
 import type { OrganizationRow } from "../../src/core/types";
+import { adminClient as createClient, PLANS } from "../cards.fixtures";
 
 const NOW = Date.UTC(2026, 9, 28, 12, 0, 0);
 const HOUR = 3_600_000;
@@ -39,20 +40,6 @@ const deferred = <T>(): { promise: Promise<T>; resolve: (value: T) => void } => 
     });
 
     return { promise, resolve: settle };
-};
-
-const createClient = (users: ReadonlyArray<AdminUserRow> = []) => {
-    return {
-        banUser: vi.fn<AdminUsersClient["banUser"]>(async () => ok({})),
-        impersonateUser: vi.fn<AdminUsersClient["impersonateUser"]>(async () => ok({})),
-        listUsers: vi.fn<AdminUsersClient["listUsers"]>(async ({ query }) => {
-            const from = query.offset ?? 0;
-
-            return ok({ total: users.length, users: users.slice(from, from + query.limit) });
-        }),
-        stopImpersonating: vi.fn<AdminUsersClient["stopImpersonating"]>(async () => ok({})),
-        unbanUser: vi.fn<AdminUsersClient["unbanUser"]>(async () => ok({})),
-    };
 };
 
 describe("isSuspended", () => {
@@ -402,11 +389,6 @@ describe("impersonation", () => {
 });
 
 describe("selectSubscriptions", () => {
-    const plans: Plan[] = [
-        { blurb: "", currency: "USD", features: [], id: "free", name: "Free", priceMinor: 0 },
-        { blurb: "", currency: "USD", features: [], id: "pro", name: "Pro", priceId: "price_pro", priceMinor: 2900 },
-    ];
-
     const organization = (organizationId: string, name: string, slug: string): OrganizationRow => {
         return { _creationTime: NOW, _id: `o-${organizationId}`, name, organizationId, plan: "free", seats: 1, slug, status: "active", updatedAt: NOW };
     };
@@ -432,7 +414,7 @@ describe("selectSubscriptions", () => {
     const organizations = [organization("org-a", "Acme", "acme"), organization("org-b", "Beta", "beta-labs"), organization("org-z", "Zeta", "zeta")];
 
     it("names the organisation and plan, and puts dunning tenants first", () => {
-        expect(selectSubscriptions(subscriptions, organizations, plans).map(({ organization: name, plan, state }) => `${name}:${plan}:${state}`)).toStrictEqual(
+        expect(selectSubscriptions(subscriptions, organizations, PLANS).map(({ organization: name, plan, state }) => `${name}:${plan}:${state}`)).toStrictEqual(
             ["Acme:Pro:past_due", "Beta:Pro:active", "Zeta:Pro:active", "org-gone:price_legacy:canceled"],
         );
     });
@@ -440,7 +422,7 @@ describe("selectSubscriptions", () => {
     it("names a multi-item subscription by its primary price, whatever the catalog's order", () => {
         const catalog: Plan[] = [
             { blurb: "", currency: "USD", features: [], id: "seats", name: "Extra seats", priceId: "price_seats", priceMinor: 500 },
-            ...plans,
+            ...PLANS,
         ];
         const row = subscription({ priceId: "price_pro", priceIds: ["price_pro", "price_seats"], referenceId: "org-a" });
 
@@ -448,14 +430,14 @@ describe("selectSubscriptions", () => {
     });
 
     it("names the plan a past-due subscription bills, which currentPlan would not", () => {
-        expect(selectSubscriptions(subscriptions, organizations, plans, { search: "acme", state: "all" })[0]?.plan).toBe("Pro");
+        expect(selectSubscriptions(subscriptions, organizations, PLANS, { search: "acme", state: "all" })[0]?.plan).toBe("Pro");
     });
 
     it("filters by state and by organisation name or slug", () => {
-        expect(selectSubscriptions(subscriptions, organizations, plans, { search: "", state: "canceled" }).map((row) => row.organization)).toStrictEqual([
+        expect(selectSubscriptions(subscriptions, organizations, PLANS, { search: "", state: "canceled" }).map((row) => row.organization)).toStrictEqual([
             "org-gone",
         ]);
-        expect(selectSubscriptions(subscriptions, organizations, plans, { search: "LABS", state: "all" }).map((row) => row.organization)).toStrictEqual([
+        expect(selectSubscriptions(subscriptions, organizations, PLANS, { search: "LABS", state: "all" }).map((row) => row.organization)).toStrictEqual([
             "Beta",
         ]);
     });
@@ -468,7 +450,7 @@ describe("selectSubscriptions", () => {
             subscription({ currentPeriodEnd: end, referenceId: "org-z", state: "canceled" }),
         ];
 
-        expect(selectSubscriptions(rows, organizations, plans).map((row) => row.renewal)).toStrictEqual(["Renews 2026-11-28", "Ends 2026-11-28", "—"]);
+        expect(selectSubscriptions(rows, organizations, PLANS).map((row) => row.renewal)).toStrictEqual(["Renews 2026-11-28", "Ends 2026-11-28", "—"]);
     });
 
     it("totals the paying and the past-due, and offers only the states present", () => {
@@ -481,11 +463,11 @@ describe("selectSubscriptions", () => {
             subscription({ providerSubscriptionId: "sub_1", referenceId: "org-a" }),
             subscription({ provider: "polar", providerSubscriptionId: "sub_1", referenceId: "org-b" }),
         ];
-        const listed = selectSubscriptions(rows, organizations, plans);
+        const listed = selectSubscriptions(rows, organizations, PLANS);
 
         expect(new Set(listed.map((row) => row.key))).toStrictEqual(new Set(["polar:sub_1", "stripe:sub_1"]));
         expect(listed.map((row) => row.id)).toStrictEqual(["sub_1", "sub_1"]);
-        expect(selectSubscriptions(rows, organizations, plans, { search: "SUB_1", state: "all" })).toHaveLength(2);
+        expect(selectSubscriptions(rows, organizations, PLANS, { search: "SUB_1", state: "all" })).toHaveLength(2);
     });
 
     it("lists every past-due subscription first, once, whatever page it is on", () => {

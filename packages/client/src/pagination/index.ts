@@ -1,13 +1,9 @@
 /**
  * `@lunora/client/pagination` — the framework-agnostic pagination state machine
- * shared by every Lunora UI adapter (React, Vue, Svelte, Solid).
- *
- * Owns cursor tracking, page-size rebalancing (split/join), `initialPages`,
- * `rebalance`, and the shared types (`Page`, `PaginationResult`,
- * `PaginationStatus`, `PaginatedCoreResult`). Nothing here imports a UI
- * framework — each adapter wires the pure functions into its own reactive
- * primitives.
+ * shared by every Lunora UI adapter. Nothing here imports a UI framework: each
+ * adapter wires the pure functions into its own reactive primitives.
  */
+import { stableWireKey } from "@lunora/wire";
 
 /** Grow factor: a bounded page is split when it exceeds this multiple of its target size. */
 const SPLIT_FACTOR = 2;
@@ -191,7 +187,7 @@ const applyLoadMore = (pages: Page[], cursor: null | string | undefined, numberI
 /**
  * What a feed does with one page's failure.
  *
- * - `surface` — report it (the `error` value and `onError`), as before.
+ * - `surface` — report it (the `error` value and `onError`).
  * - `restart` — reload the feed from its first page, silently: the page's cursor no longer decodes.
  * - `ignore` — drop it: a page the feed no longer holds, still reporting from before a restart.
  */
@@ -223,5 +219,32 @@ const classifyPageFailure = (pages: Page[], isFailedPage: (page: Page) => boolea
     return isHeadPage(page) || restartedSinceLoad ? "surface" : "restart";
 };
 
+/** The subscription args for one page: the caller's args plus the page's cursor range. */
+const buildPageArgs = (page: Page, baseArgs: Record<string, unknown>): Record<string, unknown> => {
+    return {
+        ...baseArgs,
+        paginationOpts: { cursor: page.lower, endCursor: page.upper, numItems: page.numItems },
+    };
+};
+
+/**
+ * Key a page with the canonical `stableWireKey` (keys sorted at every depth, wire-typed args tokenized) rather than
+ * raw `JSON.stringify`, so two structurally-equal arg records built with a different key order collapse to one key
+ * instead of opening a duplicate subscription, matching the client's own `SubscriptionRegistry.key`.
+ */
+const buildPageKey = (functionPath: string, pageArgs: Record<string, unknown>): string => `${functionPath}::${stableWireKey(pageArgs)}`;
+
 export type { Page, PageFailure, PaginatedCoreResult, PaginationResult, PaginationStatus };
-export { applyLoadMore, classifyPageFailure, derivePaginationStatus, headPage, initialPages, isHeadPage, JOIN_FACTOR, rebalance, SPLIT_FACTOR };
+export {
+    applyLoadMore,
+    buildPageArgs,
+    buildPageKey,
+    classifyPageFailure,
+    derivePaginationStatus,
+    headPage,
+    initialPages,
+    isHeadPage,
+    JOIN_FACTOR,
+    rebalance,
+    SPLIT_FACTOR,
+};

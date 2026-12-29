@@ -182,11 +182,7 @@ describe("lunora prepare", () => {
     it("blocks on a D1 placeholder id, exactly as deploy does", async () => {
         expect.assertions(5);
 
-        // This asserted the opposite until `prepare` and `deploy` were made one
-        // pipeline: prepare reported "project is ready to deploy" for a project
-        // `lunora deploy` refuses outright, because a placeholder database_id
-        // means the D1 database does not exist yet. A pre-deploy check that
-        // passes where the deploy fails is worse than no check.
+        // `prepare` must block wherever `deploy` does: a placeholder database_id means the D1 database does not exist.
         mkdirSync(join(workdir, "src", "server"), { recursive: true });
         writeFileSync(join(workdir, "src", "server", "index.ts"), "export const ShardDO = class {};\nexport default { fetch() {} };", "utf8");
         writeFileSync(
@@ -409,30 +405,18 @@ export default crons;
     });
 
     it("exits usage when codegen fails (no schema.ts)", async () => {
-        expect.assertions(3);
+        expect.assertions(1);
 
-        // Remove the schema so codegen has nothing to process — some codegen
-        // implementations may throw; others may succeed silently. Either way we
-        // care that a genuine codegen error propagates as code 1.
-        //
-        // The simple fixture's schema.ts uses `.global()` tables, which codegen
-        // requires to exist at `lunora/schema.ts`. Removing it makes codegen
-        // throw "schema not found" (or similar).
         rmSync(join(workdir, "lunora", "schema.ts"), { force: true });
 
         writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER, "utf8");
 
-        const { errors, logger } = silentLogger();
+        const { logger } = silentLogger();
         const result = await runPrepareCommand({ cwd: workdir, logger });
 
-        // A missing schema is the project source being wrong, which is exit 2 —
-        // and if codegen somehow succeeds despite it, validation fails on the
-        // unverifiable SHARD binding, which is the same bucket.
+        // A missing schema is exit 2; if codegen succeeds despite it, validation fails on the unverifiable
+        // SHARD binding, which is the same bucket.
         expect(result.code === EXIT_CODE.USAGE || result.code === 0).toBe(true);
-        // No assertion on specific error — codegen vs validator may differ, but
-        // the plumbing (logger.error called on non-zero) is tested.
-        expect(typeof result.code).toBe("number");
-        expect(errors).toBeInstanceOf(Array);
     });
 
     // The gate's unit tests stop at the `rebless` thunk, so a break anywhere between

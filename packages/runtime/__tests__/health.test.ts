@@ -233,31 +233,22 @@ describe("createWorker — health / readiness endpoints", () => {
         vi.useFakeTimers();
 
         try {
-            let runs = 0;
-            const probe: HealthProbe = {
-                check: () => {
-                    runs += 1;
-
-                    return { healthy: true };
-                },
-                critical: false,
-                name: "counter",
-            };
-            const worker = createWorker({ health: { cacheTtlMs: 1000, probes: [probe] }, shardDO: reachableNamespace });
+            const counter = makeCountingProbe();
+            const worker = createWorker({ health: { cacheTtlMs: 1000, probes: [counter.probe] }, shardDO: reachableNamespace });
 
             await worker.fetch(get("/_lunora/health"), {}, fakeContext);
 
-            expect(runs).toBe(1);
+            expect(counter.runs()).toBe(1);
 
             await worker.fetch(get("/_lunora/health"), {}, fakeContext);
 
-            expect(runs).toBe(1);
+            expect(counter.runs()).toBe(1);
 
             vi.advanceTimersByTime(1001);
 
             await worker.fetch(get("/_lunora/health"), {}, fakeContext);
 
-            expect(runs).toBe(2);
+            expect(counter.runs()).toBe(2);
         } finally {
             vi.useRealTimers();
         }
@@ -290,23 +281,14 @@ describe("createWorker — health / readiness endpoints", () => {
     it("caches the readiness gate when the operator sets cacheTtlMs explicitly", async () => {
         expect.assertions(1);
 
-        let runs = 0;
-        const probe: HealthProbe = {
-            check: () => {
-                runs += 1;
-
-                return { healthy: true };
-            },
-            critical: false,
-            name: "counter",
-        };
-        const worker = createWorker({ health: { cacheTtlMs: 60_000, probes: [probe] }, shardDO: reachableNamespace });
+        const counter = makeCountingProbe();
+        const worker = createWorker({ health: { cacheTtlMs: 60_000, probes: [counter.probe] }, shardDO: reachableNamespace });
 
         await worker.fetch(get("/_lunora/health/ready"), {}, fakeContext);
         await worker.fetch(get("/_lunora/health/ready"), {}, fakeContext);
 
         // An explicit TTL overrides the readiness default and re-enables caching.
-        expect(runs).toBe(1);
+        expect(counter.runs()).toBe(1);
     });
 
     it("redacts a colon-less custom probe name in the public posture but keeps it under admin", async () => {
@@ -348,20 +330,11 @@ describe("createWorker — health / readiness endpoints", () => {
     it("treats an out-of-union probe kind like `both` checkers instead of breaking the registry", async () => {
         expect.assertions(1);
 
-        let runs = 0;
-        const probe: HealthProbe = {
-            check: () => {
-                runs += 1;
-
-                return { healthy: true };
-            },
-            critical: false,
-            // A drifted/untyped `kind` must degrade to running both checkers, not
-            // be handed raw to the health registry as a checker type it doesn't
-            // know (which would silently drop the probe from the readiness gate).
-            kind: "custom" as HealthProbe["kind"],
-            name: "counter",
-        };
+        const counter = makeCountingProbe();
+        // A drifted/untyped `kind` must degrade to running both checkers, not
+        // be handed raw to the health registry as a checker type it doesn't
+        // know (which would silently drop the probe from the readiness gate).
+        const probe: HealthProbe = { ...counter.probe, kind: "custom" as HealthProbe["kind"] };
 
         const worker = createWorker({ health: { probes: [probe] }, shardDO: reachableNamespace });
 
@@ -370,6 +343,6 @@ describe("createWorker — health / readiness endpoints", () => {
 
         // Aggregate always runs it; the readiness gate runs it too because the
         // unknown kind resolved to both checker types.
-        expect(runs).toBe(2);
+        expect(counter.runs()).toBe(2);
     });
 });

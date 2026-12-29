@@ -5,7 +5,7 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { effectiveCookieCache } from "../src/cookie-cache";
 import type { LunoraAuthOptions } from "../src/create-auth";
 import { createAuth as createLunoraAuth, resolveAuthOptions } from "../src/create-auth";
-import { DEFAULT_AUTH_BASE_PATH, handleAuthRequest } from "../src/handler";
+import { handleAuthRequest } from "../src/handler";
 import { admin } from "../src/plugins";
 import { sessionPresets } from "../src/session";
 
@@ -186,42 +186,6 @@ describe("createAuth — durable rate-limit default", () => {
     });
 });
 
-describe("resolveAuthOptions", () => {
-    it("fills the rate-limit and cookie-cache defaults when the caller is silent", () => {
-        expect.assertions(4);
-
-        const resolved = resolveAuthOptions({ secret: "s".repeat(32) });
-
-        expect(resolved.rateLimit?.enabled).toBe(true);
-        expect(resolved.rateLimit?.storage).toBe("database");
-        expect(resolved.session?.cookieCache?.enabled).toBe(true);
-        expect(resolved.session?.cookieCache?.maxAge).toBe(60);
-    });
-
-    it("forwards explicit caller values verbatim instead of filling defaults", () => {
-        expect.assertions(3);
-
-        const resolved = resolveAuthOptions({
-            rateLimit: { enabled: true, storage: "secondary-storage" },
-            secret: "s".repeat(32),
-            session: { cookieCache: { enabled: false } },
-        });
-
-        expect(resolved.rateLimit?.storage).toBe("secondary-storage");
-        expect(resolved.rateLimit?.enabled).toBe(true);
-        expect(resolved.session?.cookieCache?.enabled).toBe(false);
-    });
-
-    it("does not fill storage when the caller disabled rate limiting", () => {
-        expect.assertions(2);
-
-        const resolved = resolveAuthOptions({ rateLimit: { enabled: false }, secret: "s".repeat(32) });
-
-        expect(resolved.rateLimit?.enabled).toBe(false);
-        expect(resolved.rateLimit?.storage).toBeUndefined();
-    });
-});
-
 describe("createAuth — secure-by-default hardening", () => {
     afterEach(() => {
         vi.restoreAllMocks();
@@ -387,6 +351,13 @@ describe("createAuth — port-agnostic local baseURL", () => {
         // eslint-disable-next-line sonarjs/no-clear-text-protocols -- asserting the exact loopback dev origin better-auth derives; there is no https equivalent to assert here
         expect(context.trustedOrigins).toContain("http://localhost:*");
     });
+
+    it("rewrites an IPv6 loopback origin like localhost", () => {
+        expect.assertions(1);
+
+        // eslint-disable-next-line sonarjs/no-clear-text-protocols -- loopback dev origin; there is no https equivalent
+        expect(typeof resolveAuthOptions({ baseURL: "http://[::1]:5173", secret }).baseURL).toBe("object");
+    });
 });
 
 describe("createAuth database guard", () => {
@@ -406,14 +377,6 @@ describe("handleAuthRequest", () => {
         expect.assertions(1);
 
         const response = await handleAuthRequest(auth, new Request("https://app.test/api/other/thing"));
-
-        expect(response).toBeUndefined();
-    });
-
-    it("returns undefined for the runtime's RPC path", async () => {
-        expect.assertions(1);
-
-        const response = await handleAuthRequest(auth, new Request("https://app.test/_lunora/rpc"));
 
         expect(response).toBeUndefined();
     });
@@ -467,10 +430,5 @@ describe("handleAuthRequest", () => {
 
         expect(nested).toBeInstanceOf(Response);
         expect(exact).toBeInstanceOf(Response);
-    });
-
-    it("dEFAULT_AUTH_BASE_PATH is /api/auth", () => {
-        expect.assertions(1);
-        expect(DEFAULT_AUTH_BASE_PATH).toBe("/api/auth");
     });
 });

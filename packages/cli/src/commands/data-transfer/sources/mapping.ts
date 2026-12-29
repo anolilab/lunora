@@ -7,14 +7,11 @@
  * declared reshape. Only the reshape vocabulary differs, and that is enforced by
  * {@link isReshapeKind} rather than by two parsers.
  */
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-
 import { LunoraError } from "@lunora/errors";
 
 import type { Logger } from "../../../util/logger";
+import { readMappingJson } from "../mapping-file";
 import { assertMappingObject, assertOptionalString, assertOptionalStringArray, isPlainObject } from "../mapping-shapes";
-import resolveImportFile from "../schema-directory-file";
 import type { ReshapeKind } from "./reshape";
 import { isReshapeKind, RESHAPE_KINDS } from "./reshape";
 
@@ -123,31 +120,14 @@ const mappingFileFor = (source: "firebase" | "supabase"): string => `import-${so
  * does not exist; an unreadable or invalid mapping throws.
  */
 const readImportSourceMapping = async (cwd: string, source: "firebase" | "supabase", logger: Logger): Promise<ImportSourceMapping | undefined> => {
-    const relative = await resolveImportFile(cwd, mappingFileFor(source), logger);
-    const mappingPath = join(cwd, relative);
-    let content: string;
+    const mapping = await readMappingJson(
+        cwd,
+        mappingFileFor(source),
+        logger,
+        (relative) => `no ${relative} found — every column is copied through untouched (run with --scan to generate one)`,
+    );
 
-    try {
-        content = await readFile(mappingPath, "utf8");
-    } catch (error: unknown) {
-        if ((error as { code?: string }).code === "ENOENT") {
-            logger.info(`no ${relative} found — every column is copied through untouched (run with --scan to generate one)`);
-
-            return undefined;
-        }
-
-        throw error;
-    }
-
-    let parsed: unknown;
-
-    try {
-        parsed = JSON.parse(content);
-    } catch (error: unknown) {
-        throw new LunoraError("INTERNAL", `${mappingPath}: invalid JSON — ${error instanceof Error ? error.message : String(error)}`, { cause: error });
-    }
-
-    return parseImportSourceMapping(parsed, mappingPath);
+    return mapping === undefined ? undefined : parseImportSourceMapping(mapping.parsed, mapping.path);
 };
 
 export type { ImportSourceMapping, TableMapping };

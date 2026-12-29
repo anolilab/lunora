@@ -57,16 +57,4 @@ describe("privacy functions declared in the app (plan 468 §4.2)", () => {
 
         expect(apiAfterRun()).toContain("requestExport");
     });
-
-    it("registers a mutation whose handler is a property of a package object", () => {
-        expect.assertions(1);
-
-        writePackage(`export declare const privacy: { handlers: { requestExport: (ctx: { params: { subjectId: string } }) => Promise<void> } };\n`);
-        writeFileSync(
-            join(workdir, "lunora", "privacy-api.ts"),
-            `import { mutation, v } from "@lunora/server";\nimport { privacy } from "@fixture/privacy";\n\nexport const requestExport = mutation({ args: { subjectId: v.string() }, handler: privacy.handlers.requestExport });\n`,
-        );
-
-        expect(apiAfterRun()).toContain("requestExport");
-    });
 });

@@ -1,5 +1,5 @@
 /**
- * Schema migrations for the DO store, extracted from `ctx-db.ts`.
+ * Schema migrations for the DO store.
  *
  * `runShardMigrations` brings the Durable Object's SQLite database into the
  * shape declared by `schema`: it creates the per-table `(id, _creationTime,
@@ -10,8 +10,7 @@
  *
  * Every statement is `IF NOT EXISTS`, so the whole pass is idempotent and safe
  * to call on every cold start. Global (`.global()`) tables live in D1, not the
- * DO, so they're skipped here. `ctx-db.ts` re-exports `runShardMigrations` so
- * existing import sites (shard-do, the index barrel, tests) are unchanged.
+ * DO, so they're skipped here.
  */
 
 import { LunoraError } from "@lunora/errors";
@@ -38,7 +37,7 @@ import { migrateSearchState } from "./ctx-db-search-state";
 import { migrateShapePokeCursor } from "./ctx-db-shape-poke-cursor";
 import { migrateVectorSync } from "./ctx-db-vector-sync";
 import applyShardRenames from "./declared-renames";
-import { runAll, runDrizzle } from "./do-exec";
+import { addMissingColumns, runAll, runDrizzle } from "./do-exec";
 import {
     BY_CREATION_INDEX_SUFFIX,
     DOC_COLUMN,
@@ -591,27 +590,14 @@ const migrateAggregateIndexes = (sql: SqlExec, tableName: string, definition: Ta
     for (const index of definition.aggregateIndexes) {
         const aggTable = aggregateTableName(tableName, index.name);
 
-        // `__value__` is nullable now (an empty min/max group stores NULL); the
-        // pre-reducer-aware shape declared it `NOT NULL` and carried only a row
-        // count. `CREATE TABLE IF NOT EXISTS` won't reshape a table that already
-        // exists, so the defensive `ADD COLUMN` below upgrades a companion
-        // persisted by an older alpha build.
         runDrizzle(
             sql,
             dsql`CREATE TABLE IF NOT EXISTS ${dsql.identifier(aggTable)} (${AGG_KEY} TEXT PRIMARY KEY, ${AGG_VALUE} REAL, ${AGG_COUNT} INTEGER NOT NULL DEFAULT 0)`,
         );
 
-        // Alpha-era companion-rebuild caveat: a DO persisted before `__count__`
-        // existed gets the column added here (defaulted 0). Such a DO also predates
-        // the durable marker, so the first read/write that touches the index
-        // rebuilds it and overwrites the seeded 0s with real per-op values — no
-        // stale count survives. We pragma-check rather than blindly ALTER so a
-        // fresh table (created above with the column) doesn't raise "duplicate column".
-        const columns = runDrizzle<{ name: string }>(sql, dsql`PRAGMA table_info(${dsql.identifier(aggTable)})`).toArray();
-
-        if (!columns.some((column) => column.name === "__count__")) {
-            runDrizzle(sql, dsql`ALTER TABLE ${dsql.identifier(aggTable)} ADD COLUMN ${AGG_COUNT} INTEGER NOT NULL DEFAULT 0`);
-        }
+        // Companions stored by older builds lack `__count__`. The column is added defaulted to 0; such a DO also lacks
+        // the rebuild marker, so the first touch of the index rebuilds it and no seeded 0 survives.
+        addMissingColumns(sql, aggTable, { __count__: "INTEGER NOT NULL DEFAULT 0" });
     }
 };
 
@@ -765,31 +751,11 @@ export const runShardMigrations = (
             )`,
         );
 
-        // The DEFAULT total order, `_creationTime ASC, id ASC`, which every read
-        // that names no `.withIndex()` and no `orderBy` sorts by — `paginate()`,
-        // `findMany({ limit })`, `.first()`, and every generated REST list
-        // endpoint whose caller sends no filter. The row table above declares
-        // only `id TEXT PRIMARY KEY`, so nothing indexed that order and SQLite
-        // read the WHOLE table into a temp B-tree to return the first page:
-        // `SCAN messages | USE TEMP B-TREE FOR ORDER BY`, 1317.9us over 50k rows
-        // against 7.3us on an index walk, and O(table) on every page after the
-        // first rather than O(page).
-        //
-        // Both columns are stored (not `json_extract`) so this is an ordinary
-        // btree; it is also what makes the descending read an index walk
-        // backwards. See `INDEX_SORT_KEYS` for the DECLARED-index twin of the
-        // same problem — this covers the reads that declare no index at all.
-        //
-        // Cold-start cost: an existing shard builds it once, on the first wake
-        // after deploy, inside this migration. Measured on `node:sqlite` over a
-        // 1,000,000-row table: 369ms, one sort of 1M `(_creationTime, id)` pairs
-        // — both stored columns, so no JSON is decoded. Every request that wakes
-        // the shard thereafter pays nothing.
-        //
-        // Left non-incremental deliberately. A resumable build would need a
-        // partial index plus a persisted cursor, and would leave the reads this
-        // exists for on the O(table) plan for as long as it ran — which on a
-        // table big enough to care is the expensive state, not the build.
+        // The default total order, `_creationTime ASC, id ASC`, for every read naming no `.withIndex()` or `orderBy`;
+        // without it SQLite sorts the whole table per page. Stored columns, so no JSON is decoded and a descending
+        // read walks it backwards (`INDEX_SORT_KEYS` covers declared indexes). An existing shard builds it once,
+        // on its first wake. Not incremental on purpose: a resumable build needs a partial index and a cursor, and
+        // leaves these reads on the O(table) plan for as long as it runs.
         createIndexTracked(pass, `${tableName}${BY_CREATION_INDEX_SUFFIX}`, tableName, INDEX_SORT_KEYS, false);
 
         migrateSecondaryIndexes(pass, tableName, definition, blocked);

@@ -4,17 +4,16 @@ import { sveltekit } from "@sveltejs/kit/vite";
 import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vite";
 
-// SvelteKit owns its Vite build (class-B). `@sveltejs/kit/vite` wires the
+// SvelteKit owns its Vite build. `@sveltejs/kit/vite` wires the
 // SvelteKit plugin; `lunora()` runs codegen so `lunora/_generated/` is present
 // at build time for page routes that import the typed API. The cloudflare and
 // wrangler-validator features are disabled here because SvelteKit uses its own
 // CF adapter (`@sveltejs/adapter-cloudflare`) for deployment — those features
 // are used only by `lunora deploy`, which reads `wrangler.jsonc` independently.
 //
-// Class-B note (PLAN4 §3): `src/worker.ts` folds the adapter-emitted handler
-// into the generated `defineApp()` builder via `.buildFrameworkWorker(...)`
-// for the deployed single-worker composition; it is only referenced by
-// `lunora deploy`, not by the `vite build` here.
+// Single-worker deploy: `src/worker.ts` folds the adapter-emitted handler into
+// the generated `defineApp()` builder via `.buildFrameworkWorker(...)`; it is
+// only referenced by `lunora deploy`, not by the `vite build` here.
 //
 // Dev (`lunora dev`): this Vite server is the front door (:5173, SSR + HMR).
 // `lunora dev` also starts a `wrangler dev` sidecar (`wrangler.dev.jsonc`, :8787)

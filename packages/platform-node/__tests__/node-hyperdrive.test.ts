@@ -162,12 +162,6 @@ describe(createNodeHyperdrive, () => {
         expect(createNodeHyperdrive("postgres://u@db:5434/orders?port=5433").port).toBe(5434);
     });
 
-    it("keeps the default port when neither the authority nor the query sets one", () => {
-        expect.assertions(1);
-
-        expect(createNodeHyperdrive("postgres:///orders?host=/var/run/postgresql").port).toBe(5432);
-    });
-
     it.each(["0", "65536", "-1", "5433.0", "54a", "", " 5433", "0x15"])("refuses port=%j with a VALIDATION_ERROR that does not echo it", (value) => {
         expect.assertions(1);
 

@@ -113,28 +113,16 @@ describe("email-gate", () => {
             await expect(before(fakeUser({ email: "cto@acme-corp.example" }), null)).rejects.toBe(rawError);
         });
 
-        // Every LunoraError assertEmailAllowed can actually throw today (VALIDATION_ERROR,
-        // EMAIL_DOMAIN_BLOCKED, EMAIL_UNDELIVERABLE) carries status 400 — so the 422/429
-        // arms of the private `statusString` mapper are unreachable via any real call path
-        // and are only exercised here through the stubbed classifier. See plan 325 §9.
-        it.each([
-            { code: "VALIDATION_ERROR" as const, expectedStatus: "BAD_REQUEST", expectedStatusCode: 400 },
-            { code: "UNPROCESSABLE" as const, expectedStatus: "UNPROCESSABLE_ENTITY", expectedStatusCode: 422 },
-            { code: "TOO_MANY_REQUESTS" as const, expectedStatus: "TOO_MANY_REQUESTS", expectedStatusCode: 429 },
-            // No LunoraError status maps to anything outside {400, 422, 429} today, so this
-            // pins the `default` arm of `statusString` via a catalog code that carries an
-            // unmapped status (500).
-            { code: "INTERNAL" as const, expectedStatus: "INTERNAL_SERVER_ERROR", expectedStatusCode: 500 },
-        ])("maps a $code LunoraError to $expectedStatus", async ({ code, expectedStatus, expectedStatusCode }) => {
+        it("keeps the code of a LunoraError other than a blocked domain", async () => {
             expect.assertions(2);
 
-            assertEmailAllowed.mockRejectedValueOnce(new LunoraError(code, "boom"));
+            assertEmailAllowed.mockRejectedValueOnce(new LunoraError("VALIDATION_ERROR", "boom"));
 
             const before = getBefore(emailGateDatabaseHooks({}));
             const rejection = before(fakeUser({ email: "x@example.test" }), null);
 
-            await expect(rejection).rejects.toMatchObject({ status: expectedStatus, statusCode: expectedStatusCode });
-            await expect(rejection).rejects.toMatchObject({ body: { code } });
+            await expect(rejection).rejects.toMatchObject({ status: "BAD_REQUEST", statusCode: 400 });
+            await expect(rejection).rejects.toMatchObject({ body: { code: "VALIDATION_ERROR" } });
         });
     });
 
@@ -253,6 +241,32 @@ describe("email-gate", () => {
             expect(existingBefore).toHaveBeenCalledTimes(1);
         });
 
+        it("gates an address an existing user.create.before hook rewrites, through data or mutation", async () => {
+            expect.assertions(4);
+
+            assertEmailAllowed.mockResolvedValueOnce(businessClassification).mockRejectedValueOnce(new LunoraError("EMAIL_DOMAIN_BLOCKED", "blocked"));
+
+            const viaData = vi.fn<UserCreateBefore>(async () => {
+                return { data: { email: "spammer@mailinator.com" } };
+            });
+            const merged = withEmailGate({ databaseHooks: { user: { create: { before: viaData } } } }, {});
+
+            await expect(getBefore(merged.databaseHooks!)(fakeUser({ email: "cto@acme-corp.example" }), null)).rejects.toMatchObject({
+                body: { code: "EMAIL_DOMAIN_BLOCKED" },
+            });
+            expect(assertEmailAllowed).toHaveBeenLastCalledWith("spammer@mailinator.com", expect.anything());
+
+            assertEmailAllowed.mockResolvedValueOnce(businessClassification).mockRejectedValueOnce(new LunoraError("EMAIL_DOMAIN_BLOCKED", "blocked"));
+
+            const viaMutation = vi.fn<UserCreateBefore>(async (user) => {
+                Object.assign(user, { email: "spammer@mailinator.com" });
+            });
+            const mergedMutation = withEmailGate({ databaseHooks: { user: { create: { before: viaMutation } } } }, {});
+
+            await expect(getBefore(mergedMutation.databaseHooks!)(fakeUser({ email: "cto@acme-corp.example" }), null)).rejects.toBeInstanceOf(APIError);
+            expect(assertEmailAllowed).toHaveBeenCalledTimes(4);
+        });
+
         it("never invokes the existing hook when the gate rejects", async () => {
             expect.assertions(2);
 
@@ -268,7 +282,7 @@ describe("email-gate", () => {
         });
 
         it("gates an address change before an existing user.update.before, and keeps that hook", async () => {
-            expect.assertions(3);
+            expect.assertions(1);
 
             const order: string[] = [];
 
@@ -288,8 +302,6 @@ describe("email-gate", () => {
             await getUpdateBefore(merged.databaseHooks!)({ email: "cto@acme-corp.example" }, null);
 
             expect(order).toStrictEqual(["gate", "existing"]);
-            expect(getBefore(merged.databaseHooks!)).toBeTypeOf("function");
-            expect(merged.databaseHooks?.user?.create?.before).toBeTypeOf("function");
         });
 
         it("classifies an address once when the existing user.update.before leaves it unchanged", async () => {

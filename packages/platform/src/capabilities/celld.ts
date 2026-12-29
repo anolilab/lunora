@@ -13,7 +13,7 @@ import type { PlatformCapabilities } from "./types";
  *
  * Ratings track celld **v0.6.1** and derive from its documented compatibility
  * surface (`docs/cloudflare-compat.md`, `docs/services/*.md`,
- * `docs/limitations.md` in the celld repo; v0.6.0 was celld's first beta). The host contracts
+ * `docs/limitations.md` in the celld repo). The host contracts
  * behind `shardedState`, `localSql`, `shardAlarms`, `commitOrderedTables` and
  * `websocketHibernation` are also exercised by the conformance TCK against a
  * live single-node celld (`@lunora/platform-celld`'s `celld` vitest project),
@@ -149,11 +149,11 @@ const CELLD_CAPABILITIES: PlatformCapabilities = {
         },
         objectColumnPaths: {
             level: "native",
-            note: "The same json_extract statements as on Cloudflare, over the cell's state.storage.sql and the fleet-backed D1 binding. Not run against a live celld node in this change",
+            note: "The same json_extract statements as on Cloudflare, over the cell's state.storage.sql and the fleet-backed D1 binding",
         },
         queryExplain: {
             level: "native",
-            note: "The same EXPLAIN QUERY PLAN statements as on Cloudflare, over the cell's state.storage.sql and the fleet-backed D1 binding. Not run against a live celld node in this change",
+            note: "The same EXPLAIN QUERY PLAN statements as on Cloudflare, over the cell's state.storage.sql and the fleet-backed D1 binding",
         },
         localSql: {
             level: "native",
@@ -165,7 +165,7 @@ const CELLD_CAPABILITIES: PlatformCapabilities = {
         },
         mail: {
             level: "emulated",
-            note: "Resend (third-party) via celld Queues — the same queue-backed send as on Cloudflare, now that a celld queue consumer may live on the worker that exports `fetch()`. Inbound Email Workers are absent",
+            note: "Resend (third-party) via celld Queues — the same queue-backed send as on Cloudflare. Inbound Email Workers are absent",
         },
         memoryTables: {
             level: "emulated",
@@ -190,7 +190,7 @@ const CELLD_CAPABILITIES: PlatformCapabilities = {
         },
         queues: {
             level: "native",
-            note: 'Queues bindings with batching, per-message ack/retry, delays and dead-letter queues, consumed by the `queue()` handler on the same worker that exports `fetch()` (the v0.4.0 rule forbidding that is gone as of v0.4.1). Differences: a queue is one cell with one writer, so write capacity scales by adding queues; a queue owner refuses more than 256 concurrent producer calls (retryable); retention is a fixed four days; no pull consumers or Queues HTTP API, so a `defineQueue({ mode: "pull" })` queue is refused at deploy',
+            note: 'Queues bindings with batching, per-message ack/retry, delays and dead-letter queues, consumed by the `queue()` handler on the same worker that exports `fetch()`. Differences: a queue is one cell with one writer, so write capacity scales by adding queues; a queue owner refuses more than 256 concurrent producer calls (retryable); retention is a fixed four days; no pull consumers or Queues HTTP API, so a `defineQueue({ mode: "pull" })` queue is refused at deploy',
         },
         relationGraph: {
             level: "emulated",
@@ -214,7 +214,7 @@ const CELLD_CAPABILITIES: PlatformCapabilities = {
         },
         secrets: {
             level: "unsupported",
-            note: "No Secrets Store equivalent — `vars` is the only value-carrying binding celld accepts, and `celld deploy` stores them as plain strings in the deployment in the fleet bucket, readable by anyone with bucket read access (node-level injection via CELLD_VAR_* was removed in v0.5). @lunora/platform-celld's README covers guarding the bucket and fetching real secrets from a secret manager at runtime",
+            note: "No Secrets Store equivalent — `vars` is the only value-carrying binding celld accepts, and `celld deploy` stores them as plain strings in the deployment in the fleet bucket, readable by anyone with bucket read access. @lunora/platform-celld's README covers guarding the bucket and fetching real secrets from a secret manager at runtime",
         },
         secretValues: {
             level: "unsupported",

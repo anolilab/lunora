@@ -8,14 +8,13 @@
  * attacker-controlled DNS) to a private IP is out of scope here (classic DNS
  * rebinding — close it with an exact-origin allowlist at the call site).
  *
- * The IPv4/IPv6 range tables and the WHATWG-normalised-literal handling are
- * lifted verbatim from `@lunora/browser`'s exemplary, heavily-tested SSRF guard
- * (`packages/browser/src/create-browser.ts`) so callers reuse proven logic
- * rather than hand-rolling a (subtly wrong, esp. for IPv6) private-range matcher.
  * Returns booleans only — no `LunoraError`, no imports — so it stays inline-safe
  * per the repo `shared/` convention; the caller wraps a positive result in its
  * own user-facing error.
  */
+
+/** `fc00::/7` unique-local, `fe80::/10` link-local and `fec0::/10` site-local, as written. */
+const IPV6_LOCAL_PREFIX = /^(?:f[cd]|fe[89a-f])/u;
 
 /** Canonical dotted-quad octet matcher (1–3 digits), hoisted so it isn't recompiled per host part. */
 const IPV4_OCTET = /^\d{1,3}$/u;
@@ -291,16 +290,7 @@ const isPrivateIpv6 = (host: string): boolean => {
     return (
         ip === "::" || // unspecified
         ip === "::1" || // loopback
-        ip.startsWith("fc") || // fc00::/7 unique-local
-        ip.startsWith("fd") || // fc00::/7 unique-local
-        ip.startsWith("fe8") || // fe80::/10 link-local
-        ip.startsWith("fe9") ||
-        ip.startsWith("fea") ||
-        ip.startsWith("feb") ||
-        ip.startsWith("fec") || // fec0::/10 site-local (deprecated, still routed on some internal networks)
-        ip.startsWith("fed") ||
-        ip.startsWith("fee") ||
-        ip.startsWith("fef") ||
+        IPV6_LOCAL_PREFIX.test(ip) || // unique-local, link-local, and the deprecated site-local (still routed on some internal networks)
         ip.startsWith("ff") || // ff00::/8 multicast (the IPv4 side blocks 224.0.0.0/4 too)
         ip.startsWith("2001:db8:") || // 2001:db8::/32 documentation
         // 100::/64 discard-only. WHATWG compression always renders its three zero

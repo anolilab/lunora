@@ -9,17 +9,15 @@ import { nonEmpty } from "../../util/cloudflare-credentials";
 import { resolveDeployedOrigin } from "../../util/deployed-origin";
 import { checkWorkersSubdomain } from "../../util/workers-subdomain";
 import { clientBuildRuns } from "../build/framework-build";
+import type { DeployedConfig } from "./hyperdrive";
 import { deployedConfig } from "./hyperdrive";
 import type { DeployCommandOptions } from "./types";
-
-/** A wrangler config and the environment to read in it, `undefined` for a generated one, which is already resolved. */
-type UploadedConfig = ReturnType<typeof deployedConfig>;
 
 /**
  * The account wrangler deploys a config to: the environment's own when it sets one, else the top level's, and
  * `CLOUDFLARE_ACCOUNT_ID` only for a config that names none.
  */
-const deployAccountId = (config: UploadedConfig | undefined): string | undefined => {
+const deployAccountId = (config: DeployedConfig | undefined): string | undefined => {
     const parsed = config === undefined || !existsSync(config.path) ? undefined : readWranglerJsonc<WranglerConfig>(config.path).parsed;
     const own = config?.environment === undefined ? undefined : nonEmpty(parsed?.env?.[config.environment]?.account_id);
 
@@ -27,7 +25,7 @@ const deployAccountId = (config: UploadedConfig | undefined): string | undefined
 };
 
 /** The config wrangler uploads for the app: it follows the redirect a build left on its own. */
-const appConfig = (options: DeployCommandOptions, cwd: string): UploadedConfig[] => {
+const appConfig = (options: DeployCommandOptions, cwd: string): DeployedConfig[] => {
     const path = findWranglerFile(cwd);
 
     return path === undefined ? [] : [deployedConfig(path, options.env)];
@@ -102,7 +100,7 @@ const builtAccountError = async (
     cwd: string,
     target: string,
     servicePaths: ReadonlyArray<string>,
-    configs: ReadonlyArray<UploadedConfig> = appConfig(options, cwd),
+    configs: ReadonlyArray<DeployedConfig> = appConfig(options, cwd),
 ): Promise<string | undefined> => {
     if (!deploysToConfiguredAccount(options, target)) {
         return undefined;

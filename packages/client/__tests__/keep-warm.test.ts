@@ -104,7 +104,7 @@ describe("keeping a live query warm", () => {
         client.close();
     });
 
-    it("unsubscribes at once by default, as it always did", () => {
+    it("unsubscribes at once when no window is set", () => {
         expect.hasAssertions();
 
         const client = makeClient();

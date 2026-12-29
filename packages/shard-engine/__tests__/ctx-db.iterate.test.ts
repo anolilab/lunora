@@ -103,7 +103,7 @@ describe("ctx.db reader — lazy iteration", () => {
     });
 
     it("stops reading when the consumer breaks out", async () => {
-        expect.assertions(5);
+        expect.assertions(2);
 
         // This is the whole reason the iterator exists. A userland merged-index
         // stream needs the HEAD of each branch; materialising with `.take(1024)`
@@ -112,19 +112,17 @@ describe("ctx.db reader — lazy iteration", () => {
 
         await seed(database, 1000);
 
-        let seen = 0;
+        const seen: unknown[] = [];
 
         for await (const row of database.query("todos").withIndex("by_seq")) {
-            expect(row).toBeDefined();
+            seen.push(row);
 
-            seen += 1;
-
-            if (seen === 3) {
+            if (seen.length === 3) {
                 break;
             }
         }
 
-        expect(seen).toBe(3);
+        expect(seen).toHaveLength(3);
 
         // A `break` must leave the reader reusable rather than half-consumed —
         // each iteration starts a fresh page walk.

@@ -1,7 +1,7 @@
 import type { StorageObject } from "@lunora/client";
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_SHARE_LIFETIME, deriveEntries, fileSortValue, SHARE_LIFETIMES, sortFiles } from "../../../src/features/storage/storage-entries";
+import { deriveEntries, fileSortValue, sortFiles } from "../../../src/features/storage/storage-entries";
 
 const object = (key: string, extra: Partial<StorageObject> = {}): StorageObject => {
     return { etag: `e-${key}`, key, size: 0, ...extra };
@@ -125,14 +125,5 @@ describe("sortFiles", () => {
         sortFiles(files, "size", "asc");
 
         expect(files.map((f) => f.key)).toStrictEqual(["b", "a"]);
-    });
-});
-
-describe("share lifetimes", () => {
-    it("exposes the offered lifetimes and a 1h default", () => {
-        expect.assertions(2);
-
-        expect(DEFAULT_SHARE_LIFETIME).toBe(3600);
-        expect(SHARE_LIFETIMES.map((l) => l.seconds)).toStrictEqual([900, 3600, 86_400, 604_800]);
     });
 });

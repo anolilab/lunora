@@ -14,17 +14,16 @@
  * wrangler config's `account_id`.
  * @see https://developers.cloudflare.com/workers/observability/profiling-in-production/
  */
-import { resolve } from "node:path";
-
 import { findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 
 import { capErrorBody } from "../../../../../../shared/cap-error-body";
 import { displaySafe } from "../../../../../../shared/display-safe";
 import type { CloudflareEnvironment } from "../../../util/cloudflare-credentials";
 import { resolveCloudflareCredentials } from "../../../util/cloudflare-credentials";
-import { EXIT_CODE, exitCodeForStatus } from "../../../util/exit-code";
+import { EXIT_CODE } from "../../../util/exit-code";
 import type { Logger } from "../../../util/logger";
-import { writeAtomic } from "../../../util/mcp-config-file";
+import type { ProfileRequest, ProfileType } from "../../../util/pprof-capture";
+import { captureProfile, validateProfileRequest, writeProfile } from "../../../util/pprof-capture";
 
 /** The subset of the wrangler config this command reads. */
 interface WranglerProfileShape {
@@ -38,21 +37,6 @@ interface WranglerProfileShape {
 const API_BASE = "https://api.cloudflare.com/client/v4/accounts";
 
 const PERMISSION = "Workers Scripts Read";
-
-/** `duration_ms` bounds the API accepts. */
-const MIN_DURATION_MS = 1000;
-const MAX_DURATION_MS = 50_000;
-const DEFAULT_DURATION_MS = 10_000;
-
-/** Slack on top of the capture window for the API to serialise and return the profile. */
-const RESPONSE_MARGIN_MS = 30_000;
-
-/** The first two bytes of every gzip stream, which is what the API returns on success. */
-const GZIP_MAGIC = [0x1f, 0x8b] as const;
-
-const PROFILE_TYPES = ["cpu", "heap"] as const;
-
-type ProfileType = (typeof PROFILE_TYPES)[number];
 
 /** A Durable Object instance id: 64 hexadecimal characters. */
 const ACTOR_ID_RE = /^[\da-f]{64}$/iu;
@@ -144,19 +128,11 @@ const hintForStatus = (status: number): string => {
     }
 };
 
-const validate = (options: ProfileCommandOptions): { error: string } | { durationMs: number; profileType: ProfileType } => {
-    const profileType = (options.type ?? "cpu") as ProfileType;
+const validate = (options: ProfileCommandOptions): { error: string } | ProfileRequest => {
+    const request = validateProfileRequest(options.type, options.durationMs);
 
-    if (!PROFILE_TYPES.includes(profileType)) {
-        return { error: `profile: invalid --type "${options.type ?? ""}" — expected ${PROFILE_TYPES.join(" | ")}` };
-    }
-
-    const durationMs = options.durationMs === undefined ? DEFAULT_DURATION_MS : Number(options.durationMs);
-
-    if (!Number.isInteger(durationMs) || durationMs < MIN_DURATION_MS || durationMs > MAX_DURATION_MS) {
-        return {
-            error: `profile: invalid --duration-ms "${options.durationMs ?? ""}" — expected an integer from ${String(MIN_DURATION_MS)} to ${String(MAX_DURATION_MS)}`,
-        };
+    if ("error" in request) {
+        return request;
     }
 
     if ((options.namespaceId === undefined) !== (options.actorId === undefined)) {
@@ -167,7 +143,7 @@ const validate = (options: ProfileCommandOptions): { error: string } | { duratio
         return { error: "profile: --actor-id must be a 64-character hexadecimal Durable Object id" };
     }
 
-    return { durationMs, profileType };
+    return request;
 };
 
 interface Target {
@@ -214,71 +190,6 @@ const resolveTarget = (options: ProfileCommandOptions): ProfileResult | Target =
     return { accountId, sourceMapsMissing: wrangler !== undefined && wrangler.upload_source_maps !== true, token, worker };
 };
 
-/** Write `bytes` atomically, so a failed write never truncates a capture already at `file`. Returns the failure reason, or `undefined` on success. */
-const writeCapture = (file: string, bytes: Uint8Array): string | undefined => {
-    try {
-        writeAtomic(file, bytes);
-
-        return undefined;
-    } catch (error) {
-        return error instanceof Error ? error.message : String(error);
-    }
-};
-
-/** POST the capture request; resolves to the gzip bytes, or the failure to return. */
-const requestProfile = async (
-    options: ProfileCommandOptions,
-    { accountId, token, worker }: Target,
-    { durationMs, profileType, version }: { durationMs: number; profileType: ProfileType; version: string },
-): Promise<ProfileResult | { bytes: Uint8Array }> => {
-    const { logger } = options;
-    const body = {
-        duration_ms: durationMs,
-        profile_type: profileType,
-        ...(options.namespaceId === undefined || options.actorId === undefined ? {} : { actor_id: options.actorId, namespace_id: options.namespaceId }),
-    };
-    const url = `${API_BASE}/${encodeURIComponent(accountId)}/workers/workers/${encodeURIComponent(worker)}/versions/${encodeURIComponent(version)}/profile`;
-    const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
-    let response: Response;
-    let bytes: Uint8Array;
-
-    try {
-        response = await fetchImpl(url, {
-            body: JSON.stringify(body),
-            headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-            method: "POST",
-            signal: AbortSignal.timeout(durationMs + RESPONSE_MARGIN_MS),
-        });
-        // Binary gzip — never `.text()` / JSON-parse a success body. Read inside the try so a timeout mid-body maps to UNAVAILABLE.
-        bytes = new Uint8Array(await response.arrayBuffer());
-    } catch (error) {
-        return fail(logger, EXIT_CODE.UNAVAILABLE, `profile failed: ${error instanceof Error ? error.message : String(error)}.`);
-    }
-
-    if (!response.ok) {
-        const reason = describeBody(new TextDecoder().decode(bytes));
-
-        return fail(
-            logger,
-            exitCodeForStatus(response.status),
-            `profile failed (HTTP ${String(response.status)})${reason.length > 0 ? `: ${reason}` : ""}${hintForStatus(response.status)}.`,
-        );
-    }
-
-    // A 200 can still carry a `{ success: false }` JSON envelope; only a gzip stream is a profile.
-    if (bytes[0] !== GZIP_MAGIC[0] || bytes[1] !== GZIP_MAGIC[1]) {
-        const reason = describeBody(new TextDecoder().decode(bytes));
-
-        return fail(
-            logger,
-            EXIT_CODE.FAILURE,
-            `profile failed: the API answered 200 with something that is not a gzip profile${reason.length > 0 ? `: ${reason}` : ""}.`,
-        );
-    }
-
-    return { bytes };
-};
-
 const runProfileCommand = async (options: ProfileCommandOptions): Promise<ProfileResult> => {
     const { logger } = options;
     const checked = validate(options);
@@ -294,27 +205,36 @@ const runProfileCommand = async (options: ProfileCommandOptions): Promise<Profil
     }
 
     const { durationMs, profileType } = checked;
-    const { worker } = target;
+    const { accountId, token, worker } = target;
     const version = options.version ?? "latest";
-
-    logger.info(`Profiling ${worker}@${version} (${profileType}) for ${String(durationMs)} ms — keep traffic flowing to it…`);
-
-    const captured = await requestProfile(options, target, { durationMs, profileType, version });
+    const captured = await captureProfile({
+        body: {
+            duration_ms: durationMs,
+            profile_type: profileType,
+            ...(options.namespaceId === undefined || options.actorId === undefined ? {} : { actor_id: options.actorId, namespace_id: options.namespaceId }),
+        },
+        describeBody,
+        durationMs,
+        fetch: options.fetch ?? globalThis.fetch.bind(globalThis),
+        headers: { Authorization: `Bearer ${token}` },
+        hintForStatus,
+        logger,
+        url: `${API_BASE}/${encodeURIComponent(accountId)}/workers/workers/${encodeURIComponent(worker)}/versions/${encodeURIComponent(version)}/profile`,
+    });
 
     if ("code" in captured) {
-        return captured;
+        return fail(logger, captured.code, captured.error);
     }
 
     const { bytes } = captured;
-
     const stamp = (options.now ?? new Date()).toISOString().replaceAll(/[:.]/gu, "-");
-    const file = resolve(options.cwd, options.out ?? `${worker}-${profileType}-${stamp}.pprof.gz`);
+    const written = writeProfile(options.cwd, options.out, `${worker}-${profileType}-${stamp}.pprof.gz`, bytes);
 
-    const writeError = writeCapture(file, bytes);
-
-    if (writeError !== undefined) {
-        return fail(logger, EXIT_CODE.FAILURE, `profile failed: could not write ${file}: ${writeError}.`);
+    if ("error" in written) {
+        return fail(logger, EXIT_CODE.FAILURE, `profile failed: ${written.error}.`);
     }
+
+    const { file } = written;
 
     logger.success(`Wrote ${String(bytes.byteLength)} bytes to ${file}`);
     logger.info("Open it with `go tool pprof -http=: <file>` (pprof reads gzip directly) or upload it to a flamegraph viewer.");

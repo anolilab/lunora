@@ -12,6 +12,7 @@ import type { Stats } from "node:fs";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 
+import { compareCodeUnits } from "../../../../../shared/compare-code-units";
 import { resolveCliVersion } from "../../util/cli-manifest";
 import { writeFileInside } from "../../util/no-follow-write";
 
@@ -23,12 +24,6 @@ const STAMP_FILE = "lunora-transport.json";
  * treats the stamp as absent, which is what makes an older run's stamp safe.
  */
 const STAMP_FORMAT = 3;
-
-/**
- * Format 2 listed files without hashes. Its entries are still read so a stale file
- * is reported, but none can be verified, so none is deleted.
- */
-const UNVERIFIED_STAMP_FORMAT = 2;
 
 /** What a completed vendoring recorded. */
 interface VendorResult {
@@ -52,7 +47,7 @@ interface StampFiles {
 
 /** A previous run's lists, plus the content hash recorded for each file it wrote. */
 interface RecordedStamp extends StampFiles {
-    /** Path as listed → sha256 hex of what was written. Empty for a format-2 stamp. */
+    /** Path as listed → sha256 hex of what was written. */
     hashes: ReadonlyMap<string, string>;
 }
 
@@ -61,7 +56,7 @@ interface PruneResult {
     refused: { path: string; reason: string }[];
 }
 
-const byPath = (a: string, b: string): number => a.localeCompare(b);
+const byPath = (a: string, b: string): number => compareCodeUnits(a, b);
 
 const isStringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every((entry) => typeof entry === "string");
 
@@ -104,10 +99,6 @@ const readStamp = (outputDirectory: string): RecordedStamp | undefined => {
 
     if (!isStringArray(generatedFiles) || !isStringArray(transportFiles)) {
         return undefined;
-    }
-
-    if (format === UNVERIFIED_STAMP_FORMAT) {
-        return { generatedFiles, hashes: new Map(), transportFiles };
     }
 
     const recorded = format === STAMP_FORMAT ? readHashes(hashes) : undefined;

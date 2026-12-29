@@ -1,5 +1,3 @@
-import { DatabaseSync } from "node:sqlite";
-
 import type { SqlExec } from "@lunora/shard-engine";
 import { v } from "@lunora/values";
 import { describe, expect, it } from "vitest";
@@ -9,6 +7,7 @@ import { createInProcessRuntime, resolveInProcessIdentity } from "../src/in-proc
 import type { Middleware } from "../src/index";
 import { definePolicy, initLunora, rls } from "../src/index";
 import { defineSchema, defineTable } from "../src/schema";
+import nodeSqlExec from "./_helpers/node-sqlite";
 
 /**
  * An rls() policy keyed on a table name the schema no longer holds applies to nothing. After a `.renamedFrom()` rename the
@@ -23,18 +22,6 @@ const tableRenamed = defineSchema({ accounts: defineTable({ name: v.string(), ow
 const guardedRenamed = defineSchema({ accounts: defineTable({ name: v.string(), owner: v.string() }).renamedFrom("users") }).rls("required");
 
 const lunora = initLunora.dataModel<Record<string, never>>().create();
-
-const nodeSqlExec = (): SqlExec => {
-    const database = new DatabaseSync(":memory:");
-
-    return {
-        exec: <Row>(query: string, ...params: unknown[]) => {
-            const rows = database.prepare(query).all(...(params as never[])) as Row[];
-
-            return { one: () => rows[0] as Row, [Symbol.iterator]: () => rows[Symbol.iterator](), toArray: () => rows };
-        },
-    };
-};
 
 const writerFor = (schema: ReturnType<typeof defineSchema>, sql: SqlExec, guarded = false): FacadeWriterLike => {
     const writers = createInProcessRuntime(schema, { sql }).createWriters(resolveInProcessIdentity(null));

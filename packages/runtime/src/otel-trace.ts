@@ -230,9 +230,5 @@ const injectTraceContext = (trace: DispatchTraceContext, headers: Record<string,
     }
 };
 
-/** True when the trace flags indicate the trace is sampled (W3C bit 0). */
-// eslint-disable-next-line no-bitwise -- W3C trace flags are a bit field; masking is the correct operation.
-const isSampled = (traceFlags: number): boolean => (traceFlags & SAMPLED_FLAG) !== 0;
-
 export type { DispatchTraceContext, DispatchTraceOptions, UpstreamTraceContext };
-export { beginDispatchTrace, extractTraceContext, injectTraceContext, isSampled, SAMPLED_FLAG, sanitizeTraceState, UNSAMPLED_FLAG };
+export { beginDispatchTrace, extractTraceContext, injectTraceContext, SAMPLED_FLAG, sanitizeTraceState, UNSAMPLED_FLAG };

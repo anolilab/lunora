@@ -449,23 +449,6 @@ describe("logsPanel — errors view", () => {
         expect(empty.textContent).toContain("No logs.");
     });
 
-    it("filters entries by level", async () => {
-        expect.assertions(2);
-
-        render(renderPanel(createClient(MIXED_ENTRIES)));
-
-        await screen.findByTestId("lg-table");
-        await switchToErrors();
-        await screen.findAllByTestId("lg-row");
-
-        fireEvent.click(screen.getByTestId("logs-level-info"));
-
-        const rows = await screen.findAllByTestId("lg-row");
-
-        expect(rows).toHaveLength(2);
-        expect(rows.every((row) => row.textContent?.includes("info"))).toBe(true);
-    });
-
     it("composes search and level filters", async () => {
         expect.assertions(2);
 

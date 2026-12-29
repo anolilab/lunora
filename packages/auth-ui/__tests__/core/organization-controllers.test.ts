@@ -8,8 +8,7 @@ import {
     organizationCreateBlock,
     resolveContext,
 } from "../../src/core";
-
-const ok = <T>(data: T = null as T): Promise<AuthResponse<T>> => Promise.resolve({ data, error: null });
+import { ok } from "../fake-client";
 
 const fullOrg = {
     id: "org-1",
@@ -174,6 +173,22 @@ describe("createMembersController", () => {
         await controller.actions.cancelInvitation("inv-1");
 
         expect(client.organization.cancelInvitation as ReturnType<typeof vi.fn>).toHaveBeenCalledWith({ invitationId: "inv-1" });
+    });
+});
+
+describe("members invite outcome", () => {
+    it("reports whether the invite went through so a card keeps the typed address on failure", async () => {
+        expect.assertions(3);
+
+        const inviteMember = vi.fn(() => Promise.resolve({ data: null, error: { message: "Already a member" } }));
+        const failing = createMembersController(makeContext(stubClient({ organization: { ...stubClient().organization, inviteMember } })), { autoLoad: false });
+
+        await expect(failing.actions.invite("dup@b.co", "member")).resolves.toBe(false);
+        expect(failing.getState().error).toBeDefined();
+
+        const succeeding = createMembersController(makeContext(stubClient()), { autoLoad: false });
+
+        await expect(succeeding.actions.invite("new@b.co", "member")).resolves.toBe(true);
     });
 });
 

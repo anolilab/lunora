@@ -133,7 +133,7 @@ describe("lunora cloudflare containers", () => {
      */
     describe("--format json envelope", () => {
         it("stays silent on a forwarded read — wrangler already wrote the document", async () => {
-            expect.assertions(2);
+            expect.assertions(1);
 
             const { stdout } = await runExecute<CloudflareOptions>(execute, {
                 argument: ["containers", "images", "list"],
@@ -146,7 +146,6 @@ describe("lunora cloudflare containers", () => {
             // JSON document after wrangler's own, and the concatenation parses
             // as neither.
             expect(stdout).toBe("");
-            expect(() => JSON.parse(stdout === "" ? "{}" : stdout)).not.toThrow();
         });
 
         it("carries the refusal reason for a subcommand that cannot answer as JSON", async () => {

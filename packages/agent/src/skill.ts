@@ -13,6 +13,23 @@ const SKILL_NAME_PATTERN: RegExp = /^[a-zA-Z][\w-]*$/u;
  */
 const RESERVED_SKILL_NAME = "default";
 
+/** Throw unless `name` is a valid identifier and not the reserved one. */
+const assertSkillName = (name: unknown): void => {
+    if (typeof name !== "string" || !SKILL_NAME_PATTERN.test(name)) {
+        throw new LunoraError(
+            "INTERNAL",
+            `@lunora/agent: skill requires a \`name\` that is a valid identifier (letters, digits, _ or -, starting with a letter), got ${JSON.stringify(name)}`,
+        );
+    }
+
+    if (name === RESERVED_SKILL_NAME) {
+        throw new LunoraError(
+            "INTERNAL",
+            `@lunora/agent: skill name "${RESERVED_SKILL_NAME}" is reserved (it keys the agent's own \`memory\` source / the \`memory:retrieve\` step) — choose another name`,
+        );
+    }
+};
+
 /**
  * Declare a reusable skill: a bundle of expertise — an instruction fragment,
  * tools, and retrieval `knowledge` — an agent composes in via
@@ -46,19 +63,7 @@ const RESERVED_SKILL_NAME = "default";
 const defineSkill = (config: SkillConfig): SkillDefinition => {
     // The type forbids it, but a plain-JS caller can still omit/misname `name` —
     // fail at declaration time, not at the merge into an agent.
-    if (typeof config.name !== "string" || !SKILL_NAME_PATTERN.test(config.name)) {
-        throw new LunoraError(
-            "INTERNAL",
-            `@lunora/agent: defineSkill requires a \`name\` that is a valid identifier (letters, digits, _ or -, starting with a letter), got ${JSON.stringify(config.name)}`,
-        );
-    }
-
-    if (config.name === RESERVED_SKILL_NAME) {
-        throw new LunoraError(
-            "INTERNAL",
-            `@lunora/agent: skill name "${RESERVED_SKILL_NAME}" is reserved (it keys the agent's own \`memory\` source / the historic \`memory:retrieve\` step) — choose another name`,
-        );
-    }
+    assertSkillName(config.name);
 
     return { ...config, isLunoraSkill: true };
 };
@@ -70,4 +75,4 @@ const defineSkill = (config: SkillConfig): SkillDefinition => {
 const isSkillDefinition = (value: unknown): value is SkillDefinition =>
     typeof value === "object" && value !== null && (value as { isLunoraSkill?: unknown }).isLunoraSkill === true;
 
-export { defineSkill, isSkillDefinition, RESERVED_SKILL_NAME, SKILL_NAME_PATTERN };
+export { assertSkillName, defineSkill, isSkillDefinition };

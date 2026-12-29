@@ -17,37 +17,10 @@ const rootDir = resolve(__dirname, "..");
 
 const SCOPE = "@lunora/";
 
-/**
- * Converts a JPG image to a base64 data URI.
- * @param {string} imagePath - Path to the JPG image
- * @returns {string} Base64 data URI
- */
 const imageToBase64 = (imagePath) => `data:image/jpeg;base64,${readFileSync(imagePath).toString("base64")}`;
 
-/**
- * Escapes HTML entities in text.
- * @param {string} text - Text to escape
- * @returns {string} Escaped text
- */
 const escapeHtml = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
 
-/**
- * Capitalizes the first letter of each word.
- * @param {string} text - Text to capitalize
- * @returns {string} Capitalized text
- */
-const capitalize = (text) =>
-    text
-        .split(" ")
-        .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
-        .join(" ");
-
-/**
- * Generates an SVG with the package name overlaid on the template image.
- * @param {string} packageName - Package name without the @lunora/ prefix
- * @param {string} imageDataUri - Base64 data URI of the template image
- * @returns {string} SVG string
- */
 const generatePackageSVG = (packageName, imageDataUri) => {
     // Image dimensions from the JPG file (1660x512).
     const width = 1660;
@@ -57,11 +30,9 @@ const generatePackageSVG = (packageName, imageDataUri) => {
     const startY = 117;
 
     const name = packageName
-        .replaceAll(/-/g, " ")
-        .trim()
-        .split(/\s+/)
-        .filter((word) => word.length > 0)
-        .map((word) => capitalize(word.trim()))
+        .split("-")
+        .filter(Boolean)
+        .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
         .join(" ");
 
     const tspanElements = `    <tspan x="${textX}" y="${startY}">${escapeHtml(name)}</tspan>`;
@@ -127,18 +98,10 @@ const findPackages = () => {
     return packages;
 };
 
-/**
- * Saves the SVG into the package's __assets__ folder.
- * @param {string} packagePath - Path to the package directory
- * @param {string} svg - SVG string to save
- * @returns {string} Relative path to the saved SVG file
- */
 const saveSVGToAssets = (packagePath, svg) => {
     const assetsDir = join(packagePath, "__assets__");
 
-    if (!existsSync(assetsDir)) {
-        mkdirSync(assetsDir, { recursive: true });
-    }
+    mkdirSync(assetsDir, { recursive: true });
 
     writeFileSync(join(assetsDir, "package-og.svg"), svg, "utf-8");
 

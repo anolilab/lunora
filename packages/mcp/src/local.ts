@@ -222,17 +222,14 @@ const lazyDeploymentTools = (
  * The error-catalog tools, which need no deployment and are therefore
  * registered on every local server.
  *
- * They used to ride {@link lazyDeploymentTools}, which `localTools` only builds
- * when a deployment was configured — so `createLocalMcpServer()` on its own
- * never advertised `lunora_explain_error`. That is precisely backwards: the
- * catalog is compiled in, and "what does SHARD_TIMEOUT mean" is the question you
- * ask when nothing is running.
+ * Kept apart from the deployment tools: the catalog is compiled in, so
+ * `createLocalMcpServer()` advertises it with no deployment configured.
  */
 const staticErrorTools = (): ReadonlyArray<McpTool> =>
     ERROR_TOOL_DEFINITIONS.map((definition) => {
         return {
             definition,
-            handle: (input: Record<string, unknown>): Promise<ToolResult> => Promise.resolve(callErrorTool(definition.name, input)),
+            handle: (input: Record<string, unknown>): Promise<ToolResult> => Promise.resolve(callErrorTool(input)),
         };
     });
 
@@ -366,13 +363,8 @@ const combineResourceProviders = (providers: ReadonlyArray<McpResourceProvider>)
  * Order also decides precedence — `createToolServer` keeps the first
  * registration of a duplicated name.
  *
- * `clientFor` is the shared client cache built once by
- * {@link createLocalMcpServer} and threaded into both the tool and resource
- * surfaces. Exported (and called directly by tests) without going through
- * `createLocalMcpServer`, so a caller that omits it gets a private,
- * call-scoped cache — same shape as before this surface was shared, just
- * without the cross-surface sharing that only matters once a resource
- * surface exists alongside it.
+ * `clientFor` is the client cache {@link createLocalMcpServer} shares between the
+ * tool and resource surfaces. A caller that omits it gets a private cache.
  */
 const localTools = (options: LocalMcpServerOptions, clientFor?: (deployment: LocalDeployment) => LunoraAdminClient): ReadonlyArray<McpTool> => {
     const tools: McpTool[] = [];

@@ -4,8 +4,6 @@ import { describe, expect, it } from "vitest";
 import type { PresenceMemberLike } from "../../src/core";
 import PresenceBar from "../../src/svelte/PresenceBar.svelte";
 
-/** The same behaviours as the React suite, against the same core. */
-
 const NOW = Date.UTC(2026, 8, 12, 12, 0, 0);
 
 const member = (id: string, userId?: string, name?: string): PresenceMemberLike => {

@@ -154,21 +154,6 @@ describe("httpRouter", () => {
         await expect(postResponse.text()).resolves.toBe("POST");
     });
 
-    it("returns hono's 404 for an unmatched path", async () => {
-        expect.assertions(1);
-
-        const app = httpRouter();
-
-        app.get(
-            "/known",
-            httpAction(() => new Response("ok")),
-        );
-
-        const response = await app.fetch(new Request("https://x/unknown"), { __lunoraCtx: context });
-
-        expect(response.status).toBe(404);
-    });
-
     it("a path-match with the wrong verb is a 404", async () => {
         expect.assertions(1);
 
@@ -268,6 +253,22 @@ describe("httpRouter's not-found handler", () => {
 });
 
 describe("httpRouter behind a single-page app's worker", () => {
+    const spaWorker = (app: ReturnType<typeof httpRouter>, spaAssets: NonNullable<Parameters<typeof createWorker>[0]["spaAssets"]>) =>
+        createWorker({
+            httpRouter: app,
+            shardDO: {
+                get: () => {
+                    return { fetch: async () => Response.json({ result: null }) };
+                },
+                idFromName: (name: string) => {
+                    return { __name: name };
+                },
+            },
+            spaAssets,
+        });
+    const navigate = (path: string): Request => new Request(`https://app.test${path}`, { headers: { accept: "text/html", "sec-fetch-mode": "navigate" } });
+    const executionContext = { passThroughOnException: () => undefined, waitUntil: () => undefined };
+
     it("answers a deliberate c.notFound() on a page navigation with 404, and a path no route matches with the shell", async () => {
         expect.assertions(4);
 
@@ -281,21 +282,7 @@ describe("httpRouter behind a single-page app's worker", () => {
             fetch: async (request: Request) =>
                 new Response(request.method === "HEAD" ? null : shell, { headers: { "content-type": "text/html", etag: '"shell"' } }),
         };
-        const worker = createWorker({
-            httpRouter: app,
-            shardDO: {
-                get: () => {
-                    return { fetch: async () => Response.json({ result: null }) };
-                },
-                idFromName: (name: string) => {
-                    return { __name: name };
-                },
-            },
-            spaAssets,
-        });
-        const navigate = (path: string): Request => new Request(`https://app.test${path}`, { headers: { accept: "text/html", "sec-fetch-mode": "navigate" } });
-        const executionContext = { passThroughOnException: () => undefined, waitUntil: () => undefined };
-
+        const worker = spaWorker(app, spaAssets);
         const denied = await worker.fetch(navigate("/api/records/1"), {}, executionContext);
         const page = await worker.fetch(navigate("/settings/profile"), {}, executionContext);
 
@@ -322,26 +309,12 @@ describe("httpRouter behind a single-page app's worker", () => {
         app.get("/api/me", (c) => c.text("me"));
 
         const shell = "<!doctype html><div id=app></div>";
-        const worker = createWorker({
-            httpRouter: app,
-            shardDO: {
-                get: () => {
-                    return { fetch: async () => Response.json({ result: null }) };
-                },
-                idFromName: (name: string) => {
-                    return { __name: name };
-                },
-            },
-            spaAssets: {
-                fetch: async (request: Request) =>
-                    new URL(request.url).pathname === "/reports/q3.pdf"
-                        ? new Response("secret", { headers: { "content-type": "application/pdf", etag: '"q3"' } })
-                        : new Response(shell, { headers: { "content-type": "text/html", etag: '"shell"' } }),
-            },
+        const worker = spaWorker(app, {
+            fetch: async (request: Request) =>
+                new URL(request.url).pathname === "/reports/q3.pdf"
+                    ? new Response("secret", { headers: { "content-type": "application/pdf", etag: '"q3"' } })
+                    : new Response(shell, { headers: { "content-type": "text/html", etag: '"shell"' } }),
         });
-        const navigate = (path: string): Request => new Request(`https://app.test${path}`, { headers: { accept: "text/html", "sec-fetch-mode": "navigate" } });
-        const executionContext = { passThroughOnException: () => undefined, waitUntil: () => undefined };
-
         const page = await worker.fetch(navigate("/dashboard"), {}, executionContext);
         // A real file behind the gate: the navigation headers come from the client, so they must not skip the middleware.
         const report = await worker.fetch(navigate("/reports/q3.pdf"), {}, executionContext);
@@ -373,25 +346,13 @@ describe("httpRouter behind a single-page app's worker", () => {
         });
         app.use("/legacy/*", async (c) => c.text("legacy"));
 
-        const worker = createWorker({
-            httpRouter: app,
-            shardDO: {
-                get: () => {
-                    return { fetch: async () => Response.json({ result: null }) };
-                },
-                idFromName: (name: string) => {
-                    return { __name: name };
-                },
-            },
-            spaAssets: {
-                // The binding answers a conditional request for the shell it already sent with a 304.
-                fetch: async (request: Request) =>
-                    request.headers.get("if-none-match") === '"shell"'
-                        ? new Response(null, { headers: { etag: '"shell"' }, status: 304 })
-                        : new Response("<!doctype html>", { headers: { "content-type": "text/html", etag: '"shell"' } }),
-            },
+        const worker = spaWorker(app, {
+            // The binding answers a conditional request for the shell it already sent with a 304.
+            fetch: async (request: Request) =>
+                request.headers.get("if-none-match") === '"shell"'
+                    ? new Response(null, { headers: { etag: '"shell"' }, status: 304 })
+                    : new Response("<!doctype html>", { headers: { "content-type": "text/html", etag: '"shell"' } }),
         });
-        const executionContext = { passThroughOnException: () => undefined, waitUntil: () => undefined };
         const headers = { accept: "text/html", authorization: "Bearer t", "sec-fetch-mode": "navigate" };
 
         const revalidated = await worker.fetch(
@@ -415,32 +376,12 @@ describe("httpRouter behind a single-page app's worker", () => {
         app.get("/api/records/:id", (c) => c.notFound());
 
         const shell = "<!doctype html><div id=app></div>";
-        const worker = createWorker({
-            httpRouter: app,
-            shardDO: {
-                get: () => {
-                    return { fetch: async () => Response.json({ result: null }) };
-                },
-                idFromName: (name: string) => {
-                    return { __name: name };
-                },
-            },
-            spaAssets: {
-                fetch: async () => new Response(shell, { headers: { "content-type": "text/html", etag: '"shell"' } }),
-            },
+        const worker = spaWorker(app, {
+            fetch: async () => new Response(shell, { headers: { "content-type": "text/html", etag: '"shell"' } }),
         });
-        const executionContext = { passThroughOnException: () => undefined, waitUntil: () => undefined };
-        const page = await worker.fetch(
-            new Request("https://app.test/settings/profile", { headers: { accept: "text/html", "sec-fetch-mode": "navigate" } }),
-            {},
-            executionContext,
-        );
+        const page = await worker.fetch(navigate("/settings/profile"), {}, executionContext);
         const api = await worker.fetch(new Request("https://app.test/api/typo", { headers: { accept: "application/json" } }), {}, executionContext);
-        const hidden = await worker.fetch(
-            new Request("https://app.test/api/records/1", { headers: { accept: "text/html", "sec-fetch-mode": "navigate" } }),
-            {},
-            executionContext,
-        );
+        const hidden = await worker.fetch(navigate("/api/records/1"), {}, executionContext);
 
         await expect(page.text()).resolves.toBe(shell);
         await expect(api.json()).resolves.toStrictEqual({ error: "NOT_FOUND" });

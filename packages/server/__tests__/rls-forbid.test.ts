@@ -388,6 +388,33 @@ describe("forbid read filter: SQL compiler vs JS matcher", () => {
         expect(viaSql).toStrictEqual(["f"]);
         expect(rows.filter((row) => matchesWhere(row, where)).map((row) => row.id)).toStrictEqual(["f"]);
     });
+
+    it("ands every exclusion when two forbids stand over an unrestricted grant", () => {
+        expect.assertions(2);
+
+        const noFlag = (column: string) =>
+            forbid({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return { [column]: 1 };
+                },
+            });
+        const everything = definePolicy({ on: "read", table: "docs", when: () => true });
+        const where = computeReadBaseWhere([everything, noFlag("archived"), noFlag("hidden")], {
+            auth: { can: () => false, roles: [], userId: null },
+            ctx: {},
+        }) as WhereInput;
+
+        expect(where).toStrictEqual({ AND: [{ NOT: { archived: 1 } }, { NOT: { hidden: 1 } }] });
+        expect(
+            [
+                { archived: 0, hidden: 0 },
+                { archived: 1, hidden: 0 },
+                { archived: 0, hidden: 1 },
+            ].map((row) => matchesWhere(row, where)),
+        ).toStrictEqual([true, false, false]);
+    });
 });
 
 /**

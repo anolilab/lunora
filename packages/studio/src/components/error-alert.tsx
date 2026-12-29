@@ -49,17 +49,7 @@ const ErrorAlert = ({ className, error, shardKey, testId }: ErrorAlertProps): Re
         operationConsole?.openConsole({ errorsOnly: true, seq });
     };
 
-    /*
-     * Ask about THIS error.
-     *
-     * The single highest-leverage entry point in the studio: this callout is
-     * already rendered by every panel that can fail, so one button here reaches
-     * every one of them without each having to grow its own affordance.
-     *
-     * The message and the catalog hint travel in the question, because that is
-     * what the operator can see — asking the model to guess from an error code
-     * gives it strictly less than the human has.
-     */
+    // Ask with the visible message and catalog hint, not just the code: they are what the operator sees.
     const askAssistant = (): void => {
         const detail = hint === undefined ? "" : `\n\n${t("The studio suggested: {hint}", { hint: flattenHint(hint) })}`;
 
@@ -77,13 +67,13 @@ const ErrorAlert = ({ className, error, shardKey, testId }: ErrorAlertProps): Re
             {hint === undefined ? null : <p className="mt-1 whitespace-pre-wrap text-xs opacity-90">{flattenHint(hint)}</p>}
             {documentationUrl === undefined ? null : (
                 <a
-                    aria-label="View documentation for this error"
+                    aria-label={t("View documentation for this error")}
                     className="mt-1 inline-block text-xs underline"
                     href={documentationUrl}
                     rel="noreferrer"
                     target="_blank"
                 >
-                    View error docs
+                    {t("View error docs")}
                 </a>
             )}
             {operationConsole === undefined ? null : (

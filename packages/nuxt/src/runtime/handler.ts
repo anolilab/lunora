@@ -5,15 +5,10 @@
  * `Request` — RPC (`POST /_lunora/rpc`), WebSocket upgrade (`/_lunora/ws`), and
  * the admin plane (`/_lunora/admin/*`) — straight to `worker.fetch`.
  *
- * This is the single-worker composition the void.cloud Nuxt approach uses,
- * inverted: instead of Lunora owning the worker entry, Lunora is mounted
- * inside* Nitro as a server route, and the `ShardDO` class is re-exported to
- * the Cloudflare worker entrypoint via the project's root `worker.ts` wrapper.
- *
  * Kept framework-neutral (a `LunoraWorkerLike` + the resolved `env`/`ctx`, not
  * an H3 event) so it can be unit-tested with a stub worker — no Nuxt or workerd
  * boot required. The thin H3 adapter that reads `env`/`ctx` off the event and
- * the raw `Request`/`Response` lives in the `[...].ts` route module.
+ * the raw `Request`/`Response` lives in the `./server/lunora.ts` route module.
  */
 import type { ExecutionContextLike } from "@lunora/runtime";
 import { NOOP_EXECUTION_CONTEXT } from "@lunora/runtime";
@@ -58,5 +53,3 @@ const delegateToLunora = async (
 
 export type { LunoraWorkerLike };
 export { delegateToLunora };
-
-export { NOOP_EXECUTION_CONTEXT } from "@lunora/runtime";

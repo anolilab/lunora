@@ -3,24 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
 import { createInMemoryPersistence } from "../src/persistence";
-import type { FunctionReference } from "../src/types";
+import { fnRef } from "./lib/harness";
 
 /**
- * A durable write queued while offline replays on the shard socket's `open`
- * handler, with whatever bearer the client was holding when it went offline.
- * Over a long disconnect that token has usually expired, and the HTTP replay
- * path has no equivalent of the WS `4001` / `TOKEN_EXPIRED` close frame — so a
- * `401` used to settle the write TERMINALLY: unpersisted, rejected, gone. A
- * write hydrated after a reload has a no-op rejecter, so nothing told the app.
- *
- * The credential, not the write, is what was refused. These drive the real
- * client through the real outbox to assert the write is HELD instead, the
- * token-expired hook fires, and the refreshed credential commits it.
+ * A queued write replays over HTTP, which has no `4001` / `TOKEN_EXPIRED` close: a `401` on an expired
+ * bearer must HOLD the write, fire the token-expired hook, and commit it after the refresh.
  */
-
-const fnRef = (ref: string): FunctionReference => {
-    return { __lunoraRef: ref };
-};
 
 const settle = async (): Promise<void> => {
     for (let index = 0; index < 5; index += 1) {
@@ -180,10 +168,6 @@ describe("durable replay under an expired bearer", () => {
 
         client.close();
     });
-
-    // With no subject the identity is the token hash, so a refresh cannot be
-    // told from an account switch: dropping the held write is the safe answer.
-    // The warning is what tells the app how to keep it.
 
     // `UNAUTHORIZED` is the app's own "you may not do this" (`throw new
     // LunoraError("UNAUTHORIZED", "Sign in to post")`): a verdict on the write,

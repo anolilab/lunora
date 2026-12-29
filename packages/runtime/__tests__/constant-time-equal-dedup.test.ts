@@ -8,13 +8,6 @@ const REPO_ROOT = join(__dirname, "..", "..", "..");
 
 const CANONICAL_FILE = "shared/constant-time-equal.ts";
 
-// Known pre-existing copy, tracked as a deliberate follow-up (plan 230,
-// SHARED-01) rather than fixed here — payment webhook verification predates
-// the canonical `shared/constant-time-equal.ts` and is out of scope for this
-// change. Do not add further entries: any *new* local redeclaration should
-// fail this test and import the canonical helper instead.
-const KNOWN_COPIES = new Set(["packages/payment/src/webhook.ts"]);
-
 const SKIP_DIRECTORIES = new Set([".git", ".history", ".vis", ".wrangler", "__fixtures__", "coverage", "dist", "fixtures", "node_modules", "test-results"]);
 
 const DECLARATION_PATTERN = /(?:const|function)\s+constantTimeEqual\s*[=(]/;
@@ -45,7 +38,7 @@ const collectSourceFiles = (dir: string): string[] => {
 };
 
 describe("constantTimeEqual dedup guard", () => {
-    it("has exactly one canonical definition, plus only the documented known copies", () => {
+    it("has exactly one canonical definition", () => {
         expect.assertions(1);
 
         const sourceRoots = ["shared", "packages"].map((directory) => join(REPO_ROOT, directory));
@@ -55,7 +48,7 @@ describe("constantTimeEqual dedup guard", () => {
             for (const filePath of collectSourceFiles(root)) {
                 const relativePath = relative(REPO_ROOT, filePath).split("\\").join("/");
 
-                if (relativePath === CANONICAL_FILE || KNOWN_COPIES.has(relativePath)) {
+                if (relativePath === CANONICAL_FILE) {
                     continue;
                 }
 
@@ -73,7 +66,7 @@ describe("constantTimeEqual dedup guard", () => {
 
         expect(
             offenders,
-            'Found a local `constantTimeEqual` declaration outside the canonical shared/ file and the documented known copies. Import { constantTimeEqual } from "shared/constant-time-equal" instead of redeclaring it.',
+            'Found a local `constantTimeEqual` declaration outside the canonical shared/ file. Import { constantTimeEqual } from "shared/constant-time-equal" instead of redeclaring it.',
         ).toStrictEqual([]);
     });
 });

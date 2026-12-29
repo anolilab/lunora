@@ -1,9 +1,9 @@
-import type { DatabaseWriterLike, SchemaLike, ValidatorLike } from "@lunora/do";
+import type { DatabaseWriterLike, SchemaLike } from "@lunora/do";
 import type { SqlDialect } from "@lunora/sql-store";
 import { backfillSqlSearchIndexes, createSqlCtxDb } from "@lunora/sql-store";
 import { beforeAll, describe, test } from "vitest";
 
-import { createD1Exec } from "../__tests__/_helpers/node-sqlite-d1";
+import { col, createD1Exec } from "../__tests__/_helpers/node-sqlite-d1";
 import type { D1Exec } from "../src/d1-ctx-db";
 import sqliteDialect from "../src/sqlite-dialect";
 
@@ -36,10 +36,6 @@ const CLOCK = 1_700_000_000_000;
 /** The portable `(token, id, occurrences)` layout Postgres and MySQL use. */
 const invertedDialect: SqlDialect = { ...sqliteDialect, supportsFts5: false };
 const VOCABULARY = 2000;
-
-const col = (kind: string): ValidatorLike => {
-    return { _meta: { column: { notNull: true } }, kind };
-};
 
 const searchSchema: SchemaLike = {
     tables: {
@@ -92,7 +88,7 @@ const seed = async (rows: number): Promise<{ exec: D1Exec; writer: DatabaseWrite
     return { exec, writer };
 };
 
-// Seeded at module scope, not inside a `describe`: Vitest's bench runner does
+// Seeded in a file-level `beforeAll`, not a describe-scoped one: Vitest's bench runner does
 // not execute describe-scoped `beforeAll` hooks, so the benches would run
 // against undefined fixtures and report nothing at all.
 let corpus10k: DatabaseWriterLike;
@@ -220,8 +216,7 @@ describe("search — write cost", () => {
     });
 });
 
-// Seeded once, outside the measured body: the previous shape timed 2000 inserts
-// plus the backfill and reported the sum as backfill throughput.
+// Seeded once, outside the measured body, so inserts are not counted as backfill throughput.
 let backfillExec: D1Exec;
 
 beforeAll(async () => {

@@ -83,6 +83,34 @@ type Handler = { handler: (context: unknown, args: never) => unknown };
 type DbLike = { query: (table: string) => { withIndex: (name: string, build: unknown) => { collect: () => Promise<unknown>; first: () => Promise<unknown> } } };
 const call = async (fn: unknown, context: unknown, args: Record<string, unknown>): Promise<unknown> => (fn as Handler).handler(context, args as never);
 
+/** Open the `call_1` secret request for run `instanceId` and append its awaiting-secret marker, as the loop does. */
+const openRequest = async (
+    ctx: unknown,
+    functions: ReturnType<typeof agentComponent>["functions"],
+    instanceId: string,
+    { agent, deadlineMs = DEADLINE_MS, label }: { agent?: string; deadlineMs?: number; label?: string } = {},
+): Promise<void> => {
+    await call(functions.agentOpenSecretRequest, ctx, {
+        ...(agent === undefined ? {} : { agent }),
+        consumerTool: "charge",
+        expiresAt: Date.now() + deadlineMs,
+        instanceId,
+        ...(label === undefined ? {} : { label }),
+        threadKey: "t-1",
+        toolCallId: "call_1",
+        toolName: "requestKey",
+    });
+    await call(functions.agentAppendMessage, ctx, {
+        content: 'Awaiting a secret for tool "requestKey".',
+        messageKey: `${instanceId}:secret:call_1`,
+        role: "tool",
+        status: "awaiting_secret",
+        threadKey: "t-1",
+        toolCallId: "call_1",
+        toolName: "requestKey",
+    });
+};
+
 /**
  * A thread owned by `owner` (or ownerless), paused on a `requestSecretTool` call
  * `call_1` whose consumer is `charge`. The request row and the marker are written
@@ -100,24 +128,7 @@ const stagedThread = async (
     const ctx = { agentSecrets: store, agents: caller.agents, auth: { userId: owner }, db: database };
 
     await call(functions.agentEnsureThread, ctx, { agent: "support", instanceId: "wf-1", key: "t-1", ...(owner === undefined ? {} : { owner }) });
-    await call(functions.agentOpenSecretRequest, ctx, {
-        consumerTool: "charge",
-        expiresAt: Date.now() + deadlineMs,
-        instanceId: "wf-1",
-        ...(label === undefined ? {} : { label }),
-        threadKey: "t-1",
-        toolCallId: "call_1",
-        toolName: "requestKey",
-    });
-    await call(functions.agentAppendMessage, ctx, {
-        content: 'Awaiting a secret for tool "requestKey".',
-        messageKey: "wf-1:secret:call_1",
-        role: "tool",
-        status: "awaiting_secret",
-        threadKey: "t-1",
-        toolCallId: "call_1",
-        toolName: "requestKey",
-    });
+    await openRequest(ctx, functions, "wf-1", { deadlineMs, label });
 
     return { caller, ctx, functions, rows };
 };
@@ -137,6 +148,10 @@ const requestRow = (rows: ReadonlyMap<string, ReadonlyArray<Record<string, unkno
 
 const take = (functions: ReturnType<typeof agentComponent>["functions"], ctx: unknown, args: Record<string, unknown>): Promise<unknown> =>
     call(functions.agentTakeSecret, ctx, args);
+
+/** A take of `call_1`'s value by the declared consumer's tool call `callId` in run `instanceId`. */
+const takeAs = (functions: ReturnType<typeof agentComponent>["functions"], ctx: unknown, callId: string, instanceId = "wf-1"): Promise<unknown> =>
+    take(functions, ctx, { claimant: `tool:charge:${callId}`, consumerCallId: callId, instanceId, threadKey: "t-1", toolCallId: "call_1" });
 
 /**
  * Runs a mutation the way the host does: its database writes are one transaction, so a
@@ -371,7 +386,7 @@ describe("secret request component", () => {
         });
 
         it("answers a second submit with CONFLICT rather than a second stored value", async () => {
-            expect.assertions(3);
+            expect.assertions(2);
 
             const { store, puts } = spyStore();
             const { ctx, functions } = await stagedThread("user-a", store);
@@ -381,7 +396,6 @@ describe("secret request component", () => {
             await expect(call(functions.agentSupplySecret, ctx, { secret: SECRET, threadKey: "t-1", toolCallId: "call_1" })).rejects.toMatchObject({
                 code: "CONFLICT",
             });
-            expect(puts).toHaveLength(1);
             expect(puts).toStrictEqual([SECRET]);
         });
 
@@ -445,9 +459,7 @@ describe("secret request component", () => {
             );
 
             expect(discarded).toHaveLength(1);
-            await expect(
-                take(functions, ctx, { instanceId: "wf-1", claimant: "tool:charge:call_2", consumerCallId: "call_2", threadKey: "t-1", toolCallId: "call_1" }),
-            ).resolves.toBeUndefined();
+            await expect(takeAs(functions, ctx, "call_2")).resolves.toBeUndefined();
             expect(caller.sent).toStrictEqual([]);
             expect(requestRow(rows)["status"]).toBe("pending");
         });
@@ -464,9 +476,7 @@ describe("secret request component", () => {
             ).resolves.toStrictEqual({ resolved: true });
             expect(caller.sent).toHaveLength(1);
             expect(discarded).toStrictEqual([]);
-            await expect(
-                take(functions, ctx, { instanceId: "wf-1", claimant: "tool:charge:call_2", consumerCallId: "call_2", threadKey: "t-1", toolCallId: "call_1" }),
-            ).resolves.toBe(SECRET);
+            await expect(takeAs(functions, ctx, "call_2")).resolves.toBe(SECRET);
         });
 
         it("keeps the supply when the wake-up never landed, and honours it once the wait times out", async () => {
@@ -488,9 +498,7 @@ describe("secret request component", () => {
             await expect(call(functions.agentSettleSecretRequest, ctx, { instanceId: "wf-1", threadKey: "t-1", toolCallId: "call_1" })).resolves.toStrictEqual({
                 status: "supplied",
             });
-            await expect(
-                take(functions, ctx, { instanceId: "wf-1", claimant: "tool:charge:call_2", consumerCallId: "call_2", threadKey: "t-1", toolCallId: "call_1" }),
-            ).resolves.toBe(SECRET);
+            await expect(takeAs(functions, ctx, "call_2")).resolves.toBe(SECRET);
             expect(discarded).toStrictEqual([]);
         });
 
@@ -578,9 +586,7 @@ describe("secret request component", () => {
             await expect(call(functions.agentSettleSecretRequest, ctx, { instanceId: "wf-1", threadKey: "t-1", toolCallId: "call_1" })).resolves.toStrictEqual({
                 status: "supplied",
             });
-            await expect(
-                take(functions, ctx, { instanceId: "wf-1", claimant: "tool:charge:call_2", consumerCallId: "call_2", threadKey: "t-1", toolCallId: "call_1" }),
-            ).resolves.toBe(SECRET);
+            await expect(takeAs(functions, ctx, "call_2")).resolves.toBe(SECRET);
             expect(requestRow(rows)["status"]).toBe("supplied");
         });
 
@@ -645,49 +651,17 @@ describe("secret request component", () => {
 
             // A newer run reuses `call_1`, reopens the request, and is supplied its own value.
             await call(functions.agentEnsureThread, ctx, { agent: "support", instanceId: "wf-2", key: "t-1", onConcurrentRun: "replace", owner: "user-a" });
-            await call(functions.agentOpenSecretRequest, ctx, {
-                consumerTool: "charge",
-                expiresAt: NOW + DEADLINE_MS,
-                instanceId: "wf-2",
-                threadKey: "t-1",
-                toolCallId: "call_1",
-                toolName: "requestKey",
-            });
-            await call(functions.agentAppendMessage, ctx, {
-                content: 'Awaiting a secret for tool "requestKey".',
-                messageKey: "wf-2:secret:call_1",
-                role: "tool",
-                status: "awaiting_secret",
-                threadKey: "t-1",
-                toolCallId: "call_1",
-                toolName: "requestKey",
-            });
+            await openRequest(ctx, functions, "wf-2");
             await call(functions.agentSupplySecret, ctx, { secret: "newer-value", threadKey: "t-1", toolCallId: "call_1" });
 
             // The older run's delayed discard and take arrive only now.
             await call(functions.agentDiscardSecret, ctx, { instanceId: "wf-1", threadKey: "t-1", toolCallId: "call_1" });
 
-            await expect(
-                take(functions, ctx, {
-                    claimant: "tool:charge:call_2",
-                    consumerCallId: "call_2",
-                    instanceId: "wf-1",
-                    threadKey: "t-1",
-                    toolCallId: "call_1",
-                }),
-            ).resolves.toBeUndefined();
+            await expect(takeAs(functions, ctx, "call_2")).resolves.toBeUndefined();
 
             expect(discarded).toHaveLength(1);
             expect(requestRow(rows)).toMatchObject({ instanceId: "wf-2", status: "supplied" });
-            await expect(
-                take(functions, ctx, {
-                    claimant: "tool:charge:call_2",
-                    consumerCallId: "call_2",
-                    instanceId: "wf-2",
-                    threadKey: "t-1",
-                    toolCallId: "call_1",
-                }),
-            ).resolves.toBe("newer-value");
+            await expect(takeAs(functions, ctx, "call_2", "wf-2")).resolves.toBe("newer-value");
         });
     });
 
@@ -765,24 +739,7 @@ describe("secret request component", () => {
 
             await call(functions.agentEnsureThread, ctx, { agent: "support", instanceId: "wf-1", key: "t-1", owner: "user-a" });
             await call(functions.agentEnsureThread, ctx, { agent: "billing", instanceId: "wf-2", key: "t-1", onConcurrentRun: "replace", owner: "user-a" });
-            await call(functions.agentOpenSecretRequest, ctx, {
-                ...(agent === undefined ? {} : { agent }),
-                consumerTool: "charge",
-                expiresAt: Date.now() + DEADLINE_MS,
-                instanceId: "wf-2",
-                threadKey: "t-1",
-                toolCallId: "call_1",
-                toolName: "requestKey",
-            });
-            await call(functions.agentAppendMessage, ctx, {
-                content: 'Awaiting a secret for tool "requestKey".',
-                messageKey: "wf-2:secret:call_1",
-                role: "tool",
-                status: "awaiting_secret",
-                threadKey: "t-1",
-                toolCallId: "call_1",
-                toolName: "requestKey",
-            });
+            await openRequest(ctx, functions, "wf-2", { agent });
 
             return { ctx, functions, rows, sent };
         };
@@ -856,23 +813,7 @@ describe("secret request component", () => {
 
             // The first run ended without consuming the value. A second run takes the thread and reuses `call_1`.
             await call(functions.agentEnsureThread, ctx, { agent: "support", instanceId: "wf-2", key: "t-1", onConcurrentRun: "replace", owner: "user-a" });
-            await call(functions.agentOpenSecretRequest, ctx, {
-                consumerTool: "charge",
-                expiresAt: NOW + DEADLINE_MS,
-                instanceId: "wf-2",
-                threadKey: "t-1",
-                toolCallId: "call_1",
-                toolName: "requestKey",
-            });
-            await call(functions.agentAppendMessage, ctx, {
-                content: 'Awaiting a secret for tool "requestKey".',
-                messageKey: "wf-2:secret:call_1",
-                role: "tool",
-                status: "awaiting_secret",
-                threadKey: "t-1",
-                toolCallId: "call_1",
-                toolName: "requestKey",
-            });
+            await openRequest(ctx, functions, "wf-2");
 
             expect(discarded).toHaveLength(1);
             expect(requestRow(rows)["status"]).toBe("pending");
@@ -944,12 +885,8 @@ describe("secret request component", () => {
                 }),
             ).resolves.toBeUndefined();
             // The refusal bound nothing, so the declared consumer still takes the value.
-            await expect(
-                take(functions, ctx, { instanceId: "wf-1", claimant: "tool:charge:call_2", consumerCallId: "call_2", threadKey: "t-1", toolCallId: "call_1" }),
-            ).resolves.toBe(SECRET);
-            await expect(
-                take(functions, ctx, { instanceId: "wf-1", claimant: "tool:charge:call_9", consumerCallId: "call_9", threadKey: "t-1", toolCallId: "call_1" }),
-            ).resolves.toBeUndefined();
+            await expect(takeAs(functions, ctx, "call_2")).resolves.toBe(SECRET);
+            await expect(takeAs(functions, ctx, "call_9")).resolves.toBeUndefined();
         });
 
         it("discards the value, marks the request consumed, and stays idempotent", async () => {
@@ -960,16 +897,12 @@ describe("secret request component", () => {
 
             await call(functions.agentSupplySecret, ctx, { secret: SECRET, threadKey: "t-1", toolCallId: "call_1" });
 
-            await expect(
-                take(functions, ctx, { instanceId: "wf-1", claimant: "tool:charge:call_2", consumerCallId: "call_2", threadKey: "t-1", toolCallId: "call_1" }),
-            ).resolves.toBe(SECRET);
+            await expect(takeAs(functions, ctx, "call_2")).resolves.toBe(SECRET);
 
             await call(functions.agentDiscardSecret, ctx, { instanceId: "wf-1", threadKey: "t-1", toolCallId: "call_1" });
             await call(functions.agentDiscardSecret, ctx, { instanceId: "wf-1", threadKey: "t-1", toolCallId: "call_1" });
 
-            await expect(
-                take(functions, ctx, { instanceId: "wf-1", claimant: "tool:charge:call_2", consumerCallId: "call_2", threadKey: "t-1", toolCallId: "call_1" }),
-            ).resolves.toBeUndefined();
+            await expect(takeAs(functions, ctx, "call_2")).resolves.toBeUndefined();
             expect(requestRow(rows)["status"]).toBe("consumed");
         });
 

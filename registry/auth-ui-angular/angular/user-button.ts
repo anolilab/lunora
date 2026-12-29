@@ -11,6 +11,7 @@ import { createSessionController, userInitials, userLabel } from "../core/sessio
 import { signOut } from "../core/session-actions";
 import type { AuthUser } from "../core/types";
 import { controllerSignal } from "./controller-signal";
+import { nextId } from "./primitives";
 import { injectAuthUIContext } from "./provider";
 
 /**
@@ -82,15 +83,6 @@ class UserViewComponent {
 
     protected readonly label = computed(() => userLabel(this.user()));
 }
-
-let menuIdCounter = 0;
-
-/** A DOM id per instance. Hoisted out of the template literal so the increment is a statement, not an expression buried in a string. */
-const nextId = (prefix: string): string => {
-    menuIdCounter += 1;
-
-    return `${prefix}${String(menuIdCounter)}`;
-};
 
 /**
  * The avatar menu: who is signed in, plus sign-out and whatever the app hangs

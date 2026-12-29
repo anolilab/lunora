@@ -1,7 +1,8 @@
+import { NOOP_EXECUTION_CONTEXT } from "@lunora/runtime";
 import { describe, expect, it, vi } from "vitest";
 
 import type { LunoraWorkerLike } from "../src/runtime/handler";
-import { delegateToLunora, NOOP_EXECUTION_CONTEXT } from "../src/runtime/handler";
+import { delegateToLunora } from "../src/runtime/handler";
 
 describe("delegateToLunora", () => {
     it("answers a 500 LUNORA_RUNTIME_UNAVAILABLE when the Cloudflare env is missing", async () => {

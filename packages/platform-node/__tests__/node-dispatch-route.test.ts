@@ -105,29 +105,16 @@ describe("createNodeDispatchRoute", () => {
         expect(invoke).toHaveBeenCalledTimes(3);
     });
 
-    it("refuses a dedupScope the SchedulerDO would not have written with 400 INVALID_INPUT and never invokes", async () => {
+    it.each([
+        ["dedupScope", { dedupKey: "k", dedupScope: "user-1" }],
+        // A newline is header-illegal: spent as the mutation id it makes the shard forward's `new Request` throw a 500.
+        ["dedupKey", { dedupKey: "bad\nkey" }],
+    ])("refuses a %s the SchedulerDO would not have written with 400 INVALID_INPUT and never invokes", async (_field, fields) => {
         expect.assertions(3);
 
         const { invoke, route } = build();
         const response = await route(
-            post(JSON.stringify({ args: {}, dedupKey: "k", dedupScope: "user-1", functionPath: "notes:add", id: "job-1" }), {
-                authorization: `Bearer ${TOKEN}`,
-            }),
-        );
-        const body = (await response.json()) as { error: { code: string } };
-
-        expect(response.status).toBe(400);
-        expect(body.error.code).toBe("INVALID_INPUT");
-        expect(invoke).not.toHaveBeenCalled();
-    });
-
-    it("refuses a dedupKey the SchedulerDO would not have written with 400 INVALID_INPUT and never invokes", async () => {
-        expect.assertions(3);
-
-        const { invoke, route } = build();
-        // A newline is header-illegal: spent as the mutation id it made the shard forward's `new Request` throw a 500.
-        const response = await route(
-            post(JSON.stringify({ args: {}, dedupKey: "bad\nkey", functionPath: "notes:add", id: "job-1" }), { authorization: `Bearer ${TOKEN}` }),
+            post(JSON.stringify({ args: {}, ...fields, functionPath: "notes:add", id: "job-1" }), { authorization: `Bearer ${TOKEN}` }),
         );
         const body = (await response.json()) as { error: { code: string } };
 
@@ -314,8 +301,7 @@ describe("the dispatch route's refusals and shard headers", () => {
     it("refuses a shard key in the reserved role namespace before reaching any shard", async () => {
         expect.assertions(3);
 
-        // The runtime's `resolveShard` refuses this prefix. Before the route went
-        // through it, the call reached the directory and a shard answered it.
+        // The runtime's `resolveShard` refuses this reserved prefix.
         const fetch = vi.fn<(request: Request) => Promise<Response>>(async () => Response.json({ result: null }));
         const getByName = vi.fn<(name: string) => { fetch: (request: Request) => Promise<Response> }>(() => {
             return { fetch };

@@ -5,7 +5,9 @@ import { Badge } from "../../components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { useT } from "../../i18n/i18n-context";
+import { toggleInSet } from "../../lib/utils";
 import type { EnrichedQueryStat } from "./metrics-aggregate";
+import { formatLatency } from "./metrics-format";
 
 /** Sort field options for the leaderboard. */
 type SortField = "avgTime" | "execCount" | "rowsRead" | "totalTime";
@@ -27,19 +29,6 @@ const performanceLevel = (avgMs: number): PerformanceLevel => {
     }
 
     return "good";
-};
-
-/** Format a millisecond duration as `μs`, `ms`, or `s`. */
-const formatLatency = (ms: number): string => {
-    if (ms < 1) {
-        return `${(ms * 1000).toFixed(0)}μs`;
-    }
-
-    if (ms < 1000) {
-        return `${ms.toFixed(1)}ms`;
-    }
-
-    return `${(ms / 1000).toFixed(2)}s`;
 };
 
 /** Format a large integer with K / M / B suffixes. */
@@ -116,18 +105,7 @@ const sortStats = (queryStats: QueryInsightsProps["queryStats"], sortField: Sort
     return copy;
 };
 
-/**
- * Slow-query leaderboard for the Reports → Metrics panel.
- *
- * Renders a sortable table of per-statement SQL aggregates surfaced by the
- * `__lunora_admin__:getMetrics` RPC when the worker includes the
- * `queryStats` feed (workers predating the query-metrics feature return
- * `undefined` here — the parent panel guards on presence before mounting
- * this component). Each row carries a performance badge keyed on average
- * execution time, and the full normalised SQL can be expanded inline.
- *
- * Sort options: total time (default), avg time, execution count, rows read.
- */
+/** Sortable per-statement SQL table with expandable statements, sorted by total time, avg time, executions or rows read. */
 export const QueryInsights = ({ queryStats }: QueryInsightsProps): ReactElement => {
     const t = useT();
     const [sortField, setSortField] = useState<SortField>("totalTime");
@@ -146,17 +124,7 @@ export const QueryInsights = ({ queryStats }: QueryInsightsProps): ReactElement 
     const fast = queryStats.filter((q) => performanceLevel(q.avgDurationMs) === "good").length;
 
     const toggleExpand = (key: string): void => {
-        setExpanded((previous) => {
-            const next = new Set(previous);
-
-            if (next.has(key)) {
-                next.delete(key);
-            } else {
-                next.add(key);
-            }
-
-            return next;
-        });
+        setExpanded((previous) => toggleInSet(previous, key));
     };
 
     if (queryStats.length === 0) {
@@ -176,7 +144,6 @@ export const QueryInsights = ({ queryStats }: QueryInsightsProps): ReactElement 
 
     return (
         <div className="space-y-4" data-testid="qi-root">
-            {/* Summary badges */}
             <div className="grid gap-4 md:grid-cols-3">
                 <Card>
                     <CardHeader className="pb-2">
@@ -215,7 +182,6 @@ export const QueryInsights = ({ queryStats }: QueryInsightsProps): ReactElement 
                 </Card>
             </div>
 
-            {/* Leaderboard header + sort control */}
             <div className="flex items-center justify-between">
                 <div>
                     <h3 className="text-lg font-semibold">{t("Query leaderboard")}</h3>
@@ -238,7 +204,6 @@ export const QueryInsights = ({ queryStats }: QueryInsightsProps): ReactElement 
                 </div>
             </div>
 
-            {/* Query rows */}
             <Card>
                 <CardHeader>
                     <CardTitle>{t("Statements")}</CardTitle>

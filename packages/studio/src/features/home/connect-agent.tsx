@@ -8,9 +8,9 @@ import { useT } from "../../i18n/i18n-context";
 import { copyToClipboard, workerBaseUrl } from "../../lib/internal";
 
 /**
- * The MCP tools `@lunora/mcp` exposes, paired with a one-line summary. This is
- * the same surface the server registers, reproduced here purely to describe it
- * in the copy-able agent prompt — the two write tools are only live when
+ * The core MCP tools `@lunora/mcp` exposes, paired with a one-line summary. The
+ * diagnostic and opt-in observability/data-read tools are left out. Reproduced
+ * here purely to describe the core surface in the copy-able agent prompt — the two write tools are only live when
  * `LUNORA_MCP_ALLOW_WRITES` is set, which the summaries call out.
  */
 const MCP_TOOLS: ReadonlyArray<{ readonly name: string; readonly summary: string }> = [

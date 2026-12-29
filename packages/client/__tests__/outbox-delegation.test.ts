@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
 import OutboxDeclinedError from "../src/outbox-declined-error";
-import type { FunctionReference, OutboxMutation, OutboxSink } from "../src/types";
+import type { OutboxMutation, OutboxSink } from "../src/types";
+import type { HarnessSocket } from "./lib/harness";
+import { createSocketHarness, fnRef } from "./lib/harness";
 
 /**
  * Phase 5 — the durable-outbox seam. When a `LunoraClient` is given an `outbox`
@@ -12,135 +14,7 @@ import type { FunctionReference, OutboxMutation, OutboxSink } from "../src/types
  * receives a fully-stamped {@link OutboxMutation}.
  */
 
-/** A minimal `WebSocket` impl so `shouldQueueOffline` is satisfied; it never opens. */
-const inertWebSocket = (): typeof WebSocket => {
-    class WS {
-        public readonly url: string;
-
-        public readyState = 0;
-
-        public onopen: ((event?: unknown) => void) | null = null;
-
-        public onmessage: ((event: { data: unknown }) => void) | null = null;
-
-        public onclose: ((event?: unknown) => void) | null = null;
-
-        public onerror: ((event?: unknown) => void) | null = null;
-
-        public constructor(url: string) {
-            this.url = url;
-        }
-
-        // eslint-disable-next-line class-methods-use-this -- stub WebSocket: deliberately inert, no instance state.
-        public addEventListener(): void {
-            /* never opens — the write stays offline */
-        }
-
-        // eslint-disable-next-line class-methods-use-this -- stub WebSocket: deliberately inert, no instance state.
-        public close(): void {
-            /* no-op */
-        }
-
-        // eslint-disable-next-line class-methods-use-this -- stub WebSocket: deliberately inert, no instance state.
-        public send(): void {
-            /* no-op */
-        }
-    }
-
-    return WS as unknown as typeof WebSocket;
-};
-
-/**
- * The same stub, plus the three hooks a test needs to seed a subscription with a
- * server value before taking the socket away: `open`, `receive` and
- * `triggerClose`. Instances land in `sockets` so the test can reach the live one.
- */
-const sockets: SeedableSocket[] = [];
-
-interface SeedableSocket {
-    open: () => void;
-    receive: (payload: unknown) => void;
-    sent: string[];
-    triggerClose: () => void;
-}
-
-const seedableWebSocket = (): typeof WebSocket => {
-    class WS {
-        public readonly url: string;
-
-        public readyState = 0;
-
-        public sent: string[] = [];
-
-        public onopen: ((event?: unknown) => void) | null = null;
-
-        public onmessage: ((event: { data: unknown }) => void) | null = null;
-
-        public onclose: ((event?: unknown) => void) | null = null;
-
-        public onerror: ((event?: unknown) => void) | null = null;
-
-        private readonly listeners = new Map<string, ((event?: unknown) => void)[]>();
-
-        public constructor(url: string) {
-            this.url = url;
-            sockets.push(this);
-        }
-
-        public addEventListener(type: string, listener: (event?: unknown) => void): void {
-            const existing = this.listeners.get(type) ?? [];
-
-            existing.push(listener);
-            this.listeners.set(type, existing);
-        }
-
-        public open(): void {
-            this.readyState = 1;
-            this.onopen?.();
-            this.dispatch("open");
-        }
-
-        public receive(payload: unknown): void {
-            const data = JSON.stringify(payload);
-
-            this.onmessage?.({ data });
-            this.dispatch("message", { data });
-        }
-
-        public triggerClose(): void {
-            this.readyState = 3;
-            this.onclose?.();
-            this.dispatch("close");
-        }
-
-        public send(data: string): void {
-            this.sent.push(data);
-        }
-
-        public close(): void {
-            this.readyState = 3;
-        }
-
-        private dispatch(type: string, event?: unknown): void {
-            for (const listener of this.listeners.get(type) ?? []) {
-                listener(event);
-            }
-        }
-    }
-
-    return WS as unknown as typeof WebSocket;
-};
-
-/** The id of the `subscribe` frame the socket sent, so a `delta` can be addressed to it. */
-const subscriptionId = (socket: SeedableSocket): string =>
-    socket.sent
-        .filter((frame) => frame !== "lunora-ping")
-        .map((frame) => JSON.parse(frame) as { id?: string; type: string })
-        .find((frame) => frame.type === "subscribe")?.id ?? "";
-
-const fnRef = (ref: string): FunctionReference => {
-    return { __lunoraRef: ref };
-};
+const { sockets, WebSocket } = createSocketHarness();
 
 /** A sink that records every enqueued mutation; `overflow` makes `enqueue` reject. */
 const recordingSink = (overflow = false): { enqueued: OutboxMutation[]; sink: OutboxSink } => {
@@ -172,14 +46,10 @@ const makeClient = (sink: OutboxSink, clientId?: string): LunoraClient =>
         offlineQueue: { queueBeforeFirstConnect: true },
         outbox: sink,
         url: "https://app.example",
-        WebSocket: inertWebSocket(),
+        WebSocket,
     });
 
 describe("lunoraClient outbox delegation", () => {
-    afterEach(() => {
-        /* each test builds its own client; nothing global to reset */
-    });
-
     it("delegates an offline write to the outbox sink, stamped with clientId + monotonic mutationId", async () => {
         expect.assertions(4);
 
@@ -216,7 +86,7 @@ describe("lunoraClient outbox delegation", () => {
             outbox: sink,
             persistenceVersion: "v2",
             url: "https://app.example",
-            WebSocket: inertWebSocket(),
+            WebSocket,
         });
 
         await client.mutation(fnRef("messages:send"), { text: "x" });
@@ -261,11 +131,11 @@ describe("lunoraClient outbox delegation", () => {
             offlineQueue: { queueBeforeFirstConnect: true },
             outbox: recordingSink().sink,
             url: "https://app.example",
-            WebSocket: seedableWebSocket(),
+            WebSocket,
         });
 
         client.subscribe(fnRef("nodes:list"), {}, () => {});
-        (sockets.at(-1) as SeedableSocket).open();
+        (sockets.at(-1) as HarnessSocket).open();
 
         await client.mutation(fnRef("messages:send"), { text: "x" }, { mutationId: "client-old:k", replayBaseline: null, replayClientId: "client-old" });
         await client.mutation(fnRef("messages:send"), { text: "y" }, { mutationId: "live" });
@@ -293,16 +163,16 @@ describe("lunoraClient outbox delegation", () => {
                 },
             },
             url: "https://app.example",
-            WebSocket: seedableWebSocket(),
+            WebSocket,
         });
         const received: unknown[] = [];
 
         client.subscribe(fnRef("counter:get"), {}, (value) => received.push(value));
 
-        const socket = sockets.at(-1) as SeedableSocket;
+        const socket = sockets.at(-1) as HarnessSocket;
 
         socket.open();
-        socket.receive({ delta: 1, id: subscriptionId(socket), type: "delta" });
+        socket.receive({ delta: 1, id: socket.frames()[0]?.id, type: "delta" });
         socket.triggerClose();
 
         const inQueue = new Promise<void>((resolve) => {
@@ -386,11 +256,11 @@ describe("lunoraClient outbox delegation", () => {
                 pending: () => true,
             },
             url: "https://app.example",
-            WebSocket: seedableWebSocket(),
+            WebSocket,
         });
 
         client.subscribe(fnRef("nodes:list"), {}, () => {});
-        (sockets.at(-1) as SeedableSocket).open();
+        (sockets.at(-1) as HarnessSocket).open();
 
         const result = await client.mutation(fnRef("messages:send"), { text: "x" });
 
@@ -417,17 +287,17 @@ describe("lunoraClient outbox delegation", () => {
             offlineQueue: { queueBeforeFirstConnect: true },
             outbox: sink,
             url: "https://app.example",
-            WebSocket: seedableWebSocket(),
+            WebSocket,
         });
 
         const received: unknown[] = [];
 
         client.subscribe(fnRef("counter:get"), {}, (value) => received.push(value));
 
-        const socket = sockets.at(-1) as SeedableSocket;
+        const socket = sockets.at(-1) as HarnessSocket;
 
         socket.open();
-        socket.receive({ delta: 1, id: subscriptionId(socket), type: "delta" });
+        socket.receive({ delta: 1, id: socket.frames()[0]?.id, type: "delta" });
         // Offline again: the write is durably queued instead of sent.
         socket.triggerClose();
 
@@ -464,11 +334,11 @@ describe("lunoraClient outbox delegation", () => {
             // write goes behind it even though the socket is open.
             outbox: { ...sink, pending: () => true },
             url: "https://app.example",
-            WebSocket: seedableWebSocket(),
+            WebSocket,
         });
 
         client.subscribe(fnRef("nodes:list"), {}, () => {});
-        (sockets.at(-1) as SeedableSocket).open();
+        (sockets.at(-1) as HarnessSocket).open();
 
         const result = await client.importRows(fnRef("nodes:import"), [1, 2, 3], { chunkSize: 1, importId: "imp" });
 
@@ -510,7 +380,7 @@ describe("lunoraClient outbox delegation", () => {
             offlineQueue: { queueBeforeFirstConnect: true },
             outbox: sink,
             url: "https://app.example",
-            WebSocket: seedableWebSocket(),
+            WebSocket,
         });
         const before = sockets.length;
 
@@ -533,16 +403,16 @@ describe("lunoraClient outbox delegation", () => {
             offlineQueue: { queueBeforeFirstConnect: true },
             outbox: sink,
             url: "https://app.example",
-            WebSocket: seedableWebSocket(),
+            WebSocket,
         });
         const received: unknown[] = [];
 
         client.subscribe(fnRef("counter:get"), {}, (value) => received.push(value));
 
-        const socket = sockets.at(-1) as SeedableSocket;
+        const socket = sockets.at(-1) as HarnessSocket;
 
         socket.open();
-        socket.receive({ delta: 1, id: subscriptionId(socket), type: "delta" });
+        socket.receive({ delta: 1, id: socket.frames()[0]?.id, type: "delta" });
         socket.triggerClose();
 
         await client.mutation(fnRef("counter:get"), {}, { optimistic: (current) => (current as number) + 1, replayBaseline: null }).catch(() => undefined);

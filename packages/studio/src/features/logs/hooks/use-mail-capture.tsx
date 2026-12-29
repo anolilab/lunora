@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useAdminQuery } from "../../../hooks/use-admin-query";
 import { useAutoRefresh } from "../../../hooks/use-auto-refresh";
 import useStudioClient from "../../../hooks/use-studio-client";
-import type { CapturedMail, CapturedMailResult, SendTestMailResult } from "../../../lib/admin";
+import type { CapturedMail, CapturedMailResult } from "../../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../../lib/admin";
 import { adminRef, callOptions, copyToClipboard, errorMessage, fireAndForget } from "../../../lib/internal";
 import { matchingMail, selectedLink, selectedMail } from "../mail-selection";
@@ -85,7 +85,7 @@ const useMailCapture = ({ limit }: { limit: number }): MailCapture => {
         setActionError(null);
 
         try {
-            (await client.query(SEND_TEST_MAIL, {}, callOptions(""))) as SendTestMailResult;
+            await client.query(SEND_TEST_MAIL, {}, callOptions(""));
             refetch();
         } catch (error_) {
             setActionError(errorMessage(error_));

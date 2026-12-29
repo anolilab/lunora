@@ -14,7 +14,7 @@ const fakeContext: ExecutionContextLike = {
     waitUntil: () => undefined,
 };
 
-/** The one method of {@link AiRunBinding}, named so the six doubles below can be typed rather than `any`. */
+/** The one method of {@link AiRunBinding}, named so the doubles below can be typed rather than `any`. */
 type AiRun = AiRunBinding["run"];
 
 /** The engine's closing untrusted delimiter, so the assertion below can find the observation. */
@@ -144,6 +144,14 @@ const scriptedBinding = (replies: ReadonlyArray<string>): AiRunBinding => {
     };
 };
 
+/** The messages of the first model call a turn made. */
+const firstCall = (binding: AiRunBinding): { system: string; user: string } => {
+    const call = (binding.run as unknown as { mock: { calls: [string, { messages: { content: string; role: string }[] }][] } }).mock.calls[0];
+    const content = (role: string): string => call?.[1].messages.find((message) => message.role === role)?.content ?? "";
+
+    return { system: content("system"), user: content("user") };
+};
+
 /** A shard double recording every forwarded op. */
 const recordingShard = (forwarded: string[]): ShardNamespaceLike => {
     return {
@@ -164,10 +172,6 @@ const recordingShard = (forwarded: string[]): ShardNamespaceLike => {
     };
 };
 
-/**
- * A shard double recording every forwarded op WITH its arguments, answering from
- * `answers` by function path (null when a path has none).
- */
 /** One admin call a shard received, and the shard it was addressed to. */
 interface ShardCall {
     readonly functionPath: string;
@@ -196,6 +200,10 @@ const shardRecordingByName = (forwarded: ShardCall[]): ShardNamespaceLike => {
     };
 };
 
+/**
+ * A shard double recording every forwarded op WITH its arguments, answering from
+ * `answers` by function path (null when a path has none).
+ */
 const argumentRecordingShard = (
     forwarded: { args: Record<string, unknown>; functionPath: string }[],
     answers: Record<string, unknown> = {},
@@ -432,8 +440,7 @@ describe("createWorker — aiChat admin RPC", () => {
         await expect(decoded(response)).resolves.toMatchObject({ truncated: true });
 
         // Oldest-first: the earliest turns are the ones missing from the prompt.
-        const sent = (binding.run as unknown as { mock: { calls: [string, { messages: { content: string }[] }][] } }).mock.calls[0];
-        const user = sent?.[1].messages.at(-1)?.content ?? "";
+        const { user } = firstCall(binding);
 
         expect(user).not.toContain("turn 0");
     });
@@ -450,18 +457,9 @@ describe("createWorker — aiChat admin RPC", () => {
 
         await decoded(await worker.fetch(rpc({ prompt: "go", transcript }), {}, fakeContext));
 
-        const sent = (binding.run as unknown as { mock: { calls: [string, { messages: { content: string }[] }][] } }).mock.calls[0];
-        const user = sent?.[1].messages.at(-1)?.content ?? "";
+        const { user } = firstCall(binding);
 
-        /*
-         * The marker must be ABSENT from the fenced interior, not merely ordered
-         * around it. The previous assertion — that the last marker came after the
-         * injected text — was vacuous: the closing marker is always appended last,
-         * so it passed with no fencing logic whatsoever.
-         *
-         * Both markers are checked because they are asymmetric now: an injected
-         * END would close the region early, an injected BEGIN would re-open it.
-         */
+        // Both markers must be absent from the interior: an injected END closes the region early, a BEGIN re-opens it.
         const interior = user.slice(user.indexOf("-----BEGIN UNTRUSTED DATA-----") + 1, user.lastIndexOf("-----END UNTRUSTED DATA-----"));
 
         expect(interior).not.toContain("-----BEGIN UNTRUSTED DATA-----");
@@ -476,40 +474,20 @@ describe("createWorker — aiChat admin RPC", () => {
         // reported back into the loop — never retried into a different statement,
         // which would let the model probe the gate for one that slips through.
         const replies = ['```tool\n{"name":"runSql","sql":"DELETE FROM messages"}\n```', "I cannot read that; it is not a read-only statement."];
-        let call = 0;
-        const binding: AiRunBinding = {
-            run: vi.fn<AiRun>(async () => {
-                const reply = replies[Math.min(call, replies.length - 1)] ?? "";
-
-                call += 1;
-
-                return { response: reply };
-            }),
-        };
+        const binding = scriptedBinding(replies);
 
         const forwarded: string[] = [];
-        const shard: ShardNamespaceLike = {
-            get: () => {
-                return {
-                    fetch: async (request: Request) => {
-                        const body: { functionPath?: string } = await request.json();
-
-                        forwarded.push(body.functionPath ?? "");
-
-                        return Response.json({ result: null }, { status: 200 });
-                    },
-                };
-            },
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
 
         // At the TOP tier, so what refuses the statement is the read-only gate and
         // nothing else. Left at the default (`schema`) this test would pass because
         // `runSql` is above that level — i.e. it would stay green with the gate
         // deleted, which is the one thing it exists to catch.
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, aiChatBinding: binding, aiOptInLevel: "schema_and_log_and_data", shardDO: shard });
+        const worker = createWorker({
+            adminToken: ADMIN_TOKEN,
+            aiChatBinding: binding,
+            aiOptInLevel: "schema_and_log_and_data",
+            shardDO: recordingShard(forwarded),
+        });
         const response = await worker.fetch(rpc({ prompt: "delete everything" }), {}, fakeContext);
         const body = await decoded(response);
 
@@ -528,36 +506,11 @@ describe("createWorker — aiChat admin RPC", () => {
         expect.hasAssertions();
 
         const replies = ['```tool\n{"name":"describeTables"}\n```', "There are two tables."];
-        let call = 0;
-        const binding: AiRunBinding = {
-            run: vi.fn<AiRun>(async () => {
-                const reply = replies[Math.min(call, replies.length - 1)] ?? "";
-
-                call += 1;
-
-                return { response: reply };
-            }),
-        };
+        const binding = scriptedBinding(replies);
 
         const forwarded: string[] = [];
-        const shard: ShardNamespaceLike = {
-            get: () => {
-                return {
-                    fetch: async (request: Request) => {
-                        const body: { functionPath?: string } = await request.json();
 
-                        forwarded.push(body.functionPath ?? "");
-
-                        return Response.json({ result: { columnsByTable: {} } }, { status: 200 });
-                    },
-                };
-            },
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
-
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, aiChatBinding: binding, shardDO: shard });
+        const worker = createWorker({ adminToken: ADMIN_TOKEN, aiChatBinding: binding, shardDO: recordingShard(forwarded) });
         const body = await decoded(await worker.fetch(rpc({ prompt: "what tables?", shardKey: "" }), {}, fakeContext));
 
         expect(forwarded).toContain("__lunora_admin__:describeTables");
@@ -654,8 +607,7 @@ describe("createWorker — aiChat admin RPC", () => {
             ),
         );
 
-        const call = (binding.run as unknown as { mock: { calls: [string, { messages: { content: string; role: string }[] }][] } }).mock.calls[0];
-        const user = call?.[1].messages.find((message) => message.role === "user")?.content ?? "";
+        const { user } = firstCall(binding);
 
         // The first closing marker in the prompt is the real one, after the opener.
         expect(user.indexOf(UNTRUSTED_END_MARKER)).toBeGreaterThan(user.indexOf("-----BEGIN UNTRUSTED DATA-----"));
@@ -713,8 +665,7 @@ describe("createWorker — aiChat admin RPC", () => {
 
         await expect(decoded(response)).resolves.toMatchObject({ truncated: true });
 
-        const sent = (binding.run as unknown as { mock: { calls: [string, { messages: { content: string }[] }][] } }).mock.calls[0];
-        const user = sent?.[1].messages.at(-1)?.content ?? "";
+        const { user } = firstCall(binding);
 
         expect(user.length).toBeLessThan(MAX_TRANSCRIPT_CHARS * 2);
     });
@@ -723,37 +674,16 @@ describe("createWorker — aiChat admin RPC", () => {
         expect.hasAssertions();
 
         const replies = ['```tool\n{"name":"describeTables"}\n```', "Done."];
-        let call = 0;
-        const binding: AiRunBinding = {
-            run: vi.fn<AiRun>(async () => {
-                const reply = replies[Math.min(call, replies.length - 1)] ?? "";
+        const binding = scriptedBinding(replies);
 
-                call += 1;
+        const forwarded: ShardCall[] = [];
 
-                return { response: reply };
-            }),
-        };
-
-        const names: string[] = [];
-        const shard: ShardNamespaceLike = {
-            get: () => {
-                return { fetch: async () => Response.json({ result: {} }, { status: 200 }) };
-            },
-            idFromName: (name) => {
-                names.push(name);
-
-                return { __name: name };
-            },
-        };
-
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, aiChatBinding: binding, shardDO: shard });
+        const worker = createWorker({ adminToken: ADMIN_TOKEN, aiChatBinding: binding, shardDO: shardRecordingByName(forwarded) });
 
         await decoded(await worker.fetch(rpc({ prompt: "what tables?", shardKey: "channel:demo" }), {}, fakeContext));
 
-        // The console's OWN shard. Before this the key never left the client and
-        // the server forwarded `""`, addressing a DO named "" that has no tables —
-        // so every tool read came back empty against a real sharded app.
-        expect(names).toContain("channel:demo");
+        // The key must reach the server, or the read addresses a DO named "" that has no tables.
+        expect(forwarded.map((call) => call.shard)).toContain("channel:demo");
     });
 
     it.each(["channel::relay::0", "channel::replica::r1"])("refuses a reserved internal shard key %s, as every other dispatch path does", async (key) => {
@@ -788,22 +718,12 @@ describe("createWorker — aiChat admin RPC", () => {
     it("routes a tool call to the shard named on the envelope when the args name none", async () => {
         expect.hasAssertions();
 
-        const names: string[] = [];
-        const shard: ShardNamespaceLike = {
-            get: () => {
-                return { fetch: async () => Response.json({ result: {} }, { status: 200 }) };
-            },
-            idFromName: (name) => {
-                names.push(name);
-
-                return { __name: name };
-            },
-        };
+        const forwarded: ShardCall[] = [];
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
             aiChatBinding: scriptedBinding(['```tool\n{"name":"describeTables"}\n```', "Done."]),
-            shardDO: shard,
+            shardDO: shardRecordingByName(forwarded),
         });
 
         // `LunoraClient.streamRpc({ shardKey })` puts the key on the envelope, not in the args.
@@ -815,7 +735,7 @@ describe("createWorker — aiChat admin RPC", () => {
 
         await decoded(await worker.fetch(request, {}, fakeContext));
 
-        expect(names).toContain("channel:envelope");
+        expect(forwarded.map((call) => call.shard)).toContain("channel:envelope");
     });
 
     it("offers no tools to an Access-only admin the shard cannot authenticate", async () => {
@@ -1047,9 +967,7 @@ describe("createWorker — aiChat data-sharing level", () => {
 
         // Advertising a tool the level refuses guarantees the model asks for it and
         // burns a round of the per-turn budget on a refusal, every turn.
-        // `binding.run(model, { messages })` — the system message is the first.
-        const call = (binding.run as unknown as { mock: { calls: [string, { messages: { content: string; role: string }[] }][] } }).mock.calls[0];
-        const system = call?.[1].messages.find((message) => message.role === "system")?.content ?? "";
+        const { system } = firstCall(binding);
 
         expect(system).toContain("describeTables");
         expect(system).toContain("readAdvisors");
@@ -1640,14 +1558,6 @@ describe("createWorker — aiChat operator approval", () => {
 });
 
 describe("createWorker — aiChat documentation excerpts", () => {
-    /** The messages of the first model call a turn made. */
-    const firstCall = (binding: ReturnType<typeof scriptedBinding>): { system: string; user: string } => {
-        const call = (binding.run as unknown as { mock: { calls: [string, { messages: { content: string; role: string }[] }][] } }).mock.calls[0];
-        const content = (role: string): string => call?.[1].messages.find((message) => message.role === role)?.content ?? "";
-
-        return { system: content("system"), user: content("user") };
-    };
-
     it("fences the excerpts the studio sent as untrusted, without reaching a shard", async () => {
         expect.hasAssertions();
 
@@ -1862,8 +1772,7 @@ describe("createWorker — aiChat access-rule proposals", () => {
             fakeContext,
         );
 
-        const call = (binding.run as unknown as { mock: { calls: [string, { messages: { content: string; role: string }[] }][] } }).mock.calls[0];
-        const system = call?.[1].messages.find((message) => message.role === "system")?.content ?? "";
+        const { system } = firstCall(binding);
 
         // Without this the model answers an access-rule question from memory, which
         // means Postgres `CREATE POLICY` — confident, and wrong in a way an operator
@@ -1885,7 +1794,7 @@ describe("createWorker — aiChat access-rule proposals", () => {
  */
 describe("createWorker — aiChat token streaming", () => {
     it("answers text/event-stream with the whole result in the terminal frame", async () => {
-        expect.assertions(3);
+        expect.assertions(5);
 
         const worker = createWorker({ adminToken: ADMIN_TOKEN, aiChatBinding: streamingBinding([["Two", " rows", "."]]), shardDO: recordingShard([]) });
         const response = await worker.fetch(rpc({ prompt: "how many rows?" }), {}, fakeContext);
@@ -1898,6 +1807,12 @@ describe("createWorker — aiChat token streaming", () => {
         // the same `{ result: encodeWire(...) }` envelope every worker-served op uses.
         expect(written.at(-1)?.event).toBe("complete");
         expect(JSON.parse(written.at(-1)?.data ?? "{}")).toMatchObject({ result: { degraded: false, reply: "Two rows." } });
+
+        // A stream cut before the terminal frame must leave a reader no reply to commit.
+        const earlier = written.slice(0, -1);
+
+        expect(earlier.length).toBeGreaterThan(0);
+        expect(earlier.every((frame) => !frame.data.includes('"reply"'))).toBe(true);
     });
 
     it("streams the reply token by token rather than in one piece", async () => {
@@ -2015,21 +1930,15 @@ describe("createWorker — aiChat token streaming", () => {
         expect.assertions(4);
 
         const forwarded: string[] = [];
-        let reachedModel!: () => void;
-        let releaseModel!: () => void;
-        const modelReached = new Promise<void>((resolve) => {
-            reachedModel = resolve;
-        });
-        const modelReleased = new Promise<void>((resolve) => {
-            releaseModel = resolve;
-        });
+        const modelReached = deferred<undefined>();
+        const modelReleased = deferred<undefined>();
 
         // Every round asks for a tool, so a turn that is NOT cancelled keeps going:
         // it forwards the read, then calls the model again.
         const binding: AiRunBinding = {
             run: vi.fn<AiRun>(async () => {
-                reachedModel();
-                await modelReleased;
+                modelReached.resolve(undefined);
+                await modelReleased.promise;
 
                 return { response: '```tool\n{"name":"describeTables"}\n```' };
             }),
@@ -2046,9 +1955,9 @@ describe("createWorker — aiChat token streaming", () => {
         const response = await worker.fetch(request, {}, fakeContext);
 
         // The browser gives up while the first inference is still in flight.
-        await modelReached;
+        await modelReached.promise;
         abort.abort();
-        releaseModel();
+        modelReleased.resolve(undefined);
 
         const written = await frames(response);
 
@@ -2062,10 +1971,7 @@ describe("createWorker — aiChat token streaming", () => {
     it("cancels an in-flight shard read when the request is aborted", async () => {
         expect.assertions(4);
 
-        let reachedShard!: () => void;
-        const shardReached = new Promise<void>((resolve) => {
-            reachedShard = resolve;
-        });
+        const shardReached = deferred<undefined>();
         let shardSawAbort = false;
 
         // A shard that never answers on its own: it settles only if the forwarded
@@ -2075,7 +1981,7 @@ describe("createWorker — aiChat token streaming", () => {
                 return {
                     fetch: (request: Request) =>
                         new Promise<Response>((_resolve, reject) => {
-                            reachedShard();
+                            shardReached.resolve(undefined);
                             request.signal.addEventListener(
                                 "abort",
                                 () => {
@@ -2107,7 +2013,7 @@ describe("createWorker — aiChat token streaming", () => {
 
         const response = await worker.fetch(request, {}, fakeContext);
 
-        await shardReached;
+        await shardReached.promise;
         abort.abort();
 
         const written = await frames(response);
@@ -2117,28 +2023,6 @@ describe("createWorker — aiChat token streaming", () => {
         expect(binding.run).toHaveBeenCalledTimes(1);
         expect(written.some((frame) => frame.event === "complete")).toBe(false);
         expect(written.some((frame) => frame.event === "error")).toBe(false);
-    });
-
-    it("writes no terminal frame when the turn cannot finish", async () => {
-        expect.hasAssertions();
-
-        /*
-         * Plan 364's W5 gate, from the writing end: an interrupted turn must leave
-         * a reader with nothing to commit. A body cut off mid-stream has delta
-         * frames and no `event: complete`, and the client's reader rejects on
-         * exactly that — so the transcript is never given a half-answer.
-         *
-         * Simulated by taking only the frames written before the terminal one,
-         * which is what a dropped connection leaves in a reader's buffer.
-         */
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, aiChatBinding: streamingBinding([["Two", " rows", "."]]), shardDO: recordingShard([]) });
-        const written = await frames(await worker.fetch(rpc({ prompt: "how many rows?" }), {}, fakeContext));
-        const interrupted = written.slice(0, -1);
-
-        expect(interrupted.length).toBeGreaterThan(0);
-        expect(interrupted.some((frame) => frame.event === "complete")).toBe(false);
-        // Nothing in what arrived carries a reply: the deltas are text, not a turn.
-        expect(interrupted.every((frame) => !frame.data.includes('"reply"'))).toBe(true);
     });
 });
 

@@ -42,7 +42,7 @@ const deployTargetIds = (): ReadonlyArray<string> => Object.keys(DEPLOY_DRIVERS)
  * @throws when `target` names no registered driver — never falls back to the default.
  */
 const resolveDeployDriver = (target: string = DEFAULT_DEPLOY_TARGET): DeployDriver => {
-    const driver = DEPLOY_DRIVERS[target];
+    const driver = Object.hasOwn(DEPLOY_DRIVERS, target) ? DEPLOY_DRIVERS[target] : undefined;
 
     if (driver === undefined) {
         throw new Error(`unknown deploy target "${target}" — available targets: ${deployTargetIds().join(", ")}`);

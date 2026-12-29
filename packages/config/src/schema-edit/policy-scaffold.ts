@@ -19,12 +19,10 @@ import type { CallExpression, Node, SourceFile } from "ts-morph";
 import { Project, SyntaxKind } from "ts-morph";
 
 import { projectUsesUmbrella } from "../detect-framework";
+import { isIdentifier } from "./mutate";
 
 /** Builder terminal methods — the kinds a procedure chain can end in. */
 const TERMINAL_METHODS = new Set(["action", "mutation", "query", "stream"]);
-
-/** A JS identifier, so a generated symbol/file name can't inject arbitrary text. */
-const IDENTIFIER_PATTERN = /^[A-Za-z_$][\w$]*$/u;
 
 /** Both spellings of the module the scaffolded builders come from. */
 const SERVER_MODULES: ReadonlySet<string> = new Set(["@lunora/server", "lunorash/server"]);
@@ -86,13 +84,7 @@ const ADDITIVE_KINDS = new Set<PolicyEdit["kind"]>(["scaffoldPolicy", "wireRls"]
 const classifyPolicyEdit = (edit: PolicyEdit): "additive" | "destructive" => (ADDITIVE_KINDS.has(edit.kind) ? "additive" : "destructive");
 
 /** Failure reasons a scaffolder request can report. */
-type PolicyScaffoldFailureReason =
-    | "already-wired"
-    | "destructive"
-    | "invalid-identifier"
-    | "unknown-policies"
-    | "unknown-procedure"
-    | "unsupported-procedure-shape";
+type PolicyScaffoldFailureReason = "already-wired" | "invalid-identifier" | "unknown-policies" | "unknown-procedure" | "unsupported-procedure-shape";
 
 /** Tagged result of generating a stub file. */
 type ScaffoldFileResult = { fileName: string; ok: true; source: string } | { ok: false; reason: PolicyScaffoldFailureReason };
@@ -115,10 +107,8 @@ const scaffoldPolicyFile = (edit: ScaffoldPolicyEdit, serverModule: string): Sca
     // Both `name` and `table` flow into the generated source — `name` as
     // identifiers, `table` raw into the JSDoc prose below — so both must be
     // bare identifiers. Without this, a `table` of `*/ maliciousCode; /*` (or a
-    // newline/backtick) could break out of the comment and inject code. The
-    // `typeof` guards come first because `RegExp.test` coerces a non-string
-    // (number, array) to a string that could slip past the pattern.
-    if (typeof edit.name !== "string" || typeof edit.table !== "string" || !IDENTIFIER_PATTERN.test(edit.name) || !IDENTIFIER_PATTERN.test(edit.table)) {
+    // newline/backtick) could break out of the comment and inject code.
+    if (!isIdentifier(edit.name) || !isIdentifier(edit.table)) {
         return { ok: false, reason: "invalid-identifier" };
     }
 
@@ -253,9 +243,8 @@ const chainHasRls = (receiver: Node): boolean => {
  */
 const wireRlsIntoProcedure = (source: string, edit: WireRlsEdit, serverModule: string, policiesModule: string | undefined): WireResult => {
     // `policies` is interpolated into the appended `rls(...)` call, so it must be
-    // a bare identifier. Guard `typeof` first — `RegExp.test` would coerce a
-    // non-string and could let it slip past the pattern.
-    if (typeof edit.policies !== "string" || !IDENTIFIER_PATTERN.test(edit.policies)) {
+    // a bare identifier.
+    if (!isIdentifier(edit.policies)) {
         return { ok: false, reason: "invalid-identifier" };
     }
 

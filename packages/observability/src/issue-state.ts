@@ -21,15 +21,8 @@ import { runSql, SQL_NULL } from "./run-sql";
 /** Reserved table holding one triage-state row per Issue fingerprint. Auto-hidden by the `__lunora` prefix. */
 const ISSUE_STATE_TABLE = "__lunora_issue_state__";
 
-/**
- * Default max hashes per `WHERE hash IN (...)` read.
- *
- * 100 is the Durable Object SQLite bound-parameter cap, so this is the *host's*
- * limit rather than a property of issue triage — `readIssueStates` takes it as
- * an option, and a host with a different cap passes its own. Exported so that
- * host names it instead of repeating the number.
- */
-const DEFAULT_HASH_QUERY_BATCH = 100;
+/** Max hashes per `WHERE hash IN (...)` read: the Durable Object SQLite cap of 100 bound parameters. */
+const HASH_QUERY_BATCH = 100;
 
 /**
  * Triage status of an Issue. `open` is the implicit default (no state row); a
@@ -163,14 +156,8 @@ const hydrate = (row: IssueStateRow): IssueState => {
  * `Map` keyed by `hash` so the caller can fold it into the derived Issues in one
  * pass. A hash with no row is simply absent (the caller treats that as the
  * implicit `open` default). Reads nothing when `hashes` is empty.
- *
- * Cloudflare Durable Objects SQLite caps bound parameters at 100 per query
- * (https://developers.cloudflare.com/durable-objects/platform/limits/), so a
- * shard with many distinct fingerprints is read in {@link `hashQueryBatch`-sized
- * chunks — one `WHERE hash IN (...)` per chunk — and the rows merged.
  */
-const readIssueStates = (sql: SqlExec, hashes: ReadonlyArray<string>, options: { hashQueryBatch?: number } = {}): Map<string, IssueState> => {
-    const batch = options.hashQueryBatch ?? DEFAULT_HASH_QUERY_BATCH;
+const readIssueStates = (sql: SqlExec, hashes: ReadonlyArray<string>): Map<string, IssueState> => {
     const states = new Map<string, IssueState>();
 
     if (hashes.length === 0) {
@@ -179,8 +166,8 @@ const readIssueStates = (sql: SqlExec, hashes: ReadonlyArray<string>, options: {
 
     ensureIssueStateTable(sql);
 
-    for (let start = 0; start < hashes.length; start += batch) {
-        const slice = hashes.slice(start, start + batch);
+    for (let start = 0; start < hashes.length; start += HASH_QUERY_BATCH) {
+        const slice = hashes.slice(start, start + HASH_QUERY_BATCH);
         const placeholders = slice.map(() => "?").join(", ");
         const rows = runSql<IssueStateRow>(sql, `SELECT ${STATE_COLUMNS} FROM "${ISSUE_STATE_TABLE}" WHERE hash IN (${placeholders})`, ...slice).toArray();
 

@@ -6,9 +6,7 @@ export default createConfig(
     {
         // Enable type-aware linting and let @anolilab read the tsconfig. This gates
         // correct behaviour: type-aware rules (no-unsafe-*, no-unnecessary-condition,
-        // require-await) only run with real type info, and for React packages the
-        // tsconfig's `jsx: "react-jsx"` flips the preset to the automatic runtime
-        // (react-in-jsx-scope off). Without tsconfigPath both silently misfire.
+        // require-await) only run with real type info.
         typescript: { tsconfigPath: "tsconfig.json" },
         // Prettier owns formatting; disable @stylistic to avoid the two-formatter ping-pong.
         stylistic: false,
@@ -48,33 +46,6 @@ export default createConfig(
             "n/no-unsupported-features/node-builtins": [
                 "error",
                 { ignores: ["crypto", "CryptoKey", "SubtleCrypto", "Storage", "sessionStorage", "localStorage"] },
-            ],
-            // Leading-underscore identifiers that are framework API by design: _id /
-            // _creationTime are the public document fields; __lunora* are internal markers;
-            // _meta/__doc__ are data-model internals; __name is a bundler helper. Accidental
-            // dangles (and the trailing-underscore variety) are still flagged.
-            "no-underscore-dangle": [
-                "error",
-                {
-                    allow: [
-                        "_id",
-                        "_creationTime",
-                        "_meta",
-                        "_parse",
-                        "_count",
-                        "_checks",
-                        "_chunk",
-                        "__doc__",
-                        "__name",
-                        "__lunoraRef",
-                        "__lunoraVisibility",
-                        "__lunoraProcedure",
-                        "__lunoraCtx",
-                        "__lunoraTable",
-                        "__lunoraPreloaded",
-                        "__lunoraBody",
-                    ],
-                },
             ],
         },
     },

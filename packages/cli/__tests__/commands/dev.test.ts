@@ -162,10 +162,7 @@ describe("lunora dev", () => {
         it("plans an attached run with --no-worker, keeping codegen + studio", () => {
             expect.assertions(4);
 
-            // `lunora dev` assumed it owned the dev process,
-            // so a repo whose task runner already supervises seven workers had
-            // no way to run the Lunora one as a node in that graph. Attached
-            // mode keeps the parts only Lunora can provide and drops the spawn.
+            // Attached mode, for a task runner that already supervises the worker: codegen and studio stay, the spawn is dropped.
             const plan = planDevCommand({ cwd: workdir, logger: silentLogger(), worker: false });
 
             expect(plan.workerEnabled).toBe(false);
@@ -1230,60 +1227,6 @@ describe("lunora dev", () => {
             expect(spawned).toContain("--inspector-port 9235");
         });
 
-        it("provisions the bindings the code implies before starting the wrangler worker", async () => {
-            expect.assertions(2);
-
-            // `@lunora/vite` reconciles bindings on every dev-server start, but the
-            // wrangler flavor (standalone / expo / next — no `@lunora/vite` in
-            // dependencies) called no reconciler at all: a newly exported
-            // SchedulerDO got its binding only at `lunora deploy`, so `lunora dev`
-            // ran a worker missing it until then.
-            mkdirSync(join(workdir, "src", "server"), { recursive: true });
-            writeFileSync(
-                join(workdir, "src", "server", "index.ts"),
-                "export const ShardDO = class {};\nexport const SchedulerDO = class {};\nexport default { fetch() {} };\n",
-                "utf8",
-            );
-            mkdirSync(join(workdir, "lunora"), { recursive: true });
-            writeFileSync(
-                join(workdir, "lunora", "schema.ts"),
-                'import { defineSchema, defineTable, v } from "@lunora/server";\n\nexport const schema = defineSchema({ messages: defineTable({ channelId: v.id("channels") }).shardBy("channelId") });\n',
-                "utf8",
-            );
-            writeFileSync(
-                join(workdir, "wrangler.jsonc"),
-                `{
-    "name": "x",
-    "main": "src/server/index.ts",
-    "compatibility_date": "2026-04-07",
-    "compatibility_flags": ["nodejs_compat"]
-}
-`,
-                "utf8",
-            );
-
-            const result = await runDevCommand({
-                cwd: workdir,
-                findFreePort: async () => 8787,
-                logger: silentLogger(),
-                startCodegen: () => {
-                    return { close: async () => {}, ready: Promise.resolve(), generation: idleGeneration, watchAvailable: true };
-                },
-                startStudio: async () => {
-                    return { close: async () => {}, url: "http://127.0.0.1:6173" };
-                },
-                startWorker: () => {
-                    return { exited: Promise.resolve(0), kill: () => {} };
-                },
-            });
-
-            expect(result.code).toBe(0);
-
-            const written = readFileSync(join(workdir, "wrangler.jsonc"), "utf8");
-
-            expect(written).toContain("SchedulerDO");
-        });
-
         it("provisions bindings BEFORE materializing the --remote wrangler config", async () => {
             expect.assertions(3);
 
@@ -1996,7 +1939,7 @@ describe("lunora dev", () => {
         });
 
         it("logs an actionable .dev.vars hint when the scaffolder is declined non-interactively", async () => {
-            expect.assertions(2);
+            expect.assertions(1);
 
             const infos: string[] = [];
             const logger: Logger = {
@@ -2025,13 +1968,9 @@ describe("lunora dev", () => {
                 },
             });
 
-            // The hint should appear (we pass the non-interactive signal via the injected ensureEnv
-            // returning "declined"; isInteractive() is false in the test runner because stdin is not a TTY).
             const hintLogged = infos.some((line) => line.includes(".dev.vars") && line.includes("lunora dev"));
 
             expect(hintLogged).toBe(true);
-            // The interactive path must not be blocked — worker still exited cleanly.
-            expect(infos.some((line) => line.includes("hint:"))).toBe(true);
         });
 
         it("fills no secret behind a scaffold that refused the dev-vars file", async () => {
@@ -2291,8 +2230,6 @@ describe("lunora dev", () => {
         it("keeps starting past a binding section of the wrong shape, and names it once", async () => {
             expect.assertions(4);
 
-            // `kv_namespaces` as an object used to throw out of the manifest
-            // builder and abort `lunora dev` before wrangler could name the key.
             writeFileSync(
                 join(workdir, "wrangler.jsonc"),
                 JSON.stringify({

@@ -48,22 +48,21 @@ const useSqlSchema = (shardKey: string): { probe: (table: string) => void; schem
         const token = { cancelled: false };
 
         const load = async (): Promise<void> => {
+            let names: string[] = [];
+
             try {
                 const result = (await client.query(LIST_TABLES, {}, callOptions(shardKey))) as TableInfo[];
 
-                if (!token.cancelled) {
-                    setTables(result.map((table) => table.name));
-                    setColumns({});
-                    setDocumentFields({});
-                    probed.current = new Set();
-                }
+                names = result.map((table) => table.name);
             } catch {
-                if (!token.cancelled) {
-                    setTables([]);
-                    setColumns({});
-                    setDocumentFields({});
-                    probed.current = new Set();
-                }
+                // A failed listing empties the schema: a stale one would complete another shard's tables.
+            }
+
+            if (!token.cancelled) {
+                setTables(names);
+                setColumns({});
+                setDocumentFields({});
+                probed.current = new Set();
             }
         };
 
@@ -82,7 +81,10 @@ const useSqlSchema = (shardKey: string): { probe: (table: string) => void; schem
             return;
         }
 
-        probed.current.add(table);
+        // The shard-switch effect swaps this set; a reply for the old shard must not write into the new one.
+        const owner = probed.current;
+
+        owner.add(table);
 
         const fetchColumns = async (): Promise<void> => {
             try {
@@ -95,8 +97,12 @@ const useSqlSchema = (shardKey: string): { probe: (table: string) => void; schem
                     // wrong column list is worse here than none, because the
                     // linter treats a recorded list as authoritative and would
                     // certify a statement SQLite cannot run.
-                    probed.current.delete(table);
+                    owner.delete(table);
 
+                    return;
+                }
+
+                if (probed.current !== owner) {
                     return;
                 }
 
@@ -113,7 +119,7 @@ const useSqlSchema = (shardKey: string): { probe: (table: string) => void; schem
                 });
             } catch {
                 // Best-effort: drop the in-flight marker so a later probe can retry.
-                probed.current.delete(table);
+                owner.delete(table);
             }
         };
 

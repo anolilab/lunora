@@ -20,17 +20,8 @@ const EVENT_STATE: Record<string, ContainerLifecycleState> = {
 };
 
 /**
- * One container instance's current state, folded from its latest lifecycle
- * transition.
- *
- * The log envelope now carries the per-instance Durable Object id
- * (`entry.instance`) and, for a `stop`, the process `exitCode`; `@lunora/do`
- * maps the Container DO's best-effort lifecycle push to `functionPath:
- * "container:<name>"` + a `<event>` / `<event>: <detail>` message. So this view
- * is keyed per `(name, instance)` — many concurrent instances of one container
- * fold into their own rows instead of collapsing into a single lane. An entry
- * with no instance id (older buffers, or a pre-instance transition) folds under
- * a synthetic single-lane key so it still renders.
+ * One container instance's latest state, folded from `@lunora/do` lifecycle log entries (`functionPath`
+ * `container:<name>`, plus `instance` and `exitCode`). Entries with no instance id share one row per name.
  */
 interface ContainerInstanceRow {
     /** Detail after the `<event>:` marker (a stop reason / error message), when present. */
@@ -126,5 +117,5 @@ const foldContainerInstances = (entries: ReadonlyArray<LogEntry>): ContainerInst
     return [...latest.values()].toSorted((a, b) => a.name.localeCompare(b.name) || (a.instance ?? "").localeCompare(b.instance ?? ""));
 };
 
-export { CONTAINER_LOG_PREFIX, foldContainerInstances, parseContainerMessage };
+export { foldContainerInstances, parseContainerMessage };
 export type { ContainerInstanceRow, ContainerLifecycleState };

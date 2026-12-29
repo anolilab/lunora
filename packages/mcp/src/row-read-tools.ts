@@ -18,7 +18,7 @@
  */
 import type { FunctionReference, LunoraClient } from "@lunora/client";
 import { LunoraError } from "@lunora/errors";
-import { ADMIN_FUNCTIONS } from "@lunora/shard-engine";
+import { ADMIN_FUNCTIONS, parseFindRelatedOptions } from "@lunora/shard-engine";
 
 import { ok } from "./tool-result";
 import type { ToolDefinition, ToolInputSchema, ToolResult } from "./tool-types";
@@ -65,64 +65,16 @@ const ROW_READ_TOOL_DEFINITIONS: ReadonlyArray<ToolDefinition> = [
 const ROW_READ_TOOL_NAMES: ReadonlySet<string> = new Set(ROW_READ_TOOL_DEFINITIONS.map((tool) => tool.name));
 
 /**
- * Reject a malformed traversal option — the optional half of
- * {@link readRelatedArguments}' rule set, split out so neither half carries the
- * whole set's branching. The two are one parser and are read together.
+ * Coerce an MCP `arguments` bag into the `findRelated` admin payload, under the SAME rules — and with the same
+ * refusal text — that `@lunora/do` applies when the payload reaches the shard: the narrowing options go through
+ * `parseFindRelatedOptions`, which both call. A pre-check that disagrees with the shard's about which payloads are
+ * well-formed is worse than none.
  *
- * Every default this op has is its WIDEST setting, which is why a malformed
- * narrowing option is refused rather than dropped: `direction: "sideways"`
- * falling back to `"both"` walks both directions, and `edges:
- * "orders.customerId"` (a string, not an array) falls back to EVERY edge.
- */
-const assertTraversalOptions = (input: Record<string, unknown>): void => {
-    const { cursor, depth, direction, edges, limit } = input;
-
-    if (cursor !== undefined && cursor !== null && typeof cursor !== "string") {
-        throw new LunoraError("BAD_REQUEST", "findRelated: `cursor` must be a string");
-    }
-
-    if (depth !== undefined && typeof depth !== "number") {
-        throw new LunoraError("BAD_REQUEST", "findRelated: `depth` must be a number");
-    }
-
-    if (direction !== undefined && direction !== "both" && direction !== "in" && direction !== "out") {
-        throw new LunoraError("BAD_REQUEST", 'findRelated: `direction` must be one of "in", "out" or "both"');
-    }
-
-    if (limit !== undefined && typeof limit !== "number") {
-        throw new LunoraError("BAD_REQUEST", "findRelated: `limit` must be a number");
-    }
-
-    if (edges !== undefined && (!Array.isArray(edges) || !edges.every((entry) => typeof entry === "string"))) {
-        throw new LunoraError("BAD_REQUEST", "findRelated: `edges` must be an array of edge-name strings");
-    }
-};
-
-/**
- * Coerce an MCP `arguments` bag into the `findRelated` admin payload, under the
- * SAME rules — and with the same refusal text — that `@lunora/do`'s
- * `parseFindRelatedArgs` applies when the payload reaches the shard.
- *
- * The two used to disagree over one payload: this side required only a
- * non-EMPTY `table`/`id` (so `"   "` travelled to the shard to be rejected
- * there) and passed `edges` through on `Array.isArray` alone (so
- * `["tickets.customerId", 7]` left here intact). A pre-check that disagreed
- * with the real check about which payloads are well-formed is worse than none.
- *
- * It is a second copy rather than a shared call, deliberately:
- * `parseFindRelatedArgs` is module-private to `@lunora/do` (its public entry
- * re-exports no part of `./admin-rpc-args`), and depending on `@lunora/do` from
- * here would drag the whole Durable Object runtime — plus
- * `@lunora/platform-cloudflare` and `drizzle-orm` — into a stdio/HTTP MCP server
- * that never runs a DO. Keeping the rules and the messages identical is what
- * keeps the copy honest, and the tests pin exactly that.
- *
- * Only SHAPE is enforced, on both sides. The range checks that matter (`depth`
- * 1-4, `limit` 1-200, a known edge name) belong to `ctx.db.related` itself, and
- * its refusals name the cap — a third copy here would drift from them.
+ * Only SHAPE is enforced. The range checks that matter (`depth` 1-4, `limit` 1-200, a known edge name) belong to
+ * `ctx.db.related` itself, and its refusals name the cap — a copy here would drift from them.
  */
 const readRelatedArguments = (input: Record<string, unknown>): { args: Record<string, unknown>; shardKey: string | undefined } => {
-    const { cursor, depth, direction, edges, id, limit, shardKey, table } = input;
+    const { id, shardKey, table } = input;
 
     if (typeof table !== "string" || table.trim() === "") {
         throw new LunoraError("BAD_REQUEST", "findRelated: `table` is required");
@@ -132,13 +84,11 @@ const readRelatedArguments = (input: Record<string, unknown>): { args: Record<st
         throw new LunoraError("BAD_REQUEST", "findRelated: `id` is required");
     }
 
-    assertTraversalOptions(input);
+    const { cursor, depth, direction, edges, limit } = parseFindRelatedOptions(input);
 
-    // Refused, not coerced. A present-but-invalid `shardKey` used to fall through
-    // to `undefined`, which does not mean "no shard" to the caller — it selects
-    // the DEFAULT shard. On a `.shardBy()` deployment that silently answers from
-    // the wrong partition, and this tool returns raw rows past RLS, so the wrong
-    // partition is the wrong tenant's data.
+    // Refused, not coerced: an `undefined` `shardKey` selects the DEFAULT shard, so on a
+    // `.shardBy()` deployment an invalid one would silently answer from another tenant's
+    // partition, and this tool returns raw rows past RLS.
     if (shardKey !== undefined && (typeof shardKey !== "string" || shardKey.trim() === "")) {
         throw new LunoraError("BAD_REQUEST", "findRelated: `shardKey` must be a non-empty string when given");
     }
@@ -147,7 +97,7 @@ const readRelatedArguments = (input: Record<string, unknown>): { args: Record<st
         args: {
             id,
             table,
-            ...(typeof cursor === "string" ? { cursor } : {}),
+            ...(cursor === undefined ? {} : { cursor }),
             ...(depth === undefined ? {} : { depth }),
             ...(direction === undefined ? {} : { direction }),
             ...(edges === undefined ? {} : { edges }),

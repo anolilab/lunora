@@ -6,6 +6,7 @@
  * Cancelling the body is the only signal that travels from the relay to the owner, and it ends the stream there.
  */
 
+import { abortableSleep } from "../../../shared/abortable-sleep";
 import type { RelayStreamOpen } from "./relay";
 import { awaitStreamDelivery, trySendFrame } from "./subscription-delivery";
 import type { ShardSocketLike, SocketAttachment } from "./types";
@@ -167,20 +168,6 @@ const readLines = async function* (body: ReadableStream<Uint8Array>, signal: Abo
     }
 };
 
-/** Resolves after `ms`, or as soon as `signal` aborts. */
-const pause = async (ms: number, signal: AbortSignal): Promise<void> => {
-    const elapsed = Promise.withResolvers<undefined>();
-    const finish = (): void => {
-        elapsed.resolve(undefined);
-    };
-    const timer = setTimeout(finish, ms);
-
-    signal.addEventListener("abort", finish, { once: true });
-    await elapsed.promise;
-    signal.removeEventListener("abort", finish);
-    clearTimeout(timer);
-};
-
 /** What {@link pumpRelayStream} needs from the relay that holds the socket. */
 interface RelayStreamPump {
     /** Aborted by an unsubscribe or the socket closing; the pump aborts it itself when the socket may no longer receive. */
@@ -203,8 +190,6 @@ interface RelayStreamPump {
  */
 const pumpRelayStream = async ({ controller, dropIfLapsed, open, request, ws }: RelayStreamPump): Promise<boolean> => {
     const { signal } = controller;
-    /** Read anew each time: an unsubscribe or a close can land during any wait. */
-    const isCancelled = (): boolean => signal.aborted;
     let { generation, sinceChunk } = request;
     // A resume may be asked for again before the owner has said so: it refuses one of a stream that is not durable without running it.
     let durable = sinceChunk !== undefined;
@@ -266,11 +251,11 @@ const pumpRelayStream = async ({ controller, dropIfLapsed, open, request, ws }: 
 
         if (reopens && cuts > 1) {
             // eslint-disable-next-line no-await-in-loop -- see above
-            await pause(RELAY_STREAM_REOPEN_MS, signal);
+            await abortableSleep(RELAY_STREAM_REOPEN_MS, signal);
         }
 
         // The owner starts work on an open, and does not judge the socket's credential.
-        if (isCancelled() || dropIfLapsed()) {
+        if (signal.aborted || dropIfLapsed()) {
             return true;
         }
 

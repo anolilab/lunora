@@ -43,24 +43,6 @@ interface EmailGateHookConfig extends EmailGateConfig {
     onClassify?: (classification: EmailClassification, user: Record<string, unknown>, context: unknown) => void;
 }
 
-/** Map a Lunora transport status to the better-call status string `APIError` accepts. */
-const statusString = (status: number): "BAD_REQUEST" | "INTERNAL_SERVER_ERROR" | "TOO_MANY_REQUESTS" | "UNPROCESSABLE_ENTITY" => {
-    switch (status) {
-        case 400: {
-            return "BAD_REQUEST";
-        }
-        case 422: {
-            return "UNPROCESSABLE_ENTITY";
-        }
-        case 429: {
-            return "TOO_MANY_REQUESTS";
-        }
-        default: {
-            return "INTERNAL_SERVER_ERROR";
-        }
-    }
-};
-
 /**
  * Classify an address under the given list loads and rethrow a policy failure as
  * a better-auth `APIError`, so the transport carries the right status and `code`.
@@ -71,7 +53,7 @@ const gateAddress = async (email: string, config: EmailGateHookConfig, lists: { 
         return await assertEmailAllowed(email, { ...config, lists });
     } catch (error) {
         if (error instanceof LunoraError) {
-            throw new APIError(statusString(error.status), { code: error.code, message: error.message });
+            throw new APIError("BAD_REQUEST", { code: error.code, message: error.message });
         }
 
         throw error;
@@ -121,12 +103,10 @@ const buildUpdateBeforeHook =
         await gateAddress(patch.email, config, { disposable: config.blockDisposable !== false, free: false });
     };
 
-/** The patch better-auth will persist: the (possibly mutated) patch, merged with a hook's `{ data }` as better-auth merges it. */
-type UserUpdatePatch = Parameters<UserUpdateBefore>[0];
-
-// `| null`: a plain-JS hook can return null despite the type, and `typeof null` is "object".
-const effectiveUpdatePatch = (result: Awaited<ReturnType<UserUpdateBefore>> | null, patch: UserUpdatePatch): UserUpdatePatch =>
-    typeof result === "object" && result !== null && "data" in result ? { ...patch, ...result.data } : patch;
+// The record better-auth will persist: the (possibly mutated) input, merged with a hook's `{ data }` as better-auth merges it.
+// A plain-JS hook can return null despite the type, and `typeof null` is "object".
+const effectiveWrite = <T extends object>(result: unknown, record: T): T =>
+    typeof result === "object" && result !== null && "data" in result ? { ...record, ...(result.data as object | undefined) } : record;
 
 /**
  * Produce a `databaseHooks` fragment that gates better-auth's user lifecycle on the
@@ -173,7 +153,17 @@ const withEmailGate = (options: BetterAuthOptions, config: EmailGateHookConfig =
         ? async (user, context) => {
               await gateCreate(user, context);
 
-              return existingCreate(user, context);
+              const checkedEmail = user.email;
+              const result = await existingCreate(user, context);
+              const effective = effectiveWrite(result, user);
+
+              // Same as the update path: an address the caller's hook rewrote is gated too. `onClassify` already
+              // observed the original address, so the re-check goes through the update gate, which does not tap.
+              if (effective.email !== checkedEmail && typeof effective.email === "string" && effective.email !== "") {
+                  await gateUpdate({ email: effective.email }, context);
+              }
+
+              return result;
           }
         : gateCreate;
 
@@ -185,7 +175,7 @@ const withEmailGate = (options: BetterAuthOptions, config: EmailGateHookConfig =
 
               const checkedEmail = patch.email;
               const result = await existingUpdate(patch, context);
-              const effective = effectiveUpdatePatch(result, patch);
+              const effective = effectiveWrite(result, patch);
 
               // An unchanged address was already classified; re-checking it would repeat the MX lookup.
               if (effective.email !== checkedEmail) {

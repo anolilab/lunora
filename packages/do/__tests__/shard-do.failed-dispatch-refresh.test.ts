@@ -148,7 +148,7 @@ const setup = async (): Promise<{ shard: FailingWriteShard; sockets: FakeSocket[
 
 /** The results the watcher was pushed for one subscription, in order. */
 const pushed = (watcher: FakeSocket, id: string): unknown[] =>
-    watcher.frames.filter((frame) => frame.id === id && (frame.type === "data" || frame.type === "delta")).map((frame) => frame);
+    watcher.frames.filter((frame) => frame.id === id && (frame.type === "data" || frame.type === "delta"));
 
 const rpc = (functionPath: string): Request =>
     new Request("https://shard.internal/rpc", {

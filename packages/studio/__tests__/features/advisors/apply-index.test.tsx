@@ -83,34 +83,22 @@ describe("hasIndexMetadata", () => {
     });
 
     it("returns false when a field is not a usable string", () => {
-        expect.assertions(2);
+        expect.assertions(4);
 
-        // A non-empty `fields` passed the length check with unusable ELEMENTS in
-        // it, so `[null]` reached `quoteIdentifier` and threw inside the render.
+        // A non-empty `fields` can still hold unusable elements, which would throw in `quoteIdentifier` during the render.
         expect(hasIndexMetadata({ suggestedIndex: { fields: [null], name: "byAuthorId" }, table: "posts" })).toBe(false);
         expect(hasIndexMetadata({ suggestedIndex: { fields: ["authorId", 42], name: "byAuthorId" }, table: "posts" })).toBe(false);
+        expect(hasIndexMetadata({ suggestedIndex: { fields: [42], name: "byAuthorId" }, table: "posts" })).toBe(false);
+        expect(hasIndexMetadata({ suggestedIndex: { fields: ["authorId", ""], name: "byAuthorId" }, table: "posts" })).toBe(false);
     });
 
     it("returns false when suggestedIndex.name is not a usable string", () => {
         expect.assertions(2);
 
-        // `metadata` is server-supplied `Record<string, unknown>`. The narrowing
-        // asserted `suggestedIndex.name: string` without ever checking it, so a
-        // finding carrying a non-string name reached `quoteIdentifier`, which
-        // calls `.replaceAll` on it — a TypeError inside the render.
+        // `metadata` is server-supplied `Record<string, unknown>`; a non-string name would throw a TypeError in
+        // `quoteIdentifier` during the render.
         expect(hasIndexMetadata({ suggestedIndex: { fields: ["authorId"], name: 7 }, table: "posts" })).toBe(false);
         expect(hasIndexMetadata({ suggestedIndex: { fields: ["authorId"], name: "" }, table: "posts" })).toBe(false);
-    });
-
-    it("returns false when a FIELD is not a usable string", () => {
-        expect.assertions(3);
-
-        // Same defect one level down: `Array.isArray` accepted `[null]` / `[42]`
-        // and the predicate then exposed them as strings, so the action handed
-        // one to `sqlIdentifier` and `.replaceAll` threw during the render.
-        expect(hasIndexMetadata({ suggestedIndex: { fields: [null], name: "byAuthorId" }, table: "posts" })).toBe(false);
-        expect(hasIndexMetadata({ suggestedIndex: { fields: [42], name: "byAuthorId" }, table: "posts" })).toBe(false);
-        expect(hasIndexMetadata({ suggestedIndex: { fields: ["authorId", ""], name: "byAuthorId" }, table: "posts" })).toBe(false);
     });
 });
 
@@ -167,9 +155,6 @@ describe("applyIndexButton", () => {
         fireEvent.click(screen.getByTestId("test-apply"));
         fireEvent.click(screen.getByTestId("test-apply-confirm"));
 
-        // Awaited, not synchronous: this used to call `setApplied(true)` on the
-        // line after an un-awaited `writeText`, so a REJECTED copy still rendered
-        // "copied to clipboard".
         await screen.findByTestId("test-apply-applied");
 
         expect(writeText).toHaveBeenCalledWith(`.index("byAuthorId", ["authorId"])`);
@@ -188,9 +173,7 @@ describe("applyIndexButton", () => {
         fireEvent.click(screen.getByTestId("test-apply"));
         fireEvent.click(screen.getByTestId("test-apply-confirm"));
 
-        // The statement is shown for manual copying instead — a state-changing
-        // `fireAndForget` with no `onError` (see `lib/internal.ts`) just swallowed
-        // the rejection.
+        // The statement is shown for manual copying instead.
         const fallback = await screen.findByTestId("test-apply-manual");
 
         expect(fallback.textContent).toContain(`.index("byAuthorId", ["authorId"])`);
@@ -200,9 +183,7 @@ describe("applyIndexButton", () => {
     it("shows the statement when there is no clipboard at all (non-secure context)", async () => {
         expect.assertions(2);
 
-        // The studio served over a LAN IP is not a secure context, so
-        // `navigator.clipboard` is undefined. Confirming used to return with no
-        // state change and no message whatsoever — the button simply did nothing.
+        // The studio served over a LAN IP is not a secure context, so `navigator.clipboard` is undefined.
         Object.defineProperty(globalThis.navigator, "clipboard", { configurable: true, value: undefined });
 
         renderButton({ fields: ["authorId"], indexName: "byAuthorId", table: "posts" });

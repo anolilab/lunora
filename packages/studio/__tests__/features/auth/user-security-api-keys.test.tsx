@@ -213,3 +213,21 @@ describe("userSecurityPanel API keys", () => {
         expect(screen.queryByTestId("ud-api-keys-table")).toBeNull();
     });
 });
+
+describe("userSecurityPanel passkeys", () => {
+    it("shows a load failure with a retry that loads the passkeys again", async () => {
+        expect.assertions(1);
+
+        const mock = createMockClient({});
+
+        mock.listAuthPasskeys.mockRejectedValueOnce(new Error("boom"));
+        renderPanel(mock, { ...CAPABILITIES, apiKey: false, passkey: true });
+
+        await screen.findByText("Could not load passkeys.");
+        fireEvent.click(screen.getByTestId("ud-passkeys-retry"));
+
+        await screen.findByText("No passkeys.");
+
+        expect(mock.listAuthPasskeys).toHaveBeenCalledTimes(2);
+    });
+});

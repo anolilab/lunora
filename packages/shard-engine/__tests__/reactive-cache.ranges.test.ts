@@ -8,8 +8,6 @@
  * reader's real staged plan, the real dep stamping, and the real write-path
  * invalidation all participate.
  */
-import { DatabaseSync } from "node:sqlite";
-
 import { beforeEach, describe, expect, it } from "vitest";
 
 import type { DatabaseWriterLike, SchemaLike, SqlExec } from "../src/ctx-db";
@@ -17,27 +15,7 @@ import { createShardCtxDb as createShardContextDatabase, runShardMigrations } fr
 import { createDependencyTracker } from "../src/dependency-tracker";
 import { ReactiveCache } from "../src/reactive-cache";
 import { createReadFootprint } from "../src/read-footprint";
-
-interface NodeStatement {
-    all: (...params: unknown[]) => Record<string, unknown>[];
-}
-
-const makeSql = (): SqlExec => {
-    const database = new DatabaseSync(":memory:");
-
-    return {
-        exec: <Row = Record<string, unknown>>(sqlText: string, ...params: unknown[]) => {
-            const stmt = database.prepare(sqlText) as unknown as NodeStatement;
-            const rows = stmt.all(...params) as unknown as Row[];
-
-            return {
-                one: () => rows[0] as Row,
-                [Symbol.iterator]: () => rows[Symbol.iterator](),
-                toArray: () => rows,
-            };
-        },
-    };
-};
+import createSqliteExec from "./_helpers/node-sqlite";
 
 const schema: SchemaLike = {
     tables: {
@@ -64,7 +42,7 @@ let writer: DatabaseWriterLike;
 
 describe("range-precise reactive invalidation", () => {
     beforeEach(() => {
-        sql = makeSql();
+        sql = createSqliteExec().sql;
         runShardMigrations(sql, schema);
         cache = new ReactiveCache();
         writer = createShardContextDatabase({

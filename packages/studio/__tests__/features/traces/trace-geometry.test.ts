@@ -94,6 +94,12 @@ describe("filterTraces", () => {
         expect(filterTraces(traces, "bbb222").map((t) => t.functionPath)).toEqual(["auth:login"]);
     });
 
+    it("yields an empty list when nothing matches", () => {
+        expect.assertions(1);
+
+        expect(filterTraces(traces, "nope")).toStrictEqual([]);
+    });
+
     it("returns a fresh array (does not alias the input) for the match-all case", () => {
         expect.assertions(2);
 

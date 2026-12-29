@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { clampPromotionThresholds, DEFAULT_PROMOTION_THRESHOLDS, nextPromotionState, parseRelayName, relayCountFor, relayName } from "../src/relay";
+import { clampPromotionThresholds, DEFAULT_PROMOTION_THRESHOLDS, nextPromotionState, parseRelayName, relayName } from "../src/relay";
 
 describe("relay promotion reducer", () => {
     const thresholds = { tDown: 4000, tUp: 8000 };
@@ -71,36 +71,6 @@ describe("clampPromotionThresholds", () => {
         const { tDown, tUp } = clampPromotionThresholds(1, 5);
 
         expect(() => nextPromotionState("owned", 0, { tDown, tUp })).not.toThrow();
-    });
-});
-
-describe("relayCountFor", () => {
-    it("needs no relays at or below one DO's capacity", () => {
-        expect.assertions(2);
-
-        expect(relayCountFor(8000, 8000, 8)).toBe(0);
-        expect(relayCountFor(1, 8000, 8)).toBe(0);
-    });
-
-    it("sizes the relay set to the overflow above one DO's capacity", () => {
-        expect.assertions(3);
-
-        expect(relayCountFor(16_000, 8000, 8)).toBe(1); // 8k overflow → 1 relay
-        expect(relayCountFor(24_001, 8000, 8)).toBe(3); // 16,001 overflow → ceil(16001/8000)=3
-        expect(relayCountFor(40_000, 8000, 8)).toBe(4); // 32k overflow → 4 relays
-    });
-
-    it("never exceeds the max-relays cost ceiling", () => {
-        expect.assertions(1);
-
-        // A viral key: overflow would want many relays, but the cap holds.
-        expect(relayCountFor(10_000_000, 8000, 8)).toBe(8);
-    });
-
-    it("returns zero for a non-positive capacity rather than dividing by zero", () => {
-        expect.assertions(1);
-
-        expect(relayCountFor(10_000, 0, 8)).toBe(0);
     });
 });
 

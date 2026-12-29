@@ -7,7 +7,7 @@ import { onCloudflareEdge } from "../../../shared/on-cloudflare-edge";
 import { withCanonicalEmail } from "./canonical-email";
 import { effectiveCookieCache } from "./cookie-cache";
 import { authDiscoveryPaths } from "./discovery";
-import { withOrgSessionRefresh } from "./org-session-refresh";
+import withOrgSessionRefresh from "./org-session-refresh";
 import { validateSessionPolicy } from "./session";
 
 /**
@@ -70,13 +70,6 @@ const defaultIpAddressHeaders = (trustedProxies: ReadonlyArray<string> | undefin
     const proxied = trustedProxies !== undefined && trustedProxies.length > 0;
 
     if (!onCloudflareEdge()) {
-        // Off Cloudflare, `cf-connecting-ip` is not set by anything — it is just
-        // another header the client typed, so trusting it hands an attacker a
-        // fresh rate-limit bucket per request and removes the sign-in limit
-        // entirely. Without declared proxies there is no header here we can
-        // believe, so resolve nothing and let those requests fall into the
-        // shared `no-trusted-ip` bucket, which {@link UNRESOLVED_IP_BUCKET_FACTOR}
-        // already sizes for exactly that case.
         return proxied ? ["x-forwarded-for"] : [];
     }
 
@@ -152,15 +145,9 @@ const isWeakSecret = (secret: string | undefined): boolean => {
 };
 
 /**
- * Whether the deployment's `baseURL` is *explicitly* insecure `http://` (a local
- * dev origin). Used to decide the `useSecureCookies` DEFAULT: anything NOT proven
- * to be plain `http://` is treated as secure, because Cloudflare Workers serve
- * over HTTPS in production and `baseURL` is very commonly unset (better-auth then
- * infers it per-request). This inverts the previous "only secure when a positively
- * HTTPS baseURL is set" logic, which left an unset-baseURL production deploy
- * shipping session cookies without the `Secure` flag (better-auth's own fallback
- * keys off the unreliable `NODE_ENV` on Workers). Returns a plain boolean to stay
- * clear of `sonarjs/function-return-type`.
+ * Whether `baseURL` is explicitly plain `http://`. Anything not proven `http` defaults `useSecureCookies` to on,
+ * because Workers serve over HTTPS and `baseURL` is often unset. Returns a plain boolean to stay clear of
+ * `sonarjs/function-return-type`.
  */
 const isExplicitHttpBaseUrl = (baseURL: BetterAuthOptions["baseURL"]): boolean => {
     if (typeof baseURL === "string") {
@@ -188,7 +175,7 @@ const isExplicitHttpBaseUrl = (baseURL: BetterAuthOptions["baseURL"]): boolean =
  * Hostnames that can only ever address the developer's own machine, so a
  * `baseURL` on one of them is a local dev origin rather than a deployment.
  */
-const LOCAL_DEV_HOSTNAMES = new Set(["127.0.0.1", "localhost"]);
+const LOCAL_DEV_HOSTNAMES = new Set(["127.0.0.1", "[::1]", "localhost"]);
 
 /**
  * better-auth's dynamic `baseURL` form, narrowed to the shape we build. Declared
@@ -477,9 +464,6 @@ export const resolveAuthOptions = (options: LunoraAuthOptions): LunoraAuthOption
     const hardened = hardenAuthOptions(options);
 
     const needsRateLimitEnabled = hardened.rateLimit?.enabled === undefined;
-    // Only fill `storage` when the caller hasn't disabled rate limiting — a
-    // disabled limiter with a `"database"` storage otherwise pushes an unused
-    // `rateLimit` table into `getAuthTables` / the compiled migration.
     const needsRateLimitStorage = hardened.rateLimit?.storage === undefined && hardened.rateLimit?.enabled !== false;
 
     const rateLimit =
@@ -508,10 +492,6 @@ export const resolveAuthOptions = (options: LunoraAuthOptions): LunoraAuthOption
  * Shared by {@link createAuth} and the migration entry's `createMigrationAuth`.
  */
 export const prepareAuthOptions = (options: LunoraAuthOptions): LunoraAuthOptions => {
-    // Reject missing *and* whitespace-only secrets — a value like `" "` is
-    // falsy-adjacent (it slips past `!options.secret`) but is just as
-    // misconfigured, so fail loudly at construction time rather than at the
-    // first sign-in attempt.
     if (!options.secret || options.secret.trim() === "") {
         throw new LunoraError(
             "INTERNAL",

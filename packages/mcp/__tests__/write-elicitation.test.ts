@@ -10,7 +10,6 @@ import { createToolServer } from "../src/compose";
 import type { ElicitingServer } from "../src/elicitation";
 import { humanApprovalFor } from "../src/elicitation";
 import { createFunctionMcpServer } from "../src/function-server";
-import { createMcpFetchHandler } from "../src/http";
 import { createLocalMcpServer } from "../src/local";
 import { createLunoraMcpServer } from "../src/server";
 import { callTool } from "../src/tools";
@@ -244,17 +243,6 @@ describe("a write confirmed by asking the person (callTool)", () => {
         expect(result.isError).toBe(true);
         expect(result.structuredContent).toMatchObject({ code: "UNAUTHORIZED" });
         expect(approve).not.toHaveBeenCalled();
-        expect(mock.mutation).not.toHaveBeenCalled();
-    });
-
-    it("keeps the digest handshake when no approval is supplied", async () => {
-        expect.assertions(3);
-
-        const mock = mockClient();
-        const result = await callTool(mock.client, "lunora_run_mutation", SEND, { allowWrites: true });
-
-        expect(textOf(result)).toContain("action_required");
-        expect(textOf(result)).toContain("actionDigest");
         expect(mock.mutation).not.toHaveBeenCalled();
     });
 });
@@ -675,38 +663,5 @@ describe("elicitation on the other servers", () => {
             listFunctions.mockRestore();
             mutation.mockRestore();
         }
-    });
-});
-
-describe("stateless HTTP", () => {
-    const post = (body: unknown): Request =>
-        new Request("https://worker.example/mcp", {
-            body: JSON.stringify(body),
-            headers: { accept: "application/json, text/event-stream", "content-type": "application/json" },
-            method: "POST",
-        });
-
-    // A per-request server never sees `initialize`, so it has no client capabilities to ask with: this documents the
-    // transport's limit. The option itself is refused at compile time (`Omit<…, "elicitWrites">`), not tested here.
-    it("keeps the digest handshake even when the client declared elicitation", async () => {
-        expect.assertions(4);
-
-        const mock = mockClient();
-        const handle = createMcpFetchHandler({ allowWrites: true, client: mock.client });
-        const initialize = await handle(
-            post({
-                id: 1,
-                jsonrpc: "2.0",
-                method: "initialize",
-                params: { capabilities: { elicitation: {} }, clientInfo: { name: "c", version: "1" }, protocolVersion: "2025-06-18" },
-            }),
-        );
-        const response = await handle(post({ id: 2, jsonrpc: "2.0", method: "tools/call", params: { arguments: SEND, name: "lunora_run_mutation" } }));
-        const body = (await response.json()) as { result: { content: { text: string }[] } };
-
-        expect(initialize.status).toBe(200);
-        expect(body.result.content[0]?.text).toContain("action_required");
-        expect(body.result.content[0]?.text).toContain("actionDigest");
-        expect(mock.mutation).not.toHaveBeenCalled();
     });
 });

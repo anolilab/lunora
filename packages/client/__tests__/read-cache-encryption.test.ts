@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QUERY_CACHE_DEBOUNCE_MS } from "../src/client-tuning";
 import { LunoraClient } from "../src/lunora-client";
 import { createInMemoryQueryCache } from "../src/query-cache";
-import type { FunctionReference, PersistenceEncryption, QueryCacheAdapter } from "../src/types";
+import type { PersistenceEncryption, QueryCacheAdapter } from "../src/types";
+import { createSocketHarness, fnRef } from "./lib/harness";
 
 /**
  * `LunoraClient` seals its read cache through the `encryption` option. The adapter-level cases live in
@@ -11,76 +12,13 @@ import type { FunctionReference, PersistenceEncryption, QueryCacheAdapter } from
  * wrapper (or reads the cache back) cannot hide behind them.
  */
 
-const fnRef = (ref: string): FunctionReference => {
-    return { __lunoraRef: ref };
-};
-
 const generateKey = async (): Promise<CryptoKey> => crypto.subtle.generateKey({ length: 256, name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 
 const encryptionWith = (key: CryptoKey): PersistenceEncryption => {
     return { getKey: async () => key };
 };
 
-interface MockSocket {
-    open: () => void;
-    receive: (payload: unknown) => void;
-    sent: Record<string, unknown>[];
-}
-
-const sockets: MockSocket[] = [];
-
-const createMockWebSocket = (): typeof WebSocket => {
-    class WS {
-        public readonly url: string;
-
-        public readyState = 0;
-
-        private readonly sent: Record<string, unknown>[] = [];
-
-        private readonly listeners = new Map<string, ((event?: unknown) => void)[]>();
-
-        public constructor(url: string) {
-            this.url = url;
-            sockets.push({
-                open: () => {
-                    this.readyState = 1;
-                    this.emit("open");
-                },
-                receive: (payload: unknown) => {
-                    this.emit("message", { data: JSON.stringify(payload) });
-                },
-                sent: this.sent,
-            });
-        }
-
-        public addEventListener(type: string, listener: (event?: unknown) => void): void {
-            const existing = this.listeners.get(type) ?? [];
-
-            existing.push(listener);
-            this.listeners.set(type, existing);
-        }
-
-        public close(): void {
-            this.readyState = 3;
-        }
-
-        public removeEventListener(type: string): void {
-            this.listeners.delete(type);
-        }
-
-        public send(raw: string): void {
-            this.sent.push(JSON.parse(raw));
-        }
-
-        private emit(type: string, event?: unknown): void {
-            for (const listener of this.listeners.get(type) ?? []) {
-                listener(event);
-            }
-        }
-    }
-
-    return WS as unknown as typeof WebSocket;
-};
+const { sockets, WebSocket } = createSocketHarness();
 
 const makeClient = (queryCache: QueryCacheAdapter, encryption: PersistenceEncryption | undefined): LunoraClient =>
     new LunoraClient({
@@ -91,7 +29,7 @@ const makeClient = (queryCache: QueryCacheAdapter, encryption: PersistenceEncryp
         persistence: false,
         queryCache,
         url: "http://app.test",
-        WebSocket: createMockWebSocket(),
+        WebSocket,
     });
 
 /** Session 1: a client that subscribed and cached a server frame under `encryption`. */
@@ -108,7 +46,7 @@ const writeCache = async (inner: QueryCacheAdapter, encryption: PersistenceEncry
 
     socket?.open();
 
-    const subscribeId = socket?.sent.find((message) => message.type === "subscribe")?.id;
+    const subscribeId = socket?.frames().find((message) => message.type === "subscribe")?.id;
 
     socket?.receive({ cursor: 7, data: [{ _id: "t1", text: "cached row" }], id: subscribeId, type: "data" });
 
@@ -197,7 +135,7 @@ describe("durable read cache under encryption", () => {
             persistence: false,
             queryCache: inner,
             url: "http://app.test",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
 
         await client.whenReady();

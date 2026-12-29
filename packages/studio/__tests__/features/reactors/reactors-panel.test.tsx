@@ -1,6 +1,5 @@
 import { LunoraProvider } from "@lunora/react";
 import { render, screen } from "@testing-library/react";
-import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ReactorsPanel from "../../../src/features/reactors/reactors-panel";
@@ -35,11 +34,9 @@ const mountWith = (reactors: ReactorMetadata[]): MockClientHooks => {
     });
 
     render(
-        (
-            <LunoraProvider client={mock.asClient}>
-                <ReactorsPanel />
-            </LunoraProvider>
-        ) as ReactElement,
+        <LunoraProvider client={mock.asClient}>
+            <ReactorsPanel />
+        </LunoraProvider>,
     );
 
     return mock;

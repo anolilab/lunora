@@ -25,13 +25,12 @@ describe("sqlAutocomplete", () => {
 
     describe("suggestionsFor", () => {
         it("suggests a table name from its prefix after FROM", () => {
-            expect.assertions(2);
+            expect.assertions(1);
 
             const value = "SELECT * FROM mess";
             const hits = suggestionsFor(value, value.length, SCHEMA);
 
             expect(hits[0]).toStrictEqual({ kind: "table", label: "messages" });
-            expect(hits.some((hit) => hit.kind === "table" && hit.label === "messages")).toBe(true);
         });
 
         it("suggests a column from its prefix, leading after SELECT", () => {

@@ -148,6 +148,27 @@ const fakeWorkers = (
     return { fetchImpl, ids, seen };
 };
 
+/** `workers`, but the local import answers 500 to a write (never a dry run) while `isOn` says so. */
+const refusingWrites =
+    (workers: ReturnType<typeof fakeWorkers>, isOn: (searchParams: URLSearchParams) => boolean): StreamingFetchLike =>
+    async (url, init) => {
+        const { origin, pathname, searchParams } = new URL(url);
+
+        if (origin === LOCAL && pathname === "/_lunora/admin/import" && !searchParams.has("dryRun") && isOn(searchParams)) {
+            return {
+                body: null,
+                json: async () => {
+                    return { error: "boom" };
+                },
+                ok: false,
+                status: 500,
+                text: async () => "boom",
+            };
+        }
+
+        return workers.fetchImpl(url, init);
+    };
+
 const capture = (): { lines: string[]; logger: Logger } => {
     const lines: string[] = [];
 
@@ -333,7 +354,6 @@ describe("lunora pull", () => {
         expect.assertions(3);
 
         link(cwd, { env: "staging", workerUrl: STAGING });
-        vi.stubEnv("LUNORA_ADMIN_TOKEN", "deployed-token");
 
         const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
         const { lines, logger } = capture();
@@ -432,7 +452,7 @@ export default defineSchema({
     });
 
     it("leaves the auth tables a schema declares out of the export, unless --tables names one", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         link(cwd, { workerUrl: DEPLOYED });
         schema(cwd, ["users", "account", "session"]);
@@ -447,7 +467,6 @@ export default defineSchema({
 
         expect(exports.map((request) => (JSON.parse(request.body) as { tables?: string[] }).tables)).toStrictEqual([["users"], ["account"]]);
         expect(lines.join("\n")).toMatch(/leaving out account, session/u);
-        expect(exports).toHaveLength(2);
     });
 
     it("leaves out the auth identities and any renamed or app table with a credential column", async () => {
@@ -985,23 +1004,7 @@ export default defineSchema({
 
         const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
         // The local worker refuses the write pass, after the plan and the check went through.
-        const failing: StreamingFetchLike = async (url, init) => {
-            const { origin, pathname, searchParams } = new URL(url);
-
-            if (origin === LOCAL && pathname === "/_lunora/admin/import" && searchParams.get("onConflict") === "replace" && !searchParams.has("dryRun")) {
-                return {
-                    body: null,
-                    json: async () => {
-                        return { error: "boom" };
-                    },
-                    ok: false,
-                    status: 500,
-                    text: async () => "boom",
-                };
-            }
-
-            return workers.fetchImpl(url, init);
-        };
+        const failing = refusingWrites(workers, (searchParams) => searchParams.get("onConflict") === "replace");
         const { logger } = capture();
 
         await runPullCommand({ confirm: async () => false, cwd, fetchImpl: failing, from: "production", logger });
@@ -1023,23 +1026,7 @@ export default defineSchema({
         const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
         let failWrites = true;
         // The local worker refuses the write pass, after the plan and the check went through.
-        const flaky: StreamingFetchLike = async (url, init) => {
-            const { origin, pathname, searchParams } = new URL(url);
-
-            if (failWrites && origin === LOCAL && pathname === "/_lunora/admin/import" && !searchParams.has("dryRun")) {
-                return {
-                    body: null,
-                    json: async () => {
-                        return { error: "boom" };
-                    },
-                    ok: false,
-                    status: 500,
-                    text: async () => "boom",
-                };
-            }
-
-            return workers.fetchImpl(url, init);
-        };
+        const flaky = refusingWrites(workers, () => failWrites);
         const { logger } = capture();
 
         await runPullCommand({ cwd, fetchImpl: flaky, from: "production", logger, tables: "users", yes: true });

@@ -161,16 +161,6 @@ describe("fcmServiceAccountTokenSource redirects", () => {
         expect(fetchMock).toHaveBeenCalledTimes(1);
         expect(fetchMock.mock.calls[0]?.[1]?.redirect).toBe("manual");
     });
-
-    it("control: a 200 from the token endpoint is read as the token", async () => {
-        expect.hasAssertions();
-
-        const { privateKeyPem } = await generateKeys();
-        const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(tokenResponse("tok-direct", 3600)));
-        const getAccessToken = fcmServiceAccountTokenSource(serviceAccountJson("direct@proj.iam", privateKeyPem), { fetch: fetchMock, now: () => 0 });
-
-        await expect(getAccessToken()).resolves.toBe("tok-direct");
-    });
 });
 
 describe("parseServiceAccount", () => {

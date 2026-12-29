@@ -80,6 +80,17 @@ const waitFor = async (predicate: () => boolean): Promise<void> => {
 /** The `ws://` URL for a path on the listener. */
 const socketUrl = (server: NodeHttpServer, path: string): string => `${server.origin.replace("http://", "ws://")}${path}`;
 
+/** Resolve once `client`'s handshake completes. */
+const opened = (client: WebSocket): Promise<void> =>
+    new Promise<void>((resolve, reject) => {
+        client.addEventListener("open", () => {
+            resolve();
+        });
+        client.addEventListener("error", () => {
+            reject(new Error("the handshake failed"));
+        });
+    });
+
 /** A raw upgrade request, so the refusal's status line can be read as the listener wrote it. */
 const rawUpgrade = async (server: NodeHttpServer, path: string): Promise<string> => {
     const { port } = new URL(server.origin);
@@ -140,19 +151,12 @@ describe("node websocket upgrades", () => {
     };
 
     it("delivers a client's frame to the route handler, then reports its close", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const { server, shardDo } = await start();
         const client = new WebSocket(socketUrl(server, "/chat"));
 
-        await new Promise<void>((resolve, reject) => {
-            client.addEventListener("open", () => {
-                resolve();
-            });
-            client.addEventListener("error", () => {
-                reject(new Error("the handshake failed"));
-            });
-        });
+        await opened(client);
 
         client.send(JSON.stringify({ text: "hello" }));
 
@@ -166,7 +170,6 @@ describe("node websocket upgrades", () => {
 
         await waitFor(() => eventOf("close") !== undefined);
 
-        expect(eventOf("close")).toBeDefined();
         expect(client.readyState).toBe(WebSocket.CLOSED);
     });
 
@@ -177,14 +180,7 @@ describe("node websocket upgrades", () => {
         const messageHook = vi.spyOn(shardDo, "webSocketMessage");
         const client = new WebSocket(socketUrl(server, "/chat"));
 
-        await new Promise<void>((resolve, reject) => {
-            client.addEventListener("open", () => {
-                resolve();
-            });
-            client.addEventListener("error", () => {
-                reject(new Error("the handshake failed"));
-            });
-        });
+        await opened(client);
 
         const closed = new Promise<number>((resolve) => {
             client.addEventListener("close", (event) => {
@@ -234,14 +230,7 @@ describe("node websocket upgrades", () => {
         const server = await createNodeHttpServer({ fetch: async (request) => shardDo.fetch(request) });
         const client = new WebSocket(socketUrl(server, "/chat"));
 
-        await new Promise<void>((resolve, reject) => {
-            client.addEventListener("open", () => {
-                resolve();
-            });
-            client.addEventListener("error", () => {
-                reject(new Error("the handshake failed"));
-            });
-        });
+        await opened(client);
         await waitFor(() => shardDo.pushToSockets("ready") > 0);
 
         await server.close();
@@ -282,14 +271,7 @@ describe("node websocket upgrades", () => {
 
         const client = new WebSocket(socketUrl(server, "/chat"));
 
-        await new Promise<void>((resolve, reject) => {
-            client.addEventListener("open", () => {
-                resolve();
-            });
-            client.addEventListener("error", () => {
-                reject(new Error("the handshake failed"));
-            });
-        });
+        await opened(client);
         await waitFor(() => shardDo.pushToSockets("ready") > 0);
 
         client.close(1000, "done");
@@ -311,14 +293,7 @@ describe("node websocket upgrades", () => {
             received.push(String(event.data));
         });
 
-        await new Promise<void>((resolve, reject) => {
-            client.addEventListener("open", () => {
-                resolve();
-            });
-            client.addEventListener("error", () => {
-                reject(new Error("the handshake failed"));
-            });
-        });
+        await opened(client);
 
         // The open event can fire before the server has accepted the socket, so the push is retried until it reaches one.
         await waitFor(() => shardDo.pushToSockets("pushed") > 0);
@@ -340,14 +315,7 @@ describe("node websocket upgrades", () => {
             received.push(String(event.data));
         });
 
-        await new Promise<void>((resolve, reject) => {
-            client.addEventListener("open", () => {
-                resolve();
-            });
-            client.addEventListener("error", () => {
-                reject(new Error("the handshake failed"));
-            });
-        });
+        await opened(client);
 
         client.send("lunora-ping");
 
@@ -365,14 +333,7 @@ describe("node websocket upgrades", () => {
         const { server, shardDo } = await start();
         const client = new WebSocket(socketUrl(server, "/chat"));
 
-        await new Promise<void>((resolve, reject) => {
-            client.addEventListener("open", () => {
-                resolve();
-            });
-            client.addEventListener("error", () => {
-                reject(new Error("the handshake failed"));
-            });
-        });
+        await opened(client);
 
         const closeEvents = () => shardDo.calls.filter((call) => call.functionPath === "sockets:chat" && call.args["kind"] === "close");
 
@@ -391,14 +352,7 @@ describe("node websocket upgrades", () => {
         const { server, shardDo } = await start({ rebuild: true });
         const client = new WebSocket(socketUrl(server, "/chat"));
 
-        await new Promise<void>((resolve, reject) => {
-            client.addEventListener("open", () => {
-                resolve();
-            });
-            client.addEventListener("error", () => {
-                reject(new Error("the handshake failed"));
-            });
-        });
+        await opened(client);
 
         client.send(JSON.stringify({ text: "after rebuild" }));
 

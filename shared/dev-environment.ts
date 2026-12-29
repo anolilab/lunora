@@ -54,4 +54,39 @@ const isDevelopmentEnvironment = (env: unknown): boolean => setEnvironmentValues
  */
 const isDevelopmentMarker = (key: string, value: string): boolean => DEV_ENVIRONMENT_VARS.includes(key) && DEV_ENVIRONMENT_PATTERN.test(value);
 
-export { DEV_ENVIRONMENT_PATTERN, DEV_ENVIRONMENT_VARS, isDevelopmentEnvironment, isDevelopmentMarker, nonDevelopmentEnvironment, setEnvironmentValues };
+/**
+ * Whether a dev-capture feature is on. An explicit `flagName` (`"1"`/`"true"` vs `"0"`/`"false"`) always wins;
+ * unset, capture is on only when {@link isDevelopmentEnvironment} holds. Any other value (a typo, or the EMPTY
+ * STRING wrangler supplies for a declared-but-unset var) is not an override: it warns and falls through to
+ * environment detection rather than forcing capture off, which would send real provider mail from a dev box.
+ */
+const resolveCaptureFlag = (env: Readonly<Record<string, unknown>>, flagName: string, packageName: string): boolean => {
+    const flag = env[flagName];
+
+    if (typeof flag === "string") {
+        const normalized = flag.toLowerCase();
+
+        if (normalized === "1" || normalized === "true") {
+            return true;
+        }
+
+        if (normalized === "0" || normalized === "false") {
+            return false;
+        }
+
+        // eslint-disable-next-line no-console -- surface a likely-misconfigured flag rather than swallowing it
+        console.warn(`${packageName}: unrecognized ${flagName} value "${flag}" — expected "1"/"true" or "0"/"false"; falling back to environment detection.`);
+    }
+
+    return isDevelopmentEnvironment(env);
+};
+
+export {
+    DEV_ENVIRONMENT_PATTERN,
+    DEV_ENVIRONMENT_VARS,
+    isDevelopmentEnvironment,
+    isDevelopmentMarker,
+    nonDevelopmentEnvironment,
+    resolveCaptureFlag,
+    setEnvironmentValues,
+};

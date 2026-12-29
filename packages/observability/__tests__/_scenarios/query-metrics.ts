@@ -299,16 +299,11 @@ const runQueryMetricsScenarios = (factory: () => SqlHarness): void => {
             // Warm the handle: creates both tables and marks the statement known.
             recordQueryMetric(sql, "SELECT * FROM posts WHERE id = 1", 5, 1, 0);
 
-            const original = sql.exec.bind(sql);
-            const seen: string[] = [];
-
-            vi.spyOn(sql, "exec").mockImplementation((query: string, ...parameters: unknown[]) => {
-                seen.push(query);
-
-                return (original as any)(query, ...parameters);
-            });
+            const execSpy = vi.spyOn(sql, "exec");
 
             recordQueryMetric(sql, "SELECT * FROM posts WHERE id = 2", 6, 1, 0);
+
+            const seen = execSpy.mock.calls.map(([query]) => query);
 
             expect(seen.some((query) => query.includes("CREATE TABLE"))).toBe(false);
             expect(seen.some((query) => query.includes("COUNT(*)"))).toBe(false);
@@ -458,6 +453,37 @@ const runQueryMetricsScenarios = (factory: () => SqlHarness): void => {
 
             // Bounded growth is load-bearing here: rows are statements × windows.
             expect(readQueryInsights(sql, 60 * 60_000, at(QUERY_BUCKET_RETENTION + 10)).entries).toStrictEqual([]);
+        });
+
+        it("retries a failed bucket prune on the next write in the same window", () => {
+            expect.assertions(2);
+
+            const real = createHarness().sql;
+            let failNextDelete = true;
+            let deletes = 0;
+            const sql = {
+                exec: (query: string, ...parameters: unknown[]) => {
+                    if (query.startsWith("DELETE FROM") && query.includes("_queries_buckets")) {
+                        deletes += 1;
+
+                        if (failNextDelete) {
+                            failNextDelete = false;
+
+                            throw new Error("transient");
+                        }
+                    }
+
+                    return real.exec(query, ...parameters);
+                },
+            } as unknown as SqlExec;
+
+            recordQueryMetric(sql, "SELECT 1", 1, 0, 0, at(0));
+
+            expect(deletes).toBe(1);
+
+            recordQueryMetric(sql, "SELECT 1", 1, 0, 0, at(0) + 1);
+
+            expect(deletes).toBe(2);
         });
 
         it("never lets a bucket-table failure break the lifetime counters", () => {

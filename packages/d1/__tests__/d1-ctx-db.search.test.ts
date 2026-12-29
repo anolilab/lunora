@@ -5,13 +5,10 @@ import { createD1CtxDb as createD1ContextDatabase, runD1SearchMigrations } from 
 import { createD1Exec, FTS5_IN_BUILD } from "./_helpers/node-sqlite-d1";
 
 /**
- * Behavioral coverage of `.withSearchIndex().search()` against the D1 column
- * dialect. `node:sqlite` ships *without* FTS5, so this exercises the portable
- * LIKE-scan fallback end to end: AND semantics, prefix on the final token,
- * `.eq()` filter narrowing, term-frequency ranking, and the builder guards —
- * the D1 twin of `@lunora/do`'s `ctx-db.search.test.ts`. The FTS5 production
- * path (DDL + sync + MATCH SQL) is asserted separately in
- * `d1-ctx-db.search.fts.test.ts` via a recording double.
+ * Behavioral coverage of `.withSearchIndex().search()` through the real D1 factory (FTS5) end to end: AND
+ * semantics, prefix on the final token, `.eq()` filter narrowing, ranking and the builder guards — the D1 twin of
+ * `@lunora/do`'s `ctx-db.search.test.ts`. Skipped on a `node:sqlite` build without FTS5. The DDL, sync and MATCH
+ * SQL are asserted separately in `d1-ctx-db.search.fts.test.ts` via a recording double.
  */
 
 const col = (kind: string): ValidatorLike => {
@@ -46,8 +43,7 @@ const setupWriter = async (): Promise<DatabaseWriterLike> => {
         )`,
     );
 
-    // No-op under node:sqlite (no FTS5) — exercises the opt-in migration path
-    // and proves it doesn't throw on an engine without fts5.
+    // The opt-in migration path: creates the FTS5 shadow ahead of the first write.
     await runD1SearchMigrations(harness.exec, searchSchema);
 
     let now = 1_700_000_000_000;
@@ -81,7 +77,7 @@ describe.skipIf(!FTS5_IN_BUILD)("d1 ctx-db search", () => {
         harness.close();
     });
 
-    describe("d1 ctx-db search — LIKE-scan fallback", () => {
+    describe("d1 ctx-db search — matching and ranking", () => {
         it("matches documents containing every query token (AND semantics)", async () => {
             expect.assertions(1);
 

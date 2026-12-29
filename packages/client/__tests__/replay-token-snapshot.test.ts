@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
-import type { FunctionReference } from "../src/types";
+import { fnRef } from "./lib/harness";
 
 /**
  * A flush pass gates every queued write against the identity in effect when it
@@ -11,10 +11,6 @@ import type { FunctionReference } from "../src/types";
  * carries no `expectSubject` the worker could refuse a mismatch on. The token is
  * pinned for the pass; the next pass re-gates whatever is left under the new one.
  */
-
-const fnRef = (ref: string): FunctionReference => {
-    return { __lunoraRef: ref };
-};
 
 const settle = async (): Promise<void> => {
     for (let index = 0; index < 10; index += 1) {

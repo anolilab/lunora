@@ -10,13 +10,7 @@ import ProjectsCard from "../../src/svelte/ProjectsCard.svelte";
 import { activity, CREATED_SENTENCE, HOUR, noop, NOW, organization, PLANS, project } from "../cards.fixtures";
 import FormHarness from "./FormHarness.svelte";
 
-/**
- * The Svelte port's tests deliberately assert the same behaviours as
- * `__tests__/react/cards.test.tsx`, against the same core and the same
- * fixtures. Where the two files differ is only in how a click is dispatched —
- * which is the claim the core/view split makes, checked rather than asserted
- * in a comment.
- */
+// Same behaviours and fixtures as `__tests__/react/cards.test.tsx`; only the click dispatch differs.
 
 describe("overviewStats", () => {
     it("explains an empty tenant instead of showing it four zeroes", () => {

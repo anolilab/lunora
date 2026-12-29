@@ -1,23 +1,42 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { promptMultiSelect, promptSelect, promptText } from "../src/prompt";
+
+const answers = vi.hoisted(() => {
+    return { next: "" };
+});
+
+vi.mock(import("node:readline"), () => {
+    const createInterface = () => {
+        return {
+            close: () => undefined,
+            question: (_prompt: string, callback: (input: string) => void) => {
+                callback(answers.next);
+            },
+        };
+    };
+
+    return { createInterface: createInterface as unknown as typeof import("node:readline").createInterface };
+});
 
 const OPTIONS = [
     { label: "Email & password", value: "auth" },
     { label: "Clerk", value: "clerk" },
 ] as const;
 
+const originalIsTty = process.stdin.isTTY;
+
+const setTty = (value: boolean): void => {
+    Object.defineProperty(process.stdin, "isTTY", { configurable: true, value });
+};
+
+/** Restore the real TTY flag the test runner started with. */
+const restoreTty = (): void => {
+    setTty(originalIsTty);
+};
+
 describe("promptSelect (non-interactive)", () => {
-    const originalIsTty = process.stdin.isTTY;
-
-    afterEach(() => {
-        // Restore the real TTY flag the test runner started with.
-        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: originalIsTty });
-    });
-
-    const setTty = (value: boolean): void => {
-        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value });
-    };
+    afterEach(restoreTty);
 
     it("returns the default without reading stdin when not a TTY", async () => {
         expect.assertions(1);
@@ -44,16 +63,35 @@ describe("promptSelect (non-interactive)", () => {
     });
 });
 
-describe("promptMultiSelect (non-interactive)", () => {
-    const originalIsTty = process.stdin.isTTY;
+describe("promptSelect (interactive)", () => {
+    afterEach(restoreTty);
 
-    afterEach(() => {
-        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: originalIsTty });
+    const answerWith = async (answer: string): Promise<string | undefined> => {
+        setTty(true);
+        answers.next = answer;
+
+        return promptSelect("Pick one", [
+            { label: "Email", value: "email" },
+            { label: "Clerk", value: "clerk" },
+            { label: "2fa", value: "twofactor" },
+        ]);
+    };
+
+    it("takes a whole-number answer as the option index", async () => {
+        expect.assertions(1);
+
+        await expect(answerWith("2")).resolves.toBe("clerk");
     });
 
-    const setTty = (value: boolean): void => {
-        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value });
-    };
+    it("matches a label that starts with a digit instead of reading the digit as an index", async () => {
+        expect.assertions(1);
+
+        await expect(answerWith("2fa")).resolves.toBe("twofactor");
+    });
+});
+
+describe("promptMultiSelect (non-interactive)", () => {
+    afterEach(restoreTty);
 
     it("returns the defaults without reading stdin when not a TTY", async () => {
         expect.assertions(1);
@@ -81,15 +119,7 @@ describe("promptMultiSelect (non-interactive)", () => {
 });
 
 describe("promptText (non-interactive)", () => {
-    const originalIsTty = process.stdin.isTTY;
-
-    afterEach(() => {
-        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: originalIsTty });
-    });
-
-    const setTty = (value: boolean): void => {
-        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value });
-    };
+    afterEach(restoreTty);
 
     it("returns the default without reading stdin when not a TTY", async () => {
         expect.assertions(1);

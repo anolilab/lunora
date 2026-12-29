@@ -92,7 +92,7 @@ describe("open-shard-access gate", () => {
     it("refuses an escaped spelling of the option name, which the raw text does not contain", async () => {
         expect.assertions(1);
 
-        writeAppConfig(String.raw`"allowUnauthenticatedShardAccess": true`);
+        writeAppConfig(String.raw`"\u0061llowUnauthenticatedShardAccess": true`);
 
         const result = await runDeployCommand({ cwd: workdir, logger: silentLogger().logger, spawner: createRecordingSpawner().spawner });
 

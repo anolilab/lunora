@@ -58,8 +58,6 @@ interface DeploymentPauseOptions {
     instanceStub?: (name: string) => ResolvedShard | undefined;
     /** Whether a request carries an admin credential (bearer, `adminGate` grant, or Studio's WS ticket), which a pause never refuses. */
     isAdmin: (request: Request) => boolean | Promise<boolean>;
-    /** The clock the cache window is measured on. */
-    now?: () => number;
     /** The scheduler instance holding the flag, or `undefined` when the worker has none. */
     stub: () => ResolvedShard | undefined;
 }
@@ -141,7 +139,6 @@ const withDeadline = async (promise: Promise<DeploymentPauseState>, onDeadline: 
 };
 
 const createDeploymentPause = (options: DeploymentPauseOptions): DeploymentPause => {
-    const now = options.now ?? Date.now;
     let cached: { readAt: number; state: DeploymentPauseState } | undefined;
     // Shared by every caller that finds the cache stale while a read is out, so a
     // burst of calls costs one scheduler read, not one each.
@@ -173,7 +170,7 @@ const createDeploymentPause = (options: DeploymentPauseOptions): DeploymentPause
         }
 
         if (isWrite || generation === startedAt) {
-            cached = { readAt: now(), state };
+            cached = { readAt: Date.now(), state };
         }
 
         return state;
@@ -194,7 +191,7 @@ const createDeploymentPause = (options: DeploymentPauseOptions): DeploymentPause
             return NOT_PAUSED;
         }
 
-        if (cached !== undefined && now() - cached.readAt < PAUSE_CACHE_MS) {
+        if (cached !== undefined && Date.now() - cached.readAt < PAUSE_CACHE_MS) {
             return cached.state;
         }
 
@@ -207,7 +204,7 @@ const createDeploymentPause = (options: DeploymentPauseOptions): DeploymentPause
                     const fallback = cached?.state ?? NOT_PAUSED;
 
                     if (generation === startedAt) {
-                        cached = { readAt: now(), state: fallback };
+                        cached = { readAt: Date.now(), state: fallback };
                     }
 
                     return fallback;
@@ -229,7 +226,7 @@ const createDeploymentPause = (options: DeploymentPauseOptions): DeploymentPause
                 pending = undefined;
 
                 if (generation === startedAt) {
-                    cached = { readAt: now(), state: fallback };
+                    cached = { readAt: Date.now(), state: fallback };
                 }
 
                 // The abandoned read may still answer: with a snapshot older than any

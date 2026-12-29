@@ -8,10 +8,7 @@
  * crashes at boot with `ERR_MODULE_NOT_FOUND` (cerebro's completion command
  * top-level-imports tab).
  *
- * This exact bug was fixed in commit e323725a0 ("fix(cli): align @bomb.sh/tab pin
- * with cerebro peer") and was regressed nine hours later by a routine deps bump.
- * Run on every `pnpm install` via the root `postinstall` script so it can't
- * silently regress again.
+ * Run on every `pnpm install` via the root `postinstall` script.
  *
  * Both guarded pins are `catalog:` refs, so the CLI side is resolved through
  * `pnpm-workspace.yaml` before comparing — a raw string comparison saw
@@ -38,14 +35,14 @@ const GUARDED_PACKAGES = ["@bomb.sh/tab", "@visulima/pail"];
 const require = createRequire(import.meta.url);
 
 /** A manifest specifier with any `catalog:` indirection followed, or undefined. */
-const resolveSpecifier = (specifier, catalogs) => {
+const resolveSpecifier = (specifier, catalogs, packageName) => {
     if (typeof specifier !== "string" || !specifier.startsWith("catalog:")) {
         return specifier;
     }
 
     const name = specifier.slice("catalog:".length) || "default";
 
-    return catalogs[name]?.[resolveSpecifier.package];
+    return catalogs[name]?.[packageName];
 };
 
 let cerebroManifest;
@@ -87,9 +84,7 @@ for (const name of GUARDED_PACKAGES) {
         continue;
     }
 
-    resolveSpecifier.package = name;
-
-    const cliVersion = resolveSpecifier(rawCliVersion, catalogs);
+    const cliVersion = resolveSpecifier(rawCliVersion, catalogs, name);
 
     if (cliVersion === undefined) {
         problems.push(

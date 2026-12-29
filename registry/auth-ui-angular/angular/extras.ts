@@ -16,17 +16,8 @@ import { createOrganizationLogoController } from "../core/organization-logo";
 import type { Toast } from "../core/toast";
 import { dismissToast, getToasts, subscribeToasts } from "../core/toast";
 import { controllerSignal } from "./controller-signal";
-import { AuthCardComponent, FormBannerComponent } from "./primitives";
+import { AuthCardComponent, FormBannerComponent, nextId } from "./primitives";
 import { AUTH_UI_CONTEXT, injectAuthUI, injectAuthUIContext } from "./provider";
-
-let pickerIdCounter = 0;
-
-/** A DOM id per instance. Hoisted out of the template literal so the increment is a statement, not an expression buried in a string. */
-const nextId = (prefix: string): string => {
-    pickerIdCounter += 1;
-
-    return `${prefix}${String(pickerIdCounter)}`;
-};
 
 /**
  * Renders the errors that have no card to land in — a failed social redirect, a
@@ -230,7 +221,7 @@ class OneTapComponent {
     `,
 })
 class OrganizationLogoCardComponent implements OnInit {
-    protected readonly pickerId = nextId("lunora-auth-picker-");
+    protected readonly pickerId = nextId("lunora-auth-logo-picker-");
 
     /** Defaults to the user's active organization. */
     readonly organizationId = input<string>();

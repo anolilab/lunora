@@ -150,7 +150,7 @@ describe("onQueryChange", () => {
         expect(outcome.ran).toBe(true);
     });
 
-    it("reports the digest even when the handler throws, without swallowing it", async () => {
+    it("propagates a handler throw to the shard", async () => {
         expect.assertions(1);
 
         const registered = onQueryChange(

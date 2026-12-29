@@ -22,9 +22,7 @@ const coverage = {
         "**/node_modules/**",
         "**/dist/**",
     ],
-    // Measured well above the default floor (99.27/97.97/100/99.24); the default
-    // is already a safe ratchet here.
-    thresholds: { ...DEFAULT_COVERAGE_THRESHOLDS },
+    thresholds: DEFAULT_COVERAGE_THRESHOLDS,
 };
 
 /**

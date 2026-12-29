@@ -59,7 +59,7 @@ const parseDevVariableEntries = (content: string): { key: string; value: string 
     });
 
 /**
- * A dotenv-format file (`.dev.vars`, `.env`, …) as a record, through
+ * A dotenv-format file (`.dev.vars`, `.env`, …) as a record, in the grammar of
  * {@link parseDevVariableEntries} — or `undefined` when the file does not exist.
  * Any other read failure (a directory, no permission) throws, as it makes
  * `wrangler dev` refuse a `.dev.vars`; a caller that reads a broken file as
@@ -81,7 +81,7 @@ const readDevVariablesRecord = (path: string): Record<string, string> | undefine
         throw error;
     }
 
-    return Object.fromEntries(parseDevVariableEntries(content).map(({ key, value }) => [key, value]));
+    return parse(content);
 };
 
 /** The `.env` files `wrangler dev` reads for `environment`, in load order (later wins) — its `getDefaultEnvFiles`. */
@@ -97,7 +97,7 @@ const wranglerDotenvFiles = (environment?: string): string[] =>
  * given line defines so they can replace that line and leave every comment and
  * blank around it verbatim, which a whole-file parse cannot tell them. A value
  * quoted across several lines is the one shape this cannot see; such a line
- * reads as its own unterminated fragment, exactly as it did before.
+ * reads as its own unterminated fragment.
  */
 const parseDevVariableLine = (line: string): undefined | { key: string; value: string } => parseDevVariableEntries(line)[0];
 

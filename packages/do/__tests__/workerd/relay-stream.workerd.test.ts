@@ -1,6 +1,7 @@
 import { env, evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+import openSocket from "./open-socket";
 import type { TestSyncDO } from "./test-worker";
 
 /**
@@ -20,50 +21,18 @@ interface Frame {
 
 const stub = (name: string): DurableObjectStub<TestSyncDO> => env.SYNC.get(env.SYNC.idFromName(name));
 
-const open = async (
-    holder: DurableObjectStub<TestSyncDO>,
-): Promise<{ frames: Frame[]; until: (id: string, type: string, count?: number) => Promise<Frame | undefined>; ws: WebSocket }> => {
-    const upgrade = await holder.fetch("https://shard.internal/_ws", { headers: { Upgrade: "websocket", "x-lunora-shard-binding": "SYNC" } });
-    const ws = upgrade.webSocket;
-
-    if (!ws) {
-        throw new Error(`expected ws upgrade, got ${String(upgrade.status)}`);
-    }
-
-    const frames: Frame[] = [];
-    const waiters = new Set<() => void>();
-
-    ws.addEventListener("message", (event) => {
-        if (typeof event.data === "string" && event.data.startsWith("{")) {
-            frames.push(JSON.parse(event.data) as Frame);
-
-            for (const waiter of waiters) {
-                waiter();
-            }
-        }
-    });
-    ws.accept();
+const open = async (holder: DurableObjectStub<TestSyncDO>) => {
+    const socket = await openSocket<Frame>(holder);
 
     return {
-        frames,
-        until: async (id, type, count = 1) => {
-            const found = (): Frame[] => frames.filter((frame) => frame.id === id && frame.type === type);
+        frames: socket.frames,
+        /** Resolves once `count` frames of `type` for `id` have arrived, with the last of them. */
+        until: async (id: string, type: string, count = 1): Promise<Frame | undefined> => {
+            const found = await socket.until((frame) => frame.id === id && frame.type === type, count);
 
-            await new Promise<void>((resolve) => {
-                const check = (): void => {
-                    if (found().length >= count) {
-                        waiters.delete(check);
-                        resolve();
-                    }
-                };
-
-                waiters.add(check);
-                check();
-            });
-
-            return found()[count - 1];
+            return found[count - 1];
         },
-        ws,
+        ws: socket.ws,
     };
 };
 

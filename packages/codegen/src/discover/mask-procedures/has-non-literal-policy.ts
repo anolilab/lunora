@@ -1,33 +1,10 @@
 import type { Node as TsNode, ObjectLiteralExpression, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
-import { hasComputedName, maskCallSites } from "./internal/mask-call";
+import { hasComputedName, maskCallSites, memberName } from "./internal/mask-call";
 
-/**
- * True when `member` is something `memberName` can't turn into a usable
- * table/column name — mirrors `memberName`'s accepted-kinds list BY
- * CONSTRUCTION rather than enumerating specific unsupported kinds by name:
- * anything that isn't one of the four kinds `memberName` accepts
- * (`PropertyAssignment`, `ShorthandPropertyAssignment`, `MethodDeclaration`,
- * `GetAccessorDeclaration`) is unnameable — this covers `SpreadAssignment`,
- * `SetAccessorDeclaration`, and any other object-literal member kind
- * ts-morph exposes now or later, matching exactly what the extractors'
- * `memberName(...) === undefined` skip already treats as unenumerable. Among
- * the four accepted kinds, a COMPUTED name is unnameable too even though
- * `memberName` resolves some text for it (see {@link hasComputedName}).
- */
-const isUnnameableMember = (member: TsNode): boolean => {
-    if (
-        Node.isPropertyAssignment(member) ||
-        Node.isShorthandPropertyAssignment(member) ||
-        Node.isMethodDeclaration(member) ||
-        Node.isGetAccessorDeclaration(member)
-    ) {
-        return hasComputedName(member);
-    }
-
-    return true;
-};
+/** True when `member` has no usable table/column name: {@link memberName} skips it, or it is computed. */
+const isUnnameableMember = (member: TsNode): boolean => memberName(member) === undefined || hasComputedName(member);
 
 /**
  * True when `object` — a `mask(...)` policies literal — has a member
@@ -54,8 +31,7 @@ const isUnnameableMember = (member: TsNode): boolean => {
  * nested object at that depth — e.g.
  * `mask({ users: { ssn: { kind: "custom", ...opts } } })`, a fully literal
  * and fully enumerable table/column pair — is therefore NOT a fail-open the
- * extractors miss, and flagging it would be a false positive (recursing past
- * the column level was an earlier bug here).
+ * extractors miss, and flagging it would be a false positive.
  */
 const objectLiteralHasUnnameableMember = (object: ObjectLiteralExpression, atColumnLevel = false): boolean => {
     for (const property of object.getProperties()) {

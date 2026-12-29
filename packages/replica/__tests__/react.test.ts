@@ -8,28 +8,6 @@ import { LocalMirror } from "../src/local-mirror";
 import { useLocalQuery } from "../src/react";
 import { createTableDiff } from "../src/table-diff";
 
-// Plan 218: `useLocalQuery` used to run `mirror.query(...)` imperatively in
-// the render body, AFTER `useSyncExternalStore` — divorced from React's
-// snapshot mechanism. That meant: (1) every re-render re-ran the SQL query
-// regardless of whether the mirror actually changed, and (2) a failed query
-// collapsed to `undefined`, indistinguishable from "no data yet". The fix:
-// `getSnapshot` subscribes to `mirror.version` (a plain, unconditionally
-// `Object.is`-stable number) and the actual query runs in a `useMemo` keyed
-// on `[mirror, version, sql, paramsKey]`, so a re-render that isn't preceded
-// by a mutation is a memo hit, not a fresh query, and a failed query surfaces
-// as `{ error }` instead of throwing during render or collapsing to `undefined`.
-//
-// An earlier version of this fix cached query results inside `LocalMirror`
-// itself (`queryCached`, LRU-capped at 64 entries). That cache caused two
-// crashes fixed here: (1) with more than 64 distinct live queries on one
-// mirror, inserting one hook's entry evicted a still-mounted hook's entry,
-// making its next `getSnapshot` return a fresh non-identical object — React
-// force-re-rendered it, which re-inserted and evicted another entry, looping
-// without bound ("Maximum update depth exceeded"); (2) the cache key was
-// built with a plain `JSON.stringify(params)` before the try/catch, so a
-// `bigint` param threw synchronously during render. Deriving the result in
-// the React layer (no core-side cache, no cap) removes both failure modes.
-
 const makeMirror = (): LocalMirror => new LocalMirror({ db: createBetterSqlite3Adapter(new Database(":memory:")) });
 
 type Todo = { id: string; title: string };
@@ -54,9 +32,6 @@ describe(useLocalQuery, () => {
 
         expect(callsAfterMount).toBeGreaterThan(0);
 
-        // Re-render with nothing changed (same mirror, same sql/params, no
-        // mutation in between) — must be served from the mirror's per-version
-        // cache, not a fresh SQLite call.
         rerender();
         rerender();
 
@@ -168,7 +143,7 @@ describe(useLocalQuery, () => {
     });
 
     it("does not crash render on a bigint param (returns data or a typed error, never throws)", () => {
-        expect.assertions(5);
+        expect.assertions(3);
 
         const mirror = makeMirror();
 
@@ -184,9 +159,6 @@ describe(useLocalQuery, () => {
             outcome = renderHook(() => useLocalQuery<Todo>(mirror, "SELECT id, title FROM todos WHERE id = ?", [123n]));
         }).not.toThrow();
 
-        expect(outcome).toBeDefined();
-        // Never both undefined — the union always resolves to `{ data }` or `{ error }`.
-        expect(outcome?.result.current.data !== undefined || outcome?.result.current.error !== undefined).toBe(true);
         expect(outcome?.result.current.data).toStrictEqual([]);
         expect(outcome?.result.current.error).toBeUndefined();
     });

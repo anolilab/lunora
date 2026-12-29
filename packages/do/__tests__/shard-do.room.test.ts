@@ -141,16 +141,11 @@ describe("shardDO room authorisation and teardown", () => {
     it("gives every room leave of a closing socket the identity it had at close, even when the leave runs after cleanup", async () => {
         expect.assertions(3);
 
-        let releaseFirst: () => void = () => undefined;
-        const firstGate = new Promise<unknown>((resolve) => {
-            releaseFirst = () => {
-                resolve(undefined);
-            };
-        });
+        const firstGate = Promise.withResolvers<undefined>();
         const a = new FakeSocket({ connectionId: "conn-1", subs: {}, userId: "member", whispers: ["room:chat", "room:two"] });
         const secondLeave = Promise.withResolvers<undefined>();
         const shard = makeShard([a], { "room:chat": "rooms:chat", "room:two": "rooms:two" }, [], {
-            "rooms:chat": (event) => (event["kind"] === "leave" ? firstGate : undefined),
+            "rooms:chat": (event) => (event["kind"] === "leave" ? firstGate.promise : undefined),
             "rooms:two": (event) => {
                 if (event["kind"] === "leave") {
                     secondLeave.resolve(undefined);
@@ -164,7 +159,7 @@ describe("shardDO room authorisation and teardown", () => {
 
         // Cleanup clears the attachment while the first leave is still held.
         await closed;
-        releaseFirst();
+        firstGate.resolve(undefined);
         // The second leave queues behind the first, so it runs only once that one is released.
         await secondLeave.promise;
 
@@ -176,28 +171,18 @@ describe("shardDO room authorisation and teardown", () => {
     });
 
     it("does not hold a socket's close behind a slow onLeave", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
-        let releaseLeave: () => void = () => undefined;
-        const leaveGate = new Promise<unknown>((resolve) => {
-            releaseLeave = () => {
-                resolve(undefined);
-            };
-        });
+        const leaveGate = Promise.withResolvers<undefined>();
         const a = new FakeSocket({ subs: {}, userId: "member", whispers: ["room:chat"] });
         const shard = makeShard([a], { "room:chat": "rooms:chat" }, [], {
-            "rooms:chat": (event) => (event["kind"] === "leave" ? leaveGate : undefined),
+            "rooms:chat": (event) => (event["kind"] === "leave" ? leaveGate.promise : undefined),
         });
 
-        const closed = shard.webSocketClose(a as unknown as WebSocket, 1000, "", true).then(() => "closed");
-        // Teardown finishes while onLeave is still pending: nothing releases the
-        // leave before this settles, so a close held behind it never would.
-        const outcome = await closed;
+        // Nothing releases the leave before the close settles, so a close held behind it would time out.
+        await shard.webSocketClose(a as unknown as WebSocket, 1000, "", true);
 
-        expect(outcome).toBe("closed");
-
-        releaseLeave();
-        await closed;
+        leaveGate.resolve(undefined);
 
         // The leave still ran, behind the close.
         expect(roomCalls(shard).some((call) => call.args["kind"] === "leave")).toBe(true);
@@ -401,15 +386,12 @@ describe("shardDO rooms", () => {
         expect.assertions(2);
 
         const a = new FakeSocket({ subs: {}, userId: "user-a" });
-        let releaseJoin: () => void = () => undefined;
-        const joinGate = new Promise<void>((resolve) => {
-            releaseJoin = resolve;
-        });
+        const joinGate = Promise.withResolvers<undefined>();
         const order: string[] = [];
         const shard = makeShard([a], { "room:chat": "rooms:chat" }, [], {
             "rooms:chat": async (args) => {
                 if (args["kind"] === "join") {
-                    await joinGate;
+                    await joinGate.promise;
                     order.push("join-committed");
                 } else {
                     order.push(String(args["kind"]));
@@ -422,7 +404,7 @@ describe("shardDO rooms", () => {
         const joined = send(shard, a, { topic: "room:chat", type: "whisper_subscribe" });
         const messaged = send(shard, a, { data: 1, topic: "room:chat", type: "whisper" });
 
-        releaseJoin();
+        joinGate.resolve(undefined);
         await Promise.all([joined, messaged]);
 
         expect(order).toEqual(["join-committed", "message"]);
@@ -457,10 +439,7 @@ describe("shardDO rooms", () => {
         expect.assertions(1);
 
         const a = new FakeSocket({ subs: {}, userId: "user-a" });
-        let releaseFirstJoin: () => void = () => undefined;
-        const firstJoinGate = new Promise<void>((resolve) => {
-            releaseFirstJoin = resolve;
-        });
+        const firstJoinGate = Promise.withResolvers<undefined>();
         const joinEntered = Promise.withResolvers<undefined>();
         let joins = 0;
         const shard = makeShard([a], { "room:chat": "rooms:chat" }, [], {
@@ -470,7 +449,7 @@ describe("shardDO rooms", () => {
 
                     if (joins === 1) {
                         joinEntered.resolve(undefined);
-                        await firstJoinGate;
+                        await firstJoinGate.promise;
                         throw new Error("first join refused");
                     }
                 }
@@ -486,7 +465,7 @@ describe("shardDO rooms", () => {
         const left = send(shard, a, { topic: "room:chat", type: "whisper_unsubscribe" });
         const rejoined = send(shard, a, { topic: "room:chat", type: "whisper_subscribe" });
 
-        releaseFirstJoin();
+        firstJoinGate.resolve(undefined);
         await Promise.all([first, left, rejoined]);
 
         // The refused first join undoes only its own membership; the rejoin is still a member.
@@ -525,16 +504,13 @@ describe("shardDO rooms", () => {
         // A committed member besides the sender, so the broadcast provably reaches the room.
         const observer = new FakeSocket({ subs: {}, userId: "observer" });
         const joining = new FakeSocket({ subs: {}, userId: "user-a" });
-        let releaseJoin: () => void = () => undefined;
-        const gate = new Promise<void>((resolve) => {
-            releaseJoin = resolve;
-        });
+        const gate = Promise.withResolvers<undefined>();
         const joinEntered = Promise.withResolvers<undefined>();
         const shard = makeShard([member, observer, joining], { "room:chat": "rooms:chat" }, [], {
             "rooms:chat": async (args) => {
                 if (args["kind"] === "join" && (args["socket"] as { userId: string }).userId === "user-a") {
                     joinEntered.resolve(undefined);
-                    await gate;
+                    await gate.promise;
                     throw new Error("join refused");
                 }
 
@@ -555,7 +531,7 @@ describe("shardDO rooms", () => {
         // The member's message is echoed to the room while the other join is still settling.
         await send(shard, member, { data: { hi: 1 }, topic: "room:chat", type: "whisper" });
 
-        releaseJoin();
+        gate.resolve(undefined);
         await pendingJoin;
 
         expect(observer.frames.filter((frame) => frame.type === "whisper").map((frame) => frame.data)).toStrictEqual([{ echo: { hi: 1 } }]);
@@ -566,16 +542,13 @@ describe("shardDO rooms", () => {
         expect.assertions(1);
 
         const a = new FakeSocket({ subs: {}, userId: "user-a" });
-        let releaseJoin: () => void = () => undefined;
-        const gate = new Promise<void>((resolve) => {
-            releaseJoin = resolve;
-        });
+        const gate = Promise.withResolvers<undefined>();
         const joinEntered = Promise.withResolvers<undefined>();
         const shard = makeShard([a], { "room:chat": "rooms:chat" }, [], {
             "rooms:chat": async (args) => {
                 if (args["kind"] === "join") {
                     joinEntered.resolve(undefined);
-                    await gate;
+                    await gate.promise;
                     throw new Error("join refused");
                 }
 
@@ -587,7 +560,7 @@ describe("shardDO rooms", () => {
         await joinEntered.promise;
         const leave = send(shard, a, { topic: "room:chat", type: "whisper_unsubscribe" });
 
-        releaseJoin();
+        gate.resolve(undefined);
         await Promise.all([join, leave]);
 
         // The refused join never committed, so its paired leave has nothing to undo: no onLeave.
@@ -598,10 +571,7 @@ describe("shardDO rooms", () => {
         expect.assertions(1);
 
         const a = new FakeSocket({ subs: {}, userId: "user-a" });
-        let releaseFirstJoin: () => void = () => undefined;
-        const firstJoinGate = new Promise<void>((resolve) => {
-            releaseFirstJoin = resolve;
-        });
+        const firstJoinGate = Promise.withResolvers<undefined>();
         const joinEntered = Promise.withResolvers<undefined>();
         let joins = 0;
         const shard = makeShard([a], { "room:chat": "rooms:chat" }, [], {
@@ -611,7 +581,7 @@ describe("shardDO rooms", () => {
 
                     if (joins === 1) {
                         joinEntered.resolve(undefined);
-                        await firstJoinGate;
+                        await firstJoinGate.promise;
                     }
                 }
 
@@ -641,7 +611,7 @@ describe("shardDO rooms", () => {
         const leave = send(shard, a, { topic: "room:chat", type: "whisper_unsubscribe" });
         const rejoin = send(shard, a, { topic: "room:chat", type: "whisper_subscribe" });
 
-        releaseFirstJoin();
+        firstJoinGate.resolve(undefined);
         await Promise.all([firstJoin, message, leave, rejoin]);
 
         // The message ran under a membership that no longer exists, so it is dropped.
@@ -676,16 +646,13 @@ describe("shardDO rooms", () => {
         expect.assertions(1);
 
         const a = new FakeSocket({ subs: {}, userId: "user-a" });
-        let releaseJoin: () => void = () => undefined;
-        const gate = new Promise<void>((resolve) => {
-            releaseJoin = resolve;
-        });
+        const gate = Promise.withResolvers<undefined>();
         const joinEntered = Promise.withResolvers<undefined>();
         const shard = makeShard([a], { "room:chat": "rooms:chat" }, [], {
             "rooms:chat": async (args) => {
                 if (args["kind"] === "join") {
                     joinEntered.resolve(undefined);
-                    await gate;
+                    await gate.promise;
                 }
 
                 return undefined;
@@ -703,7 +670,7 @@ describe("shardDO rooms", () => {
             pending.push(send(shard, a, { data: index, topic: "room:chat", type: "whisper" }));
         }
 
-        releaseJoin();
+        gate.resolve(undefined);
         await Promise.all(pending);
 
         // The join plus the messages that fit the 64-event queue; the rest were refused.
@@ -749,16 +716,13 @@ describe("shardDO rooms", () => {
         expect.assertions(2);
 
         const a = new FakeSocket({ subs: {}, userId: "user-a" });
-        let releaseJoin: () => void = () => undefined;
-        const gate = new Promise<void>((resolve) => {
-            releaseJoin = resolve;
-        });
+        const gate = Promise.withResolvers<undefined>();
         const joinEntered = Promise.withResolvers<undefined>();
         const shard = makeShard([a], { "room:chat": "rooms:chat" }, [], {
             "rooms:chat": async (args) => {
                 if (args["kind"] === "join") {
                     joinEntered.resolve(undefined);
-                    await gate;
+                    await gate.promise;
                 }
 
                 return undefined;
@@ -804,7 +768,7 @@ describe("shardDO rooms", () => {
         await messagesDispatched.promise;
         pending.push(send(shard, a, { topic: "room:chat", type: "whisper_unsubscribe" }));
 
-        releaseJoin();
+        gate.resolve(undefined);
         await Promise.all(pending);
 
         // The queue really was full: the messages past the cap were refused.

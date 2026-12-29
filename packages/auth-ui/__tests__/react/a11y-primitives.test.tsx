@@ -24,11 +24,25 @@ describe("authDivider", () => {
         // A `separator` role makes its subtree presentational: the visible "or"
         // never reaches the accessibility tree, so the only way a screen reader
         // hears it is as the separator's own name.
-        const { container } = render(<AuthDivider />);
+        const { container } = renderWith(<AuthDivider />);
         const separator = container.querySelector('[role="separator"]');
 
         expect(separator?.getAttribute("aria-label")).toBe("or");
         expect(separator?.textContent).toBe("or");
+    });
+
+    it("takes its label from the provider's locale", () => {
+        expect.assertions(2);
+
+        const { container } = render(
+            <AuthUIProvider authClient={stubClient()} discover={false} locale="de" nav={{ navigate: vi.fn(), replace: vi.fn() }}>
+                <AuthDivider />
+            </AuthUIProvider>,
+        );
+        const separator = container.querySelector('[role="separator"]');
+
+        expect(separator?.getAttribute("aria-label")).toBe("oder");
+        expect(separator?.textContent).toBe("oder");
     });
 });
 
@@ -84,9 +98,7 @@ describe("focus ring", () => {
         expect.assertions(1);
 
         // The stylesheet is the only thing standing between a keyboard user and
-        // an invisible focus position (WCAG 2.4.7). Buttons and links used to
-        // fall through to whatever the browser drew, while the text input and
-        // the avatar trigger got a custom ring — and disagreed on its colour.
+        // an invisible focus position (WCAG 2.4.7).
         const css = readFileSync(resolve(process.cwd(), "src/styles/auth-ui.css"), "utf8");
         const ringed = new Set(
             css
@@ -114,10 +126,7 @@ describe("avatar upload control", () => {
     it("is one labelled control, not a button plus a hidden input", () => {
         expect.assertions(5);
 
-        // The old shape was a clipped `tabindex="-1"` input plus a button that
-        // called `.click()` on it: two DOM controls for one action, and
-        // `aria-hidden` on something still focusable — which is exactly the
-        // combination that leaves focus with no accessible target.
+        // `aria-hidden` on something still focusable leaves focus with no accessible target.
         const { container } = renderWith(<AvatarCard />, { avatar: { upload: async () => "https://cdn.example.test/a.png" } });
 
         const picker = container.querySelector<HTMLInputElement>('input[type="file"]');
