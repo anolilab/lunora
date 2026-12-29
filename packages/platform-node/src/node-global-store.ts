@@ -191,7 +191,13 @@ export interface NodeGlobalStore {
 export const createNodeGlobalStore = (options: NodeGlobalStoreOptions = {}): NodeGlobalStore => {
     const database = new Database(options.path ?? ":memory:");
 
-    prepareDatabase(database);
+    try {
+        prepareDatabase(database);
+    } catch (error) {
+        database.close();
+
+        throw error;
+    }
 
     const exec = createNodeSqlExec(database);
 

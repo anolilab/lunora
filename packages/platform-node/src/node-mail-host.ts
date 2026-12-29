@@ -932,8 +932,6 @@ const consumeBatch = async (consumer: MailConsumer, batch: MessageBatchLike): Pr
  * transaction's rollback would undo the acks and sent records and resend.
  */
 const createNodeMailHost = (database: SqliteDatabase, options: NodeMailHostOptions = {}): NodeMailHost => {
-    claimRuntime(database);
-
     const env: MailEnv = options.env ?? { ...process.env };
     const clock = options.now ?? Date.now;
     const queue: QueueLike = {
@@ -989,6 +987,9 @@ const createNodeMailHost = (database: SqliteDatabase, options: NodeMailHostOptio
     // `buildMailer` has refused a missing MAIL_FROM by now, so this is the sender every send defaults to.
     const defaultFrom = env["MAIL_FROM"];
     const fingerprint = (body: unknown): string => fingerprintOf(body, typeof defaultFrom === "string" ? defaultFrom : undefined);
+
+    claimRuntime(database);
+
     const claims = createKeyClaims(database, clock, fingerprint);
     const consumer: MailConsumer = {
         claims,
