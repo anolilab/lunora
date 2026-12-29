@@ -52,9 +52,7 @@ module Lunora
   # The DIGITS come from Float#to_s, which is already the shortest string that
   # reads back as the same double; only their LAYOUT differs (Ruby writes
   # "1.0e-05" and switches to exponent form at 1e16). Re-laying those digits is
-  # the whole job. Searching a fixed number of decimal places instead capped the
-  # output at 20 places, so three adjacent doubles near -6.07e-6 all keyed as
-  # "-0.00000607387560669604" and one subscription received another's frames.
+  # the whole job.
   def format_number(value)
     return "null" if value.nan? || value.infinite?
 

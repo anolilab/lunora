@@ -140,7 +140,7 @@ func formatNumber(value float64) string {
 
 	magnitude := math.Abs(value)
 
-	// ECMAScript uses positional notation down to 1e-7 and up to 1e21.
+	// ECMAScript uses positional notation from 1e-6 (inclusive) to below 1e21.
 	if magnitude >= 1e-6 && magnitude < 1e21 {
 		return strconv.FormatFloat(value, 'f', -1, 64)
 	}

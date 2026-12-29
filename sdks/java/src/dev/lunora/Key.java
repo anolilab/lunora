@@ -117,10 +117,7 @@ public final class Key {
         }
 
         if (value == Math.rint(value) && Math.abs(value) < 1e21) {
-            return BigDecimal.valueOf(value)
-                    .setScale(0, java.math.RoundingMode.HALF_UP)
-                    .toBigInteger()
-                    .toString();
+            return BigDecimal.valueOf(value).toBigInteger().toString();
         }
 
         double magnitude = Math.abs(value);
@@ -152,10 +149,6 @@ public final class Key {
     /** "1.000000e-07" -&gt; "1e-7": ECMAScript pads neither the mantissa nor the exponent. */
     private static String normaliseExponent(String text) {
         int marker = text.indexOf('e');
-
-        if (marker < 0) {
-            return text;
-        }
 
         String mantissa = trimTrailingZeros(text.substring(0, marker));
         String exponent = text.substring(marker + 1);

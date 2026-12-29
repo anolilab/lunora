@@ -80,7 +80,7 @@ func TestConnectFrameFirstAndCarriesSessionToken(t *testing.T) {
 		t.Fatalf("first frame of an open = %v, want connect", bare.frames)
 	}
 
-	if got, want := canonical(t, bare.frames[0]), canonical(t, goldens["connect-with-page-delta-caps"]); got != want {
+	if got, want := wireText(t, bare.frames[0]), wireText(t, goldens["connect-with-page-delta-caps"]); got != want {
 		t.Errorf("connect without a session credential:\n got: %s\nwant: %s", got, want)
 	}
 
@@ -94,13 +94,13 @@ func TestConnectFrameFirstAndCarriesSessionToken(t *testing.T) {
 		t.Fatalf("frames after attach and resend = %v, want [connect, subscribe]", open.frames)
 	}
 
-	if got, want := canonical(t, open.frames[0]), canonical(t, withPageDeltaCaps(goldens["connect-with-token"])); got != want {
+	if got, want := wireText(t, open.frames[0]), wireText(t, withPageDeltaCaps(goldens["connect-with-token"])); got != want {
 		t.Errorf("connect with a session credential:\n got: %s\nwant: %s", got, want)
 	}
 
 	for _, frame := range append(bare.frames, open.frames...) {
-		if strings.Contains(canonical(t, frame), bearer) {
-			t.Errorf("a frame carries the RPC bearer: %s", canonical(t, frame))
+		if strings.Contains(wireText(t, frame), bearer) {
+			t.Errorf("a frame carries the RPC bearer: %s", wireText(t, frame))
 		}
 	}
 
@@ -111,11 +111,11 @@ func TestConnectFrameFirstAndCarriesSessionToken(t *testing.T) {
 	}
 
 	// The builder itself, not only what attach emits, matches both token goldens.
-	if got, want := canonical(t, BuildConnectFrame("client-test", nil, session)), canonical(t, goldens["connect-with-token"]); got != want {
+	if got, want := wireText(t, BuildConnectFrame("client-test", nil, session)), wireText(t, goldens["connect-with-token"]); got != want {
 		t.Errorf("BuildConnectFrame with token:\n got: %s\nwant: %s", got, want)
 	}
 
-	if got, want := canonical(t, BuildConnectFrame("client-test", map[string]any{"roomId": "general"}, session)), canonical(t, goldens["connect-with-token-and-context"]); got != want {
+	if got, want := wireText(t, BuildConnectFrame("client-test", map[string]any{"roomId": "general"}, session)), wireText(t, goldens["connect-with-token-and-context"]); got != want {
 		t.Errorf("BuildConnectFrame with token and context:\n got: %s\nwant: %s", got, want)
 	}
 }
@@ -189,7 +189,7 @@ func TestAttachSocketCarriesConnectionContext(t *testing.T) {
 				t.Fatalf("attach sent %d frames, want only connect", len(socket.frames))
 			}
 
-			if got, want := canonical(t, socket.frames[0]), canonical(t, withPageDeltaCaps(goldens[step.golden])); got != want {
+			if got, want := wireText(t, socket.frames[0]), wireText(t, withPageDeltaCaps(goldens[step.golden])); got != want {
 				t.Errorf("connect:\n got: %s\nwant: %s", got, want)
 			}
 		})
@@ -305,11 +305,11 @@ func TestWhisperFramesJoinSendAndDeliver(t *testing.T) {
 	goldens, _ := fixture["clientFrames"].(map[string]any)
 	whisper, _ := fixture["whisperFrames"].(map[string]any)
 
-	if got, want := canonical(t, BuildWhisperSubscribeFrame("room:general")), canonical(t, goldens["whisper-subscribe"]); got != want {
+	if got, want := wireText(t, BuildWhisperSubscribeFrame("room:general")), wireText(t, goldens["whisper-subscribe"]); got != want {
 		t.Errorf("whisper_subscribe:\n got: %s\nwant: %s", got, want)
 	}
 
-	if got, want := canonical(t, BuildWhisperUnsubscribeFrame("room:general")), canonical(t, goldens["whisper-unsubscribe"]); got != want {
+	if got, want := wireText(t, BuildWhisperUnsubscribeFrame("room:general")), wireText(t, goldens["whisper-unsubscribe"]); got != want {
 		t.Errorf("whisper_unsubscribe:\n got: %s\nwant: %s", got, want)
 	}
 
@@ -318,7 +318,7 @@ func TestWhisperFramesJoinSendAndDeliver(t *testing.T) {
 		t.Fatalf("build whisper: %v", err)
 	}
 
-	if got, want := canonical(t, built), canonical(t, goldens["whisper-send"]); got != want {
+	if got, want := wireText(t, built), wireText(t, goldens["whisper-send"]); got != want {
 		t.Errorf("whisper:\n got: %s\nwant: %s", got, want)
 	}
 
@@ -334,7 +334,7 @@ func TestWhisperFramesJoinSendAndDeliver(t *testing.T) {
 		t.Fatal("Whisper reported not sent on an attached socket")
 	}
 
-	if got, want := canonical(t, socket.frames[len(socket.frames)-1]), canonical(t, goldens["whisper-send"]); got != want {
+	if got, want := wireText(t, socket.frames[len(socket.frames)-1]), wireText(t, goldens["whisper-send"]); got != want {
 		t.Errorf("sent whisper:\n got: %s\nwant: %s", got, want)
 	}
 
@@ -363,7 +363,7 @@ func TestWhisperFramesJoinSendAndDeliver(t *testing.T) {
 		t.Fatalf("leaving the last listener sent %d frames, want one whisper_unsubscribe", len(joined.frames)-2)
 	}
 
-	if got, want := canonical(t, joined.frames[2]), canonical(t, goldens["whisper-unsubscribe"]); got != want {
+	if got, want := wireText(t, joined.frames[2]), wireText(t, goldens["whisper-unsubscribe"]); got != want {
 		t.Errorf("last leave:\n got: %s\nwant: %s", got, want)
 	}
 
@@ -413,8 +413,8 @@ func TestWhisperFramesJoinSendAndDeliver(t *testing.T) {
 			}
 
 			want := testCase["delivered"]
-			if got := canonical(t, delivered); got != canonical(t, want) {
-				t.Errorf("delivered:\n got: %s\nwant: %s", got, canonical(t, want))
+			if got := wireText(t, delivered); got != wireText(t, want) {
+				t.Errorf("delivered:\n got: %s\nwant: %s", got, wireText(t, want))
 			}
 		})
 	}
@@ -436,8 +436,8 @@ func TestWhisperTopicsRejoinAfterReconnect(t *testing.T) {
 	room := client.ConnectRoom("general", func(any) {}, nil)
 	defer room.Close()
 
-	if rejoin, _ := whisper["rejoinOnReconnect"].([]any); canonical(t, rejoin) != canonical(t, []string{"room:general"}) {
-		t.Fatalf("rejoinOnReconnect = %s, want [room:general]", canonical(t, rejoin))
+	if rejoin, _ := whisper["rejoinOnReconnect"].([]any); wireText(t, rejoin) != wireText(t, []string{"room:general"}) {
+		t.Fatalf("rejoinOnReconnect = %s, want [room:general]", wireText(t, rejoin))
 	}
 
 	for open := 1; open <= 2; open++ {
@@ -448,11 +448,11 @@ func TestWhisperTopicsRejoinAfterReconnect(t *testing.T) {
 			t.Fatalf("open %d sent %d frames, want connect then whisper_subscribe", open, len(socket.frames))
 		}
 
-		if got, want := canonical(t, socket.frames[0]), canonical(t, withPageDeltaCaps(goldens["connect"])); got != want {
+		if got, want := wireText(t, socket.frames[0]), wireText(t, withPageDeltaCaps(goldens["connect"])); got != want {
 			t.Errorf("open %d: first frame:\n got: %s\nwant: %s", open, got, want)
 		}
 
-		if got, want := canonical(t, socket.frames[1]), canonical(t, goldens["whisper-subscribe"]); got != want {
+		if got, want := wireText(t, socket.frames[1]), wireText(t, goldens["whisper-subscribe"]); got != want {
 			t.Errorf("open %d: rejoin:\n got: %s\nwant: %s", open, got, want)
 		}
 
@@ -553,38 +553,10 @@ func TestATopicRefusalReachesALaterListenerUntilTheTopicIsLeft(t *testing.T) {
 	}
 }
 
-// TestARefusalReadBeforeAReattachIsNotKept pins that a refusal decoded under one socket and routed once
-// a re-attach has replaced it is not kept for the topic's later listeners: the replacement answers for
-// itself. The routing step is called directly with the generation the frame was read under, because
-// the window between decoding and routing cannot be entered from outside.
-func TestARefusalReadBeforeAReattachIsNotKept(t *testing.T) {
-	client := NewClient("https://app.example", nil)
-
-	var lateErrors []string
-
-	client.WhisperSubscribe("cursors", func(any) {}, func(SubscriptionError) {})
-	client.AttachSocket(func(map[string]any) error { return nil }, nil)
-
-	client.mu.Lock()
-	readUnder := client.attachGeneration
-	client.mu.Unlock()
-
-	client.AttachSocket(func(map[string]any) error { return nil }, nil)
-
-	client.mu.Lock()
-	client.whisperRefusedLocked("cursors", SubscriptionError{Code: "NOT_IMPLEMENTED", Message: "unsupported"}, readUnder)
-	client.mu.Unlock()
-
-	client.WhisperSubscribe("cursors", func(any) {}, func(err SubscriptionError) { lateErrors = append(lateErrors, err.Code) })
-
-	if len(lateErrors) != 0 {
-		t.Errorf("a replaced socket's refusal reached a later listener: %v", lateErrors)
-	}
-}
-
 // TestARefusalReadBeforeAReattachReachesNobody pins that a refusal decoded under one socket and routed
 // once a re-attach has replaced it reaches no onError, for either whisper code: the listeners registered
-// by then belong to the replacement. The routing step is called directly, as above.
+// by then belong to the replacement. The routing step is called directly with the generation the frame
+// was read under, because the window between decoding and routing cannot be entered from outside.
 func TestARefusalReadBeforeAReattachReachesNobody(t *testing.T) {
 	for _, code := range []string{"NOT_IMPLEMENTED", "TOO_MANY_WHISPER_TOPICS"} {
 		t.Run(code, func(t *testing.T) {

@@ -7,13 +7,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use lunora::client::{
-    build_connect_frame, build_whisper_frame, build_whisper_subscribe_frame, build_whisper_unsubscribe_frame, Client, ErrorHandler, FrameSender,
-    SubscriptionError,
+    build_connect_frame, build_whisper_frame, build_whisper_subscribe_frame, build_whisper_unsubscribe_frame, Client, ErrorHandler, SubscriptionError,
 };
 use lunora::wire::{encode_wire, from_json, WireValue};
 use serde_json::{json, Value};
 
-use crate::{canonical, fixture, wire_text, with_page_delta};
+use crate::{canonical, fixture, recording_sender, take, wire_text, with_page_delta};
 
 /// The session credential the goldens carry as `token`.
 const SESSION: &str = "session-token";
@@ -25,17 +24,6 @@ const BEARER: &str = "bearer-secret";
 /// leak shows up with each hyphen spelled `%2D`; a raw-only check would pass.
 fn carries(url: &str, credential: &str) -> bool {
     url.contains(credential) || url.contains(&credential.replace('-', "%2D"))
-}
-
-/// A sender that records every frame, in order.
-fn recording_sender(sent: &Arc<Mutex<Vec<Value>>>) -> FrameSender {
-    let outbound = Arc::clone(sent);
-
-    Box::new(move |frame| outbound.lock().expect("sent").push(frame.clone()))
-}
-
-fn take(sent: &Arc<Mutex<Vec<Value>>>) -> Vec<Value> {
-    std::mem::take(&mut *sent.lock().expect("sent"))
 }
 
 /// Connect is the first frame of every open, and subscriptions follow it. The

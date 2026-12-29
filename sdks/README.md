@@ -174,7 +174,7 @@ order are the same everywhere, which is what
 single sender field (`attach_socket`/`AttachSocket`/`attachSocket` replaces it
 rather than adding one), and no inbound frame carries a connection identity —
 there is none on the wire either, since a poke frame names only its `pokeId`.
-In go, ruby, kotlin and dart, `attachSocket` returns the handler for that
+In go, ruby, java, kotlin and dart, `attachSocket` returns the handler for that
 socket's frames, which ignores them once a later attach or a detach has replaced
 it; that tells the current socket from a superseded one, not one live socket
 from another. An app spanning several

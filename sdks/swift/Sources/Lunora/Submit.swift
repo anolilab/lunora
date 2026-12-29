@@ -708,7 +708,7 @@ extension LunoraClient {
 
         for raw in results {
             guard let entry = raw as? [String: Any],
-                let id = LunoraClient.parseSlotID(entry["id"]),
+                let id = LunoraClient.intValue(entry["id"]),
                 let slot = entry["body"] as? [String: Any]
             else { continue }
 
@@ -773,7 +773,7 @@ extension LunoraClient {
                 decodeError = error as? LunoraAPIError
             }
 
-            settleCommitted(queue, entry, value: value, decodeError: decodeError, LunoraClient.parseSlotID(slot["commitCursor"]), &report)
+            settleCommitted(queue, entry, value: value, decodeError: decodeError, LunoraClient.intValue(slot["commitCursor"]), &report)
         }
 
         return requeue

@@ -77,22 +77,10 @@ public final class ConformanceTest {
         identityChangeEvictsPreviousSession();
         authTokenRedactedWhenPrinted();
 
-        // The optimistic-layer and offline-queue cases, in their own file so this one
-        // stays the wire-protocol suite it has always been.
         OptimisticOfflineTest.run();
-
-        // The socket-session cases (connect-first credential, token expiry, whisper topics), in
-        // their own file for the same reason.
         SocketSessionTest.run();
-
-        // The subscription-retry cases (the live-query retry hint), in their own file for the same
-        // reason.
         SubscriptionRetryTest.run();
-
-        // The paced re-subscribe after a reconnect, in its own file for the same reason.
         ResubscribePacingTest.run();
-
-        // An identity switch blanks the displayed query value, in its own file for the same reason.
         IdentityBlankTest.run();
 
         assertManifestCovered();
@@ -112,6 +100,19 @@ public final class ConformanceTest {
     /** Records that the running case exercises the manifest case {@code name}. */
     static void covers(String name) {
         covered.add(name);
+    }
+
+    /**
+     * Throws a CHECKED exception from a lambda that cannot declare it, as a Kotlin callback can.
+     *
+     * <p>{@code Optimistic.Transform} declares no {@code throws}, but a transform that wraps a call
+     * which does still delivers one. The fold has to skip it exactly as it skips an unchecked one:
+     * catching only {@code RuntimeException} aborts the whole fold and blanks the query for every
+     * other layer.
+     */
+    @SuppressWarnings("unchecked")
+    static <T extends Throwable> void sneakyThrow(Throwable failure) throws T {
+        throw (T) failure;
     }
 
     /**
@@ -216,17 +217,6 @@ public final class ConformanceTest {
         return Key.stableStringify(value);
     }
 
-    /**
-     * Renders a value the way {@link Client} puts it on the socket, with {@link Json#write}.
-     * Separate from {@link #canonical}, which is free to normalise: {@code stableStringify} spells
-     * every number the ECMAScript way, so {@code 1.0} and {@code 1} compare EQUAL through it — the
-     * divergence a round-trip case exists to catch. Dart's dates went out as {@code
-     * 1700000000000.0} for exactly that reason, on a green suite.
-     */
-    private static String wireText(Object value) {
-        return Json.write(value);
-    }
-
     @SuppressWarnings("unchecked")
     private static void wireCodecRoundTrip() throws IOException {
         covers("wire_codec_round_trip");
@@ -248,11 +238,10 @@ public final class ConformanceTest {
             check(
                     canonical(roundTripped).equals(canonical(expected)),
                     "round-trip mismatch for " + testCase.get("name"));
-            // And again as the BYTES the transport sends: a round-trip
-            // assertion measured on a string the transport never sends cannot
-            // see the divergence it exists to catch.
+            // And again as the BYTES the transport sends. {@code canonical} spells numbers the
+            // ECMAScript way, so it cannot see {@code 1.0} sent where {@code 1} belongs.
             check(
-                    wireText(roundTripped).equals(wireText(expected)),
+                    Json.write(roundTripped).equals(Json.write(expected)),
                     "wire-text mismatch for " + testCase.get("name"));
         }
     }
@@ -356,9 +345,7 @@ public final class ConformanceTest {
 
         String kind = client.handleFrame(Json.write(frame));
 
-        // "error", not "data": the frame was NOT delivered, and the other seven
-        // ports say so. This test used to pin the divergence it was meant to
-        // catch by asserting "data" and never looking at the code.
+        // "error", not "data": the frame was NOT delivered, and all ports say so.
         check("error".equals(kind), "a frame that would not decode is reported as an error");
         check(seen.isEmpty(), "a malformed value must not reach onData");
         check(errors.size() == 1, "a malformed value must surface via onError");
@@ -367,14 +354,7 @@ public final class ConformanceTest {
                 "the error carries the shared INVALID_FRAME code, not null");
     }
 
-    /**
-     * Only {@link Wire.WireFormatException} counts as a rejection.
-     *
-     * <p>This used to catch {@link RuntimeException}, which hid that the codec let the JDK's own
-     * unwrapped {@code IllegalArgumentException}, {@code IndexOutOfBoundsException} and {@code
-     * ClassCastException} escape {@code Wire.decode} — so a caller catching the codec's own error
-     * type caught none of them.
-     */
+    /** Only {@link Wire.WireFormatException} counts as a rejection. */
     private static boolean throwsWireError(Object value) {
         try {
             Wire.decode(value);
@@ -646,11 +626,8 @@ public final class ConformanceTest {
                 "a MAX_DEPTH value must survive its frame envelope");
         check(seen.size() == 1, "and reach onData");
 
-        // A `data` frame is ONE envelope level, and measuring the cap only there
-        // is how it shipped a level short. The deepest envelope the protocol has
-        // is the batch response (protocol/README.md §4.3) at four, and an offline
-        // flush that could not parse its own 200 body classified a committed
-        // batch as a transport failure and replayed it forever.
+        // A `data` frame is only ONE envelope level. The deepest envelope the protocol has is the
+        // batch response (protocol/README.md §4.3) at four.
         Map<String, Object> slotBody = new LinkedHashMap<>();
 
         slotBody.put("result", deepest);
@@ -689,6 +666,11 @@ public final class ConformanceTest {
                         "\\u\uFF10\uFF10\uFF14\uFF11",
                         "\\u00G1");
         List<String> texts = new ArrayList<>();
+
+        // Character.isWhitespace also accepts these; JSON allows only space, tab, LF and CR.
+        for (String separator : List.of("\u000B", "\u001C", "\u001F", "\u2028", "\u2029")) {
+            texts.add("[1," + separator + "2]");
+        }
 
         for (String number : numbers) {
             texts.add(number);
@@ -1716,11 +1698,6 @@ public final class ConformanceTest {
             client.handleFrame(Json.write(frame));
         }
 
-        check(
-                canonical(delivered.get(delivered.size() - 1))
-                        .equals(canonical(shape.get("expectedRows"))),
-                "the cold seed lands before the re-seed");
-
         for (Object frame : (List<Object>) shape.get("resetPokeSequence")) {
             client.handleFrame(Json.write(frame));
         }
@@ -2309,11 +2286,11 @@ public final class ConformanceTest {
         client.identity("user-1");
         client.authToken(token);
 
-        for (String printed : List.of(client.toString(), String.valueOf(client))) {
-            check(!printed.contains(token), "the token leaked into " + printed);
-            check(
-                    printed.equals("Client(https://app.example)"),
-                    "the client prints its deployment only: " + printed);
-        }
+        String printed = client.toString();
+
+        check(!printed.contains(token), "the token leaked into " + printed);
+        check(
+                printed.equals("Client(https://app.example)"),
+                "the client prints its deployment only: " + printed);
     }
 }

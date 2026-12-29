@@ -1,7 +1,6 @@
 package lunora
 
 import (
-	"encoding/json"
 	"math/big"
 	"testing"
 )
@@ -23,9 +22,6 @@ func TestNestedWrappersKeepTheirTags(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
-
-	raw, _ := json.Marshal(encoded)
-	t.Logf("nested struct encodes to: %s", raw)
 
 	asMap, ok := encoded.(map[string]any)
 	if !ok {

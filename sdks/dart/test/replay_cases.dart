@@ -11,21 +11,7 @@ import 'package:lunora/lunora.dart';
 
 import 'harness.dart';
 
-Map<String, Object?> _scenario(String name) => (fixture('offline-optimistic.json')['offlineQueue']! as Map<String, Object?>)[name]! as Map<String, Object?>;
-
 List<String> _strings(Object? value) => (value! as List<Object?>).cast<String>();
-
-/// A [MemoryPersistence] recording which ids were removed, in order.
-class _RemovalLog extends MemoryPersistence {
-  final List<String> removed = <String>[];
-
-  @override
-  Future<void> remove(String id) {
-    removed.add(id);
-
-    return super.remove(id);
-  }
-}
 
 /// One flush of [queued] over [post], and everything a fixture asserts about it.
 class _Run {
@@ -49,7 +35,7 @@ class _Run {
   }
 
   final LunoraHttpPoster post;
-  final _RemovalLog store = _RemovalLog();
+  final RecordingPersistence store = RecordingPersistence();
   late final OfflineQueue queue;
   late final OfflineReplayer replayer;
   final List<String> committed = <String>[];
@@ -90,7 +76,7 @@ class _Run {
 Future<void> caseHeldWriteReplaysAfterTokenRefresh() async {
   covers('offline_write_held_for_credential_replays_after_token_refresh');
 
-  final scenario = _scenario('credentialRefresh');
+  final scenario = offlineQueueScenario('credentialRefresh');
   final identity = scenario['identity']! as String;
   final stale = scenario['staleToken']! as String;
   final refusal = scenario['refusal']! as Map<String, Object?>;
@@ -99,7 +85,7 @@ Future<void> caseHeldWriteReplaysAfterTokenRefresh() async {
   final headers = <String>[];
   final committed = <String>[];
   final rejected = <String>[];
-  final store = _RemovalLog();
+  final store = RecordingPersistence();
   final queue = OfflineQueue(
     persistence: store,
     onSettled: (entry, error) => (error == null ? committed : rejected).add(entry.id),
@@ -296,7 +282,7 @@ Future<void> caseHeldWritesAreReported() async {
 Future<void> caseEmptyShardKeyRoutesToDefault() async {
   covers('offline_flush_empty_shard_key_routes_to_default');
 
-  final scenario = _scenario('emptyShardKey');
+  final scenario = offlineQueueScenario('emptyShardKey');
 
   for (final path in <String>['batch', 'lone']) {
     final case_ = scenario[path]! as Map<String, Object?>;
@@ -330,7 +316,7 @@ Future<void> caseEmptyShardKeyRoutesToDefault() async {
 Future<void> caseUndecodableResultSettlesCommitted() async {
   covers('offline_flush_undecodable_result_settles_committed');
 
-  final scenario = _scenario('undecodableResult');
+  final scenario = offlineQueueScenario('undecodableResult');
   final raw = jsonEncode(scenario['rawResult']);
   final code = scenario['code']! as String;
   final batch = scenario['batch']! as Map<String, Object?>;
@@ -376,7 +362,7 @@ void _assertSettled(String path, _Run run, Map<String, Object?> case_, String co
 Future<void> caseReplayClassifiesSingleAndBatchAlike() async {
   covers('offline_flush_classifies_single_and_batch_alike');
 
-  final scenario = _scenario('replayClassification');
+  final scenario = offlineQueueScenario('replayClassification');
   final paths = scenario['paths']! as Map<String, Object?>;
 
   for (final case_ in objectList(scenario['cases'])) {
@@ -408,7 +394,7 @@ Future<void> caseReplayClassifiesSingleAndBatchAlike() async {
 Future<void> caseBatchSplitsOnEnvelopelessPayloadTooLarge() async {
   covers('offline_flush_batch_splits_on_envelopeless_413');
 
-  final scenario = _scenario('envelopelessPayloadTooLarge');
+  final scenario = offlineQueueScenario('envelopelessPayloadTooLarge');
   final refusal = LunoraHttpResponse(413, scenario['rawBody']! as String);
 
   for (final name in <String>['split', 'alwaysRefused', 'lone']) {

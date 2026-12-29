@@ -33,10 +33,7 @@ module OptimisticFixtures
   # A client with one live subscription primed to +base+, plus the list every
   # value delivered to that subscription lands in.
   #
-  # The frames below go through +Client#handle_frame+ — the PRODUCTION path. The
-  # suite used to drive a hand-copied transcription of its `data` branch instead,
-  # which is why a `handleFrame` that forgot to advance the cursor, or to drop
-  # confirmed layers, would have kept all nine conformance names green.
+  # The frames below go through +Client#handle_frame+, the PRODUCTION path.
   def primed_client(base, cursor: 1, responses: nil)
     seen = []
     poster = responses.nil? ? nil : ->(_url, _headers, _body) { [200, responses] }

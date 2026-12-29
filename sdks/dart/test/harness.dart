@@ -139,6 +139,35 @@ Map<String, Object?> fixture(String name) => jsonDecode(File('${fixtures.path}/$
 
 List<Map<String, Object?>> objectList(Object? value) => (value as List<Object?>).cast<Map<String, Object?>>();
 
+/// One named scenario from the `offlineQueue` block of
+/// `protocol/fixtures/offline-optimistic.json`.
+///
+/// The manifest cases read every expectation from there rather than writing
+/// their own, so this port and the seven siblings assert the same values.
+Map<String, Object?> offlineQueueScenario(String name) =>
+    (fixture('offline-optimistic.json')['offlineQueue']! as Map<String, Object?>)[name]! as Map<String, Object?>;
+
+/// A [MemoryPersistence] that also records which ids were appended and removed,
+/// because the fixtures assert the durable calls and not only the queue depth.
+class RecordingPersistence extends MemoryPersistence {
+  final List<String> appended = <String>[];
+  final List<String> removed = <String>[];
+
+  @override
+  Future<void> append(PersistedMutation mutation) {
+    appended.add(mutation.id);
+
+    return super.append(mutation);
+  }
+
+  @override
+  Future<void> remove(String id) {
+    removed.add(id);
+
+    return super.remove(id);
+  }
+}
+
 /// A poster that records what it was asked to send and answers from a script.
 ///
 /// Batch-aware, because a flush of more than one write goes to

@@ -1,10 +1,7 @@
 """Run a generated call, rather than only importing one.
 
 An import proves the module is syntactically valid and its names resolve. It does
-not prove a call reaches the wire: Java shipped a surface that compiled and threw
-`cannot encode` on the first invocation, and Ruby shipped one whose every method
-raised NoMethodError, both with the compile-or-parse gate green. This closes that
-gap for Python.
+not prove a call reaches the wire.
 
 Run by `sdks/generated-check.sh python`, against an SDK generated into a scratch
 directory OUTSIDE this repo — which is the point. `sdks/python/lunora` is

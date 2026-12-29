@@ -1,14 +1,54 @@
 # frozen_string_literal: true
 
-# Locates and loads the shared protocol fixtures (protocol/fixtures/*.json).
+# Locates and loads the shared protocol fixtures (protocol/fixtures/*.json), plus
+# the test doubles more than one suite uses.
 #
-# Extracted from test_conformance.rb so a suite that only needs the loader — the
-# optimistic and offline-queue cases — does not drag the whole wire-conformance
-# run in behind a require.
+# Separate so a suite that only needs the loader does not require the whole
+# wire-conformance run.
 
 require "json"
 
 require_relative "../lib/lunora"
+
+# A persistence adapter that records every call.
+#
+# It JSON round-trips every record, which an adapter holding the objects by
+# reference does not — and that is the whole point: a file, a SQLite text column
+# or a preferences store all serialise, so a record carrying the codec's native
+# Wire* wrappers either raises here or is written as something that does not read
+# back. Holding references made this suite blind to both.
+class MemoryStore
+  attr_reader :records, :appended, :removed, :cleared
+
+  def initialize(records = [])
+    @records = records.map { |record| serialise(record) }
+    @appended = []
+    @removed = []
+    @cleared = 0
+  end
+
+  def append(record)
+    serialised = serialise(record)
+    @appended << serialised
+    @records << serialised
+  end
+
+  def load = @records.map { |record| serialise(record) }
+
+  def remove(mutation_id)
+    @removed << mutation_id
+    @records.reject! { |record| record["id"] == mutation_id }
+  end
+
+  def clear
+    @cleared += 1
+    @records = []
+  end
+
+  private
+
+  def serialise(record) = JSON.parse(JSON.generate(record))
+end
 
 module FixtureLoader
   def fixtures_dir
@@ -34,9 +74,7 @@ module FixtureLoader
     JSON.parse(File.read(File.join(fixtures_dir, name)))
   end
 
-  # One golden scenario from the shared offline/optimistic fixture. Both write
-  # suites read through this rather than each defining its own +scenario+, which
-  # is how the two drifted into taking a different section apiece.
+  # One golden scenario from the shared offline/optimistic fixture.
   def scenario(section, name)
     fixture("offline-optimistic.json").fetch(section).fetch(name)
   end

@@ -80,17 +80,9 @@ def fold_optimistic(base: Any, layers: list) -> Any:
 
     value = base
     for layer in layers:
-        value = _apply_or_skip(layer, value)
+        with contextlib.suppress(Exception):
+            value = layer.transform(value)
     return value
-
-
-def _apply_or_skip(layer: OptimisticLayer, value: Any) -> Any:
-    try:
-        return layer.transform(value)
-    except Exception:
-        # Extracted from the fold loop so the guard is one function call rather
-        # than a per-iteration exception frame.
-        return value
 
 
 def notify_subscription(sub: Any, value: Any, deferred: Deferred) -> None:

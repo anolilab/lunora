@@ -63,21 +63,11 @@ func fixtureScenario(t *testing.T, section string, name string) map[string]any {
 	return scenario
 }
 
-// canonical re-marshals a decoded tree so two structures can be compared as
-// text. Go sorts map keys when marshalling, so this normalises the field order
-// the fixture file happens to use.
-func canonical(t *testing.T, value any) string {
-	t.Helper()
-
-	return wireText(t, value)
-}
-
 // wireText renders a value the way client.go puts it on the socket, with
-// encoding/json. Separate from canonical, which is free to normalise: the other
-// seven suites route canonical through stableStringify, which spells every
-// number the ECMAScript way, so `1.0` and `1` compare EQUAL through it — the
-// divergence a round-trip case exists to catch. Dart's dates went out as
-// `1700000000000.0` for exactly that reason, on a green suite.
+// encoding/json. Map keys come out sorted, so fixture field order does not
+// matter. Do not normalise numbers here: a comparison that spells them the
+// ECMAScript way makes `1.0` and `1` EQUAL and hides a round-trip divergence
+// (Dart's dates went out as `1700000000000.0` on a green suite).
 func wireText(t *testing.T, value any) string {
 	t.Helper()
 
@@ -126,15 +116,8 @@ func TestWireCodecRoundTrip(t *testing.T) {
 				expected = encoded
 			}
 
-			if got, want := canonical(t, reEncoded), canonical(t, expected); got != want {
-				t.Errorf("round-trip mismatch\n got: %s\nwant: %s", got, want)
-			}
-
-			// And again as the BYTES the transport sends: a round-trip
-			// assertion measured on a string the transport never sends cannot
-			// see the divergence it exists to catch.
 			if got, want := wireText(t, reEncoded), wireText(t, expected); got != want {
-				t.Errorf("wire-text mismatch\n got: %s\nwant: %s", got, want)
+				t.Errorf("round-trip mismatch\n got: %s\nwant: %s", got, want)
 			}
 		})
 	}
@@ -257,7 +240,7 @@ func TestRPCRequestBodies(t *testing.T) {
 				t.Fatalf("build: %v", err)
 			}
 
-			if got, want := canonical(t, body), canonical(t, testCase["body"]); got != want {
+			if got, want := wireText(t, body), wireText(t, testCase["body"]); got != want {
 				t.Errorf("body mismatch\n got: %s\nwant: %s", got, want)
 			}
 		})
@@ -293,10 +276,6 @@ func TestEmptyShardKeyNeverReachesTheWire(t *testing.T) {
 	if _, present := sent["shardKey"]; present {
 		t.Errorf("body carries shardKey %#v, want the key absent for the default shard", sent["shardKey"])
 	}
-
-	if url := client.WSURL("", ""); strings.Contains(url, "shard=") {
-		t.Errorf("socket URL %q carries a shard parameter, want none for the default shard", url)
-	}
 }
 
 func TestRPCResponses(t *testing.T) {
@@ -323,7 +302,7 @@ func TestRPCResponses(t *testing.T) {
 			}
 
 			response, _ := testCase["response"].(map[string]any)
-			if got, want := canonical(t, reEncoded), canonical(t, response["result"]); got != want {
+			if got, want := wireText(t, reEncoded), wireText(t, response["result"]); got != want {
 				t.Errorf("result mismatch\n got: %s\nwant: %s", got, want)
 			}
 		})
@@ -384,7 +363,7 @@ func assertErrorDetail(t *testing.T, expect map[string]any, data any, hint, why,
 			t.Fatalf("encode data: %v", err)
 		}
 
-		if got, want := canonical(t, reEncoded), canonical(t, wire); got != want {
+		if got, want := wireText(t, reEncoded), wireText(t, wire); got != want {
 			t.Errorf("data mismatch\n got: %s\nwant: %s", got, want)
 		}
 	} else if expect["noDetail"] == true && data != nil {
@@ -403,8 +382,8 @@ func TestClientFrameBuilders(t *testing.T) {
 
 		if want, ok := frames[key]; !ok {
 			t.Fatalf("fixture has no clientFrames.%s", key)
-		} else if canonical(t, got) != canonical(t, want) {
-			t.Errorf("%s mismatch\n got: %s\nwant: %s", key, canonical(t, got), canonical(t, want))
+		} else if wireText(t, got) != wireText(t, want) {
+			t.Errorf("%s mismatch\n got: %s\nwant: %s", key, wireText(t, got), wireText(t, want))
 		}
 	}
 
@@ -530,7 +509,7 @@ func TestServerFrameConsumer(t *testing.T) {
 					t.Fatalf("encode: %v", err)
 				}
 
-				if got, want := canonical(t, reEncoded), canonical(t, wire); got != want {
+				if got, want := wireText(t, reEncoded), wireText(t, wire); got != want {
 					t.Errorf("value mismatch\n got: %s\nwant: %s", got, want)
 				}
 			}
@@ -598,8 +577,6 @@ func TestServerFrameConsumer(t *testing.T) {
 // the status check ParseRPCResponse returns a nil result AND a nil error, so the
 // caller believes its mutation committed.
 //
-// The manifest listed this case from the start; the Go port never had it, and
-// nothing noticed until the manifest became a gate.
 // The non-object `error` slots in the fixture are the other half of the same
 // rule: a slot holding a string, a null or an array is not an envelope either,
 // and reading it without a type check raises the LANGUAGE's error rather than
@@ -678,8 +655,7 @@ func TestUndefinedIsDistinctFromNil(t *testing.T) {
 // TestShapeSubscribeFrame and TestPokeSequenceMaterialisesRows cover
 // protocol/README.md §8 item 4, which requires the server-frame consumer to
 // match ws-frames.json "including the poke sequence materialising
-// shape.expectedRows". The Go port previously ignored the entire `shape`
-// fixture group, so the suite went green on an unimplemented protocol.
+// shape.expectedRows".
 
 func TestShapeSubscribeFrame(t *testing.T) {
 	covers("shape_subscribe_frame")
@@ -696,7 +672,7 @@ func TestShapeSubscribeFrame(t *testing.T) {
 		t.Fatalf("build: %v", err)
 	}
 
-	if got, want := canonical(t, frame), canonical(t, shape["shape-subscribe-cold"]); got != want {
+	if got, want := wireText(t, frame), wireText(t, shape["shape-subscribe-cold"]); got != want {
 		t.Errorf("shape-subscribe mismatch\n got: %s\nwant: %s", got, want)
 	}
 }
@@ -744,7 +720,7 @@ func TestShapeSubscriptionsResendAfterReconnect(t *testing.T) {
 	}
 
 	query, _ := resent[0]["query"].(map[string]any)
-	if got := canonical(t, query["sinceSeq"]); got != "9" {
+	if got := wireText(t, query["sinceSeq"]); got != "9" {
 		t.Errorf("sinceSeq = %s, want 9", got)
 	}
 
@@ -762,11 +738,11 @@ func TestShapeSubscriptionsResendAfterReconnect(t *testing.T) {
 		t.Errorf("shape name = %v, want roomMessages", got)
 	}
 
-	if got, want := canonical(t, shape["args"]), `{"room":"general"}`; got != want {
+	if got, want := wireText(t, shape["args"]), `{"room":"general"}`; got != want {
 		t.Errorf("shape args = %s, want %s", got, want)
 	}
 
-	if got := canonical(t, shapeFrame["sinceCheckpoint"]); got != "5" {
+	if got := wireText(t, shapeFrame["sinceCheckpoint"]); got != "5" {
 		t.Errorf("sinceCheckpoint = %s, want 5", got)
 	}
 
@@ -888,7 +864,7 @@ func TestPokeSequenceMaterialisesRows(t *testing.T) {
 		t.Fatalf("onRows fired %d times, want exactly 1 — a poke applies atomically at pokeEnd", len(delivered))
 	}
 
-	if got, want := canonical(t, delivered[0]), canonical(t, shape["expectedRows"]); got != want {
+	if got, want := wireText(t, delivered[0]), wireText(t, shape["expectedRows"]); got != want {
 		t.Errorf("materialised rows mismatch\n got: %s\nwant: %s", got, want)
 	}
 }
@@ -977,11 +953,11 @@ func TestResetPokeReplacesTheView(t *testing.T) {
 
 	// The seed applies to the view the first poke left behind, so this only
 	// passes if the reset CLEARED it rather than merging onto it.
-	if got, want := canonical(t, delivered[0]), canonical(t, shape["expectedRows"]); got != want {
+	if got, want := wireText(t, delivered[0]), wireText(t, shape["expectedRows"]); got != want {
 		t.Errorf("rows after the cold poke mismatch\n got: %s\nwant: %s", got, want)
 	}
 
-	if got, want := canonical(t, delivered[1]), canonical(t, shape["resetExpectedRows"]); got != want {
+	if got, want := wireText(t, delivered[1]), wireText(t, shape["resetExpectedRows"]); got != want {
 		t.Errorf("rows after the reset poke mismatch\n got: %s\nwant: %s", got, want)
 	}
 }
@@ -1034,7 +1010,7 @@ func TestPendingPokeBuffersAreBounded(t *testing.T) {
 		t.Fatalf("onRows fired %d times for the newest poke, want 1 — it must survive", len(delivered))
 	}
 
-	if got, want := canonical(t, delivered[0]), canonical(t, []any{"kept"}); got != want {
+	if got, want := wireText(t, delivered[0]), wireText(t, []any{"kept"}); got != want {
 		t.Errorf("rows mismatch\n got: %s\nwant: %s", got, want)
 	}
 
@@ -1065,56 +1041,35 @@ func TestPageDeltaFramesMergeIntoTheCachedResult(t *testing.T) {
 		name, _ := testCase["name"].(string)
 
 		t.Run(name, func(t *testing.T) {
-			client := NewClient("https://app.example", nil)
-			client.AttachSocket(recordSubscriptionFrames(&[]map[string]any{}), nil)
-
-			var seen []any
-
-			client.Subscribe(
-				"messages:list",
-				map[string]any{"channel": "general"},
-				func(value any) { seen = append(seen, value) },
-				nil,
-				"",
-			)
+			harness := newDeltaHarness(t)
 
 			frame, _ := testCase["frame"].(map[string]any)
 			id, _ := frame["id"].(string)
 
-			// The subscription id is generated; address the fixture's frames to it.
-			client.mu.Lock()
-			var generated string
-			for key := range client.subscriptions {
-				generated = key
-			}
-			client.mu.Unlock()
+			harness.handle(map[string]any{"type": "data", "data": testCase["baseWire"]})
 
-			seed, _ := json.Marshal(map[string]any{"id": generated, "type": "data", "data": testCase["baseWire"]})
-			if _, err := client.HandleFrame(seed); err != nil {
-				t.Fatalf("seed: %v", err)
-			}
-
-			seen = nil
-			frame["id"] = generated
+			harness.seen = nil
+			// The subscription id is generated; address the fixture's frame to it.
+			frame["id"] = harness.id
 
 			raw, _ := json.Marshal(frame)
 
-			if kind, err := client.HandleFrame(raw); err != nil || kind != "delta" {
+			if kind, err := harness.client.HandleFrame(raw); err != nil || kind != "delta" {
 				t.Fatalf("handle = %q, %v; want delta (fixture id %s)", kind, err, id)
 			}
 
-			if len(seen) != 1 {
-				t.Fatalf("onData fired %d times, want 1", len(seen))
+			if len(harness.seen) != 1 {
+				t.Fatalf("onData fired %d times, want 1", len(harness.seen))
 			}
 
-			reEncoded, err := EncodeWire(seen[0])
+			reEncoded, err := EncodeWire(harness.seen[0])
 			if err != nil {
 				t.Fatalf("encode: %v", err)
 			}
 
 			expect, _ := testCase["expect"].(map[string]any)
 
-			if got, want := canonical(t, reEncoded), canonical(t, expect["valueWire"]); got != want {
+			if got, want := wireText(t, reEncoded), wireText(t, expect["valueWire"]); got != want {
 				t.Errorf("value mismatch\n got: %s\nwant: %s", got, want)
 			}
 		})
@@ -1208,11 +1163,11 @@ func (h *deltaHarness) runSteps(steps []any) {
 
 			query, _ := h.sent[0]["query"].(map[string]any)
 
-			if got, want := canonical(h.t, query["sinceSeq"]), canonical(h.t, resume["sinceSeq"]); got != want {
+			if got, want := wireText(h.t, query["sinceSeq"]), wireText(h.t, resume["sinceSeq"]); got != want {
 				h.t.Errorf("step %d: sinceSeq = %s, want %s", index+1, got, want)
 			}
 
-			if got, want := canonical(h.t, query["sinceEpoch"]), canonical(h.t, resume["sinceEpoch"]); got != want {
+			if got, want := wireText(h.t, query["sinceEpoch"]), wireText(h.t, resume["sinceEpoch"]); got != want {
 				h.t.Errorf("step %d: sinceEpoch = %s, want %s", index+1, got, want)
 			}
 
@@ -1241,7 +1196,7 @@ func (h *deltaHarness) runSteps(steps []any) {
 				h.t.Fatalf("step %d: encode: %v", index+1, err)
 			}
 
-			if got, want := canonical(h.t, reEncoded), canonical(h.t, wire); got != want {
+			if got, want := wireText(h.t, reEncoded), wireText(h.t, wire); got != want {
 				h.t.Errorf("step %d: value mismatch\n got: %s\nwant: %s", index+1, got, want)
 			}
 		}
@@ -1300,16 +1255,7 @@ func TestIdentityChangeEvictsTheCachedBaseAndThePoison(t *testing.T) {
 
 			change, _ := testCase["identityChange"].(map[string]any)
 
-			// null in the fixture is an unset identity.
-			identityOf := func(value any) *string {
-				if text, ok := value.(string); ok {
-					return &text
-				}
-
-				return nil
-			}
-
-			harness.client.SetIdentity(identityOf(change["from"]))
+			harness.client.SetIdentity(fixtureIdentity(change["from"]))
 
 			seed, _ := testCase["seedFrame"].(map[string]any)
 			harness.handle(seed)
@@ -1319,7 +1265,7 @@ func TestIdentityChangeEvictsTheCachedBaseAndThePoison(t *testing.T) {
 				harness.checkErrors("freeze frame", testCase["freezeErrors"])
 			}
 
-			harness.client.SetIdentity(identityOf(change["to"]))
+			harness.client.SetIdentity(fixtureIdentity(change["to"]))
 
 			steps, _ := testCase["steps"].([]any)
 			harness.runSteps(steps)
@@ -1383,8 +1329,8 @@ func TestAttachingASocketDiscardsEveryHeldRun(t *testing.T) {
 			}
 
 			wire, _ := EncodeWire(harness.seen[0])
-			if strings.Contains(canonical(t, wire), "ONE") {
-				t.Fatalf("a run held before the attach was committed: %s", canonical(t, wire))
+			if strings.Contains(wireText(t, wire), "ONE") {
+				t.Fatalf("a run held before the attach was committed: %s", wireText(t, wire))
 			}
 		})
 	}

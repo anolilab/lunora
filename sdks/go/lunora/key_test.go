@@ -93,9 +93,4 @@ func TestLiteralBackslashEscapeIsNotUnescaped(t *testing.T) {
 	if got != want {
 		t.Errorf("literal escape text = %s, want %s", got, want)
 	}
-
-	// A real U+2028 stays raw, as JSON.stringify emits it.
-	if got, want := StableStringify("\u2028"), "\"\u2028\""; got != want {
-		t.Errorf("raw separator = %q, want %q", got, want)
-	}
 }

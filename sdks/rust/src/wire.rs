@@ -177,19 +177,11 @@ fn is_absolute_href(href: &str) -> bool {
 /// multiple-of-four input, and a remaining length of 1 mod 4 — or any other
 /// character outside the alphabet — is a hard error.
 ///
-/// The first version of this function skipped `=`, `\n` and `\r` wherever they
-/// appeared and discarded the trailing bits, so `"AQIDA"` (a truncated payload)
-/// and `"AQ=ID"` (a corrupted one) both decoded to a perfectly ordinary
-/// `[1, 2, 3]`. Seven ports rejected both; this one handed short, valid-looking
-/// bytes to application code, which is the single outcome the `bytes` tag
-/// exists to prevent.
-///
-/// The forgiving decode is still what parses, but the result is now re-encoded
-/// and compared, so what survives is exactly what a conforming encoder would
-/// have written: no missing padding, no embedded whitespace, and no non-zero
-/// trailing bits in a short final quantum. That last one is a silent rewrite
-/// rather than mere leniency — `"AQJ="` decodes to 01 02 and re-encodes as
-/// `"AQI="`, different bytes than the peer wrote.
+/// The result is then re-encoded and compared, so what survives is exactly what a
+/// conforming encoder would have written: no missing padding, no embedded
+/// whitespace, and no non-zero trailing bits in a short final quantum. The last
+/// is a silent rewrite, not mere leniency — `"AQJ="` decodes to 01 02 and
+/// re-encodes as `"AQI="`, different bytes than the peer wrote.
 fn base64_decode(text: &str) -> Option<Vec<u8>> {
     // No whitespace stripping: the canonicity compare at the end of this
     // function tests the ORIGINAL `text`, so a payload wrapped across lines can
@@ -262,23 +254,11 @@ pub const MAX_EXACT_INTEGER: f64 = 9_007_199_254_740_991.0;
 
 /// A finite `f64` onto the wire.
 ///
-/// An integral value is written as a JSON integer, because that is what the
-/// reference writes: `JSON.stringify(1)` is `1`, while serialising through
-/// `f64` alone spelled it `1.0`. Nothing caught the difference, because the
-/// conformance comparison normalises both sides through `stable_stringify`,
-/// which formats numbers the ECMAScript way — so the two sides agreed on the
-/// comparison and disagreed on the bytes actually sent.
+/// An integral value is written as a JSON integer, as `JSON.stringify(1)` writes `1`.
 fn encode_number(value: f64) -> Value {
-    // A negative zero keeps its f64 nature, so this renders `-0.0` on the wire
-    // where the reference renders `0`. Deliberate, and the lesser of the two
-    // divergences the Rust value model forces: `Value::Number` decides its
-    // rendering from the i64/f64 variant, while a JS number has no such split,
-    // so narrowing here is the only place the sign can be dropped — and
-    // `stableStringify` reads the ENCODED tree, spelling a negative zero `-0`
-    // (its own explicit `Object.is(value, -0)` branch, distinct from `0`).
-    // Narrowing would hand `{ "a": -0.0 }` the same cache key as `{ "a": 0 }`
-    // and serve one the other's data; `-0.0` and `0` are the same number to
-    // every JSON reader, so the wire spelling costs nothing.
+    // -0.0 stays f64 although the reference renders `0`: `stableStringify` reads the ENCODED tree
+    // and spells it `-0`, so narrowing would give `{ "a": -0.0 }` the cache key of `{ "a": 0 }`.
+    // Every JSON reader sees the same number either way.
     if value.fract() == 0.0 && value.abs() <= MAX_EXACT_INTEGER && !(value == 0.0 && value.is_sign_negative()) {
         return Value::Number(Number::from(value as i64));
     }
@@ -484,9 +464,7 @@ fn decode_tagged(items: &[Value], depth: usize) -> WireResult<WireValue> {
 
             // Canonicalise on the way in. The reference decodes to a real
             // `bigint` and re-encodes with `toString()`, so `"007"` and `"-0"`
-            // leave it as `"7"` and `"0"`. Carrying the digits verbatim
-            // re-encoded a spelling the reference never emits, and two peers
-            // keyed a subscription differently on the same value.
+            // leave it as `"7"` and `"0"`.
             WireValue::BigInt(normalise_bigint(raw))
         }
         "date" => {
@@ -497,11 +475,7 @@ fn decode_tagged(items: &[Value], depth: usize) -> WireResult<WireValue> {
             // legitimate-looking date tag.
             let epoch = decode_at(items.get(2).ok_or(WireError::Malformed("date"))?, depth + 1)?;
 
-            // TimeClip, exactly as `new Date(epoch)` applies it: truncate toward
-            // zero, and turn anything non-finite or past +-8.64e15 into an
-            // Invalid Date. Kept verbatim, an out-of-range epoch re-encoded as a
-            // date tag the reference — whose own `Date` can never hold that
-            // value — refuses to produce.
+            // TimeClip as `new Date(epoch)` applies it: non-finite or past +-8.64e15 is an Invalid Date.
             // TimeClip is ToIntegerOrInfinity, not truncation, and the two
             // differ on exactly one window: an epoch in (-1, 0] gives +0 there
             // and -0 under `trunc`, which keeps the sign of zero. The window is
@@ -543,8 +517,7 @@ fn decode_tagged(items: &[Value], depth: usize) -> WireResult<WireValue> {
                 // Last write wins, at the FIRST occurrence's position — the
                 // reference builds a real Map, and `Map.prototype.set` on a key
                 // already present overwrites the value in place rather than
-                // appending. Keeping both entries left two peers of one
-                // deployment reading a different value from identical bytes.
+                // appending.
                 if let Some(identity) = map_key_identity(&key) {
                     if let Some(&index) = seen.get(&identity) {
                         // Only the VALUE. `Map.prototype.set` on a key already
@@ -571,7 +544,6 @@ fn decode_tagged(items: &[Value], depth: usize) -> WireResult<WireValue> {
             // The reference builds a real Set, which de-duplicates by
             // SameValueZero and keeps the FIRST occurrence's position — the same
             // rule as a Map's keys, so the same identity helper decides it.
-            // Carrying both copies re-encoded a set the reference never emits.
             for item in raw {
                 let item = positive_zero(decode_at(item, depth + 1)?);
 
@@ -595,10 +567,8 @@ fn decode_tagged(items: &[Value], depth: usize) -> WireResult<WireValue> {
             // accepted the same frame here.
             // The slot is decoded as one VALUE at depth+1, which puts its own
             // fields at depth+2 — what the reference does with a single
-            // `decodeWire(value[4], depth + 1)` before it touches a field.
-            // Walking the raw fields here charged a level too few, so a props
-            // value nested one past the cap re-encoded happily out of this port
-            // and out of no other (`error-props-past-cap`).
+            // `decodeWire(value[4], depth + 1)` before it touches a field
+            // (`error-props-past-cap`).
             let slot = items.get(4).ok_or(WireError::Malformed("error"))?;
 
             let props = match decode_at(slot, depth + 1)? {
@@ -606,11 +576,8 @@ fn decode_tagged(items: &[Value], depth: usize) -> WireResult<WireValue> {
                 _ => return Err(WireError::Malformed("error")),
             };
 
-            // Both label slots are type-CHECKED, like every other slot.
-            // Substituting "" for a non-string accepted the frame while erasing
-            // the error's identity, and the ports did not even agree on that:
-            // two carried the non-string through verbatim. A slot that must hold
-            // a string and does not is a malformed frame.
+            // Both label slots are type-CHECKED, like every other slot: a non-string is a
+            // malformed frame.
             let name = items.get(2).and_then(Value::as_str).ok_or(WireError::Malformed("error"))?;
             let message = items.get(3).and_then(Value::as_str).ok_or(WireError::Malformed("error"))?;
 
@@ -639,10 +606,6 @@ fn decode_tagged(items: &[Value], depth: usize) -> WireResult<WireValue> {
                 match TYPED_ARRAY_ELEMENT_SIZES.iter().find(|(name, _)| *name == ctor) {
                     // An UNKNOWN ctor name decodes to raw bytes, dropping the
                     // name — the forward-compat rule in protocol/README.md §2.1.
-                    // Keeping it re-encoded a 4-element form the reference emits
-                    // as 3, so the same value relayed through JS and through here
-                    // produced different bytes, and therefore different stable
-                    // subscription keys.
                     None => WireValue::Bytes(data),
                     Some((_, size)) if data.len() % size != 0 => return Err(WireError::Malformed("typed-array bytes")),
                     Some(_) => WireValue::TypedBytes { data, ctor: ctor.to_string() },
@@ -664,7 +627,7 @@ fn decode_tagged(items: &[Value], depth: usize) -> WireResult<WireValue> {
 /// Only integers — a float like `1e300` is a perfectly good JSON number and is
 /// left alone; it is the integer that changes VALUE when narrowed.
 fn is_inexact_integer(number: &Number) -> bool {
-    const LIMIT: i64 = 9_007_199_254_740_991;
+    const LIMIT: i64 = MAX_EXACT_INTEGER as i64;
 
     if let Some(value) = number.as_i64() {
         return !(-LIMIT..=LIMIT).contains(&value);
@@ -699,13 +662,12 @@ pub type WirePaths<'a> = &'a [&'a [&'a str]];
 /// `v.optional(x)` parses `undefined`-or-`x` and REJECTS null, failing validation
 /// on the server for every call that leaves an optional unset.
 ///
-/// Dropping every null was the first fix, and it was wrong in the other
-/// direction: a required `v.nullable()` set to null has to reach the wire AS
-/// null, because the validator requires the key present, and a null inside a
-/// record or an array is a value the caller chose. Nothing in the rendered struct
-/// tells the three apart — each is a bare `Option<T>` — so `optional_paths`
-/// carries the answer from the schema, where `required` still exists. The
-/// generated call site passes it; see `ModelNullPaths` in
+/// Not every null can be dropped: a required `v.nullable()` set to null has to
+/// reach the wire AS null, because the validator requires the key present, and a
+/// null inside a record or an array is a value the caller chose. Nothing in the
+/// rendered struct tells the three apart — each is a bare `Option<T>` — so
+/// `optional_paths` carries the answer from the schema, where `required` still
+/// exists. The generated call site passes it; see `ModelNullPaths` in
 /// `packages/codegen/src/sdk/spec.ts`.
 pub fn from_model_json(value: &Value, optional_paths: WirePaths) -> WireValue {
     let mut path: Vec<&str> = Vec::new();

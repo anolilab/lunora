@@ -153,6 +153,13 @@ class _FakeClock:
             callback()
 
 
+def _answer_then_drop(socket: _FakeSocket) -> None:
+    """A real server frame, then the server drops the socket."""
+
+    socket.inbound.put_nowait(json.dumps({"id": "sub_1", "type": "data", "data": {"n": 1}, "cursor": 1}))
+    socket.close(1011, "")
+
+
 async def _wait_for(predicate) -> None:
     async def poll() -> None:
         while not predicate():
@@ -174,6 +181,18 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
             sys.modules.pop("websockets", None)
         else:
             sys.modules["websockets"] = self._saved
+
+    def _install_clock(self, module: str) -> _FakeClock:
+        """A fake clock that ``module`` reads as ``time``; the client's ``_call_later`` takes its ``call_later``."""
+
+        clock = _FakeClock()
+        # The module's `time` binding, not `time.monotonic` itself: asyncio's
+        # own clock reads the latter, and freezing it freezes the event loop.
+        patcher = unittest.mock.patch(f"{module}.time", types.SimpleNamespace(monotonic=clock.monotonic))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        return clock
 
     async def test_an_outbound_frame_is_written_while_the_server_is_idle(self):
         """A subscribe issued after connect must not wait on an INBOUND frame.
@@ -469,35 +488,7 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
     async def test_reconnect_forever_backs_off_between_runs(self):
         """A socket that closes twice then stays open is reconnected with growing delays."""
 
-        sockets = [_FakeSocket(), _FakeSocket(), _FakeSocket()]
-        fake = self._install(sockets[0])
-        opened = []
-        third_open = asyncio.Event()
-
-        def connect(url, **_options):
-            opened.append(url)
-            fake._socket = sockets[len(opened) - 1]
-            if len(opened) == 3:
-                third_open.set()
-            return fake
-
-        fake.connect = connect
-        sockets[0].close()
-        sockets[1].close()
-
-        delays = []
-
-        async def sleep(seconds):
-            delays.append(seconds)
-
-        client = LunoraClient("http://example.invalid")
-        run = asyncio.ensure_future(client.reconnect_forever(sleep=sleep, rand=lambda: 1.0))
-
-        await asyncio.wait_for(third_open.wait(), TIMEOUT)
-        self.assertEqual(delays, [1.0, 2.0])
-
-        client.close()
-        await asyncio.wait_for(run, TIMEOUT)
+        self.assertEqual(await self._backoff_delays(_FakeSocket.close), [1.0, 2.0])
 
     async def test_reconnect_forever_retries_runtime_errors_and_close_wakes_backoff(self):
         """A ``RuntimeError`` from the socket is retried; ``close()`` ends a pending backoff."""
@@ -527,40 +518,15 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
     async def test_reconnect_forever_does_not_reset_backoff_on_unrecognised_frames(self):
         """JSON that is not a server frame does not prove a healthy connection."""
 
-        sockets = [_FakeSocket(), _FakeSocket(), _FakeSocket()]
-        fake = self._install(sockets[0])
-        opened = []
-        third_open = asyncio.Event()
-
-        def connect(url, **_options):
-            opened.append(url)
-            fake._socket = sockets[len(opened) - 1]
-            if len(opened) == 3:
-                third_open.set()
-            return fake
-
-        fake.connect = connect
-        for socket in sockets[:2]:
+        def drop(socket: _FakeSocket) -> None:
             socket.inbound.put_nowait("null")
             socket.inbound.put_nowait(json.dumps({"type": "nonsense"}))
             socket.close()
 
-        delays = []
+        self.assertEqual(await self._backoff_delays(drop), [1.0, 2.0])
 
-        async def sleep(seconds):
-            delays.append(seconds)
-
-        client = LunoraClient("http://example.invalid")
-        run = asyncio.ensure_future(client.reconnect_forever(sleep=sleep, rand=lambda: 1.0))
-
-        await asyncio.wait_for(third_open.wait(), TIMEOUT)
-        self.assertEqual(delays, [1.0, 2.0])
-
-        client.close()
-        await asyncio.wait_for(run, TIMEOUT)
-
-    async def _backoff_after_answered_drops(self, stable_seconds=None):
-        """Delays between three runs whose server sent a real frame and then dropped the socket."""
+    async def _backoff_delays(self, drop, stable_seconds=None):
+        """Delays between three runs, where ``drop`` feeds and closes each of the first two sockets."""
 
         from unittest.mock import patch
 
@@ -578,8 +544,7 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
 
         fake.connect = connect
         for socket in sockets[:2]:
-            socket.inbound.put_nowait(json.dumps({"id": "sub_1", "type": "data", "data": {"n": 1}, "cursor": 1}))
-            socket.close(1011, "")
+            drop(socket)
 
         delays = []
 
@@ -599,44 +564,19 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
     async def test_reconnect_forever_keeps_backing_off_when_the_server_answers_then_drops(self):
         """A frame is not proof of a healthy connection: only staying open is (the reference's stable window)."""
 
-        self.assertEqual(await self._backoff_after_answered_drops(), [1.0, 2.0])
+        self.assertEqual(await self._backoff_delays(_answer_then_drop), [1.0, 2.0])
 
     async def test_reconnect_forever_resets_the_backoff_after_a_stable_socket(self):
-        self.assertEqual(await self._backoff_after_answered_drops(stable_seconds=0.0), [1.0, 1.0])
+        self.assertEqual(await self._backoff_delays(_answer_then_drop, stable_seconds=0.0), [1.0, 1.0])
 
     async def test_a_token_expired_frame_does_not_reset_the_backoff(self):
         """TOKEN_EXPIRED arrives just before a 4001 close: counting it as liveness retries at the initial delay forever."""
 
-        sockets = [_FakeSocket(), _FakeSocket(), _FakeSocket()]
-        fake = self._install(sockets[0])
-        opened = []
-        third_open = asyncio.Event()
-
-        def connect(url, **_options):
-            opened.append(url)
-            fake._socket = sockets[len(opened) - 1]
-            if len(opened) == 3:
-                third_open.set()
-            return fake
-
-        fake.connect = connect
-        for socket in sockets[:2]:
+        def drop(socket: _FakeSocket) -> None:
             socket.inbound.put_nowait(json.dumps({"type": "error", "error": {"code": "TOKEN_EXPIRED"}}))
             socket.close(4001, "")
 
-        delays = []
-
-        async def sleep(seconds):
-            delays.append(seconds)
-
-        client = LunoraClient("http://example.invalid")
-        run = asyncio.ensure_future(client.reconnect_forever(sleep=sleep, rand=lambda: 1.0))
-
-        await asyncio.wait_for(third_open.wait(), TIMEOUT)
-        self.assertEqual(delays, [1.0, 2.0])
-
-        client.close()
-        await asyncio.wait_for(run, TIMEOUT)
+        self.assertEqual(await self._backoff_delays(drop), [1.0, 2.0])
 
     async def test_reconnect_forever_propagates_a_failing_sleep(self):
         """A sleeper that raises ends the loop instead of being swallowed."""
@@ -967,12 +907,7 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
 
         socket = _FakeSocket()
         self._install(socket)
-        clock = _FakeClock()
-        # The module's `time` binding, not `time.monotonic` itself: asyncio's
-        # own clock reads the latter, and freezing it freezes the event loop.
-        patcher = unittest.mock.patch("lunora.submit.time", types.SimpleNamespace(monotonic=clock.monotonic))
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        clock = self._install_clock("lunora.submit")
         posts = []
 
         def post(_url, headers, _body):
@@ -1025,10 +960,7 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
 
         socket = _FakeSocket()
         self._install(socket)
-        clock = _FakeClock()
-        patcher = unittest.mock.patch("lunora.client.time", types.SimpleNamespace(monotonic=clock.monotonic))
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        clock = self._install_clock("lunora.client")
         client = LunoraClient("https://app.example", client_id="client-test")
         client._call_later = clock.call_later
         client.subscribe("messages:list", {"channel": "general"}, lambda _value: None)
@@ -1058,10 +990,7 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
 
         socket = _FakeSocket()
         self._install(socket)
-        clock = _FakeClock()
-        patcher = unittest.mock.patch("lunora.client.time", types.SimpleNamespace(monotonic=clock.monotonic))
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        clock = self._install_clock("lunora.client")
         client = LunoraClient("https://app.example", client_id="client-test")
         client._call_later = clock.call_later
         client.subscribe_shape("roomMessages", {"room": "general"}, lambda _rows: None)
@@ -1088,10 +1017,7 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
 
         socket = _FakeSocket()
         self._install(socket)
-        clock = _FakeClock()
-        patcher = unittest.mock.patch("lunora.client.time", types.SimpleNamespace(monotonic=clock.monotonic))
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        clock = self._install_clock("lunora.client")
         client = LunoraClient("https://app.example", client_id="client-test")
         client._call_later = clock.call_later
         for index in range(RESUBSCRIBE_CONCURRENCY + 1):
@@ -1115,10 +1041,7 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
 
         socket = _FakeSocket()
         self._install(socket)
-        clock = _FakeClock()
-        patcher = unittest.mock.patch("lunora.client.time", types.SimpleNamespace(monotonic=clock.monotonic))
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        clock = self._install_clock("lunora.client")
         client = LunoraClient("https://app.example", client_id="client-test")
         client._call_later = clock.call_later
         client.subscribe("messages:list", {"channel": "c0"}, lambda _value: None)
@@ -1136,10 +1059,7 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
 
         socket = _FakeSocket()
         self._install(socket)
-        clock = _FakeClock()
-        patcher = unittest.mock.patch("lunora.client.time", types.SimpleNamespace(monotonic=clock.monotonic))
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        clock = self._install_clock("lunora.client")
         client = LunoraClient("https://app.example", client_id="client-test")
         client._call_later = clock.call_later
         client.subscribe("messages:list", {"channel": "general"}, lambda _value: None, lambda _error: None)
@@ -1160,10 +1080,7 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
 
         socket = _FakeSocket()
         self._install(socket)
-        clock = _FakeClock()
-        patcher = unittest.mock.patch("lunora.client.time", types.SimpleNamespace(monotonic=clock.monotonic))
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        clock = self._install_clock("lunora.client")
         armed: list = []
 
         def call_later(delay: float, callback) -> _FakeHandle:
@@ -1203,10 +1120,7 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
 
         socket = _FakeSocket()
         self._install(socket)
-        clock = _FakeClock()
-        patcher = unittest.mock.patch("lunora.client.time", types.SimpleNamespace(monotonic=clock.monotonic))
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        clock = self._install_clock("lunora.client")
         client = LunoraClient("https://app.example", client_id="client-test")
         client._call_later = clock.call_later
 
@@ -1238,10 +1152,7 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
 
         socket = _FakeSocket()
         self._install(socket)
-        clock = _FakeClock()
-        patcher = unittest.mock.patch("lunora.client.time", types.SimpleNamespace(monotonic=clock.monotonic))
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        clock = self._install_clock("lunora.client")
         client = LunoraClient("https://app.example", client_id="client-test")
         client._call_later = clock.call_later
         client.subscribe("messages:list", {"channel": "general"}, lambda _value: None)
@@ -1263,12 +1174,9 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(run, TIMEOUT)
 
     async def test_a_retry_flush_is_gated_on_the_token_like_any_other(self):
-        """A retry is an ordinary flush pass: it judges the write against the token held NOW.
+        """A retry is an ordinary flush pass, gated on the token held NOW.
 
-        Stamped under user-1. Signing out clears the token and the identity, so the
-        cleared while the retry is armed (which flushes nothing by itself), so the
-        retry cannot tell whose write it is and holds it rather than sending it
-        with no bearer; the same token set again replays it with that token.
+        Signed out while the retry is armed, it holds the write; the same token set again replays it.
         """
 
         unavailable = (503, {"error": {"code": "SHARD_UNAVAILABLE", "message": "try again"}})
@@ -1339,10 +1247,7 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
 
         socket = _FakeSocket()
         self._install(socket)
-        clock = _FakeClock()
-        patcher = unittest.mock.patch("lunora.submit.time", types.SimpleNamespace(monotonic=clock.monotonic))
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        clock = self._install_clock("lunora.submit")
         release = threading.Event()
         self.addCleanup(release.set)
         posts = []

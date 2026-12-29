@@ -45,7 +45,6 @@ async def main() -> None:
         ws_token=ws_token_provider,
     )
 
-    # --- HTTP RPC round-trips ------------------------------------------------
     try:
         messages = await client.query("messages:list", {"channel": "general", "limit": 20})
         print("query messages:list ->", messages)
@@ -58,7 +57,6 @@ async def main() -> None:
     except Exception as exc:
         print("RPC failed (is the dev server running?):", exc)
 
-    # --- Live subscription ---------------------------------------------------
     def on_data(value: object) -> None:
         print("subscription update ->", value)
 

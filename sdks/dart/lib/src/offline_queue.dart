@@ -247,9 +247,7 @@ class QueuedMutation {
   /// Set by the queue so a settled write reaches [OfflineQueue.onSettled].
   ///
   /// Not the same thing as [completer]: a RESTORED write has no completer, no
-  /// `onReject` and no awaiter at all, so without this every verdict on one — an
-  /// identity mismatch, a failed precondition, unencodable args, a server
-  /// rejection — was reached in total silence.
+  /// `onReject` and no awaiter, so this is the only report of its verdict.
   void Function(QueuedMutation entry, Object? error)? onSettled;
 
   /// True when a live caller is still awaiting this write.
@@ -264,10 +262,14 @@ class QueuedMutation {
 
   void resolve(Object? value) {
     _settled = true;
-    onSettled?.call(this, null);
 
-    if (completer != null && !completer!.isCompleted) {
-      completer!.complete(value);
+    // finally: a throwing observer must not leave the awaiter's Future pending.
+    try {
+      onSettled?.call(this, null);
+    } finally {
+      if (completer != null && !completer!.isCompleted) {
+        completer!.complete(value);
+      }
     }
   }
 
@@ -278,20 +280,26 @@ class QueuedMutation {
   /// awaiter in place of the value neither can be given.
   void resolveUndecodable(LunoraApiException error) {
     _settled = true;
-    onSettled?.call(this, error);
 
-    if (completer != null && !completer!.isCompleted) {
-      completer!.completeError(error);
+    try {
+      onSettled?.call(this, error);
+    } finally {
+      if (completer != null && !completer!.isCompleted) {
+        completer!.completeError(error);
+      }
     }
   }
 
   void reject(Object error) {
     _settled = true;
-    onReject?.call(error);
-    onSettled?.call(this, error);
 
-    if (completer != null && !completer!.isCompleted) {
-      completer!.completeError(error);
+    try {
+      onReject?.call(error);
+      onSettled?.call(this, error);
+    } finally {
+      if (completer != null && !completer!.isCompleted) {
+        completer!.completeError(error);
+      }
     }
   }
 

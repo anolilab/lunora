@@ -3,6 +3,7 @@ package dev.lunora;
 import static dev.lunora.ConformanceTest.check;
 import static dev.lunora.ConformanceTest.covers;
 import static dev.lunora.ConformanceTest.fixture;
+import static dev.lunora.ConformanceTest.sneakyThrow;
 
 import dev.lunora.Client.Response;
 import dev.lunora.Offline.Identity;
@@ -85,11 +86,10 @@ final class OptimisticOfflineTest {
      * Records a violation if {@code name} is running inside the client's monitor, then reaches back
      * into the client.
      *
-     * <p>Both halves matter. {@link Thread#holdsLock} is the exact question this port has to answer
-     * — its monitor is REENTRANT, so a callback running inside the critical section neither hangs
-     * nor deadlocks, which is why the violation was invisible for as long as it was. The re-entrant
-     * call is the shape that hard-deadlocks the sibling ports whose lock is not reentrant, kept
-     * here so all eight suites drive the same scenario.
+     * <p>{@link Thread#holdsLock} detects it directly: the monitor is REENTRANT, so a callback
+     * running inside the critical section neither hangs nor deadlocks, and no watchdog would fire.
+     * The re-entrant call is the shape that hard-deadlocks ports whose lock is not reentrant, kept
+     * so all eight suites drive the same scenario.
      */
     private static void assertUnlocked(Client client, List<String> violations, String name) {
         if (Thread.holdsLock(client.lock)) {
@@ -108,9 +108,6 @@ final class OptimisticOfflineTest {
      * runs and the precondition is evaluated outside the critical section; the lock is taken only
      * to install the result — in ONE section with the offline decision and the enqueue, so the
      * TOCTOU that strands a write stays closed.
-     *
-     * <p>No timeout guard, deliberately: {@code synchronized} is reentrant, so a regression here
-     * cannot hang the test and a watchdog would never fire. {@code holdsLock} detects it directly.
      */
     private static void consumerCallbacksRunOutsideTheLock() {
         List<String> violations = new ArrayList<>();
@@ -242,12 +239,11 @@ final class OptimisticOfflineTest {
      * <p>A flush of two or more writes coalesces into {@code /_lunora/rpc-batch}, so the
      * idempotency key rides in the ENTRY rather than in an {@code x-lunora-mutation-id} header.
      */
-    @SuppressWarnings("unchecked")
     private static List<String> batchMutationIds(byte[] body) {
         List<String> ids = new ArrayList<>();
 
         for (Object raw : batchCalls(body)) {
-            ids.add((String) ((Map<String, Object>) raw).get("mutationId"));
+            ids.add((String) map(raw).get("mutationId"));
         }
 
         return ids;
@@ -334,26 +330,10 @@ final class OptimisticOfflineTest {
     }
 
     /**
-     * Throws a CHECKED exception from somewhere a lambda cannot declare one.
-     *
-     * <p>{@code Optimistic.Transform} does not declare {@code throws}, but a transform that wraps a
-     * call which does still delivers one. The fold has to skip it exactly as it skips an unchecked
-     * one — catching only {@code RuntimeException} aborts the whole fold and blanks the query for
-     * every other layer.
-     */
-    @SuppressWarnings("unchecked")
-    private static <T extends Throwable> void sneakyThrow(Throwable error) throws T {
-        throw (T) error;
-    }
-
-    /**
      * One live client with one live subscription, driven end to end.
      *
-     * <p>Server frames go through the REAL {@link Client#handleFrame} and optimistic layers are
-     * registered by the REAL {@link Client#submit} and settled by the REAL flush. The suite used to
-     * drive a hand-copied transcription of the frame handler's {@code data} branch instead, which
-     * is why nothing caught the handler nulling the tracked cursor on a cursorless frame: the copy
-     * and the production path could disagree indefinitely and every case still passed.
+     * <p>Server frames go through the REAL {@link Client#handleFrame}, and optimistic layers are
+     * registered by the REAL {@link Client#submit} and settled by the REAL flush.
      *
      * <p>Nothing here needs a network — the poster and the frame sender are both injected.
      */
@@ -956,7 +936,6 @@ final class OptimisticOfflineTest {
         final List<Map<String, Object>> records = new ArrayList<>();
         final List<Map<String, Object>> appended = new ArrayList<>();
         final List<String> removed = new ArrayList<>();
-        int cleared;
 
         MemoryStore() {}
 
@@ -997,7 +976,6 @@ final class OptimisticOfflineTest {
 
         @Override
         public void clear() {
-            cleared++;
             records.clear();
         }
     }
@@ -1459,10 +1437,8 @@ final class OptimisticOfflineTest {
     /**
      * An envelope-less 502 does not drop a LONE queued write.
      *
-     * <p>{@code parseRpcResponse} codes such a body {@code INTERNAL} (protocol §4.2) and every code
-     * outside the transient set used to be a verdict — so whether a gateway blip lost a durable
-     * write depended on the queue's depth, because the same response with two or more writes was
-     * already classified transient on the batch path.
+     * <p>{@code parseRpcResponse} codes such a body {@code INTERNAL} (protocol §4.2), which must be
+     * transient for a lone write just as it is on the batch path.
      */
     private static void loneWriteSurvivesAnEnvelopeLess502() {
         covers("non_2xx_without_error_envelope_fails");
@@ -1709,7 +1685,6 @@ final class OptimisticOfflineTest {
      * Two or more queued writes coalesce into ONE {@code /_lunora/rpc-batch} round trip, and each
      * slot is classified exactly as a whole single-call response is.
      */
-    @SuppressWarnings("unchecked")
     private static void offlineFlushBatchesMultipleWrites() throws IOException {
         covers("offline_flush_batches_multiple_writes");
         covers("offline_flush_unreadable_slot_is_retried");
@@ -1803,7 +1778,7 @@ final class OptimisticOfflineTest {
         check(calls.size() == wanted.size(), "one entry per queued write");
 
         for (int index = 0; index < calls.size(); index++) {
-            Map<String, Object> got = (Map<String, Object>) calls.get(index);
+            Map<String, Object> got = map(calls.get(index));
             Map<String, Object> want = map(wanted.get(index));
 
             check(
@@ -2222,11 +2197,6 @@ final class OptimisticOfflineTest {
     /**
      * An eviction triggered from inside {@code submit} settles rather than running a consumer's
      * callback inside the monitor that guards the subscription registry.
-     *
-     * <p>This is the regression: the queue used to reject an evicted write in place, and that
-     * rejection rolls optimistic layers back — which re-enters the very monitor {@code submit} was
-     * holding. A {@code synchronized} block is reentrant so this port never hung, but its Go
-     * sibling self-deadlocked and its Ruby sibling swallowed the verdict entirely.
      */
     private static void overflowDuringSubmitSettles() throws IOException {
         Map<String, Object> testCase = scenario("offlineQueue", "overflow");
@@ -2635,14 +2605,6 @@ final class OptimisticOfflineTest {
         }
     }
 
-    // --- Identity: a token is named by its identity, and never stands in for one
-    // to. Every write goes through `submit`, the path that stamps it, and every flush is the app's.
-
-    /** Sets the bearer token; the one place these cases touch it. */
-    private static void token(Client client, String value) {
-        client.authToken(value);
-    }
-
     /** A client whose poster records each request's authorization header and commits it. */
     private static Client tokenClient(String identity, String bearer, List<String> authorizations) {
         Client client =
@@ -2655,7 +2617,7 @@ final class OptimisticOfflineTest {
                         });
 
         client.identity(identity);
-        token(client, bearer);
+        client.authToken(bearer);
         client.offlineQueue(new OfflineQueue().queueBeforeFirstConnect(true));
 
         return client;
@@ -2700,7 +2662,7 @@ final class OptimisticOfflineTest {
                         forward);
         queueOne(switched);
         switched.identity((String) switchCase.get("flushedUnder"));
-        token(switched, (String) switchCase.get("flushedToken"));
+        switched.authToken((String) switchCase.get("flushedToken"));
         switched.flushOfflineQueue(null);
         check(
                 forward.isEmpty(),
@@ -2763,14 +2725,14 @@ final class OptimisticOfflineTest {
                         (url, headers, body) -> {
                             seen.add(headers.get("authorization") + " x" + batchCalls(body).size());
                             holder[0].identity("user-1");
-                            token(holder[0], "token-b");
+                            holder[0].authToken("token-b");
 
                             return new Response(200, echoBatchSlots(body, "null", 1L));
                         });
 
         holder[0] = client;
         client.identity("user-1");
-        token(client, "token-a");
+        client.authToken("token-a");
         client.offlineQueue(
                 new OfflineQueue()
                         .maxItems(Offline.MAX_BATCH_ENTRIES + 1)
@@ -2797,7 +2759,7 @@ final class OptimisticOfflineTest {
                             int size = batchCalls(body).size();
 
                             split.add(headers.get("authorization") + " x" + size);
-                            token(holder[0], "token-b");
+                            holder[0].authToken("token-b");
 
                             return size > 1
                                     ? new Response(413, "too large")
@@ -2806,7 +2768,7 @@ final class OptimisticOfflineTest {
 
         holder[0] = splitting;
         splitting.identity("user-1");
-        token(splitting, "token-a");
+        splitting.authToken("token-a");
         splitting.offlineQueue(new OfflineQueue().queueBeforeFirstConnect(true));
         queueOne(splitting);
         queueOne(splitting);
@@ -2871,7 +2833,7 @@ final class OptimisticOfflineTest {
             List<List<Object>> delivered = new ArrayList<>();
 
             client.identity((String) transition[0]);
-            token(client, (String) transition[1]);
+            client.authToken((String) transition[1]);
             client.attachSocket(sent::add, null);
             client.subscribe("messages:list", new LinkedHashMap<>(), value -> {}, null, null);
             client.handleFrame(Json.write(testCase.get("queryFrame")));
@@ -2883,11 +2845,11 @@ final class OptimisticOfflineTest {
 
             delivered.clear();
             if (transition[3] == null) {
-                token(client, null);
+                client.authToken(null);
                 client.identity((String) transition[2]);
             } else {
                 client.identity((String) transition[2]);
-                token(client, (String) transition[3]);
+                client.authToken((String) transition[3]);
             }
             sent.clear();
             client.resendSubscriptions();

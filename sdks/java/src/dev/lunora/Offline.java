@@ -146,18 +146,15 @@ public final class Offline {
      * Byte budget for one batch body, under the worker's own 1 MiB body cap ({@code
      * packages/runtime/src/body-readers.ts}).
      *
-     * <p>The entry cap alone is blind to size: 500 writes carrying bytes or long text exceed a
-     * megabyte, the worker answers {@code 413 PAYLOAD_TOO_LARGE}, and a whole-batch coded envelope
-     * is terminal for every entry — so a count-only chunker settles 500 durable writes {@code
-     * rejected} that would each have committed alone. Written as the subtraction it is: the cap
-     * minus 64 KiB of headroom for the request line, the headers and the JSON framing this estimate
-     * does not weigh.
+     * <p>The entry cap is blind to size, and a whole-batch {@code 413} is not a verdict on every
+     * entry: each write might commit alone. The 64 KiB off the cap is headroom for the request
+     * line, headers and JSON framing this estimate does not weigh.
      */
     public static final int MAX_BATCH_BYTES = 1_048_576 - 65_536;
 
     /**
-     * The worker's answer to a body over its cap. Coded, so it arrives as a whole-batch envelope —
-     * which every other coded envelope is a verdict on every entry, and this one is not.
+     * The worker's answer to a body over its cap. It arrives as a coded whole-batch envelope but,
+     * unlike the others, is not a verdict on every entry.
      */
     public static final String PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE";
 
@@ -264,13 +261,8 @@ public final class Offline {
     /**
      * A write the queue let go of without sending it, and the coded reason.
      *
-     * <p>Returned rather than rejected in place, which is the whole point: the client calls into
-     * this queue with its own monitor held (see {@link OfflineQueue}), and a rejection handler
-     * rolls optimistic layers back — which needs that same monitor. A {@code synchronized} block is
-     * reentrant, so this port never deadlocked over it, but it did run a consumer's callback inside
-     * the critical section that guards the subscription registry. Its Go sibling, whose mutex is
-     * not reentrant, self-deadlocked outright. The caller settles these once it has left the
-     * monitor.
+     * <p>Returned rather than rejected in place: the client calls this queue with its monitor held,
+     * so the rejection's callback would run inside that critical section. It settles these after.
      */
     public record Discarded(QueuedMutation entry, String code, String message) {
         /** The coded error this write settles with. */

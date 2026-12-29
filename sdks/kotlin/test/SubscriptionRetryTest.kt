@@ -466,11 +466,6 @@ private fun settledThatCutsOffRunKeepsRetry(retry: Map<*, *>) {
     check(client.nextSubscriptionRetryAtNanos() != null, "a resume a frozen subscription ignores must keep the retry")
 }
 
-/**
- * Subscription-retry cases: a subscription error's `retryAfterMs` schedules exactly one cold
- * re-subscribe, which the caller fires through [Client.retryDueSubscriptions]. Checked against the
- * `subscriptionRetry` golden in `protocol/fixtures/ws-frames.json`.
- */
 private fun lateHintAfterDetachOrCloseSchedulesNothing(retry: Map<*, *>) {
     val detached = openRetrySubscribed(retry, mutableListOf(), mutableListOf())
 
@@ -487,6 +482,10 @@ private fun lateHintAfterDetachOrCloseSchedulesNothing(retry: Map<*, *>) {
     check(closed.nextSubscriptionRetryAtNanos() == null, "a hint arriving after close must not arm a retry")
 }
 
+/**
+ * A subscription error's `retryAfterMs` schedules one cold re-subscribe, fired through
+ * [Client.retryDueSubscriptions]; checked against `subscriptionRetry` in `protocol/fixtures/ws-frames.json`.
+ */
 internal fun runSubscriptionRetryCases() {
     val retry = fixture("ws-frames.json")["subscriptionRetry"] as Map<*, *>
 

@@ -642,12 +642,8 @@ private fun Client.settleBatchSlots(queue: OfflineQueue, items: List<QueuedMutat
             null
         } ?: continue
 
-        // An `error` key holding a string, a null, an array or a number is no
-        // envelope (§4.2), and a slot carries no HTTP status of its own to
-        // classify it by — so nothing readable came back about this entry, which
-        // is exactly the position of a slot the server never returned. §4.3
-        // retries that one. Falling through to the commit branch below settled a
-        // durable write COMMITTED with a null result and un-persisted it.
+        // A non-map `error` is no envelope (§4.2) and a slot has no HTTP status to classify it by, so
+        // nothing readable came back: requeue it, as §4.3 does a slot the server never returned.
         if (slot.containsKey("error") && slot["error"] !is Map<*, *>) {
             requeue.add(item)
 
@@ -679,10 +675,7 @@ private fun Client.settleBatchSlots(queue: OfflineQueue, items: List<QueuedMutat
             continue
         }
 
-        // The outcome is decided FIRST — decoded inside a guard — then the record
-        // removed, then the write settled. Decoding after the removal threw out
-        // of this loop with the record already gone: the write, committed
-        // server-side, was never settled, and every later slot was lost with it.
+        // Decode (guarded) BEFORE un-persisting, so a throw cannot lose this write or the later slots.
         // An undecodable result is still a commit; its error rides the event.
         val (value, decodeError) = try {
             Client.decodeResult(slot["result"]) to null

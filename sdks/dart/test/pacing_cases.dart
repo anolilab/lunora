@@ -114,13 +114,8 @@ void casePacingUnsubscribeSkipsAQueuedOneAndFreesAnOutstandingOne() {
 
 void casePacingAnUnansweredOneStopsHoldingItsSlotAfterTheTimeout() {
   final sent = <Map<String, Object?>>[];
-  final client = LunoraClient(url: 'https://app.example')..attachSocket((_) {});
+  final (client, _) = _pacedClient(_subscriptions, sent.add);
 
-  for (var index = 0; index < _subscriptions; index++) {
-    _subscribeChannel(client, index);
-  }
-
-  client.attachSocket(sent.add);
   sent.clear();
 
   final before = client.retryClockMs;

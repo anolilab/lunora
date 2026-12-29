@@ -6,28 +6,17 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use lunora::client::{Client, FrameSender};
+use lunora::client::Client;
 use lunora::wire::WireValue;
 use serde_json::{json, Value};
 
-use crate::{fixture, wire_text};
+use crate::{fixture, recording_sender, take, wire_text};
 
 type Sent = Arc<Mutex<Vec<Value>>>;
 type Codes = Arc<Mutex<Vec<Option<String>>>>;
 
 fn retry_fixture() -> Value {
     fixture("ws-frames.json")["subscriptionRetry"].clone()
-}
-
-/// A sender that records every frame, in order.
-fn recording_sender(sent: &Sent) -> FrameSender {
-    let outbound = Arc::clone(sent);
-
-    Box::new(move |frame| outbound.lock().expect("sent").push(frame.clone()))
-}
-
-fn take(sent: &Sent) -> Vec<Value> {
-    std::mem::take(&mut *sent.lock().expect("sent"))
 }
 
 fn subscribes(frames: &[Value]) -> Vec<Value> {
@@ -283,8 +272,6 @@ pub fn a_slow_error_handler_does_not_push_the_retry_later() {
 
     assert!(d < t0 + Duration::from_secs(5) + Duration::from_millis(200), "the hint counts from arrival");
 }
-
-// --- A subscribe refused for the socket's frame budget (`rateLimitRetry`) ---
 
 fn limited_fixture() -> Value {
     fixture("ws-frames.json")["rateLimitRetry"].clone()

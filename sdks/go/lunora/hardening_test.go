@@ -192,11 +192,11 @@ func TestFlushSettlesACommittedButUndecodableResultCommitted(t *testing.T) {
 				t.Fatalf("committed: got %v, want %v", got, want)
 			}
 
-			if got, want := report.Rejected, fixtureStrings(block["rejected"]); len(got) != len(want) {
+			if got, want := report.Rejected, fixtureStrings(block["rejected"]); !sameIDs(got, want) {
 				t.Fatalf("rejected: got %v, want %v", got, want)
 			}
 
-			if got, want := queuedIDs(client.OfflineQueue().Items()), fixtureStrings(block["queuedAfterFlush"]); len(got) != len(want) {
+			if got, want := queuedIDs(client.OfflineQueue().Items()), fixtureStrings(block["queuedAfterFlush"]); !sameIDs(got, want) {
 				t.Fatalf("queued after flush: got %v, want %v", got, want)
 			}
 
@@ -320,11 +320,16 @@ func TestAPanicInOnCommitDoesNotRequeueACommittedWrite(t *testing.T) {
 
 			// The first write committed and was recorded; any later one never
 			// reached its settle and goes back.
-			if got, want := queuedIDs(client.OfflineQueue().Items()), ids[1:]; len(got) != len(want) || (len(want) > 0 && !reflect.DeepEqual(got, want)) {
+			if got, want := queuedIDs(client.OfflineQueue().Items()), ids[1:]; !sameIDs(got, want) {
 				t.Fatalf("queued after the panic: got %v, want %v", got, want)
 			}
 		})
 	}
+}
+
+// sameIDs compares two id lists in order, treating nil and empty as equal.
+func sameIDs(got, want []string) bool {
+	return len(got)+len(want) == 0 || reflect.DeepEqual(got, want)
 }
 
 func TestSingleAndBatchReplayShareOneFailurePredicate(t *testing.T) {
@@ -406,16 +411,16 @@ func TestAnEnvelopeLess413SplitsTheBatchOrSettlesTheLoneWrite(t *testing.T) {
 			client, _, settled := replayClient(poster, fixtureStrings(block["queued"]))
 			report := client.FlushOfflineQueue("")
 
-			if got, want := report.Committed, fixtureStrings(block["committed"]); len(got)+len(want) > 0 && !reflect.DeepEqual(got, want) {
+			if got, want := report.Committed, fixtureStrings(block["committed"]); !sameIDs(got, want) {
 				t.Fatalf("committed: got %v, want %v", got, want)
 			}
 
-			if got, want := report.Rejected, fixtureStrings(block["rejected"]); len(got)+len(want) > 0 && !reflect.DeepEqual(got, want) {
+			if got, want := report.Rejected, fixtureStrings(block["rejected"]); !sameIDs(got, want) {
 				t.Fatalf("rejected: got %v, want %v (requeued %v)", got, want, report.Requeued)
 			}
 
-			if got := queuedIDs(client.OfflineQueue().Items()); len(got) != len(fixtureStrings(block["queuedAfterFlush"])) {
-				t.Fatalf("queued after flush: got %v, want %v", got, block["queuedAfterFlush"])
+			if got, want := queuedIDs(client.OfflineQueue().Items()), fixtureStrings(block["queuedAfterFlush"]); !sameIDs(got, want) {
+				t.Fatalf("queued after flush: got %v, want %v", got, want)
 			}
 
 			for _, event := range *settled {
@@ -583,14 +588,7 @@ func TestAPokeWithAnUndecodableRowIsRefusedWhole(t *testing.T) {
 		t.Fatalf("onRows fired %d times, want 1 — a refused poke delivers nothing", len(delivered))
 	}
 
-	client.mu.Lock()
-	view := make([]any, 0, len(client.shapes["shape_1"].order))
-	for _, key := range client.shapes["shape_1"].order {
-		view = append(view, client.shapes["shape_1"].rows[key])
-	}
-	client.mu.Unlock()
-
-	if got, want := canonical(t, view), canonical(t, shape["expectedRows"]); got != want {
+	if got, want := wireText(t, shapeView(client)), wireText(t, shape["expectedRows"]); got != want {
 		t.Fatalf("view after the refused poke\n got: %s\nwant: %s", got, want)
 	}
 
@@ -603,7 +601,7 @@ func TestAPokeWithAnUndecodableRowIsRefusedWhole(t *testing.T) {
 		t.Fatalf("resent %d frames, want 1", len(resent))
 	}
 
-	if got, want := canonical(t, resent[0]["sinceCheckpoint"]), canonical(t, shape["undecodableRowResendCheckpoint"]); got != want {
+	if got, want := wireText(t, resent[0]["sinceCheckpoint"]), wireText(t, shape["undecodableRowResendCheckpoint"]); got != want {
 		t.Fatalf("sinceCheckpoint = %s, want %s", got, want)
 	}
 
@@ -619,7 +617,7 @@ func TestAPokeWithAnUndecodableRowIsRefusedWhole(t *testing.T) {
 	gap, _ := shape["gapPokeSequence"].([]any)
 	deliverAll(t, client, gap)
 
-	if got, want := canonical(t, shapeView(client)), canonical(t, shape["gapExpectedRows"]); got != want {
+	if got, want := wireText(t, shapeView(client)), wireText(t, shape["gapExpectedRows"]); got != want {
 		t.Fatalf("view after the gap poke\n got: %s\nwant: %s", got, want)
 	}
 
@@ -675,7 +673,7 @@ func TestAContiguousBasedPokeAppliesNormally(t *testing.T) {
 	deliverAll(t, client, sequence)
 	deliverAll(t, client, contiguous)
 
-	if got, want := canonical(t, shapeView(client)), canonical(t, shape["contiguousExpectedRows"]); got != want {
+	if got, want := wireText(t, shapeView(client)), wireText(t, shape["contiguousExpectedRows"]); got != want {
 		t.Fatalf("view after the contiguous poke\n got: %s\nwant: %s", got, want)
 	}
 
@@ -724,7 +722,7 @@ func TestMalformedFramesAreIgnoredWithoutPanicking(t *testing.T) {
 	resent := resendFrames(t, client)
 	query, _ := resent[0]["query"].(map[string]any)
 
-	if got, want := canonical(t, query["sinceSeq"]), canonical(t, block["resendSinceSeq"]); got != want {
+	if got, want := wireText(t, query["sinceSeq"]), wireText(t, block["resendSinceSeq"]); got != want {
 		t.Fatalf("sinceSeq = %s, want %s", got, want)
 	}
 
@@ -854,6 +852,15 @@ func TestUnsubscribingAStreamRacesNoInFlightFrame(t *testing.T) {
 	}
 }
 
+// fixtureIdentity reads a fixture identity; a JSON null is an unset one.
+func fixtureIdentity(value any) *string {
+	if text, ok := value.(string); ok {
+		return &text
+	}
+
+	return nil
+}
+
 func TestAnIdentityChangeEvictsThePreviousSession(t *testing.T) {
 	covers("identity_change_evicts_previous_session")
 
@@ -863,15 +870,6 @@ func TestAnIdentityChangeEvictsThePreviousSession(t *testing.T) {
 	retained, _ := block["retained"].(map[string]any)
 	shape := shapeFixture(t)
 	sequence, _ := shape["pokeSequence"].([]any)
-
-	identity := func(value any) *string {
-		text, ok := value.(string)
-		if !ok {
-			return nil
-		}
-
-		return &text
-	}
 
 	for _, raw := range transitions {
 		transition, _ := raw.(map[string]any)
@@ -887,13 +885,13 @@ func TestAnIdentityChangeEvictsThePreviousSession(t *testing.T) {
 				shapeRows = append(shapeRows, rows)
 			}, nil)
 
-			client.SetIdentity(identity(transition["from"]))
+			client.SetIdentity(fixtureIdentity(transition["from"]))
 			deliverAll(t, client, []any{block["queryFrame"]})
 			deliverAll(t, client, sequence)
 
 			shapeRows = nil
 
-			client.SetIdentity(identity(transition["to"]))
+			client.SetIdentity(fixtureIdentity(transition["to"]))
 
 			resent := resendFrames(t, client)
 			query, _ := resent[0]["query"].(map[string]any)
@@ -921,7 +919,7 @@ func TestAnIdentityChangeEvictsThePreviousSession(t *testing.T) {
 				return
 			}
 
-			if got, want := canonical(t, query["sinceSeq"]), canonical(t, retained["sinceSeq"]); got != want {
+			if got, want := wireText(t, query["sinceSeq"]), wireText(t, retained["sinceSeq"]); got != want {
 				t.Fatalf("sinceSeq = %s, want %s", got, want)
 			}
 
@@ -929,7 +927,7 @@ func TestAnIdentityChangeEvictsThePreviousSession(t *testing.T) {
 				t.Fatalf("sinceEpoch = %v, want %v", got, retained["sinceEpoch"])
 			}
 
-			if got, want := canonical(t, shapeFrame["sinceCheckpoint"]), canonical(t, retained["sinceCheckpoint"]); got != want {
+			if got, want := wireText(t, shapeFrame["sinceCheckpoint"]), wireText(t, retained["sinceCheckpoint"]); got != want {
 				t.Fatalf("sinceCheckpoint = %s, want %s", got, want)
 			}
 

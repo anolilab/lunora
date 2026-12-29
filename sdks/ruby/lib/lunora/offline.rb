@@ -69,9 +69,7 @@ module Lunora
   # Returned rather than rejected in place, which is the whole point: the client
   # calls into this queue with its own Mutex held (see OfflineQueue), and a
   # rejection handler rolls optimistic layers back — which needs that same Mutex.
-  # Ruby's Mutex is not reentrant, so invoking it here raised a ThreadError that
-  # the queue's own rescue then swallowed: the evicted write never rolled back and
-  # never settled. The caller settles these once it has released the lock.
+  # The caller settles these after releasing that lock: Mutex is not reentrant.
   Discarded = Struct.new(:entry, :code, :message) do
     # The coded error this write settles with.
     def error = OfflineError.new(code, message)

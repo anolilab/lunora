@@ -1,9 +1,7 @@
 // Runs a generated call, rather than only compiling one.
 //
 // `go build` proves the shapes line up. It does not prove a call reaches the
-// wire: Java shipped a surface that compiled and threw on the first invocation,
-// and Ruby one whose every method raised NoMethodError, both with the
-// compile-or-parse gate green.
+// wire.
 //
 // `sdks/generated-check.sh go` copies this into a throwaway consumer module whose
 // go.mod carries the two lines a real consumer writes:

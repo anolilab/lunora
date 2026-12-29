@@ -158,6 +158,7 @@ Future<void> main() async {
   await run(caseTypedArgsSurviveASerialisingStore);
   await run(caseUndecodableRecordSettlesRejected);
   await run(caseBatchSplitsOnPayloadTooLarge);
+  await run(caseThrowingObserverStillCompletesAwaiter);
   await run(caseLoneQueuedWriteSurvivesAnEnvelopeLess502);
   await run(caseRateLimitedReplayRequeuesAndDefers);
   await run(caseRateLimitedBatchSlotIsTransient);

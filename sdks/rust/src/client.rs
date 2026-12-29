@@ -241,7 +241,6 @@ impl Room {
     }
 }
 
-/// Receives each result a live query produces.
 /// One item delivered by [`Client::stream`]: a value, or the subscription error
 /// the server pushed.
 ///
@@ -254,6 +253,7 @@ pub enum WatchEvent {
     Error(SubscriptionError),
 }
 
+/// Receives each result a live query produces.
 pub type DataHandler = Option<Box<dyn Fn(&WireValue) + Send>>;
 
 /// Receives a subscription-scoped error the server pushed.
@@ -591,30 +591,6 @@ fn present(frame: &Value, field: &str) -> Option<Value> {
     frame.get(field).filter(|value| !value.is_null()).cloned()
 }
 
-/// A Lunora deployment client.
-///
-/// # Concurrency
-///
-/// This client carries no lock, and does not need one: every method that touches
-/// the subscription registry, the shape views or the id counters takes
-/// `&mut self`, so the borrow checker rejects two threads reaching it at once at
-/// COMPILE time. There is no interior mutability, no `static` and no `unsafe`
-/// here, which is what makes that guarantee total rather than a convention — the
-/// data race the sibling ports need a mutex to prevent is not expressible.
-///
-/// Sharing is therefore the caller's `Arc<Mutex<Client>>`, which is idiomatic
-/// and, unlike a lock inside the client, cannot be bypassed. What that DID need
-/// is `Client: Send`: the injected poster, frame sender and handlers are stored
-/// in the client, so a non-`Send` boxed closure infects the whole struct and
-/// `Arc<Mutex<Client>>` stops compiling. Hence the `+ Send` on the callback
-/// aliases above; `conformance.rs::concurrent_subscribe_and_handle_frame` is the
-/// proof, and it asserts the same subscription count the Go, Swift, Java and
-/// Kotlin suites do.
-///
-/// One consequence to be aware of, because it differs from those four: they
-/// release their internal lock before invoking your callback, and a caller's
-/// `Mutex` cannot. A handler that runs while the guard is held must not re-lock
-/// the same client — take what it needs and hand off.
 /// How many un-applied poke buffers the client retains before evicting the
 /// oldest. Concurrent in-flight pokes number in the low single digits, so this
 /// is far above any legitimate working set; it exists purely to bound the
@@ -684,6 +660,30 @@ impl RetryBook {
     }
 }
 
+/// A Lunora deployment client.
+///
+/// # Concurrency
+///
+/// This client carries no lock, and does not need one: every method that touches
+/// the subscription registry, the shape views or the id counters takes
+/// `&mut self`, so the borrow checker rejects two threads reaching it at once at
+/// COMPILE time. There is no interior mutability, no `static` and no `unsafe`
+/// here, which is what makes that guarantee total rather than a convention — the
+/// data race the sibling ports need a mutex to prevent is not expressible.
+///
+/// Sharing is therefore the caller's `Arc<Mutex<Client>>`, which is idiomatic
+/// and, unlike a lock inside the client, cannot be bypassed. What that DID need
+/// is `Client: Send`: the injected poster, frame sender and handlers are stored
+/// in the client, so a non-`Send` boxed closure infects the whole struct and
+/// `Arc<Mutex<Client>>` stops compiling. Hence the `+ Send` on the callback
+/// aliases above; `conformance.rs::concurrent_subscribe_and_handle_frame` is the
+/// proof, and it asserts the same subscription count the Go, Swift, Java and
+/// Kotlin suites do.
+///
+/// One consequence to be aware of, because it differs from those four: they
+/// release their internal lock before invoking your callback, and a caller's
+/// `Mutex` cannot. A handler that runs while the guard is held must not re-lock
+/// the same client — take what it needs and hand off.
 pub struct Client {
     base_url: String,
     post: Option<HttpPoster>,
@@ -1203,6 +1203,9 @@ impl Client {
             entry.state.server_base = WireValue::Null;
             entry.state.layers.clear();
             entry.state.last_value = WireValue::Null;
+            // The old identity's confirmed position: a new identity's write confirmed at or below it
+            // would be dropped as already confirmed before its snapshot arrives.
+            entry.state.server_cursor = None;
         }
 
         // A poke half-received under the previous session must not land on the
@@ -1933,13 +1936,8 @@ impl Client {
                 }
             }
             "complete" => {
-                // NON-DESTRUCTIVE, and that is the whole point: removing the
-                // entry takes it out of the map `resend_subscriptions` walks,
-                // so the query froze for the life of the process across every
-                // future reconnect — and, because removing it also dropped the
-                // stream's `Sender`, a consumer saw a bare `RecvError` rather
-                // than a coded cancellation. Fan one to the listener and leave
-                // the registration in place; the next reconnect resubscribes it.
+                // Non-destructive: the entry stays in the map `resend_subscriptions` walks, so the
+                // next reconnect resubscribes it, and its stream `Sender` is not dropped.
                 if let Some(handler) = self.subscriptions.get(&id).and_then(|entry| entry.on_error.as_ref()) {
                     handler(&SubscriptionError {
                         code: Some("SUBSCRIPTION_CANCELLED".to_string()),
@@ -2394,77 +2392,62 @@ mod tests {
         assert!(!client.pokes.contains_key("poke2"), "the poke is over: its buffer is released");
     }
 
-    /// A multi-shape poke where one shape's part fails to decode: THAT shape is
-    /// left unchanged and told, while the other shape applies. `self.pokes` is a
-    /// `HashMap`, whose iteration order is not fixed, so the scenario is run many
-    /// times with a fresh client each time — whichever shape a given run reaches
-    /// first, the outcome must be the same.
+    /// A multi-shape poke where one shape's part fails to decode: THAT shape is left unchanged and
+    /// told, while the other shape applies. Shapes apply in the order their parts arrived.
     #[test]
     fn cross_shape_failure_refuses_only_the_failing_shape() {
-        for attempt in 0..20 {
-            let mut client = Client::new("https://app.example", None);
+        let mut client = Client::new("https://app.example", None);
 
-            let fired_a = Arc::new(Mutex::new(0usize));
-            let handle_a = Arc::clone(&fired_a);
-            let (errors_a, on_error_a) = error_recorder();
-            let shape_a = client.subscribe_shape("roomA", None, Some(Box::new(move |_rows| *handle_a.lock().unwrap() += 1)), on_error_a);
+        let fired_a = Arc::new(Mutex::new(0usize));
+        let handle_a = Arc::clone(&fired_a);
+        let (errors_a, on_error_a) = error_recorder();
+        let shape_a = client.subscribe_shape("roomA", None, Some(Box::new(move |_rows| *handle_a.lock().unwrap() += 1)), on_error_a);
 
-            let fired_b = Arc::new(Mutex::new(0usize));
-            let handle_b = Arc::clone(&fired_b);
-            let (errors_b, on_error_b) = error_recorder();
-            let shape_b = client.subscribe_shape("roomB", None, Some(Box::new(move |_rows| *handle_b.lock().unwrap() += 1)), on_error_b);
+        let fired_b = Arc::new(Mutex::new(0usize));
+        let handle_b = Arc::clone(&fired_b);
+        let (errors_b, on_error_b) = error_recorder();
+        let shape_b = client.subscribe_shape("roomB", None, Some(Box::new(move |_rows| *handle_b.lock().unwrap() += 1)), on_error_b);
 
-            // Baseline: both shapes get one committed row.
-            client.handle_frame(&poke_start("base").to_string()).expect("pokeStart");
-            client
-                .handle_frame(&poke_part("base", &shape_a, json!([{ "op": "insert", "key": "a1", "value": "a-first" }])).to_string())
-                .expect("pokePart a");
-            client
-                .handle_frame(&poke_part("base", &shape_b, json!([{ "op": "insert", "key": "b1", "value": "b-first" }])).to_string())
-                .expect("pokePart b");
-            client.handle_frame(&poke_end("base", "cp0", "epoch0").to_string()).expect("pokeEnd");
+        // Baseline: both shapes get one committed row.
+        client.handle_frame(&poke_start("base").to_string()).expect("pokeStart");
+        client
+            .handle_frame(&poke_part("base", &shape_a, json!([{ "op": "insert", "key": "a1", "value": "a-first" }])).to_string())
+            .expect("pokePart a");
+        client
+            .handle_frame(&poke_part("base", &shape_b, json!([{ "op": "insert", "key": "b1", "value": "b-first" }])).to_string())
+            .expect("pokePart b");
+        client.handle_frame(&poke_end("base", "cp0", "epoch0").to_string()).expect("pokeEnd");
 
-            assert_eq!(*fired_a.lock().unwrap(), 1);
-            assert_eq!(*fired_b.lock().unwrap(), 1);
+        assert_eq!(*fired_a.lock().unwrap(), 1);
+        assert_eq!(*fired_b.lock().unwrap(), 1);
 
-            // shape_a's row is entirely valid; shape_b's second row fails to decode.
-            let poke_id = format!("poke-{attempt}");
+        // shape_a's row is entirely valid; shape_b's second row fails to decode.
+        client.handle_frame(&poke_start("poke").to_string()).expect("pokeStart");
+        client
+            .handle_frame(&poke_part("poke", &shape_a, json!([{ "op": "insert", "key": "a2", "value": "a-second" }])).to_string())
+            .expect("pokePart a");
+        client
+            .handle_frame(&poke_part("poke", &shape_b, json!([{ "op": "insert", "key": "b2", "value": bad_bigint() }])).to_string())
+            .expect("pokePart b");
 
-            client.handle_frame(&poke_start(&poke_id).to_string()).expect("pokeStart");
-            client
-                .handle_frame(&poke_part(&poke_id, &shape_a, json!([{ "op": "insert", "key": "a2", "value": "a-second" }])).to_string())
-                .expect("pokePart a");
-            client
-                .handle_frame(&poke_part(&poke_id, &shape_b, json!([{ "op": "insert", "key": "b2", "value": bad_bigint() }])).to_string())
-                .expect("pokePart b");
+        client
+            .handle_frame(&poke_end("poke", "cp1", "epoch1").to_string())
+            .expect("a bad row must not fail handle_frame");
 
-            client
-                .handle_frame(&poke_end(&poke_id, "cp1", "epoch1").to_string())
-                .expect("a bad row must not fail handle_frame");
+        assert_eq!(*fired_a.lock().unwrap(), 2, "shape_a applies its own, valid part");
+        assert!(errors_a.lock().unwrap().is_empty(), "shape_a hears no error");
+        assert_eq!(*fired_b.lock().unwrap(), 1, "shape_b's on_rows must not fire on its own failure");
+        assert_eq!(*errors_b.lock().unwrap(), vec![Some(CODE_WIRE_DECODE_FAILED.to_string())], "shape_b is told");
 
-            assert_eq!(*fired_a.lock().unwrap(), 2, "attempt {attempt}: shape_a applies its own, valid part");
-            assert!(errors_a.lock().unwrap().is_empty(), "attempt {attempt}: shape_a hears no error");
-            assert_eq!(
-                *fired_b.lock().unwrap(),
-                1,
-                "attempt {attempt}: shape_b's on_rows must not fire on its own failure"
-            );
-            assert_eq!(
-                *errors_b.lock().unwrap(),
-                vec![Some(CODE_WIRE_DECODE_FAILED.to_string())],
-                "attempt {attempt}: shape_b is told"
-            );
+        let a = client.shapes.get(&shape_a).expect("shape_a");
 
-            let a = client.shapes.get(&shape_a).expect("shape_a");
+        assert_eq!(a.order, vec!["a1".to_string(), "a2".to_string()], "shape_a committed a2");
+        assert_eq!(a.checkpoint, Some(json!("cp1")), "shape_a's checkpoint advances");
 
-            assert_eq!(a.order, vec!["a1".to_string(), "a2".to_string()], "attempt {attempt}: shape_a committed a2");
-            assert_eq!(a.checkpoint, Some(json!("cp1")), "attempt {attempt}: shape_a's checkpoint advances");
+        let b = client.shapes.get(&shape_b).expect("shape_b");
 
-            let b = client.shapes.get(&shape_b).expect("shape_b");
-
-            assert_eq!(b.order, vec!["b1".to_string()], "attempt {attempt}: shape_b must not have committed b2");
-            assert_eq!(b.checkpoint, Some(json!("cp0")), "attempt {attempt}: shape_b's checkpoint must not advance");
-        }
+        assert_eq!(b.order, vec!["b1".to_string()], "shape_b must not have committed b2");
+        assert_eq!(b.checkpoint, Some(json!("cp0")), "shape_b's checkpoint must not advance");
     }
 
     /// The regression guard: a successful poke must apply exactly as before —
@@ -2518,10 +2501,8 @@ mod tests {
         assert!(!client.pokes.contains_key("poke1"), "a successfully applied poke's buffer is removed");
     }
 
-    /// A poke whose decode fails is left buffered on purpose, and nothing ever
-    /// retries it. Without a cap, a peer sending a stream of malformed pokes —
-    /// each with a fresh `pokeId`, so each lands in its own slot — grows
-    /// `self.pokes` for the life of the client. The cap evicts oldest-first.
+    /// The cap bounds pokes whose `pokeEnd` never arrives: without it, a peer opening pokes under
+    /// fresh `pokeId`s grows `self.pokes` for the life of the client. It evicts oldest-first.
     #[test]
     fn pending_poke_buffers_are_capped() {
         let mut client = Client::new("https://app.example", None);
@@ -2539,5 +2520,19 @@ mod tests {
             client.pokes.contains_key(&format!("poke-{}", MAX_PENDING_POKES + 9)),
             "the newest buffer is retained"
         );
+    }
+
+    #[test]
+    fn identity_change_forgets_the_previous_identitys_confirmed_cursor() {
+        let mut client = Client::new("https://app.example", None);
+
+        client.set_identity(Some("alice".to_owned())).expect("set");
+
+        let id = client.subscribe("rooms:list", WireValue::Null, Some(Box::new(|_| {})), None);
+
+        client.subscriptions.get_mut(&id).expect("entry").state.server_cursor = Some(9);
+        client.set_identity(Some("bob".to_owned())).expect("set");
+
+        assert_eq!(client.subscriptions[&id].state.server_cursor, None);
     }
 }

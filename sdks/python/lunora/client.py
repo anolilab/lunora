@@ -38,6 +38,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable
 from functools import partial
 from typing import Any, Callable, Optional, Union
+from urllib.parse import quote
 
 from .delta import apply_delta, is_mutation_delta
 from .errors import REPLY_TOO_LARGE, WIRE_DECODE_FAILED, LunoraError, SubscriptionError, decode_failed, envelope_data, envelope_detail, reply_error
@@ -159,18 +160,12 @@ def parse_commit_cursor(body: Any) -> Optional[int]:
 def parse_rpc_response(body: Any, status: int) -> Any:
     """Return ``decode_wire(result)`` or raise :class:`LunoraError`.
 
-    ``status`` is required — not defaulted — for correctness: ``protocol/README.md``
-    §4.2 says a non-2xx response whose body carries no ``error`` envelope is
-    surfaced as an ``INTERNAL`` transport error. Without the check, a 502 with
-    body ``{"message": "bad gateway"}`` returns ``None`` and no exception — the
-    caller believes its mutation committed. See :func:`~lunora.errors.reply_error`
-    for the whole classification, which the offline batch replay shares.
-
-    Every failure is a :class:`LunoraError`: a body that is not a JSON object
-    (``null``, ``[]``, a proxy's HTML page) is ``INTERNAL``, and a success whose
-    ``result`` does not decode is ``WIRE_DECODE_FAILED``. Neither may escape as a
-    raw ``AttributeError`` or codec error past every handler the caller wrote
-    for this SDK's errors. ``{}`` is a function that returned nothing.
+    ``status`` is required, not defaulted: ``protocol/README.md`` §4.2 makes a
+    non-2xx body with no ``error`` envelope an ``INTERNAL`` transport error. Every
+    failure is a :class:`LunoraError` (a non-object body is ``INTERNAL``, a
+    ``result`` that does not decode is ``WIRE_DECODE_FAILED``), and ``{}`` is a
+    function that returned nothing. See :func:`~lunora.errors.reply_error` for the
+    classification, which the offline batch replay shares.
     """
 
     error = reply_error(body, status)
@@ -1563,7 +1558,6 @@ class LunoraClient:
 
     @auth_token.setter
     def auth_token(self, value: Optional[str]) -> None:
-        deferred: list[Callable[[], None]] = []
         with self._lock:
             # A token names the user it belongs to, so it is refused without an identity:
             # the reference's setAuthToken takes the subject with the token.
@@ -1572,14 +1566,10 @@ class LunoraClient:
                     "a token needs its identity: set `identity` (the user id the token belongs to) before the token, or set the token to None when signed out"
                 )
 
-            previous = self._identity_fingerprint()
             # The same token set again under a new identity is news to the replay gate too.
             changed = value != self._auth_token or self._token_identity != self._identity
             self._auth_token, self._token_identity = value, self._identity
             listeners = list(self._token_listeners) if value is not None else []
-            if previous is not None and previous != self._identity_fingerprint():
-                self._evict_session(deferred)
-        _run_callbacks(deferred, "subscription callback")
         if changed:
             _run_callbacks(listeners, "token listener")
 
@@ -1591,15 +1581,6 @@ class LunoraClient:
         """
 
         return self._auth_token is None or self._token_identity == self._identity
-
-    def _identity_fingerprint(self) -> Identity:
-        """Who a write queued now belongs to; call with the lock held.
-
-        :attr:`identity`, which is ``None`` when signed out. A token is never the
-        identity: it is refused without one (see :attr:`auth_token`).
-        """
-
-        return self._identity
 
     @property
     def identity(self) -> Optional[str]:
@@ -1880,9 +1861,9 @@ class LunoraClient:
         kept = [piece for piece in query.split("&") if piece and piece.split("=", 1)[0] not in drop]
         # Empty is absent, matching `build_rpc_body` — see its docstring.
         if shard_key:
-            kept.append("shard=" + _percent(shard_key))
+            kept.append("shard=" + quote(shard_key, safe=""))
         if ticket is not None:
-            kept.append("token=" + _percent(ticket))
+            kept.append("token=" + quote(ticket, safe=""))
         if not kept:
             return base
         return base + "?" + "&".join(kept)
@@ -1936,28 +1917,20 @@ class LunoraClient:
     def watch(self, function_path: str, args: Any = None, shard_key: Optional[str] = None) -> AsyncIterator:
         """A live query as an async generator, for ``async for`` and the loops built on it.
 
-        Each call opens its OWN subscription — at CALL time, not at first
+        Each call opens its OWN subscription, at CALL time rather than at first
         ``__anext__``, so a frame arriving before the loop starts is not lost.
-        The subscription is released by ``aclose()``, which also works on a watch
-        that was never iterated, and when the loop exits after it started (a
-        ``break``, an exception, or a cancelled task). A watch the loop never
-        started is released only by ``aclose()``, so close it in a ``try`` /
-        ``finally`` that awaits ``aclose()``. Use :meth:`subscribe` directly when
-        the value outlives one loop.
+        ``aclose()`` releases it, as does leaving a loop that had started (a
+        ``break``, an exception, or a cancelled task); a watch the loop never
+        started is released only by ``aclose()``.
 
         A subscription error is raised into the loop rather than delivered as a
         value, which is what stops a caller from mistaking it for data.
         :meth:`close` ENDS the loop: the generator returns once it has yielded
         what was already delivered.
 
-        Frames must be dispatched on the running loop, which
-        :meth:`connect_and_run` does — there is no ``connect``; its read loop is
-        the only caller of :meth:`handle_frame` this transport ships. The buffer
-        is an :class:`asyncio.Queue` filled from :meth:`handle_frame` without a
-        hop, so a frame dispatched from another thread would be enqueued off the
-        loop, which :class:`asyncio.Queue` does not support. The subscribe frame
-        this opens goes out as soon as it is produced; it does not wait on an
-        inbound one.
+        Frames must be dispatched on the running loop, as :meth:`connect_and_run`
+        does: :meth:`handle_frame` fills an :class:`asyncio.Queue` without a hop,
+        and that queue is not thread-safe.
         """
 
         values: asyncio.Queue = asyncio.Queue()
@@ -2467,11 +2440,8 @@ class LunoraClient:
         try:
             value = decode_wire(frame.get("data")) if has_data else decode_wire(frame.get("delta"))
         except WireFormatError as error:
-            # A malformed payload belongs on the subscription's error callback,
-            # not on the socket read loop's stack. Letting it escape here ended
-            # the loop — and with it every OTHER subscription on this client —
-            # over one bad frame, where the reference and the Java port both
-            # surface it and keep reading.
+            # Reported on the subscription's error callback, never raised: the read
+            # loop must keep serving every other subscription.
             reported = SubscriptionError(str(error), "INVALID_FRAME" if has_data else WIRE_DECODE_FAILED)
             if sub is not None:
                 was_frozen = sub.poisoned
@@ -2687,14 +2657,8 @@ class LunoraClient:
                 shape = self._shapes.get(shape_id)
                 if shape is None:
                     continue
-                # Decoded WHOLE before the view is touched: a poke applies per
-                # shape entirely or not at all. Clearing for a reset and then
-                # raising on a bad row left the view torn — or empty — with
-                # nothing reported, and the read loop's backstop swallowed it.
-                # Refused, the view, checkpoint and epoch stay where they were;
-                # the server's next based poke then diverges and re-seeds it. Checked
-                # before the base, as the reference does: a refused poke is reported
-                # and re-seeds nothing, whatever base it names.
+                # Decoded whole before the view is touched: a poke applies per shape entirely or not at all.
+                # Decoded before the base check too, so a refused poke is reported and re-seeds nothing.
                 try:
                     decoded = [_decode_row_op(op) for op in ops]
                 except WireFormatError as error:
@@ -2828,15 +2792,9 @@ class LunoraClient:
         active on this client: the sender is shared, so two live runs would
         clear each other's.
 
-        Outbound frames are written WHEN THEY ARE PRODUCED, by a writer task
-        running alongside the read loop. Draining them only after each inbound
-        frame — which is what this did — starves a client whose server has
-        nothing to say: a ``subscribe`` issued once the socket was up sat in
-        memory until something unrelated arrived, and a server with no
-        subscriptions sends nothing, so it sat there forever. The quickstart
-        subscribes BEFORE connecting, which is the one order that hides it
-        (:meth:`resend_subscriptions` re-sends those on connect), and the
-        conformance suites inject a sender and never reach this method at all.
+        Outbound frames are written as they are produced, by a writer task running
+        alongside the read loop: draining only after an inbound frame starves a
+        client whose server has nothing to say.
         """
 
         try:
@@ -3094,12 +3052,6 @@ class LunoraClient:
                 for task in (reader, writer, closer):
                     task.cancel()
                 await asyncio.gather(reader, writer, closer, return_exceptions=True)
-
-
-def _percent(value: str) -> str:
-    from urllib.parse import quote
-
-    return quote(value, safe="")
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

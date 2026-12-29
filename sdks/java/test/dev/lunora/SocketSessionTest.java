@@ -3,6 +3,7 @@ package dev.lunora;
 import static dev.lunora.ConformanceTest.check;
 import static dev.lunora.ConformanceTest.covers;
 import static dev.lunora.ConformanceTest.fixture;
+import static dev.lunora.ConformanceTest.sneakyThrow;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -41,7 +42,6 @@ final class SocketSessionTest {
         refusalDeliveredDuringTheJoinWriteRunsOnErrorWithTheLockReleased();
         refusalHeldAcrossAReattachReachesNobody();
         capRefusalHeldDuringAWriteSkipsListenersAddedAfterIt();
-        attachSocketKeepsItsVoidDescriptor();
         onlyNotImplementedIsATopicVerdict();
         topicCapRefusalReachesEveryTopicUntilItIsLeft();
         throwingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame();
@@ -449,9 +449,7 @@ final class SocketSessionTest {
                 frame -> {
                     if ("whisper_subscribe".equals(frame.get("type")) && !reopened[0]) {
                         reopened[0] = true;
-                        client.handleFrame(
-                                "{\"error\":{\"code\":\"NOT_IMPLEMENTED\",\"message\":"
-                                    + "\"unsupported\"},\"topic\":\"cursors\",\"type\":\"error\"}");
+                        client.handleFrame(notImplemented("cursors"));
                         leave.run();
                         client.whisperSubscribe(
                                 "cursors", value -> {}, error -> rejoinedErrors.add(error.code()));
@@ -551,11 +549,7 @@ final class SocketSessionTest {
                 "{\"error\":{\"code\":\"TOO_MANY_WHISPER_TOPICS\",\"message\":"
                         + "\"cap reached\"},\"type\":\"error\"}");
 
-        try {
-            closer.join();
-        } catch (InterruptedException interrupted) {
-            throw new AssertionError("interrupted joining the closer", interrupted);
-        }
+        join(closer);
 
         check(
                 heardAfterClose.equals(List.of(false)),
@@ -715,10 +709,7 @@ final class SocketSessionTest {
             client.attachSocket(
                     frame -> {
                         if ("whisper_subscribe".equals(frame.get("type"))) {
-                            client.handleFrame(
-                                    "{\"error\":{\"code\":\"NOT_IMPLEMENTED\",\"message\":"
-                                            + "\"unsupported\"},\"topic\":\"cursors\","
-                                            + "\"type\":\"error\"}");
+                            client.handleFrame(notImplemented("cursors"));
 
                             throw new IllegalStateException("socket closed");
                         }
@@ -829,10 +820,7 @@ final class SocketSessionTest {
                                 "cursors", value -> {}, error -> heard.add("retry"));
                     } else if ("cursors".equals(frame.get("topic")) && failJoin[0]) {
                         failJoin[0] = false;
-                        client.handleFrame(
-                                "{\"error\":{\"code\":\"NOT_IMPLEMENTED\",\"message\":"
-                                        + "\"unsupported\"},\"topic\":\"cursors\","
-                                        + "\"type\":\"error\"}");
+                        client.handleFrame(notImplemented("cursors"));
                         client.whisperSubscribe(
                                 "cursors", value -> {}, error -> heard.add("other"));
 
@@ -1054,7 +1042,7 @@ final class SocketSessionTest {
 
             client.clientId = "client-test";
             client.whisperSubscribe("cursors", value -> {}, error -> heard.add(error.code()));
-            Client.FrameHandler oldSocket = client.attachSocketHandler(frame -> {}, null);
+            Client.FrameHandler oldSocket = client.attachSocket(frame -> {}, null);
             client.attachSocket(frame -> {}, null);
             oldSocket.handle(
                     "{\"error\":{\"code\":\""
@@ -1066,33 +1054,6 @@ final class SocketSessionTest {
             check(
                     heard.isEmpty(),
                     "a replaced socket's " + code + " must reach no listener, got " + heard);
-        }
-    }
-
-    /**
-     * {@code attachSocket} keeps the {@code void} descriptor callers compiled against: a return
-     * type is part of the JVM method descriptor, so changing it fails them with NoSuchMethodError.
-     * The per-socket handler has a method of its own.
-     */
-    private static void attachSocketKeepsItsVoidDescriptor() {
-        try {
-            check(
-                    Client.class
-                                    .getMethod("attachSocket", Client.FrameSender.class, Map.class)
-                                    .getReturnType()
-                            == void.class,
-                    "attachSocket must keep returning void");
-            check(
-                    Client.class
-                                    .getMethod(
-                                            "attachSocketHandler",
-                                            Client.FrameSender.class,
-                                            Map.class)
-                                    .getReturnType()
-                            == Client.FrameHandler.class,
-                    "attachSocketHandler must return the socket's FrameHandler");
-        } catch (NoSuchMethodException missing) {
-            throw new AssertionError("attach method missing: " + missing.getMessage(), missing);
         }
     }
 
@@ -1128,9 +1089,8 @@ final class SocketSessionTest {
     }
 
     /**
-     * A refusal the sender hands over from inside the join write reaches {@code onError} once the
-     * client's lock is released, so an {@code onError} that waits on another thread using the
-     * client does not deadlock. The wait is bounded, so a regression fails instead of hanging.
+     * A refusal handed over during an old socket's join write is dropped when the socket is
+     * replaced before the held frame is applied, so no listener hears it.
      */
     private static void refusalHeldAcrossAReattachReachesNobody() {
         Client client = new Client("https://app.example", null);
@@ -1142,9 +1102,7 @@ final class SocketSessionTest {
                     if ("whisper_subscribe".equals(frame.get("type"))) {
                         // Handed over during the old socket's join, then the socket is replaced
                         // before the held frame is applied.
-                        client.handleFrame(
-                                "{\"error\":{\"code\":\"NOT_IMPLEMENTED\",\"message\":"
-                                    + "\"unsupported\"},\"topic\":\"cursors\",\"type\":\"error\"}");
+                        client.handleFrame(notImplemented("cursors"));
                         client.attachSocket(next -> {}, null);
                     }
                 },
@@ -1185,6 +1143,11 @@ final class SocketSessionTest {
                         + typingErrors);
     }
 
+    /**
+     * A refusal the sender hands over from inside the join write reaches {@code onError} once the
+     * client's lock is released, so an {@code onError} that waits on another thread using the
+     * client does not deadlock. The wait is bounded, so a regression fails instead of hanging.
+     */
     private static void refusalDeliveredDuringTheJoinWriteRunsOnErrorWithTheLockReleased() {
         Client client = new Client("https://app.example", null);
         List<String> outcome = new ArrayList<>();
@@ -1316,14 +1279,6 @@ final class SocketSessionTest {
         check(
                 heard.equals(List.of("TOO_MANY_WHISPER_TOPICS", "hi")),
                 "a throwing onError must not stop the cap refusal or the next frame, got " + heard);
-    }
-
-    /**
-     * Throws a checked exception from a lambda that cannot declare it, as a Kotlin callback can.
-     */
-    @SuppressWarnings("unchecked")
-    private static <T extends Throwable> void sneakyThrow(Throwable failure) throws T {
-        throw (T) failure;
     }
 
     /** Every attach re-joins each registered topic right after {@code connect}. */

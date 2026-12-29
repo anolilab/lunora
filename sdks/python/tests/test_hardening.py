@@ -10,7 +10,6 @@ the shared list that keeps the suites aligned.
 from __future__ import annotations
 
 import http.server
-import json
 import os
 import sys
 import threading
@@ -323,15 +322,7 @@ class TestPokeAtomicity(unittest.TestCase):
     def test_poke_parts_do_not_apply_before_poke_end(self):
         covers("poke_parts_do_not_apply_before_poke_end")
 
-        here = os.path.dirname(os.path.abspath(__file__))
-        root = here
-        for _ in range(8):
-            if os.path.isdir(os.path.join(root, "protocol", "fixtures")):
-                break
-            root = os.path.dirname(root)
-
-        with open(os.path.join(root, "protocol", "fixtures", "ws-frames.json"), encoding="utf-8") as handle:
-            shape = json.load(handle)["shape"]
+        shape = load("ws-frames.json")["shape"]
 
         client = LunoraClient("https://app.example")
         client._send = lambda _frame: None

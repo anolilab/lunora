@@ -10,19 +10,15 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use lunora::client::{Client, FrameSender, RESUBSCRIBE_ACK_TIMEOUT, RESUBSCRIBE_CONCURRENCY};
+use lunora::client::{Client, RESUBSCRIBE_ACK_TIMEOUT, RESUBSCRIBE_CONCURRENCY};
 use lunora::wire::WireValue;
 use serde_json::{json, Value};
+
+use crate::recording_sender;
 
 type Sent = Arc<Mutex<Vec<Value>>>;
 
 const SUBSCRIPTIONS: usize = 7;
-
-fn recording_sender(sent: &Sent) -> FrameSender {
-    let outbound = Arc::clone(sent);
-
-    Box::new(move |frame| outbound.lock().expect("sent").push(frame.clone()))
-}
 
 /// The ids of every `subscribe` frame sent so far, in order.
 fn subscribes(sent: &Sent) -> Vec<String> {

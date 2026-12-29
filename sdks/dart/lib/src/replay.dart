@@ -21,21 +21,16 @@ import 'offline_queue.dart';
 import 'transport.dart';
 import 'wire.dart';
 
-/// Replays queued writes over a [LunoraTransport].
-///
-/// Two collaborators and two predicates, rather than the half-dozen closures a
-/// client-shaped extraction would need: the transport makes the requests, the
-/// queue holds the writes, and the client answers whether it is still open and
-/// still connected.
+/// Replays queued writes over a [LunoraTransport]. The queue holds them, and the
+/// client answers whether it is still open and still connected.
 class OfflineReplayer {
   OfflineReplayer({required this.transport, required this.queue, required this.isClosed, required this.isConnected});
 
   final LunoraTransport transport;
   final OfflineQueue queue;
 
-  /// Whether the client has been closed. Re-checked after every `await`: a flush
-  /// has already DRAINED the queue, so `close()` cannot see the writes in flight
-  /// and they have to be settled here instead.
+  /// Whether the client has been closed. Re-checked after every `await`, see
+  /// [_returnOrAbandon].
   final bool Function() isClosed;
 
   /// Whether the socket for a given shard is up, for the coalesced-reconnect
@@ -142,12 +137,10 @@ class OfflineReplayer {
   /// re-entrancy and the coalesced-reconnect loop around it.
   ///
   /// Nothing escapes it. [LunoraClient.setConnected] and `hydrate` start a flush
-  /// unawaited, so an exception out of here is an unhandled async error — which
-  /// ends the process — and it had already left every write drained but not yet
-  /// settled in no queue at all: a result the codec refused in one batch slot
-  /// did both. An unexpected failure is therefore treated as a transport one:
-  /// every drained write not yet settled goes back on the queue, in order, for
-  /// the next flush.
+  /// unawaited, so an exception out of here is an unhandled async error, which
+  /// ends the process. An unexpected failure counts as a transport one: every
+  /// drained write not yet settled goes back on the queue, in order, for the next
+  /// flush.
   Future<int?> _flushOnce(String? shardKey, _FlushState state) async {
     try {
       return await _replayPass(shardKey, state);
@@ -164,12 +157,8 @@ class OfflineReplayer {
   }
 
   Future<int?> _replayPass(String? shardKey, _FlushState state) async {
-    // A client with no poster cannot replay anything. Checked here rather than
-    // per write, because the two replay shapes classified it oppositely: the
-    // single-call path saw a CODED error and rejected the whole queue
-    // terminally, while the batch path treated it as transport and kept it. A
-    // missing poster is configuration, not a verdict on any write, so nothing is
-    // drained and nothing is lost.
+    // A client with no poster cannot replay anything. A missing poster is
+    // configuration, not a verdict on any write, so nothing is drained or lost.
     if (isClosed() || !transport.canSend) {
       return null;
     }
@@ -249,7 +238,7 @@ class OfflineReplayer {
     // more coalesce into batch round trips — the flaky-reconnect win, where N
     // queued writes cost a handful of hops instead of N.
     if (encodable.length == 1) {
-      await _replaySequential(encodable, state);
+      await _replaySingle(encodable.single, state);
 
       return state.retryAfterMs;
     }
@@ -372,11 +361,9 @@ class OfflineReplayer {
   /// Put drained writes back on the queue, or settle them if the client closed
   /// underneath the flush.
   ///
-  /// The distinction is the whole point. `_flushOnce` DRAINS the queue before it
-  /// sends, so by the time a flush is in flight those writes are no longer in
-  /// `_items` — and `close()`'s `clear()`, which only rejects what is still
-  /// there, cannot see them. Dropping them here left every caller's Future
-  /// unsettled forever, which is precisely the hang `close` exists to prevent.
+  /// `_flushOnce` DRAINS the queue before it sends, so writes in flight are no
+  /// longer in `_items` and `close()`'s `clear()` cannot see them: left
+  /// unsettled here, their callers' Futures stay pending forever.
   ///
   /// Durable storage is left intact, matching `close()`: a write rejected here
   /// because the app shut down should still be restored by the next session.
@@ -420,57 +407,50 @@ class OfflineReplayer {
     return encodable;
   }
 
-  /// Replay writes one at a time. FIFO is preserved by the loop itself.
-  Future<void> _replaySequential(List<QueuedMutation> items, _FlushState state) async {
-    for (var index = 0; index < items.length; index += 1) {
-      final item = items[index];
-      final LunoraRpcOutcome outcome;
+  /// Replay a lone write over the single-call path.
+  Future<void> _replaySingle(QueuedMutation item, _FlushState state) async {
+    final LunoraRpcOutcome outcome;
 
-      try {
-        outcome = await transport.rpcUndecoded(item.functionPath,
-            token: state.token, args: item.args, shardKey: item.shardKey, mutationId: item.id, issuedBy: item.clientId);
-      } on LunoraApiException catch (error) {
-        // Coded, but not necessarily a VERDICT. An envelope-less reply (an edge
-        // error page, a WAF block, a proxy), a shard blip or a rate limit all
-        // mean the write never reached one — so it goes back on the queue
-        // rather than being dropped for having been alone in the flush. The
-        // predicate is the batch path's, so the two cannot disagree.
-        if (isTransientFailure(error)) {
-          _noteRetryAfter(state, error);
-          _returnOrAbandon(items.sublist(index));
-
-          return;
-        }
-
-        // The server answered and rejected the write. Terminal: replaying it
-        // would fail identically forever.
-        queue.unpersist(item.id);
-        item.reject(error);
-
-        continue;
-      } on Object {
-        // Uncoded: a transport failure. Transient — put this write and every
-        // one after it back at the front, in order, and stop the flush.
-        _returnOrAbandon(items.sublist(index));
+    try {
+      outcome = await transport.rpcUndecoded(item.functionPath,
+          token: state.token, args: item.args, shardKey: item.shardKey, mutationId: item.id, issuedBy: item.clientId);
+    } on LunoraApiException catch (error) {
+      // Coded, but not necessarily a VERDICT. An envelope-less reply (an edge
+      // error page, a WAF block, a proxy), a shard blip or a rate limit all
+      // mean the write never reached one, so it goes back on the queue. A
+      // write's fate must not depend on how many were queued with it, so the
+      // batch paths use the same [isTransientFailure].
+      if (isTransientFailure(error)) {
+        _noteRetryAfter(state, error);
+        _returnOrAbandon(<QueuedMutation>[item]);
 
         return;
       }
 
-      // Outside the try: settling runs observers, and one that throws must not
-      // read as a transport failure that re-queues a write already settled.
-      _settleCommitted(item, outcome.result, outcome.commitCursor);
+      // The server answered and rejected the write. Terminal: replaying it
+      // would fail identically forever.
+      queue.unpersist(item.id);
+      item.reject(error);
+
+      return;
+    } on Object {
+      // Uncoded: a transport failure. Transient.
+      _returnOrAbandon(<QueuedMutation>[item]);
+
+      return;
     }
+
+    // Outside the try: settling runs observers, and one that throws must not
+    // read as a transport failure that re-queues a write already settled.
+    _settleCommitted(item, outcome.result, outcome.commitCursor);
   }
 
   /// Settle a write the server COMMITTED, whether or not its result decodes.
   ///
-  /// The order is the point: decide the outcome (decode) first, then remove the
-  /// durable record, then settle. A result the codec refuses is still a commit —
-  /// replaying the write could only return the same result — so it settles
-  /// committed, its overlay confirmed on the echoed cursor, carrying
-  /// [wireDecodeFailed] instead of a value. Left to throw, it was re-queued
-  /// forever on the single-call path, and on the batch path it escaped the slot
-  /// loop with every later slot drained and never settled.
+  /// The order is the point: decode first, then remove the durable record, then
+  /// settle. A result the codec refuses is still a commit (a replay could only
+  /// return the same one), so it settles committed, its overlay confirmed on the
+  /// echoed cursor, carrying [wireDecodeFailed] instead of a value.
   void _settleCommitted(QueuedMutation item, Object? result, int? commitCursor) {
     Object? value;
     LunoraApiException? undecodable;
@@ -502,10 +482,6 @@ class OfflineReplayer {
   /// whole-chunk transport failure leaves the later chunks unsent. Re-queuing is
   /// the caller's, once and in order, so a write cannot land twice in the queue.
   Future<({List<QueuedMutation> requeue, bool stop})> _replayBatched(List<QueuedMutation> items, _FlushState state) async {
-    if (!transport.canSend) {
-      return (requeue: items, stop: true);
-    }
-
     final calls = <Object?>[
       for (final (index, item) in items.indexed)
         <String, Object?>{
@@ -622,11 +598,10 @@ class OfflineReplayer {
       }
 
       // An `error` key holding a string, a null, a list or a number is no
-      // envelope (§4.2), and a slot carries no HTTP status of its own to
-      // classify it by — so nothing readable came back about this entry, which
-      // is exactly the position of a slot the server never returned. §4.3
-      // retries that one. Falling through to the commit branch below settled a
-      // durable write COMMITTED with a null result and un-persisted it.
+      // envelope (§4.2), and a slot carries no HTTP status to classify it by, so
+      // it says nothing about the entry: retried, like a slot the server never
+      // returned (§4.3). Read as a commit, it would un-persist a durable write
+      // with a null result.
       if (slot.containsKey('error') && slot['error'] is! Map<String, Object?>) {
         requeue.add(item);
 
@@ -637,12 +612,9 @@ class OfflineReplayer {
       final error = LunoraTransport.replyError(slot, status: 200);
 
       if (error != null) {
-        // The SAME predicate the whole-batch and single-call paths use, not a
-        // second code set beside them: a slot's `body` is exactly a §4.2
-        // envelope, so a durable write's fate must not depend on how many
-        // siblings were queued alongside it. A shard that was never reached and
-        // a limiter that refused to look are both "no verdict", so the write goes
-        // back on the queue rather than being reported as failed.
+        // The shared predicate again. A shard never reached and a limiter that
+        // refused to look are "no verdict", so the write goes back on the queue
+        // rather than being reported as failed.
         if (isTransientFailure(error)) {
           _noteRetryAfter(state, error);
           requeue.add(item);

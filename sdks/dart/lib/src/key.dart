@@ -75,11 +75,8 @@ String _stableObject(Map<Object?, Object?> value) {
 /// ("1.0" where ECMAScript writes "1"), so only its digits and exponent are
 /// used and the layout is ECMA-262's.
 ///
-/// A fixed-precision search cannot stand in for this. The one this replaced
-/// tried `toStringAsFixed(0..20)`, so a value needing more than 20 places to
-/// round-trip — reachable just above 1e-6 — was spelled at 20, and three
-/// adjacent doubles all keyed as `-0.00000607387560669604`: one subscription
-/// received another's frames and optimistic overlays.
+/// `toStringAsFixed` cannot round-trip small doubles (adjacent ones would share
+/// a key), so it cannot stand in for this.
 ///
 /// Works on the double throughout, never on a narrowed `int`: an `int` is
 /// 64-bit, so `(1e20).toInt()` saturates rather than converting.
@@ -87,10 +84,8 @@ String formatDouble(double value) {
   if (value.isNaN || value.isInfinite) {
     return 'null';
   }
-  // The key is `stableStringify`, NOT `String()`: it emits the bare token "-0"
-  // for a negative zero, precisely so a key cannot collapse -0 and 0 into one.
-  // (`String(-0)` in JavaScript IS "0" — that is the read this used to make,
-  // and it dropped the sign.)
+  // As `stableStringify`, not `String()`: a negative zero is "-0", so a key
+  // cannot collapse -0 and 0 into one.
   if (value == 0) {
     return value.isNegative ? '-0' : '0';
   }

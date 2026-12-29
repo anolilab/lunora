@@ -198,10 +198,9 @@ interface PersistenceAdapter {
  * Returned rather than settled in place, which is the whole point: the client
  * calls into this queue with its own monitor held (see [OfflineQueue]), and
  * settling rolls optimistic layers back and notifies listeners — which needs that
- * same monitor. `synchronized` is reentrant, so this port never deadlocked over
- * it, but it did run a consumer's callback inside the critical section that
- * guards the subscription registry. The caller settles these once it has left the
- * monitor.
+ * same monitor, and `synchronized` being reentrant, would run a consumer's callback
+ * inside the critical section guarding the subscription registry. The caller settles
+ * these once it has left the monitor.
  */
 data class Discarded(val entry: QueuedMutation, val code: String, val message: String) {
     /** The coded error this write settles with. */
@@ -299,10 +298,12 @@ class QueuedMutation(
          * failure. [OfflineQueue.hydrate] settles such a record terminally.
          */
         fun fromRecord(record: Map<String, Any?>): QueuedMutation {
+            if (!record.containsKey("args")) throw WireFormatException("offline record has no args")
+
             val entry = QueuedMutation(
                 record["id"] as? String ?: "",
                 record["functionPath"] as? String ?: "",
-                record["args"]?.let { Wire.decode(it) } ?: WireValue.Obj(emptyList()),
+                Wire.decode(record["args"]),
                 record["shardKey"] as? String,
             )
 
@@ -506,8 +507,7 @@ class OfflineQueue(
         // Shard keys are read AFTER eviction, from the entries that actually
         // survived: eviction drops from the front — the oldest restored records —
         // so a key gathered beforehand can name a shard with nothing queued.
-        val survivors = items.mapTo(mutableSetOf()) { System.identityHashCode(it) }
-        val shardKeys = restored.filter { System.identityHashCode(it) in survivors }.map { it.shardKey }.distinct()
+        val shardKeys = restored.filter { it in items }.map { it.shardKey }.distinct()
 
         return Hydrated(shardKeys, evicted)
     }

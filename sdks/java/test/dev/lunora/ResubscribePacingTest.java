@@ -238,7 +238,6 @@ final class ResubscribePacingTest {
 
     private static void failedPacedSendFromAFrameDoesNotThrow() {
         boolean[] failing = {false};
-        List<Map<String, Object>> sent = new ArrayList<>();
         Client client = new Client("https://app.example", null);
 
         client.attachSocket(frame -> {}, null);
@@ -252,8 +251,6 @@ final class ResubscribePacingTest {
                     if (failing[0] && "subscribe".equals(frame.get("type"))) {
                         throw new IllegalStateException("socket write failed");
                     }
-
-                    sent.add(frame);
                 },
                 null);
         client.resendSubscriptions();

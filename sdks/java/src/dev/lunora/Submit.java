@@ -205,10 +205,7 @@ public final class Submit {
         List<Runnable> deferred = new ArrayList<>();
         String writeId = options.mutationId != null ? options.mutationId : Offline.randomId();
 
-        // The consumer's optimistic code runs HERE, with no monitor held. `sdks/README.md`
-        // guarantees no callback a consumer supplies ever runs inside the client's critical
-        // section, and this is the one that used to: `synchronized` is reentrant so it could never
-        // deadlock, which is exactly why the violation was invisible.
+        // Consumer optimistic code runs here with no monitor held, as `sdks/README.md` guarantees.
         List<PendingLayer> pending = recordOptimistic(client, options);
 
         // ONE critical section for the install, the offline decision AND the enqueue. Split across
@@ -254,10 +251,8 @@ public final class Submit {
         }
 
         // The callbacks above are consumer code, and one may have dropped the socket. An
-        // online-only
-        // write that would now queue is refused here, with its overlays rolled back, rather than
-        // sent
-        // while the shard is down.
+        // online-only write that would now queue is refused here, with its overlays rolled back,
+        // rather than sent while the shard is down.
         if (options.onlineOnly) {
             boolean wouldQueue;
 

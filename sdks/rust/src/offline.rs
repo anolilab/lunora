@@ -307,15 +307,9 @@ impl QueuedMutation {
 
 static RANDOM_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// The process-wide hash key the id suffix is derived under, drawn ONCE.
-///
-/// `RandomState::new()` seeds a thread-local key pair from the OS on its FIRST
-/// call per thread and thereafter bumps it by one per call. Drawing a fresh
-/// `RandomState` per id is therefore what leaked the relation between successive
-/// ids: they were SipHash of a known counter under linearly-related keys, so an
-/// observer who had seen a few could narrow the next. Drawing one and keeping it
-/// makes the counter the only varying input under a key that never leaves the
-/// process — no dependency, no second entropy source.
+/// The process-wide hash key the id suffix is derived under. Drawn ONCE: a fresh
+/// `RandomState` per id only bumps the thread's key by one, which relates
+/// successive ids to each other.
 static RANDOM_ID_KEY: OnceLock<RandomState> = OnceLock::new();
 
 /// Mints a process-unique id — for a mutation's idempotency key, and for the
@@ -342,12 +336,9 @@ static RANDOM_ID_KEY: OnceLock<RandomState> = OnceLock::new();
 /// the attacker's cached result — reported committed, never executed, its
 /// optimistic overlay confirmed.
 ///
-/// The suffix is therefore SipHash of the counter under [`RANDOM_ID_KEY`], a
-/// process-wide key drawn once from the OS. Successive ids no longer share a key
-/// relation, and predicting one means recovering that key from its outputs. This
-/// is a keyed pseudo-random function, not a CSPRNG: a use that needs a true
-/// unguessable capability (a token, a nonce a peer must not forge) should draw
-/// its own.
+/// The suffix is a keyed pseudo-random function ([`RANDOM_ID_KEY`]), not a
+/// CSPRNG: a use that needs a true unguessable capability (a token, a nonce a
+/// peer must not forge) should draw its own.
 pub fn random_id() -> String {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos() as u64);
     let sequence = RANDOM_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
