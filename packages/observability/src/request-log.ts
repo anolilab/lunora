@@ -1123,9 +1123,18 @@ const INSERT_REQUEST_LOG_ROW = `INSERT INTO "${REQUEST_LOG_TABLE}" (${REQUEST_LO
 const INSERT_REQUEST_LOG_BATCH = `INSERT INTO "${REQUEST_LOG_TABLE}" (${REQUEST_LOG_COLUMNS.join(", ")})
     SELECT ${REQUEST_LOG_COLUMNS.map((_, index) => `json_extract(value, '$[${String(index)}]')`).join(", ")} FROM json_each(?) ORDER BY key`;
 
-/** Insert `rows` as one statement: all of them land, or none do. A single row gains nothing from it and stays unwritten. */
+/**
+ * Whether JSON carries every value of `row` to SQLite as a bound parameter would. A lone surrogate does not survive: a bind
+ * stores U+FFFD for it, SQLite's JSON parser stores the raw bytes, and an exact filter on the column then misses the row.
+ */
+const isBatchable = (row: RequestLogRowValues): boolean => row.every((value) => typeof value !== "string" || value.isWellFormed());
+
+/**
+ * Insert `rows` as one statement: all of them land, or none do. A single row gains nothing from it and stays unwritten,
+ * and so does a batch JSON cannot carry (see {@link isBatchable}).
+ */
 const insertRequestLogBatch = (sql: SqlExec, rows: ReadonlyArray<RequestLogRowValues>): "refused" | "unwritten" | "written" => {
-    if (rows.length === 1) {
+    if (rows.length === 1 || !rows.every((row) => isBatchable(row))) {
         return "unwritten";
     }
 
@@ -1154,7 +1163,8 @@ const insertRequestLogBatch = (sql: SqlExec, rows: ReadonlyArray<RequestLogRowVa
  * ceiling at six rows.
  *
  * When that statement fails (one bad row, or a batch over the host's value size
- * limit) none of it landed, and the rows are inserted one by one instead. That part
+ * limit) none of it landed, and the rows are inserted one by one instead, as is a
+ * batch with malformed text. That part
  * is not atomic: no synchronous transaction works on every host (`ShardHost.transaction`
  * is async, and a Durable Object rejects raw `BEGIN`/`COMMIT`). So a failing insert
  * does not stop the rest: every row is attempted, an error row behind a failed
