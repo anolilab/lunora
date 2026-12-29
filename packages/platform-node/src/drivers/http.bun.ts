@@ -317,8 +317,15 @@ const startHttpListener: StartHttpListener = async ({ fetch, host, origin: confi
                 if (incoming.headers.get("upgrade")?.toLowerCase() !== "websocket") {
                     endless = isEventStream(response);
 
+                    if (!endless) {
+                        return answer(response, refused);
+                    }
+
+                    // Still on when the handler left an upload unread.
+                    listener.timeout(incoming, NO_TIMEOUT);
+
                     // Its connection ends with it, since the timeout stays off on that.
-                    return answer(endless ? lastOnConnection(response) : response, refused);
+                    return answer(lastOnConnection(response), refused);
                 }
 
                 const client = takeUpgradeClient(response);
