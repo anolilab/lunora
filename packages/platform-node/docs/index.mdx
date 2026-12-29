@@ -236,9 +236,8 @@ anything else, such as `backup`, open a connection of your own on the file.
 
 **A database belongs to the runtime that wrote it.** Structured values are stored
 as `node:v8` serializes them, and Node and Bun cannot read each other's format.
-Each file records its runtime in SQLite's `application_id`, and the host refuses
+Each file records its runtime in a `_lunora_runtime` table, and the host refuses
 one from the other runtime. A file from before that was recorded counts as Node's.
-An `application_id` your own application set is left alone.
 
 ## On-demand profiling
 

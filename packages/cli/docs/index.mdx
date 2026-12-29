@@ -1211,7 +1211,8 @@ Refused before codegen writes anything:
   each binding's shards live in a directory of that name under
   `LUNORA_DATA_DIR`.
 - **An app import of `bufferutil` or `utf-8-validate` the project does not
-  install.** `ws` loads them optionally and falls back without them.
+  install**, or any with `--runtime bun`, whose image installs no native module.
+  `ws` loads them optionally and falls back without them.
 - **A `secrets_store_secrets[]` binding named `LUNORA_*`**, which the runtime
   reads as a plain string and which could therefore never start.
 
