@@ -191,6 +191,36 @@ describe("architecture diagram interactions", () => {
         expect(error.textContent).toBe("Export failed: rasteriser unavailable");
     });
 
+    it("shows an error when the JSON export throws, and clears it on the next attempt", async () => {
+        expect.assertions(2);
+
+        const original: unknown = Reflect.get(globalThis.URL, "createObjectURL");
+        const createObjectURL = vi.fn<() => string>(() => {
+            throw new Error("blob store full");
+        });
+
+        Reflect.set(globalThis.URL, "createObjectURL", createObjectURL);
+
+        try {
+            render(renderPanel(createMockClient({}), MANIFEST));
+
+            fireEvent.click(await screen.findByTestId("architecture-export-trigger"));
+            fireEvent.click(await screen.findByTestId("architecture-export-json"));
+
+            const failure = await screen.findByTestId("architecture-export-error");
+
+            expect(failure.textContent).toBe("Export failed: blob store full");
+
+            createObjectURL.mockReturnValue("blob:ok");
+            fireEvent.click(await screen.findByTestId("architecture-export-trigger"));
+            fireEvent.click(await screen.findByTestId("architecture-export-json"));
+
+            expect(screen.queryByTestId("architecture-export-error")).toBeNull();
+        } finally {
+            Reflect.set(globalThis.URL, "createObjectURL", original);
+        }
+    });
+
     it("shows an error when the rasteriser produces no image", async () => {
         expect.assertions(2);
 

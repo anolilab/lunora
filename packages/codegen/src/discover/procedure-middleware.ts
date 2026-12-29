@@ -449,7 +449,8 @@ const hasEnclosingTry = (call: TsNode): boolean => {
     let current: TsNode | undefined = call.getParent();
 
     while (current) {
-        if (Node.isTryStatement(current)) {
+        // A `try`/`finally` with no `catch` still propagates the rejection.
+        if (Node.isTryStatement(current) && current.getCatchClause() !== undefined) {
             const tryBlock = current.getTryBlock();
 
             if (call.getPos() >= tryBlock.getPos() && call.getEnd() <= tryBlock.getEnd()) {

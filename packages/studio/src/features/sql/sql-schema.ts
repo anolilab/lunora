@@ -82,7 +82,10 @@ const useSqlSchema = (shardKey: string): { probe: (table: string) => void; schem
             return;
         }
 
-        probed.current.add(table);
+        // The shard-switch effect swaps this set; a reply for the old shard must not write into the new one.
+        const owner = probed.current;
+
+        owner.add(table);
 
         const fetchColumns = async (): Promise<void> => {
             try {
@@ -95,8 +98,12 @@ const useSqlSchema = (shardKey: string): { probe: (table: string) => void; schem
                     // wrong column list is worse here than none, because the
                     // linter treats a recorded list as authoritative and would
                     // certify a statement SQLite cannot run.
-                    probed.current.delete(table);
+                    owner.delete(table);
 
+                    return;
+                }
+
+                if (probed.current !== owner) {
                     return;
                 }
 
@@ -113,7 +120,7 @@ const useSqlSchema = (shardKey: string): { probe: (table: string) => void; schem
                 });
             } catch {
                 // Best-effort: drop the in-flight marker so a later probe can retry.
-                probed.current.delete(table);
+                owner.delete(table);
             }
         };
 

@@ -46,6 +46,7 @@ const QUERY_ALL_CALLEES = `
             await fetch("https://example.com");
             await globalThis.fetch("https://example.com");
             await self.fetch("https://example.com");
+            await window.fetch("https://example.com");
             return [a, b];
         },
     });
@@ -136,10 +137,11 @@ describe("discoverNondeterministicCalls", () => {
 
         const calls = discoverNondeterministicCalls(project, join(workdir, "lunora"));
 
-        // Math.random, crypto.randomUUID, crypto.getRandomValues, fetch, globalThis.fetch, self.fetch.
+        // Math.random, crypto.randomUUID, crypto.getRandomValues, fetch, globalThis.fetch, self.fetch, window.fetch.
         expect(calls.map((call) => call.callee).toSorted((a, b) => a.localeCompare(b))).toStrictEqual([
             "crypto.getRandomValues",
             "crypto.randomUUID",
+            "fetch",
             "fetch",
             "fetch",
             "fetch",

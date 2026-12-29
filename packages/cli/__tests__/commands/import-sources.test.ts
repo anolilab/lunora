@@ -243,6 +243,19 @@ describe("lunora import --from supabase", () => {
         expect(logs.error.join("\n")).toContain("column `at`");
     });
 
+    it("reads a date-only value as UTC midnight for both timestamp kinds", async () => {
+        expect.assertions(2);
+
+        const root = writeDump({ "t.csv": "id,at,iso\nx1,2024-01-02,2024-01-02\n" });
+
+        writeMapping("supabase", { tables: { t: { types: { at: "timestamp-ms", iso: "timestamp-iso" } } } });
+
+        const { imported } = await runImport(root, "supabase");
+
+        expect(imported[0]?.doc["at"]).toBe(Date.UTC(2024, 0, 2));
+        expect(imported[0]?.doc["iso"]).toBe("2024-01-02T00:00:00Z");
+    });
+
     describe("the reshape rule — lossy conversions error, they never truncate", () => {
         it("refuses an int8 past Number.MAX_SAFE_INTEGER declared as `number`", async () => {
             expect.assertions(3);
@@ -1015,6 +1028,23 @@ describe("auth import", () => {
         expect(account?.doc).toStrictEqual({ _id: "u1:github:gh-99", accountId: "gh-99", id: "u1:github:gh-99", providerId: "github", userId: "u1" });
         // The bcrypt hash is in the dump and must not reach the target.
         expect(JSON.stringify(imported)).not.toContain("$2a$10$");
+    });
+
+    it("reads an offset-less or date-only auth timestamp as UTC, never local time or NaN", async () => {
+        expect.assertions(2);
+
+        const root = writeDump({
+            "auth.users.csv": "id,email,created_at,updated_at\nu1,a@b.com,2024-01-02 03:04:05,2024-01-02\n",
+            "posts.csv": "id,title\np1,hello\n",
+        });
+
+        writeMapping("supabase", { auth: { file: "auth.users.csv" } });
+
+        const { imported } = await runImport(root, "supabase");
+        const user = imported.find((row) => row.table === "user")?.doc as { createdAt?: number; updatedAt?: number };
+
+        expect(user.createdAt).toBe(Date.UTC(2024, 0, 2, 3, 4, 5));
+        expect(user.updatedAt).toBe(Date.UTC(2024, 0, 2));
     });
 
     it("keeps two identities at the same provider distinct", async () => {

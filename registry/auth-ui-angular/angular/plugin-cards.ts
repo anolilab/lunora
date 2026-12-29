@@ -362,10 +362,12 @@ class TeamsCardComponent {
             return;
         }
 
-        void this.actions.create(name).then(() => {
-            this.name.set("");
+        void this.actions.create(name).then((ok) => {
+            if (ok) {
+                this.name.set("");
+            }
 
-            return true;
+            return ok;
         });
     }
 

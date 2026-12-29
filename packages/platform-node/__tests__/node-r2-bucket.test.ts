@@ -279,6 +279,34 @@ describe("createNodeR2Bucket", () => {
         expect(beyond.objects).toHaveLength(0);
     });
 
+    it("lists keys in codepoint order, astral keys after U+FFFD", async () => {
+        expect.assertions(1);
+
+        const bucket = freshBucket();
+
+        await bucket.put("a\u{1F600}", "1");
+        await bucket.put("a\uFFFD", "2");
+
+        const listing = await bucket.list();
+
+        expect(listing.objects.map((object) => object.key)).toStrictEqual(["a\uFFFD", "a\u{1F600}"]);
+    });
+
+    it("resumes past a page that ends on U+FFFD without losing the astral keys after it", async () => {
+        expect.assertions(2);
+
+        const bucket = freshBucket();
+
+        await bucket.put("a\u{1F600}", "1");
+        await bucket.put("a\uFFFD", "2");
+
+        const first = await bucket.list({ limit: 1 });
+        const second = await bucket.list({ cursor: first.cursor });
+
+        expect(first.objects.map((object) => object.key)).toStrictEqual(["a\uFFFD"]);
+        expect(second.objects.map((object) => object.key)).toStrictEqual(["a\u{1F600}"]);
+    });
+
     it("lists objects with prefix, delimiter, limit and an opaque cursor", async () => {
         expect.hasAssertions();
 

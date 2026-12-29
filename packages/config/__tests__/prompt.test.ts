@@ -1,6 +1,23 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { promptMultiSelect, promptSelect, promptText } from "../src/prompt";
+
+const answers = vi.hoisted(() => {
+    return { next: "" };
+});
+
+vi.mock(import("node:readline"), () => {
+    const createInterface = () => {
+        return {
+            close: () => undefined,
+            question: (_prompt: string, callback: (input: string) => void) => {
+                callback(answers.next);
+            },
+        };
+    };
+
+    return { createInterface: createInterface as unknown as typeof import("node:readline").createInterface };
+});
 
 const OPTIONS = [
     { label: "Email & password", value: "auth" },
@@ -41,6 +58,37 @@ describe("promptSelect (non-interactive)", () => {
         setTty(true);
 
         await expect(promptSelect("Pick one", [], { default: "auth" })).resolves.toBe("auth");
+    });
+});
+
+describe("promptSelect (interactive)", () => {
+    const originalIsTty = process.stdin.isTTY;
+
+    afterEach(() => {
+        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: originalIsTty });
+    });
+
+    const answerWith = async (answer: string): Promise<string | undefined> => {
+        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: true });
+        answers.next = answer;
+
+        return promptSelect("Pick one", [
+            { label: "Email", value: "email" },
+            { label: "Clerk", value: "clerk" },
+            { label: "2fa", value: "twofactor" },
+        ]);
+    };
+
+    it("takes a whole-number answer as the option index", async () => {
+        expect.assertions(1);
+
+        await expect(answerWith("2")).resolves.toBe("clerk");
+    });
+
+    it("matches a label that starts with a digit instead of reading the digit as an index", async () => {
+        expect.assertions(1);
+
+        await expect(answerWith("2fa")).resolves.toBe("twofactor");
     });
 });
 

@@ -13311,7 +13311,7 @@ abstract class ShardDO {
 
                 await this.flushChangedTables();
 
-                this.recordAudit(args, "applyCdc", { detail: { applied: result.applied } });
+                this.recordAuditBestEffort(args, "applyCdc", { detail: { applied: result.applied } });
 
                 return adminResponse(result);
             }
@@ -13511,7 +13511,7 @@ abstract class ShardDO {
 
         await this.flushChangedTables();
 
-        this.recordAudit(args, "setAlertState", { detail: { rule: ruleName, status, subject } });
+        this.recordAuditBestEffort(args, "setAlertState", { detail: { rule: ruleName, status, subject } });
 
         return adminResponse({ state: written.state });
     }
@@ -13534,7 +13534,7 @@ abstract class ShardDO {
             this.recordChangedTable(ALERT_STATE_TABLE);
             await this.flushChangedTables();
 
-            this.recordAudit(args, "requeueParkedAlerts", {
+            this.recordAuditBestEffort(args, "requeueParkedAlerts", {
                 detail: {
                     // `recordAudit` adds the name of a named admin token; the environment bearer has none, so say so.
                     ...(this.adminCallTokens.has(args) ? {} : { adminToken: "root" }),
@@ -13570,7 +13570,7 @@ abstract class ShardDO {
 
         const result = this.runShardSearchBackfill(budget);
 
-        this.recordAudit(args, "backfillSearch", { detail: { done: result.done, pages: result.pages } });
+        this.recordAuditBestEffort(args, "backfillSearch", { detail: { done: result.done, pages: result.pages } });
 
         return adminResponse(result);
     }
@@ -14867,8 +14867,9 @@ abstract class ShardDO {
      * field would name whoever's `/rpc` is parked on this shard.
      * Called on the success path, so a rejected/validated op leaves no trace; the
      * exceptions are a partly applied bulk op and a failed `runInternal`, whose
-     * effects can outlive the throw. Best-effort: the write happens after the
-     * op's own commit, so it never blocks or fails the response.
+     * effects can outlive the throw. The write happens after the op's own commit
+     * but can still throw (a full storage); a caller whose op is already applied
+     * and not safely repeatable goes through {@link ShardDO.recordAuditBestEffort}.
      */
     private recordAudit(call: Record<string, unknown>, op: string, fields: { detail?: Record<string, unknown>; id?: string; table?: string } = {}): void {
         const sql = this.shardHost.sql as unknown as SqlExec;
@@ -23235,8 +23236,9 @@ abstract class ShardDO {
                 continue;
             }
 
-            subscriber.enqueue(bytes);
-            delivered += 1;
+            if (subscriber.enqueue(bytes) === "queued") {
+                delivered += 1;
+            }
         }
 
         // A `live` frame, not a whisper: a peer's whisper on the same topic is a `whisper` frame, so a

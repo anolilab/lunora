@@ -258,15 +258,16 @@ class MembersCardComponent {
     protected readonly email = signal("");
     protected readonly role = signal<string>("member");
 
-    protected invite(): void {
+    protected async invite(): Promise<void> {
         const email = this.email().trim();
 
         if (email === "") {
             return;
         }
 
-        void this.actions.invite(email, this.role());
-        this.email.set("");
+        if (await this.actions.invite(email, this.role())) {
+            this.email.set("");
+        }
     }
 }
 

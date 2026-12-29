@@ -7,6 +7,7 @@ import { patchSubjectInputSchema, subjectCookieBannerInputSchema, subjectIdSchem
 import type { BaseIssue } from "valibot";
 import { minLength, object, pipe, safeParse } from "valibot";
 
+import { onCloudflareEdge } from "../../../shared/on-cloudflare-edge";
 import { readBodyTextCapped } from "../../../shared/read-body-text-capped";
 import type { Refusal } from "./consent-decision";
 import { checkDecision, checkTimestamp, isRefusal } from "./consent-decision";
@@ -208,7 +209,8 @@ const postSubject = async (request: Request, deps: RouteDeps): Promise<Response>
         store,
         {
             host: input.domain,
-            ipAddress: kept(request.headers.get("cf-connecting-ip"), proof.storeIp),
+            // Off the edge nothing overwrites the header, so a caller could write any address into the consent record.
+            ipAddress: kept(onCloudflareEdge() ? request.headers.get("cf-connecting-ip") : undefined, proof.storeIp),
             policyId,
             preferences,
             subjectId: input.subjectId,

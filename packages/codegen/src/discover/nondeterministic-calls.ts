@@ -20,9 +20,6 @@ const PROPERTY_CALLS: Record<string, string> = {
     "Math.random": "Math.random",
 };
 
-/** Global receiver names whose `.fetch(...)` is the same global `fetch`. */
-const FETCH_GLOBAL_RECEIVERS = new Set(["globalThis", "self"]);
-
 /** Global wrapper receivers (`globalThis` / `self` / `window`) whose member is the same ambient global. */
 const GLOBAL_THIS_RECEIVERS = new Set(["globalThis", "self", "window"]);
 
@@ -88,7 +85,7 @@ const nondeterministicCalleeOf = (call: CallExpression): string | undefined => {
     }
 
     // `globalThis.fetch(...)` / `self.fetch(...)` / `window.fetch(...)` — global `fetch`.
-    if (method === "fetch" && FETCH_GLOBAL_RECEIVERS.has(receiverName)) {
+    if (method === "fetch" && GLOBAL_THIS_RECEIVERS.has(receiverName)) {
         return "fetch";
     }
 

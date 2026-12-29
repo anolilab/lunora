@@ -93,6 +93,16 @@ const DiagramExportPanel = ({ containerRef, filenameBase, testIdPrefix }: Diagra
         fireAndForget(handleSvg(), onExportError);
     };
 
+    const onClickJson = (): void => {
+        setExportError(null);
+
+        try {
+            handleJson();
+        } catch (error) {
+            onExportError(error);
+        }
+    };
+
     return (
         <Panel position="top-right">
             <DropdownMenu>
@@ -111,7 +121,7 @@ const DiagramExportPanel = ({ containerRef, filenameBase, testIdPrefix }: Diagra
                     <DropdownMenuItem data-testid={`${testIdPrefix}-export-svg`} disabled={exporting !== null} onClick={onClickSvg}>
                         {t("SVG")}
                     </DropdownMenuItem>
-                    <DropdownMenuItem data-testid={`${testIdPrefix}-export-json`} disabled={exporting !== null} onClick={handleJson}>
+                    <DropdownMenuItem data-testid={`${testIdPrefix}-export-json`} disabled={exporting !== null} onClick={onClickJson}>
                         {t("JSON")}
                     </DropdownMenuItem>
                 </DropdownMenuContent>

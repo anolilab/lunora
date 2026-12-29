@@ -261,6 +261,8 @@ describe("memory and SQL stores agree on the clause matrix", () => {
         { expected: [], name: "starts_with sensitive (case mismatch)", where: [clause("email", "ada", "starts_with")] },
         { expected: ["u1"], name: "starts_with insensitive", where: [{ ...clause("email", "ada", "starts_with"), mode: "insensitive" }] },
         { expected: ["u1", "u2", "u3"], name: "ends_with", where: [clause("email", ".com", "ends_with")] },
+        { expected: ["u1", "u2", "u3"], name: "ends_with empty value", where: [clause("email", "", "ends_with")] },
+        { expected: [], name: "ends_with longer than the cell", where: [clause("email", "xxxxxxxxxxxxxxxxxxxxxxxxxxx@example.com", "ends_with")] },
         { expected: [], name: "ends_with sensitive (case mismatch)", where: [clause("email", ".COM", "ends_with")] },
         { expected: [], name: "contains non-string value", where: [clause("email", 123, "contains")] },
         { expected: ["u1"], name: "eq insensitive", where: [{ ...clause("email", "ada@example.com"), mode: "insensitive" }] },

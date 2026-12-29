@@ -802,17 +802,16 @@ const defineTable = <Shape extends Record<string, Validator>>(inputShape: Shape)
         softDelete(options) {
             const field = options?.field ?? "deletedAt";
 
-            softDelete = { field };
+            if (field === timestampsField) {
+                throw new LunoraError("INTERNAL", `defineTable: .softDelete() and .timestamps() both use "${field}"; give one of them another field`);
+            }
 
             // Auto-add the marker column so the generated `Doc` carries it and the
             // write path validates it. Optional on insert (absent on a live row)
             // and nullable so `restore()` can clear it with `patch({ [field]: null })`;
             // set to `Date.now()` on soft delete. Idempotent — if the user already
             // declared the column, their validator wins.
-            if (field === timestampsField) {
-                throw new LunoraError("INTERNAL", `defineTable: .softDelete() and .timestamps() both use "${field}"; give one of them another field`);
-            }
-
+            softDelete = { field };
             injectColumn(field, v.optional(v.number().nullable()));
 
             return builder;

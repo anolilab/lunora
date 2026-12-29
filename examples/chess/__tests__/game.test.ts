@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ChessState } from "../lunora/chess";
 import { get, makeMove, mine, moves, resign, start } from "../lunora/games";
-import { create, join, listOpen } from "../lunora/lobby";
+import { create, join, leave, listOpen } from "../lunora/lobby";
 import schema from "../lunora/schema";
 
 /** Any coded refusal — the cases below assert WHICH move is refused, not the wording. */
@@ -86,6 +86,18 @@ describe("game lifecycle", () => {
         await white.mutation(start, { lobbyId });
 
         await expect(white.mutation(start, { lobbyId })).rejects.toThrow(ALREADY_CONFLICT_RE);
+    });
+
+    it("keeps a started game's lobby closed when the guest leaves", async () => {
+        expect.assertions(1);
+
+        const lobbyId = await white.mutation(create, { isPrivate: false });
+
+        await black.mutation(join, { lobbyId });
+        await white.mutation(start, { lobbyId });
+        await black.mutation(leave, { lobbyId });
+
+        await expect(white.query(listOpen, {})).resolves.toStrictEqual([]);
     });
 
     it("plays a move, records it, and passes the turn", async () => {

@@ -114,7 +114,7 @@ const collectFromHeadersObject = (headersObject: ObjectLiteralExpression, via: H
                 context.rows.push({
                     scope: context.scope,
                     file: context.relativePath,
-                    headerName: staticHeaderName(property.getNameNode()),
+                    headerName: propertyKeyName(property),
                     line: valueNode.getStartLineNumber(),
                     via,
                 });

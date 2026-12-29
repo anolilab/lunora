@@ -170,7 +170,10 @@ const proxyUpgrade = (request: IncomingMessage, clientSocket: Duplex, head: Buff
 
     // Fail the upgrade fast if the worker isn't accepting yet, rather than hang
     // the client socket until the OS TCP timeout.
-    upstream.setTimeout(UPGRADE_CONNECT_TIMEOUT_MS, () => upstream.destroy());
+    upstream.setTimeout(UPGRADE_CONNECT_TIMEOUT_MS, () => {
+        upstream.destroy();
+        clientSocket.destroy();
+    });
     upstream.on("error", () => clientSocket.destroy());
     clientSocket.on("error", () => upstream.destroy());
 };
@@ -462,6 +465,14 @@ export const startStudioServer = async (options: StudioServerOptions): Promise<S
         });
     });
 
+    let urlHost = host;
+
+    if (host === "0.0.0.0" || host === "::") {
+        urlHost = "localhost";
+    } else if (host.includes(":")) {
+        urlHost = `[${host}]`;
+    }
+
     return {
         close: () =>
             new Promise<void>((resolve) => {
@@ -469,7 +480,7 @@ export const startStudioServer = async (options: StudioServerOptions): Promise<S
                     resolve();
                 });
             }),
-        url: `http://${host === "0.0.0.0" || host === "::" ? "localhost" : host}:${String(options.port)}`,
+        url: `http://${urlHost}:${String(options.port)}`,
     };
 };
 

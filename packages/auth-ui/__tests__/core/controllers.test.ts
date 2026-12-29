@@ -744,6 +744,27 @@ describe("captcha re-arm", () => {
         return { api, expirations, solves, teardowns };
     };
 
+    it("does not reset the provider's default widget when torn down before it rendered", async () => {
+        const api = { render: vi.fn(() => "widget-1"), reset: vi.fn() };
+
+        vi.stubGlobal("hcaptcha", api);
+        vi.spyOn(document.head, "appendChild").mockImplementation(<T extends Node>(node: T): T => node);
+
+        renderCaptcha(document.createElement("div"), { provider: "hcaptcha", siteKey: "site" })();
+
+        expect(api.reset).not.toHaveBeenCalled();
+    });
+
+    it("does not throw from teardown when the provider's reset throws", async () => {
+        const { api, view } = await mountSolvedWidget();
+
+        api.reset.mockImplementation(() => {
+            throw new Error("element gone");
+        });
+
+        expect(view).not.toThrow();
+    });
+
     it("keeps a token solved while another form's request was still pending", async () => {
         const { api, expirations, solves, teardowns } = await mountTwoWidgets();
 

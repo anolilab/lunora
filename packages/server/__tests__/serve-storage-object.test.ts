@@ -432,6 +432,16 @@ describe("serveStorageObject", () => {
         expect(response.headers.get("repr-digest")).toBeNull();
     });
 
+    it("ignores an inverted range (bytes=5-2) and serves the whole object (200)", async () => {
+        expect.assertions(2);
+
+        const { ctx } = ctxWith(BODY);
+        const response = await serveStorageObject(ctx, "k", new Request("https://x/k", { headers: { range: "bytes=5-2" } }), ALLOW);
+
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-range")).toBeNull();
+    });
+
     it("ignores a multi-range request and serves the whole object (200)", async () => {
         expect.assertions(1);
 

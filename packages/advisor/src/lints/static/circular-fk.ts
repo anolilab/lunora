@@ -224,7 +224,7 @@ const circularFk: Lint = {
             return foundCycle;
         };
 
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `capped` is set inside the `record` closure, which TS's control-flow analysis cannot see, so it narrows to its initializer here. The guard is the cycle cap; dropping it removes the bound.
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `capped` is set inside the `emitCurrentCycle` closure, which TS's control-flow analysis cannot see, so it narrows to its initializer here. The guard is the cycle cap; dropping it removes the bound.
         for (let startIndex = 0; startIndex < order.length && !capped; startIndex += 1) {
             // Fresh blocking state per start vertex (the subgraph shrinks each step).
             blocked.clear();

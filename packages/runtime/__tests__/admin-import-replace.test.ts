@@ -113,7 +113,7 @@ const buildCluster = () => {
     } = {};
 
     // `__root__` is the default shard: it holds no `messages`, only the audit log.
-    for (const key of [...SHARD_KEYS, "__root__"]) {
+    for (const key of SHARD_KEYS) {
         const { close, storage } = buildStorage();
 
         runShardMigrations(storage.sql as never, schema);

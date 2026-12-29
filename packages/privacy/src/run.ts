@@ -113,15 +113,19 @@ const filesPrefixOf = (dataset: Dataset, subjectId: string): string | undefined 
 /**
  * Remove a request's files and, for a ready export, mark it expired in the same step, so the status
  * and the files agree. The files go first: a failed delete leaves the export ready, so the next
- * sweep or erasure retries it.
+ * sweep or erasure retries it. Resolves true only when this call moved the export to expired.
  */
-const expireRequestFiles = async (ports: PrivacyPorts, request: RequestRecord): Promise<void> => {
+const expireRequestFiles = async (ports: PrivacyPorts, request: RequestRecord): Promise<boolean> => {
     await deleteRequestFiles(ports.files, request);
 
     // A claim, so when a sweep and an erasure both expire the same export only the one that moves it writes the event.
     if (request.status === "ready" && (await ports.store.claim(request.id, "ready", { status: transition("ready", "expired") }))) {
         await ports.store.addEvent(request.id, ports.now(), "expired");
+
+        return true;
     }
+
+    return false;
 };
 
 /**

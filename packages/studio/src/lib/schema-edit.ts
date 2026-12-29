@@ -51,13 +51,23 @@ const applyEdit = async (edit: AdditiveEdit): Promise<SchemaEditResult> => {
         headers: { "Content-Type": "application/json" },
         method: "POST",
     });
-    const body = (await response.json()) as {
+    // The host's CSRF/origin refusal is a `text/plain` 403, not JSON.
+    const text = await response.text();
+    let body: {
         diagnostics?: ReadonlyArray<string>;
         error?: string;
         message?: string;
         needsMigration?: boolean;
         tables?: ReadonlyArray<SchemaEditTable>;
     };
+
+    try {
+        body = JSON.parse(text) as typeof body;
+    } catch {
+        const detail = text.trim();
+
+        return { kind: "error", message: detail === "" ? `schema edit failed (${String(response.status)})` : detail };
+    }
 
     if (body.needsMigration === true) {
         return { kind: "needs-migration", message: body.message ?? "This edit needs a migration." };

@@ -725,7 +725,7 @@ const runDevLogs = (options: LogsCommandOptions): { code: number } => {
 /**
  * Route a `lunora dev <subcommand>` positional to its lifecycle command.
  * Returns `undefined` when no subcommand was given (→ the caller runs the
- * start path), a `{ code: 1 }` error for an unknown one.
+ * start path), a usage error (`EXIT_CODE.USAGE`) for an unknown one.
  */
 const runLifecycleSubcommand = (parameters: {
     cwd: string;

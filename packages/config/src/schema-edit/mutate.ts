@@ -133,6 +133,11 @@ const isValidatorArgument = (node: Node): boolean => {
                     return false;
                 }
 
+                // A computed key is an arbitrary expression evaluated when the schema loads.
+                if ((property as PropertyAssignment).getNameNode().getKind() === SyntaxKind.ComputedPropertyName) {
+                    return false;
+                }
+
                 const initializer = (property as PropertyAssignment).getInitializer();
 
                 return initializer !== undefined && isValidatorArgument(initializer);

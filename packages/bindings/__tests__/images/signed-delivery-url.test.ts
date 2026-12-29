@@ -203,6 +203,14 @@ describe("buildSignedImageUrl / verifySignedImageUrl", () => {
         await expect(buildSignedImageUrl({ baseUrl: BASE, key: "uploads/avatar.png\n9999999999\n", secret: SECRET })).rejects.toThrow(/control character/);
     });
 
+    it("rejects an empty key and `.`/`..` path segments", async () => {
+        expect.assertions(4);
+
+        await Promise.all(
+            ["", "/", "a/../b", "./a"].map((key) => expect(buildSignedImageUrl({ baseUrl: BASE, key, secret: SECRET })).rejects.toThrow(/path segments/)),
+        );
+    });
+
     it("rejects a key containing a carriage return at sign time", async () => {
         expect.assertions(1);
 

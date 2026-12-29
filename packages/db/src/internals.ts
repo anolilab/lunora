@@ -535,7 +535,7 @@ const toNonRetriable = (error: unknown): NonRetriableError => {
     }
 
     const nonRetriable = new NonRetriableError(error instanceof Error ? error.message : String(error));
-    const { code } = error as { code?: unknown };
+    const code = (error as { code?: unknown } | null | undefined)?.code;
 
     if (typeof code === "string") {
         (nonRetriable as Error & { code?: string }).code = code;
@@ -569,7 +569,7 @@ const runOutboxMutation = async (mutate: () => Promise<unknown>): Promise<void> 
         // the write: the client is re-resolving who is signed in, and the next
         // attempt's identity guard settles it against that answer — dropped for
         // another user, held for nobody, sent for the same one.
-        if ((error as { code?: unknown }).code === "IDENTITY_MISMATCH") {
+        if ((error as { code?: unknown } | null | undefined)?.code === "IDENTITY_MISMATCH") {
             throw error;
         }
 
@@ -581,7 +581,7 @@ const runOutboxMutation = async (mutate: () => Promise<unknown>): Promise<void> 
             throw error;
         }
 
-        if (typeof (error as { code?: unknown }).code === "string") {
+        if (typeof (error as { code?: unknown } | null | undefined)?.code === "string") {
             throw toNonRetriable(error);
         }
 

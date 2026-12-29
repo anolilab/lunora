@@ -28,7 +28,8 @@ const ssrOrigin = (): Plugin => {
     return {
         apply: "serve",
         configResolved(config) {
-            if (process.env.VITE_LUNORA_URL) {
+            // `config.env` holds the `VITE_` variables of `.env` files and `process.env`.
+            if (config.env["VITE_LUNORA_URL"]) {
                 return;
             }
 

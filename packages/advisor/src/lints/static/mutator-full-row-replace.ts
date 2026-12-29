@@ -40,7 +40,7 @@ const mutatorFullRowReplace: Lint = {
 
         return context.mutatorWrites.map((write) =>
             emit(mutatorFullRowReplace, {
-                cacheKey: `mutator_full_row_replace:${write.exportName}:${String(write.line)}`,
+                cacheKey: `mutator_full_row_replace:${write.file}:${write.exportName}:${String(write.line)}`,
                 detail: `Mutator \`${write.exportName}\` (${write.file}:${String(write.line)}) writes with \`ctx.db.replace(...)\`, overwriting the whole row. A concurrent edit to a different column is clobbered — use \`ctx.db.patch("table", id, { field })\` to merge at the column level.`,
                 metadata: { exportName: write.exportName, file: write.file, line: write.line },
             }),

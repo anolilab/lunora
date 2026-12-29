@@ -282,6 +282,62 @@ describe("subscribeToPush / unsubscribeFromPush — registered worker never beco
     });
 });
 
+describe("subscribeToPush — serviceWorkerUrl registration still installing", () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it("subscribes only after the freshly registered worker is activated", async () => {
+        expect.hasAssertions();
+
+        const listeners = new Set<() => void>();
+        const worker = {
+            addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
+            removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
+            state: "installing",
+        };
+        let activeAtSubscribe: unknown = "unset";
+        const registration: { active: unknown; installing: unknown; pushManager: unknown; waiting: null } = {
+            active: null,
+            installing: worker,
+            pushManager: {
+                getSubscription: async () => null,
+                subscribe: async () => {
+                    activeAtSubscribe = registration.active;
+
+                    return fakeSubscription(null, "fresh");
+                },
+            },
+            waiting: null,
+        };
+
+        vi.stubGlobal("navigator", { serviceWorker: { register: async () => registration } });
+        vi.stubGlobal("PushManager", () => {});
+        vi.stubGlobal("Notification", { requestPermission: async () => "granted" });
+
+        const pending = subscribeToPush({ serviceWorkerUrl: "/sw.js", vapidPublicKey: VAPID_PUBLIC_KEY });
+
+        // Macrotask hop: lets every already-resolved await in subscribeToPush run.
+        await new Promise((resolve) => {
+            setTimeout(resolve, 0);
+        });
+
+        expect(activeAtSubscribe).toBe("unset");
+
+        worker.state = "activated";
+        registration.active = worker;
+        registration.installing = null;
+
+        for (const listener of listeners) {
+            listener();
+        }
+
+        await pending;
+
+        expect(activeAtSubscribe).toBe(worker);
+    });
+});
+
 /**
  * The base64url decode helper is private, exercised here through
  * `subscribeToPush`'s key-match reuse path: a subscription minted with key bytes

@@ -53,7 +53,7 @@ const topTen = (scores) =>
 
 /**
  * The board after each send-order prefix: prefix k has the first k writes applied.
- * @returns {string[]} one board per send-order prefix
+ * @returns {Map<string, number>} send-order prefix length by board
  */
 const prefixBoards = () => {
     const scores = new Map(Array.from({ length: writes }, (_, i) => [i, startScore(i)]));

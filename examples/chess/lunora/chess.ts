@@ -581,6 +581,26 @@ export const isValidMove = (state: ChessState, move: ChessMove): boolean =>
         return candidate.promotion === move.promotion;
     });
 
+/** Whether another piece of the mover's type and colour can legally reach the same square. */
+const hasSameTypeRival = (state: ChessState, piece: ChessPiece, move: ChessMove): boolean => {
+    for (let row = 0; row < 8; row += 1) {
+        for (let col = 0; col < 8; col += 1) {
+            const other = state.board[row][col];
+
+            if (
+                other?.type === piece.type &&
+                other.color === piece.color &&
+                (row !== move.from.row || col !== move.from.col) &&
+                getValidMoves(state, row, col).some((candidate) => candidate.to.row === move.to.row && candidate.to.col === move.to.col)
+            ) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+};
+
 /** Algebraic notation for a move. Disambiguation is by file only — enough for a readable move list, short of full SAN. */
 export const getMoveNotation = (state: ChessState, move: ChessMove): string => {
     const piece = state.board[move.from.row][move.from.col];
@@ -600,7 +620,7 @@ export const getMoveNotation = (state: ChessState, move: ChessMove): string => {
 
     let notation = piece.type === "P" ? "" : piece.type;
 
-    if (piece.type !== "P" && piece.type !== "K") {
+    if (piece.type !== "P" && piece.type !== "K" && hasSameTypeRival(state, piece, move)) {
         notation += from[0];
     }
 

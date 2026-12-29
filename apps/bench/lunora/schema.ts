@@ -21,12 +21,6 @@ import { saas } from "./saas/schema";
  * `shard.ts` import this module's default.
  */
 export default defineSchema({
-    /*
-     * One row per organisation with a checkout in flight — see `checkout` in
-     * `lunora/payment/index.ts`. Root-scoped like the payment tables it guards,
-     * and taken inside a mutation, because only a mutation serialises two
-     * concurrent purchases; the provider call itself cannot.
-     */
     /** Organisations whose subscription cancellation after deletion is still owed (see `payment:sweepPendingCancels`). */
     billing_pending: defineTable({
         organizationId: v.string(),
@@ -36,6 +30,12 @@ export default defineSchema({
         .index("byOrganization", ["organizationId"])
         .index("byTried", ["tried"]),
 
+    /*
+     * One row per organisation with a checkout in flight — see `checkout` in
+     * `lunora/payment/index.ts`. Root-scoped like the payment tables it guards,
+     * and taken inside a mutation, because only a mutation serialises two
+     * concurrent purchases; the provider call itself cannot.
+     */
     checkout_holds: defineTable({
         expiresAt: v.number(),
         priceId: v.string(),

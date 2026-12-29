@@ -607,8 +607,8 @@ const toChunks = async function* (body: ReadableStream | ArrayBuffer | ArrayBuff
     throw new LunoraError("VALIDATION_ERROR", "@lunora/platform-node: unsupported R2 put body");
 };
 
-/** Codepoint order, the order R2 lists in. `localeCompare` would interleave case differently. */
-const byCodepoint = (a: string, b: string): number => (a < b ? -1 : Number(a > b));
+/** UTF-8 byte order, which is codepoint order and the order R2 lists in. `<` on strings orders by UTF-16 unit, which puts astral keys before U+E000..U+FFFF. */
+const byCodepoint = (a: string, b: string): number => Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"));
 
 /** The entries of one bucket directory as decoded names, in key order; unrelated and staging names drop out. */
 const readSegments = async (path: string, root: string): Promise<{ isDirectory: boolean; name: string; sortKey: string }[]> => {
@@ -691,11 +691,12 @@ const walkUnder = async (
 
     // Whether a directory (`full` ends in `/`) can hold anything this listing wants.
     const wanted = (full: string): boolean =>
-        (full.startsWith(prefix) || prefix.startsWith(full)) && (delimiter !== undefined || after === undefined || full > after || after.startsWith(full));
+        (full.startsWith(prefix) || prefix.startsWith(full)) &&
+        (delimiter !== undefined || after === undefined || byCodepoint(full, after) > 0 || after.startsWith(full));
 
     // Without a delimiter nothing past the page can change the answer.
     const pageIsFull = (): boolean => delimiter === undefined && keys.length > limit;
-    const wantsKey = (key: string): boolean => key.startsWith(prefix) && keys.length <= limit && (after === undefined || key > after);
+    const wantsKey = (key: string): boolean => key.startsWith(prefix) && keys.length <= limit && (after === undefined || byCodepoint(key, after) > 0);
 
     const walk = async (path: string, relative: string): Promise<void> => {
         for (const segment of await readSegments(path, directory)) {
@@ -1035,7 +1036,7 @@ const createNodeR2Bucket = (options: NodeR2BucketOptions): R2BucketLike => {
             // never appear at all.
             let after = listOptions.cursor;
 
-            if (listOptions.startAfter !== undefined && (after === undefined || listOptions.startAfter > after)) {
+            if (listOptions.startAfter !== undefined && (after === undefined || byCodepoint(listOptions.startAfter, after) > 0)) {
                 after = listOptions.startAfter;
             }
 

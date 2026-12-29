@@ -54,7 +54,7 @@ export const insertTableIntoSchema = (source: string, tableName: string): Insert
         if (property.getKind() === SyntaxKind.PropertyAssignment) {
             const assignment = property as PropertyAssignment;
 
-            if (assignment.getNameNode().getText() === tableName) {
+            if (assignment.getName().replaceAll(/["']/g, "") === tableName) {
                 return { ok: false, reason: "duplicate" };
             }
         }

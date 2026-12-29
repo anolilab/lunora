@@ -30,6 +30,13 @@ describe("resolveDeployDriver", () => {
         expect(() => resolveDeployDriver("aws")).toThrow(/cloudflare/);
     });
 
+    it("rejects inherited Object.prototype keys as targets", () => {
+        expect.assertions(2);
+
+        expect(() => resolveDeployDriver("constructor")).toThrow(/unknown deploy target "constructor"/);
+        expect(() => resolveDeployDriver("toString")).toThrow(/unknown deploy target "toString"/);
+    });
+
     it("lists the registered target ids", () => {
         expect.assertions(1);
 

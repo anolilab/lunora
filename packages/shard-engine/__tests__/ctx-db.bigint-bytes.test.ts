@@ -556,7 +556,7 @@ describe("ctx-db bigint/bytes doc-blob round-trip", () => {
             expect((keyError as Error).message).toContain("aggregateIndex");
         });
 
-        it("still reduces an undeclared column that holds plain numbers", async () => {
+        it("keeps count() working on a column it refuses to reduce", async () => {
             expect.assertions(1);
 
             // The refusal is per-column, not per-value — an `any` column is

@@ -438,8 +438,8 @@ class LunoraAuthDO {
             return Response.json({ error: "invalid body" }, { status: 400 });
         }
 
-        // An empty body parses to `undefined`/`null` — treat that as "no options",
-        // matching the reader's own default, rather than rejecting it.
+        // A JSON `null` body means "no options", matching the reader's own default.
+        // A truly empty body is not JSON and is rejected above.
         const parsed = parseReadAuditOptions(parsedBody ?? {});
 
         if ("error" in parsed) {

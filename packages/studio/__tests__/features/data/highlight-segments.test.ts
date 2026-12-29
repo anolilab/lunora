@@ -34,6 +34,20 @@ describe("highlightSegments", () => {
         expect(roundTrip("", "x")).toBe("");
     });
 
+    it("keeps offsets right when lowercasing changes the text length", () => {
+        expect.assertions(2);
+
+        // `İ` lowercases to two code units, which shifts every later index.
+        expect(matched("İstanbul", "stan")).toStrictEqual(["stan"]);
+        expect(roundTrip("İstanbul", "stan")).toBe("İstanbul");
+    });
+
+    it("treats regex metacharacters in the needle literally", () => {
+        expect.assertions(1);
+
+        expect(matched("a.b axb", "a.b")).toStrictEqual(["a.b"]);
+    });
+
     it("returns the whole text as one unmatched run for an empty needle", () => {
         expect.assertions(2);
 

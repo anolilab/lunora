@@ -86,7 +86,7 @@ const promptSelect = async <T extends string>(message: string, options: Readonly
 
     const choice = Number.parseInt(trimmed, 10);
 
-    if (Number.isInteger(choice) && choice >= 1 && choice <= options.length) {
+    if (String(choice) === trimmed && choice >= 1 && choice <= options.length) {
         return options[choice - 1]?.value;
     }
 

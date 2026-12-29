@@ -501,6 +501,64 @@ describe("mockLunora — lifecycle", () => {
         expect(batched.status).toBe(200);
     });
 
+    it("answers a replayed batch with one result slot per call", async () => {
+        expect.assertions(2);
+
+        const fake = createFakePage();
+
+        await mockLunora(fake.page, {
+            functions: {
+                "nodes:byId": (args: Record<string, unknown>) => {
+                    return { got: args["id"] };
+                },
+            },
+        });
+
+        const batched = await fake.rpc(
+            {
+                calls: [
+                    { args: { id: "a" }, functionPath: "nodes:byId", id: 0, mutationId: "m1" },
+                    { args: { id: "b" }, functionPath: "nodes:byId", id: 1, mutationId: "m2" },
+                ],
+            },
+            {},
+            { path: "/_lunora/rpc-batch" },
+        );
+
+        expect(batched.status).toBe(200);
+        expect(batched.body["results"]).toStrictEqual([
+            { body: { commitCursor: expect.anything(), lastMutationId: 0, result: { got: "a" } }, id: 0 },
+            { body: { commitCursor: expect.anything(), lastMutationId: 0, result: { got: "b" } }, id: 1 },
+        ]);
+    });
+
+    it("fails queued writes in a batch while failWrites is on", async () => {
+        expect.assertions(1);
+
+        const fake = createFakePage();
+        const lunora = await mockLunora(fake.page);
+
+        lunora.failWrites("RATE_LIMITED");
+
+        const batched = await fake.rpc({ calls: [{ functionPath: "nodes:add", id: 0, mutationId: "m1" }] }, {}, { path: "/_lunora/rpc-batch" });
+
+        expect(batched.body["results"]).toStrictEqual([{ body: { error: { code: "RATE_LIMITED", message: expect.any(String) } }, id: 0 }]);
+    });
+
+    it("passes the subscribed args to a function answer", async () => {
+        expect.assertions(1);
+
+        const fake = createFakePage();
+
+        await mockLunora(fake.page, { functions: { "nodes:byId": (args: Record<string, unknown>) => [{ id: args["id"] }] } });
+
+        const socket = fake.openSocket();
+
+        socket.send({ id: "q1", query: { args: { id: "n7" }, functionPath: "nodes:byId" }, type: "subscribe" });
+
+        expect(socket.frames.find((frame) => frame["type"] === "data")?.["data"]).toStrictEqual([{ id: "n7" }]);
+    });
+
     it("answers a malformed body with a 400 instead of leaving the request hanging", async () => {
         expect.assertions(2);
 

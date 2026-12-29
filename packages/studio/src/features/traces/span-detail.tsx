@@ -90,8 +90,8 @@ const SpanDetail = ({ span }: SpanDetailProps): ReactElement => {
                 <div className="mt-2" data-testid="tr-detail-events">
                     <p className="mb-1 text-muted-foreground">{t("Events")}</p>
                     <ul className="flex flex-col gap-1">
-                        {events.map((event) => (
-                            <li className="flex gap-2" key={`${event.name}:${String(event.ts)}`}>
+                        {events.map((event, index) => (
+                            <li className="flex gap-2" key={`${event.name}:${String(event.ts)}:${String(index)}`}>
                                 <span className="shrink-0 tabular-nums text-muted-foreground">{formatTimestamp(event.ts)}</span>
                                 <Badge variant="secondary">{event.name}</Badge>
                                 <span className="min-w-0 break-all text-muted-foreground">

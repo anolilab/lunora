@@ -1,11 +1,11 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { DiagnosticCategory, Project, SyntaxKind } from "ts-morph";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { dialectFromUrl, loadDriver } from "../src/commands/introspect/connect";
+import { connect, dialectFromUrl, loadDriver } from "../src/commands/introspect/connect";
 import { emitIntrospection, identifierFor, indexedColumns } from "../src/commands/introspect/emit";
 import { runIntrospectCommand } from "../src/commands/introspect/handler";
 import { planMerge } from "../src/commands/introspect/merge";
@@ -622,7 +622,7 @@ describe("readDatabase", () => {
             return [{ column_name: "id", table_name: "users" }];
         }
 
-        if (sql.includes("FOREIGN KEY")) {
+        if (sql.includes("contype = 'f'")) {
             return [{ column_name: "author_id", foreign_column: "id", foreign_table: "users", table_name: "posts" }];
         }
 
@@ -643,6 +643,27 @@ describe("readDatabase", () => {
         expect(result.tables.find((table) => table.name === "posts")?.columns[0]?.references).toEqual({ column: "id", table: "users" });
         // A composite index keeps its column order.
         expect(result.tables.find((table) => table.name === "posts")?.indexes).toEqual([{ columns: ["a", "b"], name: "posts_ab", unique: false }]);
+    });
+
+    it("reads Postgres foreign keys from pg_constraint so same-named keys on two tables cannot cross-match", async () => {
+        expect.assertions(2);
+
+        const seen: string[] = [];
+
+        await readDatabase(
+            async (sql) => {
+                seen.push(sql);
+
+                return [];
+            },
+            "postgres",
+            "public",
+        );
+
+        const foreignKeys = seen.find((sql) => sql.includes("contype = 'f'")) ?? "";
+
+        expect(foreignKeys).toContain("pg_constraint");
+        expect(foreignKeys).not.toContain("constraint_name");
     });
 
     it("never issues a write — every query is a read against information_schema/pg_catalog", async () => {
@@ -678,6 +699,32 @@ describe("dialectFromUrl", () => {
         expect.assertions(1);
 
         expect(() => dialectFromUrl("mongodb://localhost/shop")).toThrow(/Unrecognised database URL scheme/);
+    });
+});
+
+describe("connect (mysql)", () => {
+    let projectRoot: string;
+
+    afterEach(() => {
+        rmSync(projectRoot, { force: true, recursive: true });
+    });
+
+    it("refuses a URL naming no database before opening a socket", async () => {
+        expect.assertions(2);
+
+        projectRoot = mkdtempSync(join(tmpdir(), "lunora-introspect-mysql-"));
+        mkdirSync(join(projectRoot, "node_modules", "mysql2"), { recursive: true });
+        writeFileSync(join(projectRoot, "node_modules", "mysql2", "package.json"), JSON.stringify({ main: "index.js", name: "mysql2" }), "utf8");
+        writeFileSync(
+            join(projectRoot, "node_modules", "mysql2", "promise.js"),
+            "globalThis.mysqlOpened = 0; module.exports = { createConnection: async () => { globalThis.mysqlOpened += 1; return { end: async () => {} }; } };",
+            "utf8",
+        );
+        writeFileSync(join(projectRoot, "node_modules", "mysql2", "index.js"), "", "utf8");
+
+        await expect(connect("mysql://localhost", "mysql", undefined, projectRoot)).rejects.toThrow("must name a database");
+
+        expect((globalThis as { mysqlOpened?: number }).mysqlOpened ?? 0).toBe(0);
     });
 });
 

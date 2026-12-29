@@ -154,13 +154,15 @@ describe("createSqlCtxDb — a NUL in a trusted-import row id", () => {
         expect(writes()).toHaveLength(0);
     });
 
-    it("keeps refusing a NUL-bearing id when the import is not trusted, which mints a fresh id instead", async () => {
-        expect.assertions(1);
+    it("ignores a NUL-bearing _id when the import is not trusted, and mints a fresh id", async () => {
+        expect.assertions(3);
 
         const { db, writes } = open("sqlite");
 
-        await db.insert("docs", { clean: "c", code: "ok", label: "l", _id: `a${NUL}b` });
+        const id = await db.insert("docs", { clean: "c", code: "ok", label: "l", _id: `a${NUL}b` });
 
         expect(writes()).toHaveLength(1);
+        expect(id).not.toContain(NUL);
+        expect(id).not.toBe(`a${NUL}b`);
     });
 });

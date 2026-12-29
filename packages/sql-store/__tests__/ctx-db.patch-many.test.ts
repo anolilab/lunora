@@ -96,6 +96,12 @@ const bodies = (database: Harness["database"]): unknown[] => rowsOf(database, `S
 const updateRecords = (database: Harness["database"]): unknown[] =>
     rowsOf(database, `SELECT "id" FROM "${CDC_LOG_TABLE}" WHERE "op" = 'update' ORDER BY "seq"`).map((row) => row["id"]);
 
+const changeLogRows = (database: Harness["database"]): unknown[] => {
+    const table = rowsOf(database, `SELECT "name" FROM sqlite_master WHERE "type" = 'table' AND "name" = '${CDC_LOG_TABLE}'`);
+
+    return table.length === 0 ? [] : rowsOf(database, `SELECT "id" FROM "${CDC_LOG_TABLE}"`);
+};
+
 /** The rows and the change log, to compare a batched call with the per-row reference. */
 const snapshot = (database: Harness["database"]): Record<string, unknown> => {
     return {
@@ -160,7 +166,7 @@ describe("createSqlCtxDb patchMany", () => {
             perRowReads: 0,
         });
         expect(bodies(harness.database)).toStrictEqual(edits(ids).map((entry) => entry.patch["body"]));
-        expect(cdc ? updateRecords(harness.database) : []).toStrictEqual(cdc ? ids : []);
+        expect(cdc ? updateRecords(harness.database) : changeLogRows(harness.database)).toStrictEqual(cdc ? ids : []);
     });
 
     it("writes the same rows and records as patch per row", async () => {

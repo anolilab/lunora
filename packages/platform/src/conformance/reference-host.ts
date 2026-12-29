@@ -1013,7 +1013,8 @@ const createReferenceHost = (): ReferenceHost => {
             (runtimeSockets.get(handleIds.get(handle) ?? "")?.received ?? []).filter((frame): frame is string => typeof frame === "string"),
         restoreSocket: (id: string, attachment: unknown) => {
             const socketState: ReferenceSocket = {
-                attachment,
+                // The argument only covers an id that was never durably tracked.
+                attachment: durableAttachments.has(id) ? durableAttachments.get(id) : attachment,
                 bufferedAmount: 0,
                 closed: false,
                 handle: null as unknown as SocketHandle,

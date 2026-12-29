@@ -20,6 +20,7 @@ export type {
     InboundDispatchContext,
     InboundEmailHandler,
     InboundEmailHandlerOptions,
+    InboundRetain,
     InboundVerify,
     RpcEnvelope,
 } from "./handler";

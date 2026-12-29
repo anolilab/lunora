@@ -230,7 +230,7 @@ class OneTapComponent {
     `,
 })
 class OrganizationLogoCardComponent implements OnInit {
-    protected readonly pickerId = nextId("lunora-auth-picker-");
+    protected readonly pickerId = nextId("lunora-auth-logo-picker-");
 
     /** Defaults to the user's active organization. */
     readonly organizationId = input<string>();

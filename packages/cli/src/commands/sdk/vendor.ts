@@ -23,6 +23,7 @@ import { join, relative, sep } from "node:path";
 import type { SdkTarget } from "@lunora/codegen";
 import { LunoraError } from "@lunora/errors";
 
+import { compareCodeUnits } from "../../../../../shared/compare-code-units";
 import { resolveCliVersion } from "../../util/cli-manifest";
 import type { Logger } from "../../util/logger";
 import { assertNoSymlinkInside } from "../../util/no-follow-write";
@@ -57,7 +58,7 @@ const isTestFile = (name: string): boolean => name.startsWith("test_") || TEST_S
 const walk = (directory: string, prefix = ""): string[] =>
     readdirSync(directory)
         .filter((entry) => !isTestFile(entry))
-        .toSorted((a, b) => a.localeCompare(b))
+        .toSorted(compareCodeUnits)
         .flatMap((entry) => {
             const absolute = join(directory, entry);
             const relativePath = prefix.length > 0 ? `${prefix}/${entry}` : entry;
@@ -172,7 +173,7 @@ const copyEntries = (sourceRoot: string, outputDirectory: string, vendor: SdkTar
         });
     }
 
-    return files.toSorted((a, b) => a.localeCompare(b));
+    return files.toSorted(compareCodeUnits);
 };
 
 /**

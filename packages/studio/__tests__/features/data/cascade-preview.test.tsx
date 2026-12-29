@@ -377,6 +377,35 @@ describe("cascadePreviewDialog", () => {
         expect(screen.getByTestId("cascade-blocker-warning")).toBeDefined();
     });
 
+    it("keeps the warning when a restrict relation below the first level could not be counted", async () => {
+        expect.assertions(1);
+
+        const schema: AdvisorSchema = {
+            tables: [
+                ...CASCADE_SCHEMA.tables.filter((entry) => entry.name !== "replies"),
+                {
+                    fields: ["commentId"],
+                    indexes: [],
+                    name: "votes",
+                    relations: [{ field: "commentId", kind: "one", name: "comment", onDelete: "restrict", references: "comments", table: "comments" }],
+                },
+            ],
+        };
+        const readPage = vi.fn<ReadPage>(async (table: string) => {
+            if (table === "votes") {
+                throw new Error("shard unavailable");
+            }
+
+            return pageOf(1);
+        });
+
+        renderDialog({ readPage, schema, table: "posts" });
+
+        await waitForLoaded();
+
+        expect(screen.getByTestId("cascade-blocker-warning")).toBeDefined();
+    });
+
     it("calls onClose when cancel is clicked", async () => {
         expect.assertions(1);
 

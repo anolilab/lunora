@@ -27,6 +27,7 @@
 import type { SqlExec } from "@lunora/shard-engine";
 
 import { fnv1aHex } from "../../../shared/fnv1a";
+import { pruneOncePerWindow } from "./prune-marker";
 import { runSql } from "./run-sql";
 
 /** Reserved table name. Auto-hidden from the data browser by the `__lunora` prefix. */
@@ -176,19 +177,6 @@ const ensureQueryMetricsTable = (sql: SqlExec): void => {
     ensuredMetricsHandles.add(sql);
 };
 
-/**
- * The bucket most recently pruned PER SHARD, so the prune runs once per window
- * instead of once per statement.
- *
- * Keyed by the storage handle rather than a module-level scalar: workerd hosts
- * several Durable Object instances of the same class in one isolate, so a shared
- * scalar lets a busy shard claim the window and every other shard on that
- * isolate skip its prune entirely — the retention bound would then not hold,
- * which is the one thing this marker exists to guarantee. A `WeakMap` means an
- * evicted DO's entry is collected with it.
- */
-const lastPrunedBucket = new WeakMap<object, number>();
-
 /** Floor a timestamp to its bucket start. */
 const bucketFloor = (at: number): number => Math.floor(at / QUERY_BUCKET_MS) * QUERY_BUCKET_MS;
 
@@ -311,10 +299,9 @@ const recordQueryBucket = (
         // row bound did not actually hold.
         const bucket = bucketFloor(now);
 
-        if (lastPrunedBucket.get(sql) !== bucket) {
-            lastPrunedBucket.set(sql, bucket);
+        pruneOncePerWindow(sql, bucket, "query-buckets", () => {
             pruneQueryBuckets(sql, now);
-        }
+        });
     } catch {
         // A missing/unmigrated bucket table degrades the time series, not the
         // lifetime leaderboard.

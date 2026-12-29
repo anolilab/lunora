@@ -404,9 +404,12 @@ const renderCaptcha = (element: Element, options: RenderCaptchaOptions): (() => 
             setCaptchaToken(undefined);
         }
 
-        const api = (globalThis as unknown as Record<string, CaptchaGlobal | undefined>)[provider.global];
-
-        api?.reset?.(widgetId);
+        // Never rendered means no widget of ours to reset: `reset(undefined)` would hit the provider's default one.
+        try {
+            widget?.api.reset?.(widget.id);
+        } catch {
+            // Unmount must not throw because the provider's script was blocked or its element is gone.
+        }
     };
 };
 

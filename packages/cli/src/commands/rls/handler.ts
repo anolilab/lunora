@@ -1,7 +1,7 @@
 import { decodeWire, encodeWire, isPlainObject } from "@lunora/wire";
 
 import { displaySafe, displaySafeJson } from "../../../../../shared/display-safe";
-import { resolveAdminBearer } from "../../util/admin-token";
+import { resolveAdminCredential } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
@@ -200,10 +200,14 @@ const runRlsCommand = async (options: RlsCommandOptions): Promise<RlsCommandResu
         return { code: EXIT_CODE.USAGE, error: "could not resolve a usable worker URL" };
     }
 
-    const { token } = resolveAdminBearer({ cwd: options.cwd ?? process.cwd(), token: options.token, url: baseUrl });
+    const { token } = await resolveAdminCredential({ cwd: options.cwd ?? process.cwd(), token: options.token, url: baseUrl });
 
     if (!token) {
-        return rlsFailure(logger, "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only)", EXIT_CODE.AUTH);
+        return rlsFailure(
+            logger,
+            "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only); behind Cloudflare Access, `lunora access login <url> --client-id <id>`",
+            EXIT_CODE.AUTH,
+        );
     }
 
     const args = {

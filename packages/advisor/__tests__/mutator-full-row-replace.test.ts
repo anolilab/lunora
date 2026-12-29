@@ -37,12 +37,23 @@ describe("mutator_full_row_replace", () => {
 
         expect(findings).toHaveLength(1);
         expect(findings[0]).toMatchObject({
-            cacheKey: "mutator_full_row_replace:renameChannel:21",
+            cacheKey: "mutator_full_row_replace:lunora/mutators.ts:renameChannel:21",
             level: "WARN",
             metadata: { exportName: "renameChannel", file: "lunora/mutators.ts", line: 21 },
             name: "mutator_full_row_replace",
         });
         expect(findings[0]?.detail).toContain("ctx.db.patch");
+    });
+
+    it("keys the same export and line in two files apart", () => {
+        expect.assertions(1);
+
+        const findings = mutatorFullRowReplace.run({
+            schema: schema(),
+            mutatorWrites: [write({ file: "lunora/a.ts" }), write({ file: "lunora/b.ts" })],
+        });
+
+        expect(new Set(findings.map((finding) => finding.cacheKey)).size).toBe(2);
     });
 
     it("flags each replace independently, including two in the same mutator", () => {
@@ -55,9 +66,9 @@ describe("mutator_full_row_replace", () => {
 
         expect(findings).toHaveLength(3);
         expect(findings.map((finding) => finding.cacheKey)).toStrictEqual([
-            "mutator_full_row_replace:renameChannel:21",
-            "mutator_full_row_replace:renameChannel:33",
-            "mutator_full_row_replace:archiveChannel:48",
+            "mutator_full_row_replace:lunora/mutators.ts:renameChannel:21",
+            "mutator_full_row_replace:lunora/mutators.ts:renameChannel:33",
+            "mutator_full_row_replace:lunora/mutators.ts:archiveChannel:48",
         ]);
     });
 });

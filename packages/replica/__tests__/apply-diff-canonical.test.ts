@@ -89,6 +89,26 @@ const randomValue = (depth: number): unknown => {
     return record;
 };
 
+/** Rebuild `value` with every object's keys sorted, at every depth. */
+const withSortedKeys = (value: unknown): unknown => {
+    if (Array.isArray(value)) {
+        return value.map((item) => withSortedKeys(item));
+    }
+
+    if (value !== null && typeof value === "object") {
+        const record = value as Record<string, unknown>;
+        const result: Record<string, unknown> = {};
+
+        for (const key of Object.keys(record).toSorted()) {
+            result[key] = withSortedKeys(record[key]);
+        }
+
+        return result;
+    }
+
+    return value;
+};
+
 /** Rebuild `value` with every object's keys reversed, at every depth. */
 const withReversedKeys = (value: unknown): unknown => {
     if (Array.isArray(value)) {
@@ -134,7 +154,7 @@ describe("derived id determinism", () => {
             const isPlainObject = typeof value === "object" && value !== null && !Array.isArray(value);
             const payload = isPlainObject ? (value as Record<string, unknown>) : { wrapped: value };
             // Canonical form, so two payloads differing only in key order count as one.
-            const encoding = JSON.stringify(payload, Object.keys(payload).sort());
+            const encoding = JSON.stringify(withSortedKeys(payload));
             const id = derived(payload);
 
             // Record the first encoding seen for each id; a genuine collision

@@ -5,9 +5,14 @@
     only way to get it back.
 -->
 <script lang="ts">
-    let { label = "or" }: { label?: string } = $props();
+    import { useAuthUI } from "./context";
+
+    let { label }: { label?: string } = $props();
+
+    const t = useAuthUI().localization;
+    const text = $derived(label ?? t.or);
 </script>
 
-<div aria-label={label} class="lunora-auth-divider" role="separator">
-    <span class="lunora-auth-divider__label">{label}</span>
+<div aria-label={text} class="lunora-auth-divider" role="separator">
+    <span class="lunora-auth-divider__label">{text}</span>
 </div>

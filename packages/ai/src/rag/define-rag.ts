@@ -651,9 +651,9 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
                 return;
             }
 
-            dimensionsChecked = true;
-
             if (maxDimensions === false || dimensions <= maxDimensions) {
+                dimensionsChecked = true;
+
                 return;
             }
 

@@ -30,7 +30,7 @@ const flush = async (): Promise<void> => {
 
 describe("createPasskeysController", () => {
     it("lists passkeys, then adds / renames / removes and refetches", async () => {
-        expect.assertions(5);
+        expect.assertions(6);
 
         const client = stubClient();
         const controller = createPasskeysController(makeContext(client));
@@ -39,7 +39,7 @@ describe("createPasskeysController", () => {
 
         expect(controller.getState().items).toStrictEqual([{ id: "pk-1", name: "MacBook" }]);
 
-        await controller.actions.add("  Work laptop  ");
+        await expect(controller.actions.add("  Work laptop  ")).resolves.toBe(true);
 
         expect(client.passkey.addPasskey).toHaveBeenCalledWith({ name: "Work laptop" });
 
@@ -66,7 +66,7 @@ describe("createPasskeysController", () => {
     });
 
     it("treats a dismissed WebAuthn prompt as a cancellation, not an error", async () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const client = stubClient({
             passkey: {
@@ -78,14 +78,15 @@ describe("createPasskeysController", () => {
         });
         const controller = createPasskeysController(makeContext(client), { autoLoad: false });
 
-        await controller.actions.add("Phone");
+        const added = await controller.actions.add("Phone");
 
         expect(controller.getState().error).toBeUndefined();
         expect(controller.getState().status).not.toBe("error");
+        expect(added).toBe(false);
     });
 
     it("surfaces a failed add on the resource error", async () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         const client = stubClient({
             passkey: {
@@ -97,9 +98,10 @@ describe("createPasskeysController", () => {
         });
         const controller = createPasskeysController(makeContext(client), { autoLoad: false });
 
-        await controller.actions.add("Phone");
+        const added = await controller.actions.add("Phone");
 
         expect(controller.getState().error).toBe("not allowed");
+        expect(added).toBe(false);
     });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { validateImportRow } from "../src/admin-export-import";
+import { parseImportShardArgs, validateImportRow } from "../src/admin-export-import";
 import type { SchemaLike } from "../src/ctx-db";
 
 /**
@@ -33,5 +33,35 @@ describe("shard admin import — undeclared fields", () => {
         expect(validateImportRow(schema, "events", { _id: "e1", kind: "a", [key]: "surprise" })).toBe(
             `unexpected field "${key}": not declared in table "events"`,
         );
+    });
+});
+
+describe("shard admin import — system fields", () => {
+    it.each([
+        [{ _id: 123, kind: "a" }, 'field "_id": must be a non-empty string'],
+        [{ _id: "", kind: "a" }, 'field "_id": must be a non-empty string'],
+        [{ _creationTime: "yesterday", kind: "a" }, 'field "_creationTime": must be a finite number'],
+        [{ _creationTime: Number.NaN, kind: "a" }, 'field "_creationTime": must be a finite number'],
+    ])("refuses a malformed system field %#", (row, message) => {
+        expect.assertions(1);
+
+        expect(validateImportRow(schema, "events", row)).toBe(message);
+    });
+
+    it("accepts well-formed system fields", () => {
+        expect.assertions(1);
+
+        expect(validateImportRow(schema, "events", { _creationTime: 1, _id: "e1", kind: "a" })).toBeUndefined();
+    });
+});
+
+describe("shard admin import — non-object rows", () => {
+    it("keeps an envelope for a non-object entry so later rows keep their line", () => {
+        expect.assertions(2);
+
+        const { rows } = parseImportShardArgs({ rows: [{ doc: { kind: "a" }, table: "events" }, null, "bad"] });
+
+        expect(rows).toHaveLength(3);
+        expect(rows[1]).toStrictEqual({ doc: {}, table: "" });
     });
 });

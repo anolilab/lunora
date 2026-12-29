@@ -293,10 +293,12 @@ class PasskeysCardComponent {
     protected passkeyLabel = passkeyLabel;
 
     protected add(): void {
-        void this.actions.add(this.name()).then(() => {
-            this.name.set("");
+        void this.actions.add(this.name()).then((ok) => {
+            if (ok) {
+                this.name.set("");
+            }
 
-            return true;
+            return ok;
         });
     }
 

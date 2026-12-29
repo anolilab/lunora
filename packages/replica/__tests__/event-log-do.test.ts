@@ -432,12 +432,13 @@ describe(EventLogDO, () => {
     });
 
     it("rejects append with empty events array", async () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         const do_ = createDO();
         const res = await doFetch(do_, "POST", "/append", { batchId: nextBatchId(), events: [] });
 
         expect(res.status).toBe(400);
+        await expect(res.text()).resolves.toContain("non-empty array");
     });
 
     it("rejects append with missing events field", async () => {

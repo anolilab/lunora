@@ -24,11 +24,25 @@ describe("authDivider", () => {
         // A `separator` role makes its subtree presentational: the visible "or"
         // never reaches the accessibility tree, so the only way a screen reader
         // hears it is as the separator's own name.
-        const { container } = render(<AuthDivider />);
+        const { container } = renderWith(<AuthDivider />);
         const separator = container.querySelector('[role="separator"]');
 
         expect(separator?.getAttribute("aria-label")).toBe("or");
         expect(separator?.textContent).toBe("or");
+    });
+
+    it("takes its label from the provider's locale", () => {
+        expect.assertions(2);
+
+        const { container } = render(
+            <AuthUIProvider authClient={stubClient()} discover={false} locale="de" nav={{ navigate: vi.fn(), replace: vi.fn() }}>
+                <AuthDivider />
+            </AuthUIProvider>,
+        );
+        const separator = container.querySelector('[role="separator"]');
+
+        expect(separator?.getAttribute("aria-label")).toBe("oder");
+        expect(separator?.textContent).toBe("oder");
     });
 });
 

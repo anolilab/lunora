@@ -166,6 +166,17 @@ describe("a custom store's capabilities replace Vectorize's", () => {
         await expect(docs({}).index({ id: "a", text: "hello" })).rejects.toThrow(/produces 768-dimension vectors, over the 512-dimension ceiling/u);
     });
 
+    it("keeps refusing an oversized embedding on every call of the same bound context", async () => {
+        expect.assertions(2);
+
+        const { store } = fakeStore({ ...UNLIMITED, maxDimensions: 512 });
+        const docs = defineRag({ allowSharedNamespace: true, embeddingModel: modelOfWidth(768), index: "docs", store: () => store });
+        const bound = docs({});
+
+        await expect(bound.index({ id: "a", text: "hello" })).rejects.toThrow(/512-dimension ceiling/u);
+        await expect(bound.index({ id: "b", text: "hello" })).rejects.toThrow(/512-dimension ceiling/u);
+    });
+
     it("lets an explicit maxEmbeddingDimensions override the store", async () => {
         expect.assertions(1);
 

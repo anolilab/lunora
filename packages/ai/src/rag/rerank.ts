@@ -50,9 +50,15 @@ interface BatchRerankerOptions {
 const applyScores = (chunks: ReadonlyArray<RetrievedChunk>, scores: ReadonlyArray<number>, minScore: number | undefined): ReadonlyArray<RetrievedChunk> =>
     chunks
         .map((chunk, index) => {
-            return { chunk, score: scores[index] as number };
+            const score = scores[index];
+
+            if (typeof score !== "number" || !Number.isFinite(score)) {
+                throw new TypeError(`@lunora/ai/rag: reranker returned a non-finite score (${String(score)}) for passage ${String(index)}`);
+            }
+
+            return { chunk, score };
         })
-        .filter((entry) => Number.isFinite(entry.score) && (minScore === undefined || entry.score >= minScore))
+        .filter((entry) => minScore === undefined || entry.score >= minScore)
         .toSorted((a, b) => b.score - a.score)
         // The reranker's score replaces the retrieval score: it is the one that
         // decided this ordering, so leaving the old cosine/RRF value in place

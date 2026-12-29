@@ -15,17 +15,17 @@ let ready: Promise<ReturnType<typeof buildAuth>> | undefined;
  * all wait on the same migration. A failed migration clears the promise, so the next request retries.
  */
 export const authFor = (env: AuthEnv): Promise<ReturnType<typeof buildAuth>> => {
+    // A synchronous throw from buildMigrationAuth would reject before `ready` is assigned, so the reset
+    // has to hang off the promise, not run inside the async body.
     ready ??= (async () => {
-        try {
-            await ensureMigrated(buildMigrationAuth(env));
+        await ensureMigrated(buildMigrationAuth(env));
 
-            return buildAuth(env);
-        } catch (error) {
-            ready = undefined;
+        return buildAuth(env);
+    })().catch((error: unknown) => {
+        ready = undefined;
 
-            throw error;
-        }
-    })();
+        throw error;
+    });
 
     return ready;
 };

@@ -136,4 +136,40 @@ describe("useSqlSchema — what counts as a column", () => {
 
         expect(result.current.schema).toStrictEqual(expected);
     });
+
+    it("ignores a column probe that answers after a shard switch", async () => {
+        expect.assertions(1);
+
+        const release: ((page: unknown) => void)[] = [];
+        const client = createMockClient({
+            query: async (reference): Promise<unknown> => {
+                if (reference.includes("listTables")) {
+                    return [{ name: "posts", rowCount: 1 }];
+                }
+
+                return new Promise((resolve) => {
+                    release.push(resolve);
+                });
+            },
+        });
+        const wrap = ({ children }: { readonly children: ReactNode }): ReactElement => <LunoraProvider client={client.asClient}>{children}</LunoraProvider>;
+        const { rerender, result } = renderHook(({ shard }: { shard: string }) => useSqlSchema(shard), {
+            initialProps: { shard: "a" },
+            wrapper: wrap,
+        });
+
+        await flush();
+        act(() => {
+            result.current.probe("posts");
+        });
+        rerender({ shard: "b" });
+        await flush();
+
+        await act(async () => {
+            release[0]?.({ columns: ["id"], rows: [], sqlColumns: ["id"] });
+        });
+        await flush();
+
+        expect(result.current.schema.columns).toStrictEqual({});
+    });
 });

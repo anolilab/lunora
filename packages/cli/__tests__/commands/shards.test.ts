@@ -163,6 +163,21 @@ describe("lunora shards prune", () => {
         expect(lines).toContain(`error could not check k${HOSTILE_BODY_INERT} (t${HOSTILE_BODY_INERT}) — kept: ${HOSTILE_BODY_INERT}`);
     });
 
+    it.each(["{}", "null", '{"failed":[],"kept":[]}'])("fails cleanly when a 200 body is not a prune result (%s)", async (body) => {
+        expect.assertions(2);
+
+        const result = await runShardsCommand({
+            fetchImpl: rawBodyFetch(200, body),
+            logger: capturingLogger().logger,
+            subcommand: "prune",
+            token: "t",
+            url: "http://localhost:8787",
+        });
+
+        expect(result.code).toBe(1);
+        expect(result.error).toContain("unexpected body");
+    });
+
     it("strips terminal control sequences from a non-JSON success body", async () => {
         expect.assertions(2);
 

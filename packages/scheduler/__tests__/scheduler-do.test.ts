@@ -1788,7 +1788,7 @@ describe("schedulerDO — per-record drain isolation (storage throw)", () => {
 
             // The retry that revived the job wrote a row for pool `a`; a new schedule then rewrote the header into pool `b`.
             state.storageMap.set("id:moved", record);
-            state.storageMap.set(`t:${String(record.scheduledFor).padStart(16, "0")}:moved`, "moved");
+            state.storageMap.set(`t:${String(record.scheduledFor).padStart(15, "0")}:moved`, "moved");
             state.storageMap.set("pq:0061:moved", "moved");
             state.storageMap.set("pq:0062:moved", "moved");
 

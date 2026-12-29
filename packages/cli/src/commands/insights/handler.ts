@@ -1,5 +1,5 @@
 import { displaySafe } from "../../../../../shared/display-safe";
-import { resolveAdminBearer } from "../../util/admin-token";
+import { resolveAdminCredential } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
@@ -205,7 +205,7 @@ const resolveLimit = (raw: number | undefined): number => {
 /**
  * `lunora insights` core: read the live worker's per-function metrics over the
  * `__lunora_admin__:getFunctionStats` admin RPC (bearer-gated, resolved by
- * `resolveAdminBearer`), then print the {@link buildInsightsReport} report as
+ * `resolveAdminCredential`), then print the {@link buildInsightsReport} report as
  * text (default) or JSON (`--format json`). The admin bearer rides the same
  * `/_lunora/rpc` transport the studio uses; `resolveAdminBaseUrl` refuses to
  * send it in cleartext to a non-loopback host.
@@ -234,12 +234,12 @@ const runInsightsCommand = async (options: InsightsCommandOptions): Promise<Insi
     // fallback is loopback-gated, so it needs the target first. `insights`
     // otherwise demanded a flag against the local worker while `run`, `export`
     // and `import` read the same token straight out of `.dev.vars`.
-    const { token } = resolveAdminBearer({ cwd: options.cwd ?? process.cwd(), token: options.token, url: baseUrl });
+    const { token } = await resolveAdminCredential({ cwd: options.cwd ?? process.cwd(), token: options.token, url: baseUrl });
 
     if (!token) {
         return insightsFailure(
             logger,
-            "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only)",
+            "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only); behind Cloudflare Access, `lunora access login <url> --client-id <id>`",
             EXIT_CODE.AUTH,
         );
     }

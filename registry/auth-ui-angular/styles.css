@@ -364,8 +364,7 @@
  *
  *     .lunora-auth-social__icon--github { background-image: url(...); }
  */
-.lunora-auth-social__icon:not(:empty),
-.lunora-auth-social__icon[style*="background"] {
+.lunora-auth-social__icon {
     width: 1rem;
     height: 1rem;
     flex-shrink: 0;

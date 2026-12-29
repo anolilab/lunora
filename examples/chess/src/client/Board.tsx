@@ -81,6 +81,12 @@ export const Board = ({ myColor, onMove, position }: BoardProperties): ReactElem
         setSelected(position.board[row][col]?.color === myColor ? { col, row } : null);
     };
 
+    // Escape closes a modal dialog natively; without clearing the pending move the dialog stays mounted and showModal never runs again.
+    const dismissPromotion = (): void => {
+        setPendingPromotion(null);
+        setSelected(null);
+    };
+
     return (
         <div className="board-wrap">
             <div className="board">
@@ -111,7 +117,7 @@ export const Board = ({ myColor, onMove, position }: BoardProperties): ReactElem
             </div>
 
             {pendingPromotion && (
-                <dialog aria-label="Choose a promotion piece" className="promotion" ref={openAsModal}>
+                <dialog aria-label="Choose a promotion piece" className="promotion" onCancel={dismissPromotion} onClose={dismissPromotion} ref={openAsModal}>
                     {PROMOTIONS.map((choice) => (
                         <button
                             key={choice}

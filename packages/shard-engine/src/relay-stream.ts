@@ -169,6 +169,11 @@ const readLines = async function* (body: ReadableStream<Uint8Array>, signal: Abo
 
 /** Resolves after `ms`, or as soon as `signal` aborts. */
 const pause = async (ms: number, signal: AbortSignal): Promise<void> => {
+    // An already-aborted signal never fires `abort` again, so waiting would burn the whole delay.
+    if (signal.aborted) {
+        return;
+    }
+
     const elapsed = Promise.withResolvers<undefined>();
     const finish = (): void => {
         elapsed.resolve(undefined);

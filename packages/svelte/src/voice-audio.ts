@@ -1,5 +1,5 @@
 /**
- * Browser Web Audio subsystems for `useVoiceAgent` — the default microphone
+ * Browser Web Audio subsystems for `voiceAgent` — the default microphone
  * capture and speaker playback implementations injected into the composable via
  * its `createMicrophone` / `createSpeaker` seams. Kept in a sibling module so the
  * heavy Web Audio graph (and its structural DOM typings) stays isolated from the
@@ -131,7 +131,7 @@ const createBrowserMicrophone: CreateMicrophone = async (config): Promise<VoiceM
     const AudioContextClass = media.AudioContext ?? media.webkitAudioContext;
 
     if (!getUserMedia || !AudioContextClass) {
-        throw new Error("useVoiceAgent: microphone capture requires getUserMedia + AudioContext (no browser audio available)");
+        throw new Error("voiceAgent: microphone capture requires getUserMedia + AudioContext (no browser audio available)");
     }
 
     const stream = await getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
@@ -220,7 +220,7 @@ const createBrowserSpeaker: CreateSpeaker = (): VoiceSpeaker => {
     const AudioContextClass = media.AudioContext ?? media.webkitAudioContext;
 
     if (!AudioContextClass) {
-        throw new Error("useVoiceAgent: audio playback requires AudioContext (no browser audio available)");
+        throw new Error("voiceAgent: audio playback requires AudioContext (no browser audio available)");
     }
 
     const context = new AudioContextClass();

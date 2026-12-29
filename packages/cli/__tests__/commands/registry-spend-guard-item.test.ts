@@ -288,9 +288,10 @@ describe("registry/spend-guard", () => {
     });
 
     it("keeps the first pause time when a second usage alert arrives while already paused", async () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const bucket = makeBucket();
+        const put = vi.spyOn(bucket, "put");
         const env = envWith(bucket, SECRET);
 
         await app.fetch(authed(USAGE_ALERT), env, {});
@@ -299,6 +300,7 @@ describe("registry/spend-guard", () => {
         await app.fetch(authed(USAGE_ALERT), env, {});
 
         expect(first).toBeDefined();
+        expect(put).toHaveBeenCalledTimes(1);
         expect(bucket.objects.get(guard.SPEND_PAUSED_KEY)?.body).toBe(first);
     });
 

@@ -125,7 +125,7 @@ describe("createWorker — getAuthAuditLog admin RPC", () => {
     });
 
     it("returns a generic AUTH_AUDIT_READ_FAILED (500) without leaking a backend error", async () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
@@ -144,5 +144,6 @@ describe("createWorker — getAuthAuditLog admin RPC", () => {
         const body: { error: { code: string; message: string } } = await response.json();
 
         expect(body.error.code).toBe("AUTH_AUDIT_READ_FAILED");
+        expect(body.error.message).not.toContain("D1_SCHEMA_LEAK");
     });
 });

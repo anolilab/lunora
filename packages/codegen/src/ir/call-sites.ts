@@ -407,18 +407,6 @@ export interface KvKeyAccessIR {
 }
 
 /**
- * One `ctx.db` write (`insert` / `replace` / `patch` / `insertManyUnsafe`) that sets
- * an ownership / identity column — `userId`, `ownerId`, `tenantId`, and the like —
- * from the handler's `args` instead of the server-trusted identity. The
- * `owner_field_from_args_not_auth` lint input: the ownership column decides who a
- * row belongs to, so a value taken from request input lets any caller write rows
- * owned by another user or tenant (the act-as-any-user / cross-tenant IDOR vector).
- * A column stamped from `ctx.*`, or set to a fixed literal, is not recorded; only an
- * arg-derived identity write reaches here. Structurally identical to
- * `AdvisorOwnerFieldWrite`.
- */
-
-/**
  * One branching `defineShape({ where })` / `definePolicy({ when })` predicate arm
  * that returns an unrestricted predicate — the `unrestricted_where_branch` lint
  * input. A denial arm must match NO rows (`deny()` / `{ OR: [] }`); `{}` matches
@@ -439,6 +427,17 @@ export interface UnrestrictedWhereBranchIR {
     owner: string;
 }
 
+/**
+ * One `ctx.db` write (`insert` / `replace` / `patch` / `insertManyUnsafe`) that sets
+ * an ownership / identity column — `userId`, `ownerId`, `tenantId`, and the like —
+ * from the handler's `args` instead of the server-trusted identity. The
+ * `owner_field_from_args_not_auth` lint input: the ownership column decides who a
+ * row belongs to, so a value taken from request input lets any caller write rows
+ * owned by another user or tenant (the act-as-any-user / cross-tenant IDOR vector).
+ * A column stamped from `ctx.*`, or set to a fixed literal, is not recorded; only an
+ * arg-derived identity write reaches here. Structurally identical to
+ * `AdvisorOwnerFieldWrite`.
+ */
 export interface OwnerFieldWriteIR {
     /**
      * Every procedure that reaches the write carries `.use(platformAdmin(...))`

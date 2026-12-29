@@ -279,6 +279,8 @@ export const UserSecurityPanel = ({
     const client = useStudioClient();
     const t = useT();
 
+    const [passkeysFailedFor, setPasskeysFailedFor] = useState<null | string>(null);
+    const [passkeysReload, setPasskeysReload] = useState(0);
     const [passkeys, setPasskeys] = useState<null | { rows: Record<string, unknown>[]; userId: string }>(null);
     // Rows and failures are tagged with the user they were loaded for, so a response
     // from a previously selected user can never render under the current one.
@@ -334,10 +336,11 @@ export const UserSecurityPanel = ({
 
                     if (request.live) {
                         setPasskeys({ rows, userId });
+                        setPasskeysFailedFor(null);
                     }
                 } catch {
                     if (request.live) {
-                        setPasskeys(null);
+                        setPasskeysFailedFor(userId);
                     }
                 }
             })(),
@@ -346,9 +349,10 @@ export const UserSecurityPanel = ({
         return () => {
             request.live = false;
         };
-    }, [capabilities.passkey, client, userId, version]);
+    }, [capabilities.passkey, client, passkeysReload, userId, version]);
 
     const passkeyRows = passkeys?.userId === userId ? passkeys.rows : null;
+    const passkeysLoadFailed = passkeysFailedFor === userId;
 
     const onDisable2fa = (): void => {
         runAction(() => client.disableAuthTwoFactor({ userId }));
@@ -370,6 +374,24 @@ export const UserSecurityPanel = ({
                 <Button data-testid="ud-disable-2fa" disabled={busy} onClick={onDisable2fa} size="sm" type="button" variant="outline">
                     {t("Disable two-factor")}
                 </Button>
+            )}
+
+            {capabilities.passkey && passkeysLoadFailed && (
+                <div className="flex items-center gap-2">
+                    <p className="text-sm text-muted-foreground">{t("Could not load passkeys.")}</p>
+                    <Button
+                        data-testid="ud-passkeys-retry"
+                        disabled={busy}
+                        onClick={() => {
+                            setPasskeysReload((count) => count + 1);
+                        }}
+                        size="xs"
+                        type="button"
+                        variant="outline"
+                    >
+                        {t("Retry")}
+                    </Button>
+                </div>
             )}
 
             {capabilities.passkey && passkeyRows !== null && passkeyRows.length === 0 && <p className="text-sm text-muted-foreground">{t("No passkeys.")}</p>}

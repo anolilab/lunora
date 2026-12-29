@@ -77,8 +77,7 @@ export const listAnnouncements = query.query(async ({ ctx }): Promise<Announceme
 /**
  * Fan a push out to every registered device. Sends are external I/O, so they
  * live in an **action** (the `notify_send_outside_action` advisor lint enforces
- * this). Demonstrates both push paths: `ctx.push.send` (one targeted device) and
- * `ctx.push.broadcast` (fan-out to all).
+ * this). Uses `ctx.push.broadcast`, which fans out to every stored subscription.
  *
  * This is the sharpest edge in the demo: a public procedure that delivers
  * caller-supplied text to every device anyone has registered. It carries the
@@ -90,24 +89,6 @@ export const broadcast = action
     .input({ body: v.string().max(2048), title: v.string().max(256) })
     .use(rateLimit(actionLimiter, "broadcast", byCaller))
     .action(async ({ args: { body, title }, ctx }): Promise<{ failed: number; pruned: number; sent: number; total: number }> => {
-        // A targeted single send. It goes through `ctx.push.send`, which resolves
-        // the stored subscription and derives the delivery target from it: a target
-        // cannot be rebuilt out here, because `push.list()` strips the delivery
-        // secrets (the web-push `keys`, the FCM token). Handing `ctx.notify.send` a
-        // bare `endpoint` URL routed the message to FCM — the push router treats
-        // any non-`{`-prefixed string as an opaque FCM registration token.
-        // `.at(0)` rather than destructuring: this example sets
-        // `noUncheckedIndexedAccess: false`, so `const [first] = …` is typed as if
-        // the element always exists and the emptiness check below reads as dead.
-        // `at` is declared `T | undefined`, so the type matches the runtime.
-        const subscriptions = await ctx.push.list();
-        const first = subscriptions.at(0);
-
-        if (first !== undefined) {
-            await ctx.push.send(first.id, { body, title });
-        }
-
-        // Fan out to EVERY stored subscription — the primary broadcast path.
         const { failed, pruned, sent, total } = await ctx.push.broadcast({ body, title });
 
         return { failed, pruned, sent, total };

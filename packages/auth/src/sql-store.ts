@@ -47,8 +47,9 @@ const patternFragment = (column: string, value: unknown, operator: "contains" | 
         return { params: [value], sql: `instr(${side.column}, ${side.placeholder}) = 1` };
     }
 
-    // ends_with: compare the trailing `length(value)` characters.
-    return { params: [value, value], sql: `substr(${side.column}, -length(?)) = ${side.placeholder}` };
+    // ends_with: compare the trailing `length(value)` characters. `substr(x, -0)` is the whole string, so an
+    // empty value needs the explicit start instead of a negative length.
+    return { params: [value, value], sql: `substr(${side.column}, length(${side.column}) - length(?) + 1) = ${side.placeholder}` };
 };
 
 /** `=`/`<>` equality (or `IS [NOT] NULL`), with optional case folding. `negated` flips it to `ne`. */

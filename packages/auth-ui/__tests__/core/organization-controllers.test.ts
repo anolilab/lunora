@@ -177,6 +177,22 @@ describe("createMembersController", () => {
     });
 });
 
+describe("members invite outcome", () => {
+    it("reports whether the invite went through so a card keeps the typed address on failure", async () => {
+        expect.assertions(3);
+
+        const inviteMember = vi.fn(() => Promise.resolve({ data: null, error: { message: "Already a member" } }));
+        const failing = createMembersController(makeContext(stubClient({ organization: { ...stubClient().organization, inviteMember } })), { autoLoad: false });
+
+        await expect(failing.actions.invite("dup@b.co", "member")).resolves.toBe(false);
+        expect(failing.getState().error).toBeDefined();
+
+        const succeeding = createMembersController(makeContext(stubClient()), { autoLoad: false });
+
+        await expect(succeeding.actions.invite("new@b.co", "member")).resolves.toBe(true);
+    });
+});
+
 describe("createTwoFactorSetupController", () => {
     it("walks start -> verify (URI + backup codes) -> enabled", async () => {
         expect.assertions(5);

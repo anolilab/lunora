@@ -148,6 +148,12 @@ const parseRange = (header: null | string, size: number): RangeResult => {
         end = size - 1;
     } else {
         start = Number(startRaw);
+
+        // RFC 9110: a range whose last position precedes its first is invalid, not unsatisfiable.
+        if (endRaw !== "" && Number(endRaw) < start) {
+            return { kind: "full" };
+        }
+
         end = endRaw === "" ? size - 1 : Math.min(Number(endRaw), size - 1);
     }
 

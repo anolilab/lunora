@@ -121,12 +121,10 @@ const buildUpdateBeforeHook =
         await gateAddress(patch.email, config, { disposable: config.blockDisposable !== false, free: false });
     };
 
-/** The patch better-auth will persist: the (possibly mutated) patch, merged with a hook's `{ data }` as better-auth merges it. */
-type UserUpdatePatch = Parameters<UserUpdateBefore>[0];
-
-// `| null`: a plain-JS hook can return null despite the type, and `typeof null` is "object".
-const effectiveUpdatePatch = (result: Awaited<ReturnType<UserUpdateBefore>> | null, patch: UserUpdatePatch): UserUpdatePatch =>
-    typeof result === "object" && result !== null && "data" in result ? { ...patch, ...result.data } : patch;
+// The record better-auth will persist: the (possibly mutated) input, merged with a hook's `{ data }` as better-auth merges it.
+// A plain-JS hook can return null despite the type, and `typeof null` is "object".
+const effectiveWrite = <T extends object>(result: unknown, record: T): T =>
+    typeof result === "object" && result !== null && "data" in result ? { ...record, ...(result.data as object | undefined) } : record;
 
 /**
  * Produce a `databaseHooks` fragment that gates better-auth's user lifecycle on the
@@ -173,7 +171,17 @@ const withEmailGate = (options: BetterAuthOptions, config: EmailGateHookConfig =
         ? async (user, context) => {
               await gateCreate(user, context);
 
-              return existingCreate(user, context);
+              const checkedEmail = user.email;
+              const result = await existingCreate(user, context);
+              const effective = effectiveWrite(result, user);
+
+              // Same as the update path: an address the caller's hook rewrote is gated too. `onClassify` already
+              // observed the original address, so the re-check goes through the update gate, which does not tap.
+              if (effective.email !== checkedEmail && typeof effective.email === "string" && effective.email !== "") {
+                  await gateUpdate({ email: effective.email }, context);
+              }
+
+              return result;
           }
         : gateCreate;
 
@@ -185,7 +193,7 @@ const withEmailGate = (options: BetterAuthOptions, config: EmailGateHookConfig =
 
               const checkedEmail = patch.email;
               const result = await existingUpdate(patch, context);
-              const effective = effectiveUpdatePatch(result, patch);
+              const effective = effectiveWrite(result, patch);
 
               // An unchanged address was already classified; re-checking it would repeat the MX lookup.
               if (effective.email !== checkedEmail) {

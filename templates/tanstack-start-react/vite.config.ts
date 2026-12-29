@@ -3,7 +3,7 @@ import { cloudflare } from "@cloudflare/vite-plugin";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import react from "@vitejs/plugin-react";
 import type { Plugin } from "vite";
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 
 /**
  * Tells the SSR render which origin to call Lunora on.
@@ -16,17 +16,16 @@ import { defineConfig } from "vite";
  * the same machine, a preview deploy); reading Vite's *resolved* port covers all
  * of those, and an explicit `VITE_LUNORA_URL` still wins.
  *
- * It runs on `serve` ONLY. `define` is a global text replacement, so without
- * `apply` a production build bakes `http://localhost:<port>` into the CLIENT
- * bundle too — and the client prefers it over `location.origin`, so every
- * deployed browser connects to its own machine. Set `VITE_LUNORA_URL` to point
- * a build at a standalone Worker; otherwise the browser uses its page origin,
- * which is correct for this single-worker topology.
+ * It runs on `serve` ONLY, so a production build bakes in no dev origin. Set
+ * `VITE_LUNORA_URL` to point a build at a standalone Worker; otherwise the
+ * browser uses its page origin, which is correct for this single-worker topology.
  */
 const ssrOrigin = (): Plugin => ({
     apply: "serve",
-    config(userConfig) {
-        if (process.env.VITE_LUNORA_URL) {
+    config(userConfig, { mode }) {
+        // `.env` files are not in `process.env` while the config is evaluated, so a
+        // URL set there would be overridden. `loadEnv` reads them, and `process.env`.
+        if (loadEnv(mode, userConfig.envDir ?? userConfig.root ?? process.cwd(), "VITE_")["VITE_LUNORA_URL"]) {
             return undefined;
         }
 
@@ -34,7 +33,10 @@ const ssrOrigin = (): Plugin => ({
         // so this is the port the server will actually bind.
         const port = userConfig.server?.port ?? 5173;
 
-        return { define: { "import.meta.env.VITE_LUNORA_URL": JSON.stringify(`http://localhost:${port}`) } };
+        // The `ssr` environment only: `localhost` in the client bundle would send a
+        // browser on another machine to itself, and the client falls back to its
+        // page origin.
+        return { environments: { ssr: { define: { "import.meta.env.VITE_LUNORA_URL": JSON.stringify(`http://localhost:${port}`) } } } };
     },
     name: "lunora-ssr-origin",
 });

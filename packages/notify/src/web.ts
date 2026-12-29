@@ -163,6 +163,46 @@ const existingRegistration = async (): Promise<ServiceWorkerRegistration | undef
 };
 
 /**
+ * Resolve once `registration` has an active worker, bounded like
+ * {@link existingRegistration}. Waits on the registration's own worker rather than
+ * `navigator.serviceWorker.ready`, which tracks the page's scope and never
+ * settles for a registration with a different `scope`.
+ */
+const waitForActive = async (registration: ServiceWorkerRegistration): Promise<void> => {
+    const pending = registration.installing ?? registration.waiting;
+
+    if (registration.active !== null || pending === null) {
+        return;
+    }
+
+    await new Promise<void>((resolve, reject) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const check = (): void => {
+            if (pending.state !== "activated" && pending.state !== "redundant") {
+                return;
+            }
+
+            clearTimeout(timer);
+            pending.removeEventListener("statechange", check);
+
+            if (pending.state === "activated") {
+                resolve();
+            } else {
+                reject(new Error(NEVER_ACTIVE_MESSAGE));
+            }
+        };
+
+        timer = setTimeout(() => {
+            pending.removeEventListener("statechange", check);
+            reject(new Error(NEVER_ACTIVE_MESSAGE));
+        }, READY_WAIT_TIMEOUT_MS);
+
+        pending.addEventListener("statechange", check);
+        check();
+    });
+};
+
+/**
  * Register (or reuse) a service worker and subscribe the browser to Web Push,
  * returning the subscription in serialisable form. Reuses an existing subscription
  * when present. Throws if push is unsupported, no service worker is registered
@@ -191,6 +231,10 @@ const subscribeToPush = async (options: SubscribeToPushOptions): Promise<Subscri
         const registerOptions = options.scope === undefined ? undefined : { scope: options.scope };
 
         registration = await navigator.serviceWorker.register(options.serviceWorkerUrl, registerOptions);
+
+        // `register()` resolves while the worker is still installing, and
+        // `pushManager.subscribe()` rejects without an active one.
+        await waitForActive(registration);
     }
 
     const permission = await Notification.requestPermission();

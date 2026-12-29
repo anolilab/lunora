@@ -3277,6 +3277,20 @@ export const schema = defineSchema({
             expect(outOfBounds.errors.join(" ")).toContain("vcpu must be a number in 1–4 (got 8)");
         });
 
+        it("reports a non-object, non-string instance_type instead of throwing or passing", () => {
+            expect.assertions(3);
+
+            for (const instanceType of [null, 5, ["lite"]]) {
+                const result = validateWranglerConfig(
+                    baseConfig({
+                        containers: [{ class_name: "TranscoderContainer", image: "./x/Dockerfile", instance_type: instanceType as never, max_instances: 1 }],
+                    }),
+                );
+
+                expect(result.errors.join(" ")).toContain("invalid instance_type");
+            }
+        });
+
         it("rejects custom instance types below 1 vCPU or under 3 GiB memory per vCPU, and allows 20 GB disk at any memory", () => {
             expect.assertions(6);
 

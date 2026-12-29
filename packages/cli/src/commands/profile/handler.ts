@@ -14,7 +14,7 @@
  */
 import { capErrorBody } from "../../../../../shared/cap-error-body";
 import { displaySafe } from "../../../../../shared/display-safe";
-import { resolveAdminBearer } from "../../util/admin-token";
+import { resolveAdminCredential } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
@@ -124,7 +124,7 @@ const refuseNonNodeTarget = (options: ProfileCommandOptions): ProfileResult | un
 };
 
 /** The URL and bearer the request is sent with, or the refusal that stops it. */
-const resolveEndpoint = (options: ProfileCommandOptions): ProfileResult | { token: string; url: string } => {
+const resolveEndpoint = async (options: ProfileCommandOptions): Promise<ProfileResult | { token: string; url: string }> => {
     const { logger } = options;
 
     if (options.url === undefined || options.url === "") {
@@ -142,10 +142,14 @@ const resolveEndpoint = (options: ProfileCommandOptions): ProfileResult | { toke
         return { code: EXIT_CODE.USAGE, error: "could not resolve a usable profile URL" };
     }
 
-    const { token } = resolveAdminBearer({ cwd: options.cwd, token: options.token, url });
+    const { token } = await resolveAdminCredential({ cwd: options.cwd, token: options.token, url });
 
     if (token === undefined) {
-        return fail(logger, EXIT_CODE.AUTH, "profile: no admin token — pass --token, or set LUNORA_ADMIN_TOKEN");
+        return fail(
+            logger,
+            EXIT_CODE.AUTH,
+            "profile: no admin token — pass --token, or set LUNORA_ADMIN_TOKEN, or `lunora access login <url> --client-id <id>`",
+        );
     }
 
     return { token, url };
@@ -165,7 +169,7 @@ const runProfileCommand = async (options: ProfileCommandOptions): Promise<Profil
         return refusal;
     }
 
-    const endpoint = resolveEndpoint(options);
+    const endpoint = await resolveEndpoint(options);
 
     if ("code" in endpoint) {
         return endpoint;
