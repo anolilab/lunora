@@ -9,7 +9,10 @@
 #
 # No `concurrency` here: a callee holding its caller's group deadlocks.
 "on": # yamllint disable-line rule:truthy
-    "workflow_call": # yamllint disable-line rule:empty-values
+    "workflow_call":
+        "secrets":
+            "CODECOV_TOKEN":
+                "required": false
 
 "permissions":
     "contents": "read" # to fetch code (actions/checkout)
@@ -70,3 +73,12 @@
               "env":
                   "LUNORA_SMOKE_IMAGE": "${{ matrix.image }}"
               "run": "pnpm run test:bun"
+
+            - "name": "Upload coverage to Codecov"
+              # One leg is enough. Same-repo PRs only: forks have no token.
+              "if": "matrix.image == '1' && github.event.pull_request.head.repo.full_name == github.repository"
+              "continue-on-error": true
+              "uses": "codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5" # v7.1.1
+              "with":
+                  "token": "${{ secrets.CODECOV_TOKEN }}"
+                  "fail_ci_if_error": false

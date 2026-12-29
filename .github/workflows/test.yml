@@ -524,6 +524,8 @@
         "if": "needs.files-changed.outputs.bun == 'true' && github.event_name != 'merge_group'"
         "needs": "files-changed"
         "uses": "./.github/workflows/test-bun.yml"
+        "secrets":
+            "CODECOV_TOKEN": "${{ secrets.CODECOV_TOKEN }}"
 
     # The hostd lane (apps/hostd/tests/lane.rs and lane_upgrade.rs, `#[ignore]`d and gated
     # behind LUNORA_HOSTD_TESTS=1): the Rust daemon (apps/hostd), built in

@@ -20,7 +20,8 @@ run_suite() {
     (cd "$REPO_ROOT/packages/$1" && "$BUN" --bun node_modules/vitest/vitest.mjs run --configLoader native "${@:2}")
 }
 
-run_suite platform-node
+# With coverage, since the Bun drivers cannot load in the Node suite that reports the rest.
+run_suite platform-node --coverage
 run_suite testing
 # What the CLI does on Bun beyond parsing arguments: serve, watch, bundle and check. The rest of its suite is runtime-neutral.
 run_suite cli __tests__/commands/dev-node-target.test.ts __tests__/commands/deploy-node-container.test.ts \
