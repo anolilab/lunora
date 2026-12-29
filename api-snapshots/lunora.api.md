@@ -97,10 +97,6 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
-### `CreateOptions` (type)
-
-Re-exported from `@lunora/server` — signature tracked at its source.
-
 ### `CronJob` (interface)
 
 Re-exported from `@lunora/scheduler` — signature tracked at its source.
@@ -3377,7 +3373,7 @@ Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 ### `SensitiveScope` (interface)
 
-Re-exported from `@lunora/do` — signature tracked at its source.
+Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `SessionDO` (class)
 
@@ -4211,7 +4207,7 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
-### `LogEventInput` (type)
+### `LogEvent` (interface)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -4677,10 +4673,6 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
 
-### `AnalyticsEngineDataPointLike` (interface)
-
-Re-exported from `@lunora/platform` — signature tracked at its source.
-
 ### `AnalyticsEngineDatasetLike` (interface)
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
@@ -4793,10 +4785,6 @@ Re-exported from `@lunora/platform` — signature tracked at its source.
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
 
-### `QueueMessageLike` (interface)
-
-Re-exported from `@lunora/platform` — signature tracked at its source.
-
 ### `QueueRetryOptions` (interface)
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
@@ -4806,14 +4794,6 @@ Re-exported from `@lunora/platform` — signature tracked at its source.
 Re-exported from `@lunora/platform` — signature tracked at its source.
 
 ### `QueueSendOptions` (interface)
-
-Re-exported from `@lunora/platform` — signature tracked at its source.
-
-### `QueueSendOptionsLike` (interface)
-
-Re-exported from `@lunora/platform` — signature tracked at its source.
-
-### `QueueSendRequestLike` (interface)
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
 
@@ -4973,15 +4953,7 @@ Re-exported from `@lunora/platform` — signature tracked at its source.
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
 
-### `VectorMatchLike` (interface)
-
-Re-exported from `@lunora/platform` — signature tracked at its source.
-
 ### `VectorMetric` (type)
-
-Re-exported from `@lunora/platform` — signature tracked at its source.
-
-### `VectorRecordLike` (interface)
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
 
@@ -6372,10 +6344,6 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `ComponentWithExtension` (type)
-
-Re-exported from `@lunora/server` — signature tracked at its source.
-
-### `CreateOptions` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 

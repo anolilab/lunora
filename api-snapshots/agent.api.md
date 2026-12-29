@@ -49,7 +49,15 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 ### `AgentEmailRun` (interface)
 
-_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+```ts
+interface AgentEmailRun {
+    input: string;
+    owner?: string;
+    replyRef?: AgentReplyRef;
+    threadKey: string;
+    title?: string;
+}
+```
 
 ### `AgentEmailShardInput` (interface)
 
@@ -605,7 +613,11 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 ### `InboundChannelHandler` (type)
 
-_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+```ts
+type InboundChannelHandler = (request: Request, env: Record<string, unknown>, context: {
+    exports?: unknown;
+}) => Promise<Response>;
+```
 
 ### `dispatchAgentChannel` (const)
 
@@ -681,7 +693,7 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 ### `AgentEmailRun` (interface)
 
-_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+Re-exported from `@lunora/agent` — signature tracked in that section.
 
 ### `AgentFunctionPaths` (interface)
 
