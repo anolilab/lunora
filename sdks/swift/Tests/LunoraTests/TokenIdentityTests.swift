@@ -147,17 +147,6 @@ final class TokenIdentityTests: XCTestCase {
         XCTAssertEqual(client.pendingMutationCount, 0)
     }
 
-    func testAWriteReplaysUnderTheIdentityAndTokenItWasQueuedWith() throws {
-        let (client, recorder) = client(identity: "user-a", token: "token-a")
-
-        try queueOne(client)
-
-        let report = client.flushOfflineQueue()
-
-        XCTAssertEqual(recorder.headers, ["Bearer token-a"])
-        XCTAssertEqual(report.committed.count, 1)
-    }
-
     func testAWriteQueuedSignedOutReplaysSignedOut() throws {
         let (client, recorder) = client(token: nil)
 

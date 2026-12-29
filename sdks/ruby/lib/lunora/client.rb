@@ -214,25 +214,21 @@ module Lunora
   #
   # An +error+ slot that is not an OBJECT is not an envelope either — a proxy's
   # {"error":"bad gateway"} page is the common one — so it falls through to the
-  # same INTERNAL/transient verdict rather than being read as one. Read
-  # unguarded it raised NoMethodError/TypeError past every ApiError handler the
-  # caller has.
+  # same INTERNAL/transient verdict rather than being read as one.
   #
   # +body+ is whatever the poster read: the parsed JSON, or the raw text when
   # the response was not JSON. Anything but a JSON object (+null+, +[]+, a
   # string, an HTML page) holds neither a result nor an envelope, and raises the
-  # same INTERNAL/transient ApiError rather than the NoMethodError/TypeError that
-  # reading it unguarded raised.
+  # same INTERNAL/transient ApiError.
   def parse_rpc_response(body, status)
     envelope = body.is_a?(Hash) ? body["error"] : nil
 
     if envelope.is_a?(Hash)
-      data = decode_error_data(envelope["data"])
       # Classified by its CODE alone (+Client#transient?+), whatever the status:
       # a coded 5xx is the server's verdict, and the batch path already read it
       # as one. A status-derived flag made the same reply terminal for a write
       # replayed in a batch and retried forever for one replayed alone.
-      raise ApiError.new(envelope.fetch("code", "INTERNAL"), envelope.fetch("message", "request failed"), data, **error_detail(envelope))
+      raise rpc_error(envelope, "request failed")
     end
 
     # A 413 is PAYLOAD_TOO_LARGE whatever its body: an edge in front of the
@@ -269,6 +265,17 @@ module Lunora
     raw.nil? ? nil : decode_wire(raw)
   rescue WireFormatError
     nil
+  end
+
+  # An envelope's code and message are taken only when they are strings, so the
+  # single-call and batch paths settle a malformed envelope the same way.
+  def rpc_error(envelope, fallback)
+    ApiError.new(
+      envelope["code"].is_a?(String) ? envelope["code"] : "INTERNAL",
+      envelope["message"].is_a?(String) ? envelope["message"] : fallback,
+      decode_error_data(envelope["data"]),
+      **error_detail(envelope)
+    )
   end
 
   # The +hint+, +why+ and +docs_url+ an error envelope or frame carries, as
@@ -3019,8 +3026,15 @@ module Lunora
       status, body =
         begin
           rpc_batch(batch_calls(items), token)
-        rescue StandardError
-          # Transport failure — nothing committed, so retry everything.
+        rescue StandardError => e
+          # Nothing committed, so a transport failure retries everything; an
+          # error that is not transient (no http_post) is final for the chunk,
+          # as it is for a write replayed alone.
+          unless transient?(e)
+            items.each { |item| settle_terminal(queue, item, e, report) }
+            return [[], false]
+          end
+
           nil
         end
 
@@ -3043,7 +3057,7 @@ module Lunora
       too_large = status == 413 || (envelope.is_a?(Hash) && envelope["code"] == PAYLOAD_TOO_LARGE)
       return [items, true] unless envelope.is_a?(Hash) || too_large
 
-      error = envelope.is_a?(Hash) ? batch_error(envelope, "batch rejected") : ApiError.new(PAYLOAD_TOO_LARGE, "HTTP 413 without an error envelope")
+      error = envelope.is_a?(Hash) ? Lunora.rpc_error(envelope, "batch rejected") : ApiError.new(PAYLOAD_TOO_LARGE, "HTTP 413 without an error envelope")
 
       # The body was too big, not wrong — every entry in it would have committed
       # alone. Halve and retry; the estimate the chunker used cannot see the
@@ -3145,7 +3159,7 @@ module Lunora
         envelope = slot["error"]
 
         if envelope.is_a?(Hash)
-          error = batch_error(envelope, "request failed")
+          error = Lunora.rpc_error(envelope, "request failed")
 
           # A transient shard failure or a rate limit is the batch's counterpart
           # of a raw error on the single-call path: the server never reached a
@@ -3184,17 +3198,6 @@ module Lunora
       end
 
       settle_commit(queue, item, value, Lunora.parse_commit_cursor(slot), report, error)
-    end
-
-    # Rebuild an ApiError from a slot's or a batch's error envelope, defaulting
-    # the way +parse_rpc_response+ does.
-    def batch_error(envelope, fallback)
-      ApiError.new(
-        envelope["code"].is_a?(String) ? envelope["code"] : "INTERNAL",
-        envelope["message"].is_a?(String) ? envelope["message"] : fallback,
-        Lunora.decode_error_data(envelope["data"]),
-        **Lunora.error_detail(envelope)
-      )
     end
 
     # Forget a write's durable record under the lock, then settle it outside one.

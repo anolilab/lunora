@@ -1107,9 +1107,8 @@ fn typed_args_survive_a_serialising_store() {
             .push((operation.to_string(), mutation_id.unwrap_or_default().to_string()));
     }));
 
-    let mut item = QueuedMutation::new("ledger:add", args.clone(), None, "m-typed");
+    let item = QueuedMutation::new("ledger:add", args.clone(), None, "m-typed");
 
-    item.args = args.clone();
     queue.enqueue(item, encode_wire(&args).map_err(|error| error.to_string()));
 
     assert!(
@@ -2254,20 +2253,8 @@ pub fn offline_online_only_refused_when_disconnected() {
     let posts = Arc::new(Mutex::new(Vec::new()));
     let mut client = disconnected_client(&store, Arc::clone(&posts));
 
-    // A subscription on the write's own path and args, primed with a server value,
-    // so an overlay the write applied would be displayed.
-    let args = WireValue::Object(vec![("token".into(), WireValue::String(SECRET.into()))]);
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let observer = Arc::clone(&seen);
-
     client.attach_socket(Box::new(|_frame| {}), None);
-    client.subscribe(
-        "auth:setPassword",
-        args,
-        Some(Box::new(move |value| observer.lock().expect("seen").push(value.clone()))),
-        None,
-    );
-    client.handle_frame(r#"{"cursor":1,"data":["a"],"id":"sub_1","type":"data"}"#).expect("prime");
+    let seen = primed_online_only_subscription(&mut client);
     client.detach_socket(None, None);
 
     let write = online_only_write().with_optimistic(shared_appender(WireValue::String("c".into())));
@@ -2393,10 +2380,9 @@ pub fn offline_online_only_transport_failure_refused() {
         "the overlay is rolled back"
     );
 
-    let coded_sends = Arc::new(Mutex::new(0));
     let coded = Ok((403, br#"{"error":{"code":"PERMISSION_DENIED","message":"not allowed"}}"#.to_vec()));
     let store = MemoryStore::seeded(Vec::new());
-    let mut client = never_connected_client(&store, coded, coded_sends);
+    let mut client = never_connected_client(&store, coded, Arc::default());
     primed_online_only_subscription(&mut client);
 
     let error = client.submit(online_only_write()).expect_err("a coded rejection is an error");
@@ -2406,9 +2392,8 @@ pub fn offline_online_only_transport_failure_refused() {
         "a coded rejection surfaces as itself, got {error:?}"
     );
 
-    let connected_sends = Arc::new(Mutex::new(0));
     let store = MemoryStore::seeded(Vec::new());
-    let mut client = never_connected_client(&store, Err(unreachable.into()), connected_sends);
+    let mut client = never_connected_client(&store, Err(unreachable.into()), Arc::default());
     client.attach_socket(Box::new(|_frame| {}), None);
 
     let error = client.submit(online_only_write()).expect_err("a failed send is an error");

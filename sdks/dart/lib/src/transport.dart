@@ -1,11 +1,5 @@
 /// The HTTP half of the client: where a deployment lives, who is calling, and
 /// how one request is made.
-///
-/// Its own file because none of it is stateful in the way the rest of the client
-/// is. It holds the origin, the injected poster and the two auth fields, and
-/// every method over them is either pure or one round trip — so the replay
-/// engine can take a transport and a queue as its two collaborators instead of
-/// half a dozen injected closures.
 library;
 
 import 'dart:convert';
@@ -64,7 +58,7 @@ class LunoraTransport {
       : baseUrl = url,
         _authSubject = authSubject,
         _authToken = null,
-        clientId = clientId ?? _randomId() {
+        clientId = clientId ?? nextMutationId() {
     if (authToken != null) {
       this.authToken = authToken;
     }
@@ -321,7 +315,4 @@ class LunoraTransport {
   }
 
   String join(String path) => '${baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl}$path';
-
-  /// A process-unique id for [clientId] when the caller supplies none.
-  static String _randomId() => nextMutationId();
 }

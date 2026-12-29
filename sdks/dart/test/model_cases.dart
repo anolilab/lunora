@@ -14,8 +14,8 @@ import 'harness.dart';
 
 /// `wireValue` must hand a model's `toJson()` through UNCHANGED, nulls included.
 ///
-/// It used to prune them, which broke every `v.nullable()` argument: the server
-/// requires that key present holding null. An unset `v.optional()` is omitted by
+/// Pruning them breaks every `v.nullable()` argument: the server requires that
+/// key present holding null. An unset `v.optional()` is omitted by
 /// the model itself — `guardOptionalFields` in `targets/dart.ts` puts the
 /// `if (x != null)` there, where the required-versus-optional distinction is
 /// still visible. This case is what fails if that pruning ever comes back.
@@ -95,9 +95,9 @@ Future<void> caseWatchSupportsManyListenersAndReListening() async {
   await c.cancel();
 }
 
-/// A call made after `close` must fail fast. It used to be queued against a
-/// client that would never flush again, so its Future never settled — the exact
-/// hang `close` exists to prevent.
+/// A call made after `close` must fail fast. Queued against a client that never
+/// flushes again, its Future would never settle — the exact hang `close` exists
+/// to prevent.
 Future<void> caseCallsAfterCloseFailFast() async {
   final client = LunoraClient(url: 'https://app.example', post: Poster().call)
     ..attachSocket((_) {})
@@ -182,9 +182,9 @@ Future<void> caseRestoredWriteKeepsItsOriginalClientId() async {
   equals(poster.headers.first['x-lunora-client-id'], 'prior-session', 'the restored write replays under the id that issued it');
 }
 
-/// `hydrate()` after connecting used to strand every restored write for the whole
-/// session: `setConnected(true)` early-returns when already connected, and
-/// nothing else kicked a flush.
+/// `hydrate()` after connecting must kick a flush itself: `setConnected(true)`
+/// early-returns when already connected, so nothing else would replay the
+/// restored writes.
 Future<void> caseHydrateAfterConnectingStillReplays() async {
   final store = MemoryPersistence();
 
@@ -206,9 +206,9 @@ Future<void> caseHydrateAfterConnectingStillReplays() async {
 /// Closing DURING a flush must settle the drained writes, not drop them.
 ///
 /// `_flushOnce` drains the queue before it sends, so those writes are no longer
-/// in `_items` and `close()`'s `clear()` cannot see them. Skipping the requeue
-/// left every caller's Future unsettled forever — the exact hang `close` exists
-/// to prevent.
+/// in `_items` and `close()`'s `clear()` cannot see them. Unless the flush settles
+/// them, every caller's Future stays pending forever — the exact hang `close`
+/// exists to prevent.
 Future<void> caseCloseDuringAFlushSettlesDrainedWrites() async {
   late LunoraClient client;
 

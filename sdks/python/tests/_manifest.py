@@ -1,9 +1,5 @@
 """Records which ``protocol/conformance-cases.json`` cases this run exercised.
 
-The manifest claims every suite asserts it ran every required name. Nothing read
-the file, so the claim was prose and the coverage it exists to hold could drift
-again in silence.
-
 The evidence is produced by the case itself: each test calls ``covers()`` as it
 runs, and ``test_zz_manifest.py`` compares what was recorded against the
 manifest. A suite cannot satisfy the check by listing names it claims to cover —

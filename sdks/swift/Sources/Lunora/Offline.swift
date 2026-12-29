@@ -1,10 +1,6 @@
 import Foundation
 
 /// Why a write never reached the server, as the codes a consumer matches on.
-///
-/// A caseless enum rather than five prefixed globals: Swift has had namespacing
-/// since 2014, and `LunoraOfflineCode.queueOverflow` says what the prefix was
-/// standing in for.
 public enum LunoraOfflineCode {
     /// The oldest write was dropped because the queue is at capacity.
     public static let queueOverflow = "OFFLINE_QUEUE_OVERFLOW"
@@ -60,9 +56,7 @@ public enum LunoraOfflineCode {
 /// An absent key and an empty one are the SAME shard — an empty string names no
 /// shard, so both mean "the default one". Comparing them strictly leaves a write
 /// submitted with `""` queued forever, because nothing ever flushes a shard named
-/// `""`, and makes its optimistic overlay miss the subscription it targets. Named
-/// after the predicate its five siblings carry, so the comparison exists in one
-/// place rather than being spelled out at each call site.
+/// `""`, and makes its optimistic overlay miss the subscription it targets.
 public func lunoraSameShard(_ left: String?, _ right: String?) -> Bool { (left ?? "") == (right ?? "") }
 
 /// Bounds the queue when no capacity is configured.

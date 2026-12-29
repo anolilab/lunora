@@ -1,10 +1,7 @@
 //! Runs a generated call, rather than only compiling one.
 //!
 //! `cargo build` proves the shapes line up. It does not prove a call reaches the
-//! wire: Java shipped a surface that compiled and threw on the first invocation,
-//! and Ruby one whose every method raised NoMethodError, both with the
-//! compile-or-parse gate green. A third — Rust — sent `"limit": null` for an unset
-//! optional, which `v.optional()` rejects, and only a call could see it.
+//! wire.
 //!
 //! `sdks/generated-check.sh rust` copies this into `tests/` of a throwaway
 //! consumer crate that depends on the generated SDK by path, the way a real

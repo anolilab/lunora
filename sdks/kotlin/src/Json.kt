@@ -23,12 +23,7 @@ object Json {
      * starts. Every payload arrives wrapped: `{"result": V}` is one, a poke part
      * `{"rowsPatch":[{"value": V}]}` is three, and the deepest is a batch
      * response — `{"results":[{"id","status","body":{"result": V}}]}`, per
-     * protocol/README.md §4.3 — which is FOUR. It was written as three against a
-     * `{"results":[{"result": V}]}` that no server sends, so a flush through
-     * `/_lunora/rpc-batch` whose result nested to the wire cap made the whole 200
-     * body unparseable: a successful batch of durable writes read as a transport
-     * failure and retried forever, while the same value on the single-call path
-     * parsed.
+     * protocol/README.md §4.3 — which is FOUR.
      */
     private const val MAX_ENVELOPE_DEPTH: Int = 4
 
@@ -91,7 +86,7 @@ object Json {
         fun atEnd(): Boolean = offset >= text.length
 
         fun skipWhitespace() {
-            while (offset < text.length && text[offset].isWhitespace()) offset++
+            while (offset < text.length && text[offset].let { it == ' ' || it == '\t' || it == '\n' || it == '\r' }) offset++
         }
 
         fun readValue(): Any? {
@@ -205,6 +200,8 @@ object Json {
                 if (character == '"') return out.toString()
 
                 if (character != '\\') {
+                    require(character >= ' ') { "json: unescaped control character in a string at offset ${offset - 1}" }
+
                     out.append(character)
 
                     continue
@@ -361,7 +358,7 @@ object Key {
             // Locale.ROOT is load-bearing: the default locale decides the
             // decimal separator, so a German-locale JVM formats 1.5e-7 as
             // "1,5e-07" and produces a different subscription key than the same
-            // code elsewhere. The Java port shipped this bug until a test caught it.
+            // code elsewhere.
             val candidate = String.format(Locale.ROOT, "%.${precision}e", value)
 
             if (candidate.toDouble() == value) return normaliseExponent(candidate)

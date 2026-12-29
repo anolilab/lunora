@@ -1,9 +1,6 @@
 // Runs generated calls, rather than only compiling them.
 //
-// `kotlinc` proves the shapes line up. It does not prove a call reaches the wire:
-// Java shipped a surface that compiled and threw on the first invocation, and
-// Ruby one whose every method raised NoMethodError, both with the
-// compile-or-parse gate green.
+// `kotlinc` proves the shapes line up. It does not prove a call reaches the wire.
 //
 // The arguments are TYPED models, which is what makes the assertions cover the
 // defect that replaced them: each frame must carry the wire keys the SCHEMA

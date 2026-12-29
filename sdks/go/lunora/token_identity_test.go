@@ -385,7 +385,7 @@ func TestAnUnrecognisedStampIsWrittenBackAsItWas(t *testing.T) {
 		t.Fatalf("record: %v", err)
 	}
 
-	if got, want := canonical(t, record["identity"]), canonical(t, stored); got != want {
+	if got, want := wireText(t, record["identity"]), wireText(t, stored); got != want {
 		t.Fatalf("written back %s, want %s", got, want)
 	}
 }

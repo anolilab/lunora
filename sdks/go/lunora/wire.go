@@ -289,15 +289,13 @@ func encodeReflected(v any, depth int) (any, error) {
 		return value.Bool(), nil
 	case reflect.Float32, reflect.Float64:
 		return encodeFloat(value.Float()), nil
-	case reflect.Int:
-		return encodeInteger(value.Int(), false)
-	case reflect.Int64:
+	case reflect.Int, reflect.Int64:
 		return encodeInteger(value.Int(), false)
 	case reflect.Int8, reflect.Int16, reflect.Int32:
 		return float64(value.Int()), nil
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32:
+	case reflect.Uint8, reflect.Uint16, reflect.Uint32:
 		return float64(value.Uint()), nil
-	case reflect.Uint64:
+	case reflect.Uint, reflect.Uint64:
 		return encodeInteger(int64(value.Uint()), value.Uint() > maxExactInteger)
 	default:
 		return nil, fmt.Errorf("wire-codec: cannot encode a %T over the Lunora wire — only plain values, map/slice, []byte, struct models, and the wrapper types round-trip", v)
@@ -843,7 +841,7 @@ func decodeError(value []any, depth int) (any, error) {
 		return nil, fmt.Errorf("wire-codec: error message is %T, want string", value[3])
 	}
 
-	decoded := Error{Message: message, Name: name, Props: map[string]any{}, Cause: Undefined}
+	decoded := Error{Message: message, Name: name, Cause: Undefined}
 
 	// The props slot is NOT optional, NOT nullable and NOT a primitive: the
 	// reference reads it with Object.keys, which throws on a null or missing

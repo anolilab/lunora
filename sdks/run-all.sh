@@ -13,10 +13,8 @@
 #
 # CI runs this same script, one language per matrix leg — the command a leg
 # executes must have exactly one definition, or the assertions added here
-# protect local runs only. That already happened: the workflow's own copy of
-# these commands drifted from this file in three places before the two were
-# merged. Anything CI wants and a local run does not is an environment switch
-# below, never a second command list.
+# protect local runs only. Anything CI wants and a local run does not is an
+# environment switch below, never a second command list.
 set -uo pipefail
 
 cd "$(dirname "$0")/.."

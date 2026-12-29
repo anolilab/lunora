@@ -11,35 +11,6 @@ import 'package:lunora/lunora.dart';
 
 import 'harness.dart';
 
-/// One named scenario from the `offlineQueue` block of
-/// `protocol/fixtures/offline-optimistic.json`.
-///
-/// The manifest cases below read every expectation from there rather than
-/// writing their own, so this port and the seven siblings assert the same
-/// values instead of each documenting its own behaviour.
-Map<String, Object?> _scenario(String name) => (fixture('offline-optimistic.json')['offlineQueue']! as Map<String, Object?>)[name]! as Map<String, Object?>;
-
-/// A [MemoryPersistence] that also records which ids were appended and removed,
-/// because the fixtures assert the durable calls and not only the queue depth.
-class _RecordingPersistence extends MemoryPersistence {
-  final List<String> appended = <String>[];
-  final List<String> removed = <String>[];
-
-  @override
-  Future<void> append(PersistedMutation mutation) {
-    appended.add(mutation.id);
-
-    return super.append(mutation);
-  }
-
-  @override
-  Future<void> remove(String id) {
-    removed.add(id);
-
-    return super.remove(id);
-  }
-}
-
 /// A queued write with nothing attached but its id — the fixtures identify
 /// entries by id and care about ordering, not payloads.
 QueuedMutation _entry(String id, {String? shardKey, bool Function()? precondition}) =>
@@ -50,13 +21,29 @@ List<String> _ids(List<QueuedMutation> items) => <String>[for (final item in ite
 /// The ids the fixture lists under [key], as a plain list of strings.
 List<String> _expected(Map<String, Object?> case_, String key) => (case_[key]! as List<Object?>).cast<String>();
 
+/// Appends the fixture's `persisted` records to [store], as a prior session left
+/// them.
+Future<void> _seedPersisted(MemoryPersistence store, Map<String, Object?> case_) async {
+  for (final record in objectList(case_['persisted'])) {
+    await store.append(
+      PersistedMutation(
+        id: record['id']! as String,
+        functionPath: 'messages:send',
+        args: const <String, Object?>{},
+        shardKey: record['shardKey'] as String?,
+        version: record['version'] as String?,
+      ),
+    );
+  }
+}
+
 // ─── Offline queue: the shared golden scenarios ──────────────────────────────
 
 /// Writes replay in the order they were submitted.
 void caseGoldenOfflineQueueFifo() {
   covers('offline_queue_fifo_replay_order');
 
-  final case_ = _scenario('fifo');
+  final case_ = offlineQueueScenario('fifo');
   final queue = OfflineQueue();
 
   for (final id in _expected(case_, 'enqueue')) {
@@ -80,10 +67,10 @@ void caseGoldenOfflineQueueFifo() {
 void caseGoldenOfflineQueueShardDrain() {
   covers('offline_queue_drains_only_the_named_shard');
 
-  final case_ = _scenario('shardDrain');
+  final case_ = offlineQueueScenario('shardDrain');
   final queue = OfflineQueue();
 
-  for (final entry in (case_['entries']! as List<Object?>).cast<Map<String, Object?>>()) {
+  for (final entry in objectList(case_['entries'])) {
     queue.enqueue(_entry(entry['id']! as String, shardKey: entry['shardKey'] as String?));
   }
 
@@ -104,8 +91,8 @@ void caseGoldenOfflineQueueShardDrain() {
 Future<void> caseGoldenOfflineQueueRequeue() async {
   covers('offline_queue_fifo_replay_order');
 
-  final case_ = _scenario('requeue');
-  final store = _RecordingPersistence();
+  final case_ = offlineQueueScenario('requeue');
+  final store = RecordingPersistence();
   final queue = OfflineQueue(persistence: store);
 
   for (final id in _expected(case_, 'enqueue')) {
@@ -127,8 +114,8 @@ Future<void> caseGoldenOfflineQueueRequeue() async {
 Future<void> caseGoldenOfflineQueueClear() async {
   covers('offline_queue_fifo_replay_order');
 
-  final case_ = _scenario('clear');
-  final store = _RecordingPersistence();
+  final case_ = offlineQueueScenario('clear');
+  final store = RecordingPersistence();
   final rejected = <String, Object?>{};
   final queue = OfflineQueue(persistence: store, onSettled: (entry, error) => rejected[entry.id] = error);
 
@@ -157,8 +144,8 @@ Future<void> caseGoldenOfflineQueueClear() async {
 Future<void> caseGoldenOfflineQueueOverflow() async {
   covers('offline_queue_overflow_evicts_oldest');
 
-  final case_ = _scenario('overflow');
-  final store = _RecordingPersistence();
+  final case_ = offlineQueueScenario('overflow');
+  final store = RecordingPersistence();
   final settled = <String, Object?>{};
   final queue = OfflineQueue(
     maxItems: case_['maxItems']! as int,
@@ -191,7 +178,7 @@ Future<void> caseGoldenOfflineQueueOverflow() async {
 void caseGoldenOfflineQueuePrecondition() {
   covers('offline_queue_precondition_drops_stale_write');
 
-  final case_ = _scenario('precondition');
+  final case_ = offlineQueueScenario('precondition');
   final settled = <String, Object?>{};
   final queue = OfflineQueue(onSettled: (entry, error) => settled[entry.id] = error);
 
@@ -219,20 +206,10 @@ void caseGoldenOfflineQueuePrecondition() {
 Future<void> caseGoldenOfflineQueueHydrate() async {
   covers('offline_queue_hydrates_persisted_writes');
 
-  final case_ = _scenario('hydrate');
-  final store = _RecordingPersistence();
+  final case_ = offlineQueueScenario('hydrate');
+  final store = RecordingPersistence();
 
-  for (final record in objectList(case_['persisted'])) {
-    await store.append(
-      PersistedMutation(
-        id: record['id']! as String,
-        functionPath: 'messages:send',
-        args: const <String, Object?>{},
-        shardKey: record['shardKey'] as String?,
-        version: record['version'] as String?,
-      ),
-    );
-  }
+  await _seedPersisted(store, case_);
 
   store.removed.clear();
 
@@ -254,20 +231,10 @@ Future<void> caseGoldenOfflineQueueHydrate() async {
 Future<void> caseGoldenOfflineQueueHydrateStale() async {
   covers('offline_queue_hydrate_stale_settles_discarded');
 
-  final case_ = _scenario('hydrate');
-  final store = _RecordingPersistence();
+  final case_ = offlineQueueScenario('hydrate');
+  final store = RecordingPersistence();
 
-  for (final record in objectList(case_['persisted'])) {
-    await store.append(
-      PersistedMutation(
-        id: record['id']! as String,
-        functionPath: 'messages:send',
-        args: const <String, Object?>{},
-        shardKey: record['shardKey'] as String?,
-        version: record['version'] as String?,
-      ),
-    );
-  }
+  await _seedPersisted(store, case_);
 
   store.removed.clear();
 
@@ -302,7 +269,7 @@ Future<void> caseGoldenOfflineQueueHydrateStale() async {
 void caseGoldenOfflineQueueIdentityGate() {
   covers('offline_queue_identity_gate_rejects_replay');
 
-  final case_ = _scenario('identityGate');
+  final case_ = offlineQueueScenario('identityGate');
 
   for (final row in objectList(case_['cases'])) {
     final stamped = row['stamped'];
@@ -337,8 +304,8 @@ void caseGoldenOfflineQueueIdentityGate() {
 Future<void> caseGoldenOfflineFlushReplay() async {
   covers('offline_flush_replays_and_confirms_optimistic');
 
-  final case_ = _scenario('flushReplay');
-  final store = _RecordingPersistence();
+  final case_ = offlineQueueScenario('flushReplay');
+  final store = RecordingPersistence();
   final queue = OfflineQueue(persistence: store);
   final poster = Poster();
   final transport = LunoraTransport(url: 'https://app.example', post: poster.call);
@@ -403,20 +370,10 @@ Future<void> caseGoldenOfflineFlushReplay() async {
 Future<void> caseGoldenOfflineQueueHydrateOverflow() async {
   covers('offline_queue_hydrate_overflow_settles_discarded');
 
-  final case_ = _scenario('hydrateOverflow');
-  final store = _RecordingPersistence();
+  final case_ = offlineQueueScenario('hydrateOverflow');
+  final store = RecordingPersistence();
 
-  for (final record in objectList(case_['persisted'])) {
-    await store.append(
-      PersistedMutation(
-        id: record['id']! as String,
-        functionPath: 'messages:send',
-        args: const <String, Object?>{},
-        shardKey: record['shardKey'] as String?,
-        version: record['version'] as String?,
-      ),
-    );
-  }
+  await _seedPersisted(store, case_);
 
   final settled = <String>[];
   final codes = <String, String?>{};
@@ -447,12 +404,11 @@ Future<void> caseGoldenOfflineQueueHydrateOverflow() async {
 /// The entry cap is not a port's to choose: the worker and the shard DO both
 /// refuse a larger batch with a coded 400, which `protocol/README.md` 4.3 makes a
 /// TERMINAL verdict — so a client chunking at a stale value discards durable
-/// writes instead of retrying them. It was a bare 500 in ten independent places
-/// with nothing reconciling them.
+/// writes instead of retrying them.
 Future<void> caseGoldenBatchEntryCapMatchesProtocol() async {
   covers('batch_entry_cap_matches_protocol');
 
-  equals(lunoraMaxBatchEntries, _scenario('batchReplay')['maxEntries'], 'the entry cap is the protocol\'s, not this port\'s');
+  equals(lunoraMaxBatchEntries, offlineQueueScenario('batchReplay')['maxEntries'], 'the entry cap is the protocol\'s, not this port\'s');
 }
 
 /// Two or more queued writes coalesce into ONE `/_lunora/rpc-batch` round trip,
@@ -461,13 +417,13 @@ Future<void> caseGoldenOfflineFlushBatchesMultipleWrites() async {
   covers('offline_flush_batches_multiple_writes');
   covers('offline_flush_unreadable_slot_is_retried');
 
-  final case_ = _scenario('batchReplay');
+  final case_ = offlineQueueScenario('batchReplay');
   // A slot the fixture no longer describes is a case that asserts nothing.
   final unreadable = objectList(case_['slots']).where((slot) => slot['outcome'] == 'unreadable-error' && slot.containsKey('rawError')).length;
 
   equals(unreadable, 1, 'batchReplay must carry one unreadable slot');
 
-  final store = _RecordingPersistence();
+  final store = RecordingPersistence();
   final queue = OfflineQueue(persistence: store);
   final poster = Poster();
   final transport = LunoraTransport(url: 'https://app.example', post: poster.call, clientId: 'c-1');
@@ -544,8 +500,8 @@ Future<void> caseGoldenOfflineFlushBatchesMultipleWrites() async {
 Future<void> caseGoldenOfflineFlushUnencodableWrite() async {
   covers('offline_flush_unencodable_write_settles_terminal');
 
-  final case_ = _scenario('unencodableWrite');
-  final store = _RecordingPersistence();
+  final case_ = offlineQueueScenario('unencodableWrite');
+  final store = RecordingPersistence();
   final queue = OfflineQueue(persistence: store);
   final poster = Poster(commitCursor: 7, result: 'null');
   final transport = LunoraTransport(url: 'https://app.example', post: poster.call);
@@ -864,7 +820,7 @@ Future<void> caseOnlineOnlyLeavesNormalWritesQueued() async {
 /// overlay is rolled back. A coded rejection surfaces as itself.
 Future<void> caseOnlineOnlyTransportFailureRefused() async {
   covers('offline_online_only_transport_failure_refused');
-  final store = _RecordingPersistence();
+  final store = RecordingPersistence();
   final poster = Poster(result: 'null')..transportFailures = 1;
   final client = LunoraClient(url: 'https://app.example', post: poster.call, offlineQueue: OfflineQueue(persistence: store));
 
@@ -917,7 +873,7 @@ Future<void> caseOnlineOnlyTransportFailureRefused() async {
 
   // An argument the codec refuses never left the process, so it surfaces as itself, not as a refusal.
   final other = Poster(result: 'null');
-  final disconnected = LunoraClient(url: 'https://app.example', post: other.call, offlineQueue: OfflineQueue(persistence: _RecordingPersistence()));
+  final disconnected = LunoraClient(url: 'https://app.example', post: other.call, offlineQueue: OfflineQueue(persistence: RecordingPersistence()));
 
   try {
     await disconnected.mutation('auth:setPassword', args: <String, Object?>{'token': Object()}, onlineOnly: true);
@@ -984,7 +940,7 @@ Future<void> caseIdentityChangeDiscardsQueuedWrites() async {
 Future<void> caseTokenWithoutIdentityIsRefused() async {
   covers('offline_token_without_identity_is_refused');
 
-  final fixture = _scenario('tokenWithoutSubject');
+  final fixture = offlineQueueScenario('tokenWithoutSubject');
   final refused = fixture['refusedToken']! as String;
   final tokenSwitch = fixture['accountSwitch']! as Map<String, Object?>;
   final queuedUnder = tokenSwitch['queuedUnder']! as String;
@@ -1196,7 +1152,7 @@ Future<void> caseTypedArgsSurviveASerialisingStore() async {
     'blob': WireBytes(Uint8List.fromList(<int>[1, 2, 3, 4]), 'Int32Array'),
     'when': const WireDate(1700000000),
   };
-  final store = _RecordingPersistence();
+  final store = RecordingPersistence();
   final failures_ = <String>[];
   final queue = OfflineQueue(persistence: store, onPersistenceError: (operation, error, id) => failures_.add('$operation'));
 
@@ -1231,7 +1187,7 @@ Future<void> caseTypedArgsSurviveASerialisingStore() async {
 Future<void> caseUndecodableRecordSettlesRejected() async {
   covers('offline_queue_hydrates_persisted_writes');
 
-  final store = _RecordingPersistence();
+  final store = RecordingPersistence();
 
   // A wire tag with no valid payload: the store was corrupted, or written by an
   // incompatible build.
@@ -1267,6 +1223,25 @@ Future<void> caseUndecodableRecordSettlesRejected() async {
   equals(canonical(settled), canonical(<String>['m-bad']), 'the unreadable record is reported, not dropped in silence');
   equals(codes['m-bad'], offlineWriteUndecodable, 'and names why it can never replay');
   equals(canonical(store.removed), canonical(<String>['m-bad']), 'it is purged, not left to fail every restart');
+}
+
+/// A throwing `onSettled` observer is the app's bug, not a reason to leave the
+/// awaiter's Future pending.
+Future<void> caseThrowingObserverStillCompletesAwaiter() async {
+  final completer = Completer<Object?>();
+  final queue = OfflineQueue(onSettled: (entry, error) => throw StateError('observer'));
+  final entry = QueuedMutation(id: 'm1', functionPath: 'messages:send', args: const <String, Object?>{}, completer: completer);
+
+  queue.enqueue(entry);
+
+  try {
+    entry.resolve('ok');
+  } on StateError {
+    // the observer's own error still surfaces to the caller
+  }
+
+  equals(completer.isCompleted, true, 'the awaiter completes although the observer threw');
+  equals(await completer.future, 'ok', 'with the committed value');
 }
 
 /// A batch the worker refuses for SIZE is split and retried, not settled
@@ -1323,9 +1298,9 @@ Future<void> caseBatchSplitsOnPayloadTooLarge() async {
 
 /// A lone queued write must survive an envelope-less 502.
 ///
-/// `parseRpcResponse` codes it `INTERNAL` per protocol §4.2, and every coded
-/// error was a verdict on the single-call path — so whether a gateway blip LOST
-/// a durable write depended on how deep the queue happened to be.
+/// `parseRpcResponse` codes it `INTERNAL` per protocol §4.2, so the single-call
+/// path must not read every coded error as a verdict, or whether a gateway blip
+/// LOSES a durable write depends on how deep the queue happens to be.
 Future<void> caseLoneQueuedWriteSurvivesAnEnvelopeLess502() async {
   covers('non_2xx_without_error_envelope_fails');
 
@@ -1337,7 +1312,7 @@ Future<void> caseLoneQueuedWriteSurvivesAnEnvelopeLess502() async {
     return const LunoraHttpResponse(502, '{"message":"bad gateway"}');
   }
 
-  final store = _RecordingPersistence();
+  final store = RecordingPersistence();
   final settled = <String>[];
   final client = LunoraClient(
     url: 'https://app.example',

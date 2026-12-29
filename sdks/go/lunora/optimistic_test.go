@@ -32,10 +32,8 @@ func newState(base any) *OptimisticState {
 // subscribedState opens a live subscription on a network-free client and returns
 // the client's OWN optimistic state for it, plus the values its handler saw.
 //
-// Every frame below then goes through Client.HandleFrame. A hand-copied
-// transcription of that handler's data branch is what these cases used to drive,
-// which is why a production cursor bug sat under three conformance names that
-// claimed to cover it.
+// Every frame must go through Client.HandleFrame, never a hand-copied version of
+// its data branch.
 func subscribedState(t *testing.T, base any) (*Client, *OptimisticState, *[]any) {
 	t.Helper()
 

@@ -996,16 +996,6 @@ public final class LunoraClient {
         return min(delay, Double(lunoraMaxRetryAfterMs)) / 1000
     }
 
-    /// An integer from a JSON value, rejecting the `Bool` that bridges to `NSNumber`.
-    ///
-    /// The same guard ``parseCommitCursor(_:)`` uses, reused for a batch slot's
-    /// `id` and `commitCursor` so a `true` cannot be read as `1`.
-    static func parseSlotID(_ value: Any?) -> Int? {
-        guard let number = value as? NSNumber, NumberKind.of(number) != .boolean else { return nil }
-
-        return number.intValue
-    }
-
     /// Rebuilds a ``LunoraAPIError`` from a slot's or a batch's error envelope,
     /// defaulting the way ``parseRPCResponse(_:status:)`` does.
     static func batchSlotError(_ envelope: [String: Any], fallback: String) -> LunoraAPIError {

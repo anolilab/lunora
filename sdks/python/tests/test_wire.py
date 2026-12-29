@@ -83,6 +83,10 @@ class TestDecodeRoundTrip(unittest.TestCase):
         self.assertEqual(decoded, WireBigInt(42))
         self.assertEqual(encode_wire(decoded), [TAG, "bigint", "42"])
 
+    def test_bytes_with_a_non_string_ctor_decodes_as_an_unknown_ctor(self):
+        for ctor in ([1], {"a": 1}, 5):
+            self.assertEqual(decode_wire([TAG, "bytes", "AQID", ctor]), b"\x01\x02\x03")
+
     def test_bytes_roundtrips_to_python_bytes(self):
         self.assertEqual(decode_wire([TAG, "bytes", "AQID"]), b"\x01\x02\x03")
 

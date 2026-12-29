@@ -446,10 +446,6 @@ void casePokeSequenceMaterialisesRows() {
   equals(canonical(delivered.last), canonical(shape['expectedRows']), 'materialised rows');
 }
 
-/// A manifest case: every port asserts it against the shared fixture's
-/// `resetPokeSequence`. It starts from the cold-seed state on purpose — a re-seed
-/// is inserts-only, so `m1` leaves the shape with no delete op behind it, and a
-/// client that merges renders it for the rest of its life.
 /// A buffer is only released at its `pokeEnd`. A socket that drops mid-poke never
 /// sends one, so its buffer would be retained for the life of the client — one
 /// leak per reconnect, and unbounded against a peer that opens pokes it never
@@ -506,6 +502,10 @@ void casePendingPokeBuffersAreBounded() {
   equals(canonical(delivered.last), canonical(<Object?>['kept']), 'the surviving poke applies its rows');
 }
 
+/// A manifest case: every port asserts it against the shared fixture's
+/// `resetPokeSequence`. It starts from the cold-seed state on purpose — a re-seed
+/// is inserts-only, so `m1` leaves the shape with no delete op behind it, and a
+/// client that merges renders it for the rest of its life.
 void caseResetPokeReplacesTheView() {
   covers('shape_reset_poke_replaces_membership');
 

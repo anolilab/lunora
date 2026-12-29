@@ -23,4 +23,10 @@ final class FractionalCursorTests: XCTestCase {
 
         XCTAssertEqual(query["sinceSeq"] as? Int, 7)
     }
+
+    func testIntValueRejectsFractionalAndBoolean() {
+        XCTAssertEqual(LunoraClient.intValue(NSNumber(value: 9)), 9)
+        XCTAssertNil(LunoraClient.intValue(NSNumber(value: 9.5)))
+        XCTAssertNil(LunoraClient.intValue(NSNumber(value: true)))
+    }
 }

@@ -4,12 +4,8 @@ Every expectation is read from ``protocol/fixtures/offline-optimistic.json`` so
 this port and the other six assert the same values rather than each documenting
 its own behaviour.
 
-Server frames are fed to the REAL ``LunoraClient.handle_frame``. This suite used
-to fold them through a hand-copied transcription of the client's ``data`` branch,
-which meant every one of these cases passed whatever the production handler did —
-and a cursor bug in exactly that handler is what the ``cursorlessFrame`` case
-below exists for. The client needs no network to be driven: the sender and the
-HTTP poster are both injectable.
+Server frames are fed to the REAL ``LunoraClient.handle_frame``, never a copy of
+it. The sender and the HTTP poster are injectable, so no network is needed.
 """
 
 from __future__ import annotations

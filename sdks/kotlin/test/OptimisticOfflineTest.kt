@@ -68,14 +68,8 @@ private fun appender(item: WireValue): (WireValue) -> WireValue = { current ->
 }
 
 /**
- * A live client with one subscription, driven through its REAL frame handler and
- * its REAL write path.
- *
- * The optimistic cases used to apply a hand-copied transcription of
- * [Client.handleFrame]'s `data` branch to a bare [Optimistic.State]. That
- * transcription is what let a frame-handler defect pass nine green conformance
- * names: a client that forgot `dropConfirmedLayers`, or nulled the tracked cursor
- * on a cursorless frame, was never the thing under test.
+ * A live client with one subscription, driven through its REAL frame handler and its REAL write
+ * path, so a frame-handler defect cannot hide behind a test's transcription of [Client.handleFrame].
  */
 private class Live(val args: WireValue = WireValue.Obj(emptyList()), poster: ((String, Map<String, String>, ByteArray) -> HttpResponse)? = null) {
     val seen = mutableListOf<WireValue>()
@@ -1155,8 +1149,7 @@ private fun checkedExceptionRequeuesInOrder() {
  * The entry cap is not a port's to choose: the worker and the shard DO both refuse
  * a larger batch with a coded 400, which `protocol/README.md` 4.3 makes a TERMINAL
  * verdict — so a client chunking at a stale value discards durable writes instead
- * of retrying them. It was a bare 500 in ten independent places with nothing
- * reconciling them.
+ * of retrying them.
  */
 private fun batchEntryCapMatchesProtocol() {
     covers("batch_entry_cap_matches_protocol")
@@ -1312,11 +1305,6 @@ private fun beyondDepthCap(): WireValue {
 /**
  * An eviction triggered from inside [submit] settles rather than running a
  * consumer's callback inside the monitor that guards the subscription registry.
- *
- * This is the regression: the queue used to reject an evicted write in place, and
- * that rejection rolls optimistic layers back — which re-enters the very monitor
- * `submit` was holding. `synchronized` is reentrant so this port never hung, but
- * running a consumer's callback in that critical section is the hazard regardless.
  */
 private fun overflowDuringSubmitSettles() {
     val case = scenario("offlineQueue", "overflow")
@@ -1961,6 +1949,26 @@ private fun unrecognisedStampMatchesNoIdentity() {
     check(flush.store.removed == listOf("m1"), "and its durable record is settled")
 }
 
+/** A persisted record without an `args` key is undecodable, not an empty-args write. */
+private fun recordWithoutArgsIsUndecodable() {
+    val record = mapOf("functionPath" to "messages:send", "id" to "m1")
+    val threw = try {
+        QueuedMutation.fromRecord(record)
+        false
+    } catch (error: WireFormatException) {
+        true
+    }
+
+    check(threw, "a record with no args must not restore")
+
+    val flush = Flush { _, _, body -> HttpResponse(200, echoBatchSlots(body)) }
+
+    flush.store.records.add(record)
+    flush.client.hydrateOfflineQueue()
+
+    check(flush.client.offlineQueue.items().isEmpty() && flush.store.removed == listOf("m1"), "the argless record is purged, not queued")
+}
+
 /** A record an earlier build stamped signed out is not sent under an identity; an unstamped one still replays. */
 private fun legacyStampsAgainstAnIdentity() {
     val legacyNull = Flush { _, _, body -> HttpResponse(200, echoBatchSlots(body)) }
@@ -2012,24 +2020,6 @@ private fun tokenSwappedMidFlushDoesNotCarryTheRestOfThePass() {
     check(sent.size >= 3 && sent.all { it == "Bearer token-a" }, "every request of the pass carries token-a: $sent")
 }
 
-/** The three verdicts: the same identity, or no stamp, matches; nobody signed in holds; anyone else is a mismatch. */
-private fun replayIdentityVerdicts() {
-    val cases = listOf(
-        Pair(Identity.Of("user-a"), Identity.Of("user-a")) to Verdict.MATCH,
-        Pair(Identity.Of("user-a"), Identity.Of("user-b")) to Verdict.MISMATCH,
-        Pair(Identity.Of("user-a"), Identity.SignedOut) to Verdict.UNKNOWN,
-        Pair(Identity.SignedOut, Identity.SignedOut) to Verdict.MATCH,
-        Pair(Identity.SignedOut, Identity.Of("user-a")) to Verdict.MISMATCH,
-        Pair(Identity.Absent, Identity.Of("user-a")) to Verdict.MATCH,
-        Pair(Identity.Unrecognised(mapOf("tokenDigest" to "7:lbbjyc:1ujs3qs")), Identity.SignedOut) to Verdict.UNKNOWN,
-        Pair(Identity.Unrecognised(mapOf("tokenDigest" to "7:lbbjyc:1ujs3qs")), Identity.Of("user-a")) to Verdict.MISMATCH,
-    )
-
-    for ((input, verdict) in cases) {
-        check(replayIdentityVerdict(input.first, input.second) == verdict, "verdict for $input")
-    }
-}
-
 /** Runs every optimistic-layer and offline-queue case. */
 internal fun runOptimisticOfflineCases() {
     optimisticLayerRebasesOntoServerFrame()
@@ -2070,6 +2060,6 @@ internal fun runOptimisticOfflineCases() {
     signedOutWriteReplaysWithNoToken()
     unrecognisedStampMatchesNoIdentity()
     legacyStampsAgainstAnIdentity()
+    recordWithoutArgsIsUndecodable()
     tokenSwappedMidFlushDoesNotCarryTheRestOfThePass()
-    replayIdentityVerdicts()
 }

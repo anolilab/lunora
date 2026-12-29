@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-// strings narrows a fixture's JSON array to the ids it names. A JSON null shard
+// fixtureStrings narrows a fixture's JSON array to the ids it names. A JSON null shard
 // key becomes "", which is how this package spells the default shard.
 func fixtureStrings(value any) []string {
 	raw, _ := value.([]any)
@@ -709,13 +709,9 @@ func TestOfflineQueueIdentityGate(t *testing.T) {
 
 		stamped := AbsentIdentity()
 
-		if text, ok := spec["stamped"].(string); ok {
-			if text == "absent" {
-				stamped = AbsentIdentity()
-			} else {
-				stamped = IdentityOf(text)
-			}
-		} else if _, present := spec["stamped"]; present {
+		if text, ok := spec["stamped"].(string); ok && text != "absent" {
+			stamped = IdentityOf(text)
+		} else if _, present := spec["stamped"]; present && !ok {
 			stamped = SignedOut()
 		}
 
@@ -1457,12 +1453,7 @@ func TestSubmitBeforeTheFirstConnectFailsFast(t *testing.T) {
 }
 
 // An eviction triggered from inside Submit settles rather than re-entering the
-// client's mutex.
-//
-// This is the regression: the queue used to reject an evicted write in place,
-// and that rejection rolls optimistic layers back — which re-acquires the very
-// mutex Submit was holding. sync.Mutex is not reentrant, so the client
-// self-deadlocked on the second offline write past capacity.
+// client's mutex: rollback re-takes it, and sync.Mutex is not reentrant.
 func TestOverflowDuringSubmitSettlesInsteadOfDeadlocking(t *testing.T) {
 	covers("offline_flush_replays_and_confirms_optimistic")
 

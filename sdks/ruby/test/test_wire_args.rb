@@ -53,8 +53,7 @@ class TestWireArgs < Minitest::Test
   end
 
   def test_keeps_a_deliberate_nil_inside_a_record
-    # A record's values are not properties and no path names them, so a blanket
-    # prune — which is what this used to be — silently dropped the caller's key.
+    # A record's values are not properties, so no path names them.
     model = FakeModel.new({ "tags" => { "a" => nil, "b" => "x" } })
 
     assert_equal({ "tags" => { "a" => nil, "b" => "x" } }, Lunora.wire_args(model, [["limit"]]))

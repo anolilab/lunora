@@ -89,7 +89,7 @@ class TestTokenIdentity < Minitest::Test
   end
 
   def test_a_write_queued_under_a_token_is_held_once_the_identity_is_cleared
-    store = MemoryStoreForTokens.new
+    store = MemoryStore.new
     client, posts, settled = recording_client(identity: "user-1", auth_token: "token-a",
                                               queue: Lunora::OfflineQueue.new(persistence: store, queue_before_first_connect: true))
     client.submit("messages:send", {})
@@ -126,16 +126,4 @@ class TestTokenIdentity < Minitest::Test
 
     assert_equal [[], ["m1"]], [posts, report.rejected]
   end
-end
-
-class MemoryStoreForTokens
-  def initialize
-    @records = {}
-  end
-
-  def append(record) = @records[record["id"]] = record
-
-  def remove(id) = @records.delete(id)
-
-  def load = @records.values
 end

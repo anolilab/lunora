@@ -57,7 +57,7 @@ public final class Optimistic {
 
     private static int nextLayerId;
 
-    /** Mints a layer id. Called only with the owning client's monitor held. */
+    /** Synchronized: the counter is JVM-wide, and each client's monitor guards only that client. */
     private static synchronized int mintLayerId() {
         return ++nextLayerId;
     }

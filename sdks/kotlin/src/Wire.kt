@@ -147,13 +147,7 @@ object Wire {
         else -> WireValue.Arr(items.map { decode(it, depth + 1) })
     }
 
-    /**
-     * The tag's payload slot as a list, or a typed rejection.
-     *
-     * `items[2] as List<*>` threw a bare ClassCastException — or an
-     * IndexOutOfBoundsException on a short array — straight out of `decode`, so
-     * a caller catching WireFormatException around a decode caught neither.
-     */
+    /** The tag's payload slot as a list; a bare cast or index would escape as a non-[WireFormatException]. */
     private fun payloadList(items: List<*>, tag: String): List<*> =
         items.getOrNull(2) as? List<*> ?: throw WireFormatException("wire-codec: malformed $tag tag")
 
@@ -290,12 +284,8 @@ object Wire {
     /**
      * An href must be ABSOLUTE — a scheme, per RFC 3986, then the rest.
      *
-     * The reference builds a real `URL`, which throws on anything unparseable,
-     * while every port stored the string verbatim and accepted `"not a url"` — a
-     * frame that kills a JS peer's subscription and is waved through here.
-     * Reproducing WHATWG URL parsing in eight languages is not on offer (their
-     * own parsers disagree with it in the deep end), so the contract, and
-     * `protocol/README.md` §2.1, is the floor of it.
+     * The reference parses with a real `URL`; WHATWG parsing is not reproduced across the ports,
+     * so an absolute scheme is the floor (`protocol/README.md` §2.1).
      */
     private fun decodeUrl(items: List<*>): WireValue {
         val href = items.getOrNull(2) as? String ?: throw WireFormatException("wire-codec: malformed url tag")
@@ -333,11 +323,7 @@ object Wire {
         val slot = decode(items[4], depth + 1)
         val props = (slot as? WireValue.Obj ?: throw WireFormatException("wire-codec: malformed error tag — props must be an object")).fields
 
-        // Both label slots are type-CHECKED, like every other slot. Defaulting to
-        // "" accepted the frame while erasing the error's identity, and the ports
-        // did not even agree on that: two carried the non-string through
-        // verbatim. A slot that must hold a string and does not is a malformed
-        // frame.
+        // Both label slots are type-checked: defaulting to "" would erase the error's identity.
         val name = items.getOrNull(2) as? String ?: throw WireFormatException("wire-codec: malformed error tag")
         val message = items.getOrNull(3) as? String ?: throw WireFormatException("wire-codec: malformed error tag")
 
@@ -375,11 +361,8 @@ object Wire {
         if (ctor == "Uint8Array") return WireValue.Bytes(data)
 
         if (ctor != "ArrayBuffer") {
-            // An UNKNOWN ctor name decodes to raw bytes, dropping the name — the
-            // forward-compat rule in protocol/README.md §2.1. Keeping it re-encoded
-            // a 4-element form the reference emits as 3, so the same value relayed
-            // through JS and through here produced different bytes, and therefore
-            // different stable subscription keys.
+            // An UNKNOWN ctor decodes to raw bytes, dropping the name (protocol/README.md §2.1):
+            // keeping it would change the bytes a relay emits, and so the stable subscription key.
             val size = TYPED_ARRAY_ELEMENT_SIZES[ctor] ?: return WireValue.Bytes(data)
 
             if (data.size % size != 0) {
@@ -396,16 +379,6 @@ object Wire {
 
         return body.isNotEmpty() && body.all { it in '0'..'9' }
     }
-
-    /**
-     * Convert a plain JSON tree — such as a generated model serialised through
-     * its own accessors — into a [WireValue].
-     *
-     * Safe as a structural mapping because a generated model can never contain a
-     * wire wrapper: the generator refuses to emit a typed model for any schema
-     * carrying a `v.bigint()` or `v.bytes()`.
-     */
-    fun fromJson(value: Any?): WireValue = decode(value)
 }
 
 /** Every value the Lunora wire can carry. */

@@ -12,46 +12,6 @@ require_relative "../lib/lunora"
 require_relative "fixtures"
 require_relative "manifest"
 
-# A persistence adapter that records every call.
-#
-# It JSON round-trips every record, which an adapter holding the objects by
-# reference does not — and that is the whole point: a file, a SQLite text column
-# or a preferences store all serialise, so a record carrying the codec's native
-# Wire* wrappers either raises here or is written as something that does not read
-# back. Holding references made this suite blind to both.
-class MemoryStore
-  attr_reader :records, :appended, :removed, :cleared
-
-  def initialize(records = [])
-    @records = records.map { |record| serialise(record) }
-    @appended = []
-    @removed = []
-    @cleared = 0
-  end
-
-  def append(record)
-    serialised = serialise(record)
-    @appended << serialised
-    @records << serialised
-  end
-
-  def load = @records.map { |record| serialise(record) }
-
-  def remove(mutation_id)
-    @removed << mutation_id
-    @records.reject! { |record| record["id"] == mutation_id }
-  end
-
-  def clear
-    @cleared += 1
-    @records = []
-  end
-
-  private
-
-  def serialise(record) = JSON.parse(JSON.generate(record))
-end
-
 module QueueFixtures
   include FixtureLoader
 
@@ -595,11 +555,9 @@ class TestFlushIntegration < Minitest::Test
   # An eviction triggered from inside +submit+ settles rather than re-entering the
   # client's Mutex.
   #
-  # This is the regression: the queue used to reject an evicted write in place,
-  # and that rejection rolls optimistic layers back — which re-acquires the very
-  # Mutex +submit+ was holding. Ruby's Mutex is not reentrant, so it raised a
-  # ThreadError that the queue's own rescue swallowed: the write never rolled back
-  # and never settled.
+  # Rejecting in place rolls optimistic layers back, which re-acquires that
+  # non-reentrant Mutex: the ThreadError is swallowed by the queue's rescue and
+  # the write never settles.
   def test_an_overflow_during_submit_settles_rather_than_re_entering_the_lock
     ConformanceManifest.covers("offline_flush_replays_and_confirms_optimistic")
     case_data = queue_case("overflow")

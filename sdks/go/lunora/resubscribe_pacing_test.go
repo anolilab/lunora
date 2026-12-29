@@ -8,6 +8,7 @@ package lunora
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 )
@@ -78,16 +79,6 @@ func reconnected(t *testing.T, count int, sent *[]map[string]any) *Client {
 	}
 
 	return client
-}
-
-func contains(ids []string, id string) bool {
-	for _, each := range ids {
-		if each == id {
-			return true
-		}
-	}
-
-	return false
 }
 
 func TestResubscribePacingOnlyTheWindowGoesOutUntilAReplyArrives(t *testing.T) {
@@ -181,7 +172,7 @@ func TestResubscribePacingAnUnsubscribeSkipsAQueuedOneAndFreesAnOutstandingOne(t
 		t.Fatalf("an outstanding one will never be answered, so its slot goes on: got %d, want 4", got)
 	}
 
-	if contains(subscribeIDs(sent), "sub_5") {
+	if slices.Contains(subscribeIDs(sent), "sub_5") {
 		t.Fatal("the unsubscribed queued one must not go out")
 	}
 
@@ -396,7 +387,7 @@ func TestResubscribePacingAFailedUnsubscribeWriteStillSendsTheBatchItFreed(t *te
 
 	unsubscribes[0]()
 
-	if !contains(subscribeIDs(sent), "sub_4") {
+	if !slices.Contains(subscribeIDs(sent), "sub_4") {
 		t.Fatalf("the batch a failed unsubscribe freed still goes out, got %v", subscribeIDs(sent))
 	}
 }
@@ -440,11 +431,11 @@ func TestResubscribePacingARetryAcrossASocketSwapLeavesTheNewQueueAlone(t *testi
 		t.Fatal("the retry reached the old socket")
 	}
 
-	if contains(subscribeIDs(old), "sub_4") {
+	if slices.Contains(subscribeIDs(old), "sub_4") {
 		t.Fatalf("the new socket's queue must not be drained onto the old one, got %v", subscribeIDs(old))
 	}
 
-	if !contains(subscribeIDs(fresh), "sub_1") {
+	if !slices.Contains(subscribeIDs(fresh), "sub_1") {
 		t.Fatalf("the new socket keeps its own window, got %v", subscribeIDs(fresh))
 	}
 }
@@ -474,11 +465,11 @@ func TestResubscribePacingAQueuedOneWhoseArgsNoLongerEncodeDoesNotStallTheRest(t
 
 	handle(t, client, ackFrame("sub_1"))
 
-	if contains(subscribeIDs(sent), "sub_4") {
+	if slices.Contains(subscribeIDs(sent), "sub_4") {
 		t.Fatal("args that no longer encode cannot go out")
 	}
 
-	if !contains(subscribeIDs(sent), "sub_5") {
+	if !slices.Contains(subscribeIDs(sent), "sub_5") {
 		t.Fatalf("the next queued one still goes out, got %v", subscribeIDs(sent))
 	}
 }

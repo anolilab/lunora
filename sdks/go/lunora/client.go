@@ -995,11 +995,7 @@ func argsOrEmpty(args any) any {
 // BuildRPCBody assembles the POST /_lunora/rpc body. shardKey is omitted when
 // empty, which routes to the default shard.
 func BuildRPCBody(functionPath string, args any, shardKey string) (map[string]any, error) {
-	if args == nil {
-		args = map[string]any{}
-	}
-
-	encoded, err := EncodeWire(args)
+	encoded, err := EncodeWire(argsOrEmpty(args))
 	if err != nil {
 		return nil, err
 	}
@@ -1331,11 +1327,7 @@ func BuildConnectFrame(clientID string, context map[string]any, token string, ca
 // BuildSubscribeFrame assembles a live-query subscription frame. table defaults
 // to functionPath; sinceSeq/sinceEpoch ride along only on a resume.
 func BuildSubscribeFrame(id string, functionPath string, args any, table string, sinceSeq any, sinceEpoch any) (map[string]any, error) {
-	if args == nil {
-		args = map[string]any{}
-	}
-
-	encoded, err := EncodeWire(args)
+	encoded, err := EncodeWire(argsOrEmpty(args))
 	if err != nil {
 		return nil, err
 	}

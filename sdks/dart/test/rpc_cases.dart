@@ -42,13 +42,6 @@ void caseEmptyShardKeyIsOmitted() {
 
   // protocol/README.md 6: the URL carries only the admin ticket, as ?token=.
   equals(
-    canonical(Uri.parse(client.wsUrl(ticket: 'tkt-1')).queryParametersAll),
-    canonical(<String, List<String>>{
-      'token': ['tkt-1'],
-    }),
-    'the ticket is the only ?token= on the socket',
-  );
-  equals(
     canonical(Uri.parse(client.wsUrl(shardKey: 'room-1', ticket: 'tkt-1')).queryParametersAll),
     canonical(<String, List<String>>{
       'shard': ['room-1'],

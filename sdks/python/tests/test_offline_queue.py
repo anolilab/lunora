@@ -69,6 +69,17 @@ class _Store:
         self.records = []
 
 
+def _persisted_store(case):
+    """A durable store holding the fixture case's ``persisted`` records."""
+
+    return _Store(
+        [
+            {"args": {}, "functionPath": "messages:send", "id": spec["id"], "shardKey": spec["shardKey"], "version": spec["version"]}
+            for spec in case["persisted"]
+        ]
+    )
+
+
 def _entry(mutation_id, shard_key=None, precondition=None, identity=ABSENT_IDENTITY):
     return QueuedMutation(
         args={"n": mutation_id},
@@ -207,12 +218,7 @@ class TestQueueHydration(unittest.TestCase):
     def test_restored_writes_land_ahead_of_boot_time_writes(self):
         covers("offline_queue_hydrates_persisted_writes")
         case = FIXTURES["hydrate"]
-        store = _Store(
-            [
-                {"args": {}, "functionPath": "messages:send", "id": spec["id"], "shardKey": spec["shardKey"], "version": spec["version"]}
-                for spec in case["persisted"]
-            ]
-        )
+        store = _persisted_store(case)
         queue = OfflineQueue(persistence=store, version=case["version"])
 
         # Submitted during the boot window, BEFORE the durable load returns.
@@ -234,12 +240,7 @@ class TestQueueHydration(unittest.TestCase):
     def test_hydration_respects_the_capacity_cap(self):
         covers("offline_queue_hydrates_persisted_writes")
         case = FIXTURES["hydrateOverflow"]
-        store = _Store(
-            [
-                {"args": {}, "functionPath": "messages:send", "id": spec["id"], "shardKey": spec["shardKey"], "version": spec["version"]}
-                for spec in case["persisted"]
-            ]
-        )
+        store = _persisted_store(case)
         queue = OfflineQueue(max_items=case["maxItems"], persistence=store, version=case["version"])
 
         shard_keys, evicted = queue.hydrate()
@@ -253,12 +254,7 @@ class TestQueueHydration(unittest.TestCase):
     def test_a_hydrated_write_the_cap_evicts_is_reported_to_the_client(self):
         covers("offline_queue_hydrate_overflow_settles_discarded")
         case = FIXTURES["hydrateOverflow"]
-        store = _Store(
-            [
-                {"args": {}, "functionPath": "messages:send", "id": spec["id"], "shardKey": spec["shardKey"], "version": spec["version"]}
-                for spec in case["persisted"]
-            ]
-        )
+        store = _persisted_store(case)
         settled = []
         # Driven through the CLIENT, not the queue: a restored entry has no
         # settle handler of its own, so a client that reported discards only
@@ -281,12 +277,7 @@ class TestQueueHydration(unittest.TestCase):
     def test_a_hydrated_write_dropped_for_a_stale_version_is_reported_to_the_client(self):
         covers("offline_queue_hydrate_stale_settles_discarded")
         case = FIXTURES["hydrate"]
-        store = _Store(
-            [
-                {"args": {}, "functionPath": "messages:send", "id": spec["id"], "shardKey": spec["shardKey"], "version": spec["version"]}
-                for spec in case["persisted"]
-            ]
-        )
+        store = _persisted_store(case)
         settled = []
         client = LunoraClient("https://app.example")
         client.offline_queue = OfflineQueue(persistence=store, version=case["version"])
@@ -1046,8 +1037,7 @@ class TestFlushIntegration(unittest.TestCase):
         Both the worker and the shard DO refuse a larger batch with a coded 400,
         which ``protocol/README.md`` 4.3 makes a TERMINAL verdict — so a client
         chunking at a stale value discards durable writes instead of retrying
-        them. The number was a bare ``500`` in ten independent places with
-        nothing reconciling them.
+        them.
         """
         covers("batch_entry_cap_matches_protocol")
         self.assertEqual(MAX_BATCH_ENTRIES, FIXTURES["batchReplay"]["maxEntries"])

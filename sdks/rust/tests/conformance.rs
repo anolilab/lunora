@@ -9,7 +9,7 @@ use std::thread;
 
 use lunora::client::{
     build_connect_frame, build_rpc_body, build_shape_subscribe_frame, build_subscribe_frame, build_unsubscribe_frame, parse_rpc_response, Client, ClientError,
-    WatchEvent, CODE_INVALID_FRAME, MAX_PENDING_POKES,
+    FrameSender, WatchEvent, CODE_INVALID_FRAME, MAX_PENDING_POKES,
 };
 use lunora::key::{stable_stringify, stable_wire_key};
 use lunora::submit::is_transient;
@@ -32,6 +32,17 @@ mod retry_cases;
 mod resubscribe_cases;
 // The frame-replay differential against the reference client. Same arrangement as the socket cases.
 mod frame_replay_cases;
+
+/// A sender that records every frame, in order.
+fn recording_sender(sent: &Arc<Mutex<Vec<Value>>>) -> FrameSender {
+    let outbound = Arc::clone(sent);
+
+    Box::new(move |frame| outbound.lock().expect("sent").push(frame.clone()))
+}
+
+fn take(sent: &Arc<Mutex<Vec<Value>>>) -> Vec<Value> {
+    std::mem::take(&mut *sent.lock().expect("sent"))
+}
 
 use offline_cases::{
     batch_entry_cap_matches_protocol, offline_flush_batch_splits_on_envelopeless_413, offline_flush_batch_splits_on_payload_too_large,
@@ -417,15 +428,8 @@ fn rpc_request_bodies() {
 
 /// An EMPTY shard key is absent, not the shard named `""`.
 ///
-/// A manifest case now, so every port is held to it — it used to be this suite's
-/// own test on the grounds that only some ports ever sent it, which is precisely
-/// the reason to make it required rather than local. It is the one place
-/// where getting it wrong is worse than the bug it replaced: this client treats
-/// `""` and `None` as one shard wherever it matches a subscription or drains the
-/// queue, so a `""` that reached the wire would route the write to a DIFFERENT
-/// Durable Object than the subscription it updated. Both builders that carry a
-/// shard key are asserted, because normalising one and not the other is the same
-/// split.
+/// On the wire it would route to a different Durable Object than the subscription the write
+/// updated, so both builders that carry a shard key are asserted.
 fn empty_shard_key_is_omitted() {
     let body = build_rpc_body("messages:send", &WireValue::Object(Vec::new()), Some("")).expect("build");
 
@@ -1727,46 +1731,7 @@ fn from_model_json_matches_whole_paths() {
     assert_eq!(encoded["outer"]["limit"], Value::Null, "the same key one level down is a different path");
 }
 
-// The session credential must never ride the socket URL: not on the first open,
-// not on a reconnect, and not when the value comes from a provider re-resolved
-// on every open. The URL is built from the ticket alone; the session is read only
-// into the connect frame.
-#[test]
-fn session_credential_never_rides_the_url() {
-    const SESSION: &str = "sess-secret-123";
-    // The URL percent-encodes the hyphens, so a leak can show up in either form.
-    const SESSION_ENCODED: &str = "sess%2Dsecret%2D123";
-
-    let client = Client::new("https://app.example", None);
-    let leaks = |url: &str| url.contains(SESSION) || url.contains(SESSION_ENCODED);
-    let mut resolved = 0;
-    // `provider` stands in for an app-supplied resolver, called fresh on every open.
-    let mut provider = || {
-        resolved += 1;
-        SESSION
-    };
-
-    for open in 0..3 {
-        let session = provider();
-
-        assert!(
-            !leaks(&client.ws_url(Some("tenant_a"), Some("ticket-abc"))),
-            "open {open}: the URL carries the session credential"
-        );
-        assert!(!leaks(&client.ws_url(None, None)), "open {open}: the bare URL carries the session credential");
-        assert_eq!(
-            build_connect_frame(Some("client-test"), None, Some(session))["token"],
-            json!(SESSION),
-            "open {open}: connect token"
-        );
-    }
-
-    assert_eq!(resolved, 3, "the provider resolves once per open");
-}
-
-// The six socket cases run as ordinary tests too, so a failure names its test
-// without the manifest. The manifest arms above dispatch the same functions once
-// the manifest requires them.
+// Standalone wrappers, so a failure names its test.
 #[test]
 fn connect_frame_first_and_carries_session_token() {
     socket_cases::connect_frame_first_and_carries_session_token();

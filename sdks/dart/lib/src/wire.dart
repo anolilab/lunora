@@ -61,8 +61,8 @@ const double wireMaxTimeValue = 8.64e15;
 ///
 /// A `Date` truncates its argument toward zero, and anything non-finite or past
 /// ±8.64e15 becomes an Invalid Date, which the reference re-encodes as a NaN
-/// tag. Kept verbatim, the epoch went back on the wire as a date the
-/// reference's own `Date` can never hold.
+/// tag. Unclipped, the epoch would go back on the wire as a date the reference's
+/// own `Date` can never hold.
 double _timeClip(double epoch) {
   if (!epoch.isFinite || epoch.abs() > wireMaxTimeValue) {
     return double.nan;
@@ -188,9 +188,8 @@ class WireBytes {
 class WireError {
   /// [cause] defaults to [WireUndefined] rather than null, because the wire
   /// distinguishes "no cause" (the 5-element form) from "a cause that IS null"
-  /// (a 6th element holding null), and Dart has only one null to spend. Defaulting
-  /// to null collapsed the two and broke `encodeWire(decodeWire(x)) == x` for the
-  /// second.
+  /// (a 6th element holding null), and Dart has only one null to spend: defaulting
+  /// to null would break `encodeWire(decodeWire(x)) == x` for the second.
   const WireError({required this.name, required this.message, this.props = const {}, this.cause = WireUndefined.instance});
 
   final String name;
@@ -288,10 +287,9 @@ Object? encodeWire(Object? value, [int depth = 0]) {
 
 /// A Dart `int` onto the wire.
 ///
-/// Dart's `int` is 64-bit; a JSON number is a float64. Passing a larger one
-/// straight through meant the SERVER's own `JSON.parse` rounded it, so the value
-/// that arrived was quietly a different integer. Refuse, as the Go port does,
-/// and name the way across.
+/// Dart's `int` is 64-bit; a JSON number is a float64, so the SERVER's
+/// `JSON.parse` would silently round a larger one into a different integer.
+/// Refuse, as the Go port does, and name the way across.
 Object? _encodeInt(int value) {
   if (value > wireMaxExactInteger || value < -wireMaxExactInteger) {
     throw WireFormatException(
@@ -313,30 +311,19 @@ Object? _encodeDouble(double value) {
     return <Object?>[wireTag, '-inf'];
   }
 
-  // An integral value is narrowed to an int, because that is what `jsonEncode`
-  // needs in order to spell it the way the reference does: `JSON.stringify(1)`
-  // is `1`, while a Dart `double` renders `1.0`. Every epoch is a double here
-  // (`WireDate.epochMs`), so without this every date on the wire read
-  // `1700000000000.0` — bytes no reference decoder writes. The suite could not
-  // see it: its round-trip assertion compared through `stableStringify`, which
-  // formats numbers the ECMAScript way, so both sides agreed on the comparison
-  // and disagreed on what `transport.dart` actually sends.
+  // An integral value is narrowed to an int so that `jsonEncode` spells it as
+  // `JSON.stringify` does (`1`, not `1.0`); every `WireDate.epochMs` is a double.
   //
-  // Bounded at 2^53 because that is the last magnitude a Dart `int` holds
-  // exactly; `int` is 64-bit, so `(1e20).toInt()` saturates at
-  // 9223372036854775807 rather than converting. A negative zero stays a double:
-  // `stableStringify` spells it as the bare token `-0`, distinct from `0`, and
-  // narrowing to `int` would drop the sign before the key is built.
+  // Bounded at 2^53, the last magnitude held exactly: `int` is 64-bit, so
+  // `(1e20).toInt()` saturates rather than converting. A negative zero stays a
+  // double: `stableStringify` spells it `-0`, distinct from `0`, and narrowing
+  // would drop the sign before the key is built.
   //
-  // That leaves a residual gap on `(2^53, 1e21)`, which `number-past-exact-
-  // integer-range` reaches: `jsonEncode(1e20)` is `100000000000000000000.0`
-  // where the reference writes `100000000000000000000`. Exponent form starts at
-  // 1e21, not at 2^53 — measured, not assumed — and from 1e21 up the two agree
-  // again. The residue is a trailing `.0` on a number the receiver re-PARSES,
-  // so it costs a byte and changes no value; closing it would mean replacing
-  // `jsonEncode` in `transport.dart` with a hand-rolled writer, which is a
-  // ninth number formatter to keep in step with ECMAScript. See
-  // `sdks/README.md`, "Deliberately unpinned, and why".
+  // Residual gap on `(2^53, 1e21)`, reached by `number-past-exact-integer-range`:
+  // `jsonEncode(1e20)` writes a trailing `.0` the reference does not (exponent
+  // form starts at 1e21, where the two agree again). The receiver re-PARSES it,
+  // so no value changes; closing it needs a hand-rolled writer in
+  // `transport.dart`. See `sdks/README.md`, "Deliberately unpinned, and why".
   if (value == value.truncateToDouble() && value.abs() <= 9007199254740992.0 && !(value == 0 && value.isNegative)) {
     return value.toInt();
   }
@@ -428,11 +415,10 @@ Object? decodeWire(Object? value, [int depth = 0]) {
 
   // A number off the wire is a float64 whatever its spelling, and
   // `JSON.stringify` writes every double in [2^53, 1e21) as an INTEGER literal,
-  // which `jsonDecode` types as an `int`. Left an `int`, it was refused on the
-  // way back out by [_encodeInt]'s range guard — so a server frame carrying
-  // 1700000000000000000 could be neither re-encoded nor keyed. It is the
-  // nearest double, which is what `JSON.parse` reads (9007199254740993 is
-  // 9007199254740992). An `int` a caller constructs is still refused on encode.
+  // which `jsonDecode` types as an `int`. Read it as the nearest double, as
+  // `JSON.parse` does (9007199254740993 is 9007199254740992), or [_encodeInt]'s
+  // range guard refuses to re-encode or key it. An `int` a caller constructs is
+  // still refused on encode.
   if (value is int && (value > wireMaxExactInteger || value < -wireMaxExactInteger)) {
     return value.toDouble();
   }
@@ -491,11 +477,7 @@ void _require(bool condition, String tag) {
 }
 
 Object? _decodeBigInt(List<Object?> value) {
-  if (value.length < 3) {
-    throw const WireFormatException('invalid or over-long bigint (max $wireMaxBigIntDigits digits)');
-  }
-
-  final raw = value[2];
+  final raw = value.length > 2 ? value[2] : null;
 
   if (raw is! String || raw.length > wireMaxBigIntDigits || !_isBigIntLiteral(raw)) {
     throw const WireFormatException('invalid or over-long bigint (max $wireMaxBigIntDigits digits)');
@@ -648,10 +630,8 @@ Object? _decodeError(List<Object?> value, int depth) {
 
   final props = <String, Object?>{...decoded! as Map<String, Object?>};
 
-  // Both label slots are type-CHECKED, like every other slot. Substituting ''
-  // for a non-string accepted the frame while erasing the error's identity, and
-  // the ports did not even agree on that: two carried the non-string through
-  // verbatim. A slot that must hold a string and does not is a malformed frame.
+  // Both label slots are type-CHECKED, like every other slot: substituting ''
+  // for a non-string would erase the error's identity.
   _require(value[2] is String && value[3] is String, 'error');
 
   return WireError(

@@ -82,11 +82,6 @@ extension ConformanceTests {
     }
 
     /// Feeds one `data` frame through the client's REAL frame handler.
-    ///
-    /// Not a transcription of it: these cases used to hand-copy the `data` branch
-    /// into the test, so a suite could stay green over a handler that forgot to
-    /// drop confirmed layers or nulled the tracked cursor. `cursorlessFrame` is
-    /// exactly that bug, and it is why the copy is gone.
     private func deliver(_ client: LunoraClient, _ frame: [String: Any], kind: String = "data") throws {
         var payload = frame
 
@@ -698,8 +693,6 @@ extension ConformanceTests {
         XCTAssertEqual(codes, [try XCTUnwrap(testCase["code"] as? String)], "and it carries the documented code")
     }
 
-    /// Two or more queued writes coalesce into ONE `/_lunora/rpc-batch` round trip,
-    /// and each slot is classified exactly as a whole single-call response is.
     /// A queued write carrying `bigint`, `bytes` and `Date` args round-trips a
     /// store that serialises.
     ///
@@ -888,8 +881,7 @@ extension ConformanceTests {
     /// The entry cap is not a port's to choose: the worker and the shard DO both
     /// refuse a larger batch with a coded 400, which `protocol/README.md` 4.3
     /// makes a TERMINAL verdict — so a client chunking at a stale value discards
-    /// durable writes instead of retrying them. It was a bare 500 in ten
-    /// independent places with nothing reconciling them.
+    /// durable writes instead of retrying them.
     func caseBatchEntryCapMatchesProtocol() throws {
         let testCase = try scenario("offlineQueue", "batchReplay")
         let expected = try XCTUnwrap((testCase["maxEntries"] as? NSNumber)?.intValue)
@@ -1053,11 +1045,8 @@ extension ConformanceTests {
     /// An eviction raised from inside ``LunoraClient/submit(_:)`` settles exactly
     /// once.
     ///
-    /// Never a hazard here — ``LunoraOfflineQueue`` returns what it discarded
-    /// rather than rejecting in place — but the sibling ports had to be moved onto
-    /// this shape to make it true: rejecting inside the queue re-entered the very
-    /// lock `submit` was holding, which self-deadlocked Go and had Ruby swallow the
-    /// verdict. This asserts the behaviour every port now shares.
+    /// ``LunoraOfflineQueue`` returns what it discarded rather than rejecting in
+    /// place: rejecting inside the queue would re-enter the lock `submit` holds.
     private func overflowDuringSubmitSettles() throws {
         let testCase = try scenario("offlineQueue", "overflow")
         let maxItems = count(testCase["maxItems"])
@@ -1598,7 +1587,7 @@ extension ConformanceTests {
 
     /// A client with no poster has a configuration gap, not a verdict on the
     /// write: a lone write and a batch both stay durably queued, and the report
-    /// says so. The lone one used to be REJECTED while a batch was re-queued.
+    /// says so.
     func testAMissingPosterRequeuesALoneWriteAndABatchAlike() {
         var settled: [LunoraMutationSettled] = []
         let store = MemoryPersistence()

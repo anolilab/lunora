@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use lunora::client::{Client, SubscriptionError};
 use lunora::wire::{encode_wire, from_json, WireValue};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use crate::fixture;
 
@@ -171,12 +171,7 @@ fn replay(replay_file: &Value, case: &Value) -> Value {
 
     client.close();
 
-    let mut observed = Map::new();
-
-    observed.insert("events".into(), Value::Array(events.lock().expect("events").clone()));
-    observed.insert("sent".into(), Value::Array(sent.lock().expect("sent").clone()));
-
-    Value::Object(observed)
+    json!({ "events": events.lock().expect("events").clone(), "sent": sent.lock().expect("sent").clone() })
 }
 
 pub fn frame_replay_matches_reference() {

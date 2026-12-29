@@ -44,6 +44,7 @@ from .offline import (
 )
 from .optimistic import (
     OptimisticLocalStore,
+    Transform,
     apply_optimistic_layer,
     confirm_all,
     rollback_all,
@@ -102,8 +103,6 @@ MAX_RETRY_AFTER_MS = 60_000
 #: failure up to :data:`MAX_RETRY_AFTER_MS` (the reference's
 #: ``BASE_REPLAY_RETRY_DELAY_MS``).
 BASE_REPLAY_RETRY_DELAY_MS = 1_000
-
-Transform = Callable[[Any], Any]
 
 
 class MutationOutcome:
@@ -453,7 +452,7 @@ async def flush_queue(client: LunoraClient, shard_key: Optional[str] = None) -> 
             return report
 
         queue = client.offline_queue
-        current_identity = client._identity_fingerprint()
+        current_identity = client._identity
         current_token = client._auth_token
         token_matches = client._token_matches_identity()
         pending = queue.items()
@@ -920,7 +919,7 @@ def _build_entry(client: LunoraClient, options: SubmitOptions, write_id: str, co
         function_path=options.function_path,
         # Bound at enqueue time, so the write can only ever replay as whoever
         # made it.
-        identity=client._identity_fingerprint(),
+        identity=client._identity,
         live_awaiter=True,
         mutation_id=write_id,
         on_settled=options.on_settled,

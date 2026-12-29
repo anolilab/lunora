@@ -151,6 +151,30 @@ class TestReplayVerdicts < Minitest::Test
     assert_equal %w[u1], store.removed
   end
 
+  def test_a_client_without_http_post_rejects_a_batched_chunk_like_a_lone_write
+    [%w[a], %w[a b]].each do |queued|
+      client, _store, settled = flushing_client(nil)
+      queued.each { |id| enqueue(client, id) }
+
+      report = client.flush_offline_queue
+
+      assert_equal queued, report.rejected, queued.inspect
+      assert_empty ids(client.offline_queue.items), queued.inspect
+      assert_equal(["INTERNAL"] * queued.length, settled.map { |event| event.error.code }, queued.inspect)
+    end
+  end
+
+  def test_a_null_error_code_settles_as_internal_on_both_paths
+    [%w[a], %w[a b]].each do |queued|
+      client, _store, settled = flushing_client(->(_url, _headers, _body) { [200, { "error" => { "code" => nil, "message" => 5 } }] })
+      queued.each { |id| enqueue(client, id) }
+
+      client.flush_offline_queue
+
+      assert_equal(["INTERNAL"] * queued.length, settled.map { |event| event.error.code }, queued.inspect)
+    end
+  end
+
   def test_single_and_batch_replays_classify_alike
     ConformanceManifest.covers("offline_flush_classifies_single_and_batch_alike")
     case_data = queue_case("replayClassification")

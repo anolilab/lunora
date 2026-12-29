@@ -81,7 +81,7 @@ Identity = Union[str, None, _AbsentIdentity]
 
 
 class OfflineError(Exception):
-    """A coded, queue-scoped failure (see the module's four code constants)."""
+    """A coded, queue-scoped failure."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -157,13 +157,10 @@ class PersistenceAdapter(Protocol):
 class Discarded:
     """A write the queue let go of without sending it, and the coded reason.
 
-    Returned rather than rejected in place, which is the whole point: the client
-    calls into this queue with its own lock held (see :class:`OfflineQueue`), and
-    a rejection handler rolls optimistic layers back — which needs that same
-    lock. Invoking it here re-enters a non-reentrant lock, which cost a
-    self-deadlock in the Go port and a silently swallowed verdict in the Ruby one
-    before every port was moved onto this shape. The caller settles these once it
-    has released the lock.
+    Returned rather than rejected in place: the client calls into this queue
+    with its own non-reentrant lock held, and a rejection handler rolls
+    optimistic layers back, which needs that lock. The caller settles these
+    after releasing it.
     """
 
     __slots__ = ("code", "entry", "message")

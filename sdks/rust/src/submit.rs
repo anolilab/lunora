@@ -18,18 +18,18 @@ use crate::offline::{
     CODE_CLIENT_CLOSED, CODE_OFFLINE_IDENTITY_CHANGED, CODE_OFFLINE_NOT_QUEUED, CODE_OFFLINE_WRITE_UNENCODABLE, CODE_PAYLOAD_TOO_LARGE,
     CODE_WIRE_DECODE_FAILED, MAX_BATCH_BYTES, MAX_BATCH_ENTRIES, MAX_RETRY_AFTER_MS, RATE_LIMIT_ERROR_CODES, TRANSIENT_ERROR_CODES,
 };
-use crate::optimistic::{apply_layer, confirm_layer, constant, rollback_layer, shared, SharedTransform};
+use crate::optimistic::{apply_layer, confirm_layer, constant, rollback_layer, shared, SharedTransform, Transform};
 use crate::wire::{decode_wire, encode_wire, WireValue};
 use serde_json::{json, Value};
 
-/// What [`Client::submit`] did with a write.
+/// The status a submit outcome or a settled event carries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MutationStatus {
     /// The write went out and the server answered.
     Committed,
     /// The socket was down and the write was enqueued for replay.
     Queued,
-    /// A settled verdict, never a `submit` outcome.
+    /// The write was dropped without committing. Reported by settled events only.
     Rejected,
 }
 
@@ -429,14 +429,10 @@ impl Client {
                 continue;
             };
 
-            self.offline_queue.unpersist(&entry.id);
-            self.rollback_layers(&entry.layers);
-            report.rejected.push(entry.id.clone());
-            self.emit_settled(
+            self.reject(
                 &entry,
-                MutationStatus::Rejected,
-                WireValue::Null,
-                Some(coded(CODE_OFFLINE_WRITE_UNENCODABLE, &format!("offline mutation cannot be encoded: {error}"))),
+                coded(CODE_OFFLINE_WRITE_UNENCODABLE, &format!("offline mutation cannot be encoded: {error}")),
+                report,
             );
         }
 
@@ -509,16 +505,12 @@ impl Client {
                     return requeue;
                 }
                 Err(error) => {
-                    self.offline_queue.unpersist(&entry.id);
-                    self.rollback_layers(&entry.layers);
-                    report.rejected.push(entry.id.clone());
-
                     let coded_error = match error {
                         ClientError::Api(inner) => *inner,
                         other => coded("INTERNAL", &other.to_string()),
                     };
 
-                    self.emit_settled(&entry, MutationStatus::Rejected, WireValue::Null, Some(coded_error));
+                    self.reject(&entry, coded_error, report);
                 }
             }
         }
@@ -623,10 +615,7 @@ impl Client {
         }
 
         for entry in items {
-            self.offline_queue.unpersist(&entry.id);
-            self.rollback_layers(&entry.layers);
-            report.rejected.push(entry.id.clone());
-            self.emit_settled(&entry, MutationStatus::Rejected, WireValue::Null, Some(error.clone()));
+            self.reject(&entry, error.clone(), report);
         }
 
         (Vec::new(), false)
@@ -685,10 +674,7 @@ impl Client {
                     continue;
                 }
 
-                self.offline_queue.unpersist(&entry.id);
-                self.rollback_layers(&entry.layers);
-                report.rejected.push(entry.id.clone());
-                self.emit_settled(&entry, MutationStatus::Rejected, WireValue::Null, Some(error));
+                self.reject(&entry, error, report);
 
                 continue;
             }
@@ -719,67 +705,81 @@ impl Client {
         self.emit_settled(entry, MutationStatus::Committed, value, error);
     }
 
+    /// Settles a replayed write as rejected: the durable record goes and the overlay is rolled
+    /// back before the caller is told.
+    fn reject(&mut self, entry: &QueuedMutation, error: ApiError, report: &mut FlushReport) {
+        self.offline_queue.unpersist(&entry.id);
+        self.rollback_layers(&entry.layers);
+        report.rejected.push(entry.id.clone());
+        self.emit_settled(entry, MutationStatus::Rejected, WireValue::Null, Some(error));
+    }
+
     /// Registers both optimistic paths' layers, returning `(subscription id,
     /// layer id)` for each so the write can settle them later.
     fn apply_optimistic(&mut self, options: &SubmitOptions) -> Vec<(String, u64)> {
         let mut applied = Vec::new();
 
         if let Some(transform) = &options.optimistic {
-            let key = args_key(&options.args);
-            let ids: Vec<String> = self
-                .subscriptions
-                .iter()
-                .filter(|(_, entry)| matches(entry, &options.function_path, &key, options.shard_key.as_deref()))
-                .map(|(id, _)| id.clone())
-                .collect();
-
-            for id in ids {
-                let Some(entry) = self.subscriptions.get_mut(&id) else {
-                    continue;
-                };
-
-                // A fresh box per subscription over the SAME closure: the layer
-                // keeps the transform rather than the value it first produced, so
-                // each one re-derives from its own base on every server frame.
-                // Storing the predicted value here instead would turn a rebasing
-                // layer into a constant one and lose the whole point.
-                let Some(layer_id) = apply_layer(&mut entry.state, shared(transform)) else {
-                    continue;
-                };
-
-                applied.push((id.clone(), layer_id));
-
-                let displayed = entry.state.last_value.clone();
-
-                entry.publish(displayed);
-            }
+            // A fresh box per subscription over the SAME closure: the layer
+            // keeps the transform rather than the value it first produced, so
+            // each one re-derives from its own base on every server frame.
+            // Storing the predicted value here instead would turn a rebasing
+            // layer into a constant one and lose the whole point.
+            self.layer_matching(
+                &options.function_path,
+                &options.args,
+                options.shard_key.as_deref(),
+                || shared(transform),
+                &mut applied,
+            );
         }
 
         for patch in &options.optimistic_queries {
-            let key = args_key(&patch.args);
-            let ids: Vec<String> = self
-                .subscriptions
-                .iter()
-                .filter(|(_, entry)| matches(entry, &patch.function_path, &key, options.shard_key.as_deref()))
-                .map(|(id, _)| id.clone())
-                .collect();
-
-            for id in ids {
-                let Some(entry) = self.subscriptions.get_mut(&id) else {
-                    continue;
-                };
-
-                if let Some(layer_id) = apply_layer(&mut entry.state, constant(patch.value.clone())) {
-                    applied.push((id.clone(), layer_id));
-
-                    let displayed = entry.state.last_value.clone();
-
-                    entry.publish(displayed);
-                }
-            }
+            self.layer_matching(
+                &patch.function_path,
+                &patch.args,
+                options.shard_key.as_deref(),
+                || constant(patch.value.clone()),
+                &mut applied,
+            );
         }
 
         applied
+    }
+
+    /// Layers one transform onto every subscription matching the query, publishing each and
+    /// recording it in `applied`.
+    fn layer_matching(
+        &mut self,
+        function_path: &str,
+        args: &WireValue,
+        shard_key: Option<&str>,
+        make_transform: impl Fn() -> Transform,
+        applied: &mut Vec<(String, u64)>,
+    ) {
+        let key = args_key(args);
+        let ids: Vec<String> = self
+            .subscriptions
+            .iter()
+            .filter(|(_, entry)| matches(entry, function_path, &key, shard_key))
+            .map(|(id, _)| id.clone())
+            .collect();
+
+        for id in ids {
+            let Some(entry) = self.subscriptions.get_mut(&id) else {
+                continue;
+            };
+
+            let Some(layer_id) = apply_layer(&mut entry.state, make_transform()) else {
+                continue;
+            };
+
+            applied.push((id, layer_id));
+
+            let displayed = entry.state.last_value.clone();
+
+            entry.publish(displayed);
+        }
     }
 
     fn confirm_layers(&mut self, layers: &[(String, u64)], commit_cursor: Option<i64>) {

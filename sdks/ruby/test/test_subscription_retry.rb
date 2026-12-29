@@ -471,7 +471,6 @@ class TestSubscriptionRetry < Minitest::Test
 
   # A reply handled while the owed unsubscribe goes out at its deadline decides the retries it names.
   def test_a_reply_during_the_owed_flush_decides_the_due_retries
-    client = nil
     subscribes = 0
     client, later = two_hinted_client(lambda do |frame|
       subscribes += 1 if frame["type"] == "subscribe"
@@ -496,8 +495,6 @@ class TestSubscriptionRetry < Minitest::Test
   # A retry call made while another writes what is owed (here from its sender) leaves the due retries to
   # it: the replies that write hears decide them.
   def test_a_retry_call_during_the_owed_flush_leaves_the_due_retries_to_it
-    client = nil
-    later = nil
     inner = nil
     subscribes = 0
     client, later = two_hinted_client(lambda do |frame|
@@ -521,7 +518,6 @@ class TestSubscriptionRetry < Minitest::Test
   end
 
   def test_a_detach_mid_batch_stops_the_retries
-    client = nil
     armed = false
     subscribes = 0
     client, later = two_hinted_client(lambda do |frame|

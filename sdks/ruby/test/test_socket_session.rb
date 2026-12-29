@@ -19,6 +19,9 @@ class TestSocketSession < Minitest::Test
   # Bounds every wait on another thread, so a regression fails the test instead of hanging the suite.
   WAIT = 5
 
+  class Interrupted < Exception # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise, not a StandardError
+  end
+
   def ws_fixture = @ws_fixture ||= fixture("ws-frames.json")
 
   def test_a_detach_made_during_the_connect_write_stays_in_force
@@ -105,10 +108,8 @@ class TestSocketSession < Minitest::Test
   def test_close_codes_drive_token_expiry
     ConformanceManifest.covers("close_codes_drive_token_expiry")
     cases = ws_fixture["closeSequences"]["cases"]
-    driven = []
 
     cases.each do |data|
-      driven << data["name"]
       notifications = 0
       errors = []
       credential = 0
@@ -135,8 +136,7 @@ class TestSocketSession < Minitest::Test
       assert_equal data["subscriptionErrors"], errors.length, data["name"] if data.key?("subscriptionErrors")
     end
 
-    assert_equal cases.length, driven.length
-    assert_includes driven, "superseded_socket_refusal_is_not_notified"
+    assert_includes cases.map { |data| data["name"] }, "superseded_socket_refusal_is_not_notified"
   end
 
   def test_whisper_frames_join_send_and_deliver
@@ -217,8 +217,7 @@ class TestSocketSession < Minitest::Test
     rejoined_errors = []
     leave_first = client.whisper_subscribe("cursors", on_error: ->(error) { first_errors << error.code }) { |_value| nil }
 
-    client.handle_frame(JSON.generate({ "code" => "NOT_IMPLEMENTED", "error" => { "code" => "NOT_IMPLEMENTED", "message" => "unsupported" },
-                                        "topic" => "cursors", "type" => "error" }))
+    refuse(client, "cursors")
     # A second listener sends no join of its own, so it hears the verdict the topic already got.
     leave_second = client.whisper_subscribe("cursors", on_error: ->(error) { second_errors << error.code }) { |_value| nil }
 
@@ -258,8 +257,7 @@ class TestSocketSession < Minitest::Test
     assert_raises(IOError) { client.whisper_subscribe("cursors", on_error: ->(error) { failed_errors << error.code }) { |_value| nil } }
     client.whisper_subscribe("cursors", on_error: ->(error) { joined_errors << error.code }) { |_value| nil }
 
-    client.handle_frame(JSON.generate({ "code" => "NOT_IMPLEMENTED", "error" => { "code" => "NOT_IMPLEMENTED", "message" => "unsupported" },
-                                        "topic" => "cursors", "type" => "error" }))
+    refuse(client, "cursors")
 
     assert_empty failed_errors
     assert_equal %w[NOT_IMPLEMENTED], joined_errors
@@ -285,8 +283,7 @@ class TestSocketSession < Minitest::Test
     client.whisper_subscribe("cursors", on_error: ->(_error) { leaves.first.call }) { |_value| nil }
     leaves << client.whisper_subscribe("cursors", on_error: ->(error) { heard << error.code }) { |_value| nil }
 
-    client.handle_frame(JSON.generate({ "code" => "NOT_IMPLEMENTED", "error" => { "code" => "NOT_IMPLEMENTED", "message" => "unsupported" },
-                                        "topic" => "cursors", "type" => "error" }))
+    refuse(client, "cursors")
 
     assert_empty heard
   end
@@ -321,8 +318,7 @@ class TestSocketSession < Minitest::Test
     client.whisper_subscribe("cursors", on_error: editing) { |_value| nil }
     client.whisper_subscribe("cursors", on_error: hearing) { |_value| nil }
 
-    client.handle_frame(JSON.generate({ "code" => "NOT_IMPLEMENTED", "error" => { "code" => "NOT_IMPLEMENTED", "message" => "unsupported" },
-                                        "topic" => "cursors", "type" => "error" }))
+    refuse(client, "cursors")
     client.whisper_subscribe("cursors", on_error: editing) { |_value| nil }
     client.whisper_subscribe("cursors", on_error: hearing) { |_value| nil }
 
@@ -795,25 +791,17 @@ class TestSocketSession < Minitest::Test
 
   def test_a_subscribe_made_as_the_drain_finds_its_queue_empty_is_sent
     written = []
-    hook = nil
+    mutex = ReleaseHookedMutex.new
     client = owing_client(written, on_write: lambda do |owner, frame|
       next unless frame["type"] == "whisper"
 
       # The next release of the client lock is the drain's look at its queue.
-      hook = lambda do
-        hook = nil
+      mutex.after_release = lambda do
+        mutex.after_release = nil
         Thread.new { owner.subscribe("messages:list", {}, ->(_value) {}) }.join
       end
     end)
-    inner = client.instance_variable_get(:@mutex)
-    hooked = Object.new
-    hooked.define_singleton_method(:synchronize) do |&block|
-      inner.synchronize(&block)
-    ensure
-      callback = hook
-      callback&.call
-    end
-    client.instance_variable_set(:@mutex, hooked)
+    client.instance_variable_set(:@mutex, mutex)
     written.clear
 
     client.whisper("typing", "hi")
@@ -1285,7 +1273,6 @@ class TestSocketSession < Minitest::Test
   # installed, must not leave the socket draining with nobody to release it.
   def test_an_interrupt_as_the_owed_flush_claims_the_drain_leaves_later_writes_unqueued
     written = []
-    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
     client = Lunora::Client.new("https://app.example")
     client.attach_socket(->(frame) { written << frame })
     client.instance_variable_get(:@owed_unsubscribes)["gone"] = Lunora.build_unsubscribe_frame("gone")
@@ -1297,11 +1284,11 @@ class TestSocketSession < Minitest::Test
 
       armed = false
       # Delivered as from another thread: at once unless interrupts are deferred.
-      Thread.current.raise(interrupted)
+      Thread.current.raise(Interrupted)
     end
     written.clear
 
-    assert_raises(interrupted) { client.retry_due_subscriptions(deadline) }
+    assert_raises(Interrupted) { client.retry_due_subscriptions(deadline) }
     client.subscribe("messages:list", {}, ->(_value) {})
 
     assert_equal(%w[unsubscribe subscribe], written.map { |frame| frame["type"] }, "the next write reaches the transport")
@@ -1310,13 +1297,12 @@ class TestSocketSession < Minitest::Test
   def test_a_replay_behind_an_interrupted_owed_unsubscribe_is_sent_and_answered_at_the_next_retry
     written = []
     seen = []
-    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
     interrupt = true
     client = Lunora::Client.new("https://app.example")
     client.attach_socket(lambda do |frame|
       if interrupt && frame == Lunora.build_unsubscribe_frame("gone")
         interrupt = false
-        raise interrupted
+        raise Interrupted
       end
       written << frame
     end)
@@ -1327,7 +1313,7 @@ class TestSocketSession < Minitest::Test
     seen.clear
     written.clear
 
-    assert_raises(interrupted) { client.resend_subscriptions }
+    assert_raises(Interrupted) { client.resend_subscriptions }
     # The idle flush pays the owed unsubscribe first, so the replay is sent with no debt ahead.
     client.next_subscription_retry_at
     client.retry_due_subscriptions(Lunora.monotonic_now + 3600)
@@ -1355,14 +1341,13 @@ class TestSocketSession < Minitest::Test
   def test_an_interrupt_as_the_pump_claims_a_replay_restores_it
     written = []
     seen = []
-    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
     client = Lunora::Client.new("https://app.example")
     client.attach_socket(->(frame) { written << frame })
     client.subscribe("messages:list", {}, ->(value) { seen << value })
     id = client.instance_variable_get(:@subscriptions).keys.first
     client.handle_frame(JSON.generate({ "cursor" => 5, "data" => ["seed"], "id" => id, "type" => "data" }))
     armed = true
-    interrupt_after(client, :claim_paced_resubscribe, interrupted, lambda { |item|
+    interrupt_after(client, :claim_paced_resubscribe, Interrupted, lambda { |item|
       next false unless item && armed
 
       armed = false
@@ -1371,7 +1356,7 @@ class TestSocketSession < Minitest::Test
     written.clear
     seen.clear
 
-    assert_raises(interrupted) { client.resend_subscriptions }
+    assert_raises(Interrupted) { client.resend_subscriptions }
     client.retry_due_subscriptions(Lunora.monotonic_now + 3600)
 
     assert_equal [5], written.select { |frame| frame["type"] == "subscribe" }.map { |frame| frame["query"]["sinceSeq"] },
@@ -1384,7 +1369,6 @@ class TestSocketSession < Minitest::Test
   # again is installed.
   def test_an_interrupt_as_a_write_takes_an_owed_unsubscribe_leaves_it_owed
     written = []
-    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
     client = Lunora::Client.new("https://app.example")
     client.attach_socket(->(frame) { written << frame })
     client.instance_variable_get(:@owed_unsubscribes)["gone"] = Lunora.build_unsubscribe_frame("gone")
@@ -1393,13 +1377,13 @@ class TestSocketSession < Minitest::Test
     client.define_singleton_method(:send_claimed_write) do |*args|
       if armed
         armed = false
-        Thread.current.raise(interrupted)
+        Thread.current.raise(Interrupted)
       end
       super(*args)
     end
     written.clear
 
-    assert_raises(interrupted) { client.whisper("typing", "hi") }
+    assert_raises(Interrupted) { client.whisper("typing", "hi") }
     client.retry_due_subscriptions(client.next_subscription_retry_at)
 
     assert_equal [Lunora.build_unsubscribe_frame("gone")], written.last(1), "the next retry sends it"
@@ -1407,13 +1391,12 @@ class TestSocketSession < Minitest::Test
 
   def test_an_interrupt_as_the_owed_flush_takes_an_unsubscribe_leaves_it_owed
     written = []
-    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
     client = Lunora::Client.new("https://app.example")
     client.attach_socket(->(frame) { written << frame })
     client.instance_variable_get(:@owed_unsubscribes)["gone"] = Lunora.build_unsubscribe_frame("gone")
     deadline = client.next_subscription_retry_at
     armed = true
-    interrupt_after(client, :drop_paid_owed_deadline, interrupted, lambda { |_|
+    interrupt_after(client, :drop_paid_owed_deadline, Interrupted, lambda { |_|
       next false unless armed
 
       armed = false
@@ -1421,7 +1404,7 @@ class TestSocketSession < Minitest::Test
     })
     written.clear
 
-    assert_raises(interrupted) { client.retry_due_subscriptions(deadline) }
+    assert_raises(Interrupted) { client.retry_due_subscriptions(deadline) }
     client.retry_due_subscriptions(client.next_subscription_retry_at)
 
     assert_equal [Lunora.build_unsubscribe_frame("gone")], written.last(1), "the next retry sends it"
@@ -1429,18 +1412,17 @@ class TestSocketSession < Minitest::Test
 
   def test_an_interrupt_as_the_owed_flush_takes_a_leave_leaves_it_owed
     written = []
-    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
     client = owing_client(written)
     deadline = client.next_subscription_retry_at
     armed = true
-    interrupt_after(client, :drop_paid_owed_deadline, interrupted, lambda { |_|
+    interrupt_after(client, :drop_paid_owed_deadline, Interrupted, lambda { |_|
       next false unless armed
 
       armed = false
       true
     })
 
-    assert_raises(interrupted) { client.retry_due_subscriptions(deadline) }
+    assert_raises(Interrupted) { client.retry_due_subscriptions(deadline) }
     written.clear
     client.retry_due_subscriptions(client.next_subscription_retry_at)
 
@@ -1451,18 +1433,17 @@ class TestSocketSession < Minitest::Test
   # leave goes out at the next retry, and a later listener's join is sent.
   def test_an_interrupt_as_an_owed_leave_claims_its_topic_leaves_the_topic_writable
     written = []
-    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
     client = owing_client(written)
     deadline = client.next_subscription_retry_at
     armed = true
-    interrupt_after(client, :claim_whisper_membership, interrupted, lambda { |claimed|
+    interrupt_after(client, :claim_whisper_membership, Interrupted, lambda { |claimed|
       next false unless claimed && armed
 
       armed = false
       true
     })
 
-    assert_raises(interrupted) { client.retry_due_subscriptions(deadline) }
+    assert_raises(Interrupted) { client.retry_due_subscriptions(deadline) }
     written.clear
     client.retry_due_subscriptions(client.next_subscription_retry_at)
     client.whisper_subscribe("cursors") { |_value| nil }
@@ -1472,18 +1453,17 @@ class TestSocketSession < Minitest::Test
 
   def test_an_interrupt_as_a_join_claims_its_topic_leaves_the_topic_writable
     written = []
-    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
     client = Lunora::Client.new("https://app.example")
     client.attach_socket(->(frame) { written << frame })
     armed = true
-    interrupt_after(client, :claim_whisper_membership, interrupted, lambda { |claimed|
+    interrupt_after(client, :claim_whisper_membership, Interrupted, lambda { |claimed|
       next false unless claimed && armed
 
       armed = false
       true
     })
 
-    assert_raises(interrupted) { client.whisper_subscribe("cursors") { |_value| nil } }
+    assert_raises(Interrupted) { client.whisper_subscribe("cursors") { |_value| nil } }
 
     refute client.instance_variable_get(:@whisper_memberships)["cursors"]&.writing, "the topic has no writer left"
   end
@@ -1493,7 +1473,6 @@ class TestSocketSession < Minitest::Test
   def test_an_interrupt_as_a_drain_takes_a_queued_replay_restores_it
     written = []
     seen = []
-    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
     resend = false
     client = Lunora::Client.new("https://app.example")
     client.attach_socket(lambda do |frame|
@@ -1510,7 +1489,7 @@ class TestSocketSession < Minitest::Test
     client.instance_variable_get(:@owed_unsubscribes)["gone"] = Lunora.build_unsubscribe_frame("gone")
     deadline = client.next_subscription_retry_at
     armed = true
-    interrupt_after(client, :next_queued, interrupted, lambda { |taken|
+    interrupt_after(client, :next_queued, Interrupted, lambda { |taken|
       next false unless taken && taken[0]["type"] == "subscribe" && armed
 
       armed = false
@@ -1520,7 +1499,7 @@ class TestSocketSession < Minitest::Test
     written.clear
     resend = true
 
-    assert_raises(interrupted) { client.retry_due_subscriptions(deadline) }
+    assert_raises(Interrupted) { client.retry_due_subscriptions(deadline) }
     client.retry_due_subscriptions(Lunora.monotonic_now + 3600)
 
     replays = written.select { |frame| frame["type"] == "subscribe" }
@@ -1535,7 +1514,6 @@ class TestSocketSession < Minitest::Test
   def test_an_interrupt_after_a_replay_is_queued_leaves_it_to_the_drain
     written = []
     seen = []
-    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
     resend = false
     armed = false
     id = nil
@@ -1546,7 +1524,7 @@ class TestSocketSession < Minitest::Test
 
       resend = false
       armed = true
-      assert_raises(interrupted) { client.resend_subscriptions }
+      assert_raises(Interrupted) { client.resend_subscriptions }
       # The old stream, handled before the drain sends the replay.
       client.handle_frame(JSON.generate({ "cursor" => 9, "data" => ["old"], "id" => id, "type" => "data" }))
     end)
@@ -1555,7 +1533,7 @@ class TestSocketSession < Minitest::Test
     client.handle_frame(JSON.generate({ "cursor" => 5, "data" => ["seed"], "id" => id, "type" => "data" }))
     client.instance_variable_get(:@owed_unsubscribes)["gone"] = Lunora.build_unsubscribe_frame("gone")
     deadline = client.next_subscription_retry_at
-    interrupt_after(client, :hold_freeze, interrupted, lambda { |_|
+    interrupt_after(client, :hold_freeze, Interrupted, lambda { |_|
       next false unless armed
 
       armed = false
@@ -1627,7 +1605,6 @@ class TestSocketSession < Minitest::Test
 
   def test_a_join_made_during_an_interrupted_owed_leave_is_sent
     written = []
-    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
     interrupt = true
     client = owing_client(written, on_write: lambda do |owner, frame|
       next unless interrupt && frame["type"] == "whisper_unsubscribe"
@@ -1635,10 +1612,10 @@ class TestSocketSession < Minitest::Test
       interrupt = false
       # Defers its join to the leave's writer, which the interrupt then unwinds.
       owner.whisper_subscribe("cursors") { |_value| nil }
-      raise interrupted
+      raise Interrupted
     end)
 
-    assert_raises(interrupted) { client.retry_due_subscriptions(client.next_subscription_retry_at) }
+    assert_raises(Interrupted) { client.retry_due_subscriptions(client.next_subscription_retry_at) }
     client.retry_due_subscriptions(client.next_subscription_retry_at || (Lunora.monotonic_now + 3600))
 
     assert_equal [Lunora.build_whisper_unsubscribe_frame("cursors"), Lunora.build_whisper_subscribe_frame("cursors")], written
@@ -1693,7 +1670,6 @@ class TestSocketSession < Minitest::Test
 
   def test_a_join_interrupted_after_an_owed_leave_went_out_is_sent_at_the_next_deadline
     written = []
-    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
     interrupt = true
     client = owing_client(written, on_write: lambda do |owner, frame|
       # Defers its join to the leave's writer, which sends it once the leave is out.
@@ -1701,10 +1677,10 @@ class TestSocketSession < Minitest::Test
       next unless interrupt && frame["type"] == "whisper_subscribe"
 
       interrupt = false
-      raise interrupted
+      raise Interrupted
     end)
 
-    assert_raises(interrupted) { client.retry_due_subscriptions(client.next_subscription_retry_at) }
+    assert_raises(Interrupted) { client.retry_due_subscriptions(client.next_subscription_retry_at) }
     client.retry_due_subscriptions(client.next_subscription_retry_at || (Lunora.monotonic_now + 3600))
 
     join = Lunora.build_whisper_subscribe_frame("cursors")
@@ -1714,16 +1690,15 @@ class TestSocketSession < Minitest::Test
 
   def test_an_owed_leave_interrupted_at_its_retry_deadline_is_sent_at_the_next
     written = []
-    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
     interrupt = true
     client = owing_client(written, on_write: lambda do |_owner, frame|
       next unless interrupt && frame["type"] == "whisper_unsubscribe"
 
       interrupt = false
-      raise interrupted
+      raise Interrupted
     end)
 
-    assert_raises(interrupted) { client.retry_due_subscriptions(client.next_subscription_retry_at) }
+    assert_raises(Interrupted) { client.retry_due_subscriptions(client.next_subscription_retry_at) }
     second = client.next_subscription_retry_at
     refute_nil second, "the interrupted leave is still owed"
     client.retry_due_subscriptions(second)
@@ -1802,32 +1777,23 @@ class TestSocketSession < Minitest::Test
 
   def test_a_queued_subscribe_interrupted_outside_standard_error_is_due_for_retry
     written = []
-    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Thread#raise of a non-StandardError
     client = owing_client(written, on_write: lambda do |owner, frame|
       if frame == Lunora.build_whisper_unsubscribe_frame("cursors")
         owner.subscribe("messages:list", {}, ->(_value) {})
       elsif frame["type"] == "subscribe"
-        raise interrupted
+        raise Interrupted
       end
     end)
 
-    assert_raises(interrupted) { client.whisper("typing", "hi") }
+    assert_raises(Interrupted) { client.whisper("typing", "hi") }
     refute_nil client.next_subscription_retry_at, "the interrupted subscribe is retried"
   end
 
   def test_a_refusal_never_reaches_a_listener_after_another_thread_closed_it
     client = Lunora::Client.new("https://app.example")
     client.attach_socket(->(_frame) {})
-    inner = client.instance_variable_get(:@mutex)
-    hook = nil
-    hooked = Object.new
-    hooked.define_singleton_method(:synchronize) do |&block|
-      inner.synchronize(&block)
-    ensure
-      callback = hook
-      callback&.call
-    end
-    client.instance_variable_set(:@mutex, hooked)
+    mutex = ReleaseHookedMutex.new
+    client.instance_variable_set(:@mutex, mutex)
     start = Queue.new
     moved = Queue.new
     closed = false
@@ -1841,8 +1807,8 @@ class TestSocketSession < Minitest::Test
     end
     client.whisper_subscribe("cursors", on_error: lambda { |_error|
       # The next release of the client lock is the second listener's check that it is still open.
-      hook = lambda do
-        hook = nil
+      mutex.after_release = lambda do
+        mutex.after_release = nil
         start << true
         # Until the unsubscribe has returned, or is waiting for the delivery under way.
         moved.pop
@@ -1851,8 +1817,7 @@ class TestSocketSession < Minitest::Test
     leave_second = client.whisper_subscribe("cursors", on_error: ->(_error) { heard_after_close << closed }) { |_value| nil }
     client.instance_variable_set(:@whisper_leave_awaiting_refusal, -> { moved << true })
 
-    client.handle_frame(JSON.generate({ "code" => "NOT_IMPLEMENTED", "error" => { "code" => "NOT_IMPLEMENTED", "message" => "unsupported" },
-                                        "topic" => "cursors", "type" => "error" }))
+    refuse(client, "cursors")
     closer.join
 
     refute_includes heard_after_close, true, "the callback started after the unsubscribe returned"
@@ -1975,7 +1940,6 @@ class TestSocketSession < Minitest::Test
   # A Thread#raise pending as the due retries are taken lands once the handler that puts them back is
   # installed, before any of them is written.
   def test_an_interrupt_as_the_due_retries_are_taken_leaves_them_due
-    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
     written = []
     client = Lunora::Client.new("https://app.example")
     client.attach_socket(->(frame) { written << frame })
@@ -1983,14 +1947,14 @@ class TestSocketSession < Minitest::Test
     id = client.instance_variable_get(:@subscriptions).keys.first
     client.instance_variable_get(:@retries).deadlines[id] = 0.0
     armed = true
-    interrupt_after(client, :take_due_retries, interrupted, lambda do |_batch|
+    interrupt_after(client, :take_due_retries, Interrupted, lambda do |_batch|
       fire = armed
       armed = false
       fire
     end)
     written.clear
 
-    assert_raises(interrupted) { client.retry_due_subscriptions(Lunora.monotonic_now) }
+    assert_raises(Interrupted) { client.retry_due_subscriptions(Lunora.monotonic_now) }
     assert_empty written, "the interrupt lands before any retry is written"
     refute_nil client.next_subscription_retry_at, "the retry is still due"
     client.retry_due_subscriptions(Lunora.monotonic_now)
@@ -2098,7 +2062,6 @@ class TestSocketSession < Minitest::Test
   # A Thread#raise reaching a retry's writer once another writer's drain has queued the frame leaves
   # the retry to that drain: put back as well, the next call would send a second cold subscribe.
   def test_an_interrupt_once_a_retry_is_queued_behind_a_drain_leaves_it_to_the_drain
-    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
     written = []
     armed = false
     owing = false
@@ -2108,14 +2071,14 @@ class TestSocketSession < Minitest::Test
       owing = false
       # The leave holds the drain, so the due retry's write queues behind it.
       armed = true
-      assert_raises(interrupted) { owner.retry_due_subscriptions(Lunora.monotonic_now) }
+      assert_raises(Interrupted) { owner.retry_due_subscriptions(Lunora.monotonic_now) }
     end)
     client.subscribe("messages:list", {}, ->(_value) {})
     id = client.instance_variable_get(:@subscriptions).keys.first
     client.instance_variable_get(:@retries).deadlines[id] = 0.0
     client.instance_variable_get(:@owed_whisper_leaves) << "cursors"
     owing = true
-    interrupt_after(client, :hold_freeze, interrupted, lambda do |_result|
+    interrupt_after(client, :hold_freeze, Interrupted, lambda do |_result|
       fire = armed
       armed = false
       fire
@@ -2132,7 +2095,6 @@ class TestSocketSession < Minitest::Test
   # A Thread#raise arriving as a retry's write returns does not put that retry back: the next call
   # would send a second cold subscribe.
   def test_an_interrupt_once_a_retry_is_written_does_not_send_it_again
-    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
     written = []
     client = Lunora::Client.new("https://app.example")
     client.attach_socket(->(frame) { written << frame })
@@ -2150,10 +2112,10 @@ class TestSocketSession < Minitest::Test
       next unless armed && point.path == path && point.lineno == counted
 
       armed = false
-      Thread.current.raise(interrupted)
+      Thread.current.raise(Interrupted)
     end
 
-    assert_raises(interrupted) { trace.enable { client.retry_due_subscriptions(Lunora.monotonic_now) } }
+    assert_raises(Interrupted) { trace.enable { client.retry_due_subscriptions(Lunora.monotonic_now) } }
     refute armed, "the interrupt arrived as the write returned"
     assert_nil client.next_subscription_retry_at, "the retry that went out is not due again"
     client.retry_due_subscriptions(Lunora.monotonic_now + 3600)

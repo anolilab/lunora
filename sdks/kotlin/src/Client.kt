@@ -799,8 +799,6 @@ class Client(
         // Writes queue while the connect frame goes out, so none can reach the socket this one replaces.
         // The credential generation is read with the attach generation: a rotation racing this attach
         // must not tag the socket with a generation newer than the credential it presents.
-        // The provider is read with the generation, so a rotation racing this attach cannot tag the
-        // socket with a generation newer than the credential it presents.
         val (generation, credential, provider) = synchronized(lock) {
             send = null
             retries.clear()
@@ -1526,14 +1524,10 @@ class Client(
         val generation: Long
         val shapeFrames: List<Map<String, Any?>>
 
-        // The frames are BUILT under the lock, not just the iteration: each one reads
-        // `cursor`/`epoch`, which the frame handler writes.
+        // Frames are BUILT under the lock: each reads `cursor`/`epoch`, which the frame handler writes.
         synchronized(lock) {
             sender = send ?: return
 
-            // BOTH registries. A resend that walks only the queries leaves every shape view
-            // subscribed to a socket that no longer exists — silently, and for the rest of the
-            // process's life. Shapes are not paced.
             shapeFrames = shapes.map { (id, shape) -> shape.resubscribeFrame(id) }
             clearResubscribes()
             resubscribeQueue.addAll(subscriptions.keys)

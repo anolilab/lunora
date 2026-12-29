@@ -119,7 +119,6 @@ final class SubscriptionRetryTest {
         return client;
     }
 
-    @SuppressWarnings("unchecked")
     private static void hintSchedulesOneColdResubscribeAtTheHint(Map<String, Object> retry)
             throws IOException {
         covers("subscription_retry_hint_resubscribes_once");
@@ -171,7 +170,6 @@ final class SubscriptionRetryTest {
                 "the error callback must still receive the server's code");
     }
 
-    @SuppressWarnings("unchecked")
     private static void laterHintReplacesPendingRetry(Map<String, Object> retry)
             throws IOException {
         List<Map<String, Object>> sent = new ArrayList<>();

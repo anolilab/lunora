@@ -83,12 +83,8 @@ pub struct OptimisticLayer {
 }
 
 impl OptimisticLayer {
-    /// Builds a layer directly, minting its id.
-    ///
-    /// [`apply_layer`] is the normal path — it also computes and publishes the
-    /// predicted value. This is for a caller assembling a state by hand, which in
-    /// practice means the conformance suite constructing a layer that DECLINES,
-    /// since `apply_layer` refuses one by design.
+    /// Builds an unconfirmed layer, minting its id. [`apply_layer`] also computes and publishes
+    /// the predicted value.
     pub fn new(transform: Transform) -> Self {
         Self {
             commit_cursor: None,
@@ -162,13 +158,10 @@ pub fn apply_layer(state: &mut OptimisticState, transform: Transform) -> Option<
     // Same input as the reference client: the current DISPLAYED value, i.e.
     // `server_base` already folded through any prior layers.
     let predicted = transform(&state.last_value)?;
-    let id = NEXT_LAYER_ID.fetch_add(1, Ordering::Relaxed);
+    let layer = OptimisticLayer::new(transform);
+    let id = layer.id;
 
-    state.layers.push(OptimisticLayer {
-        commit_cursor: None,
-        id,
-        transform,
-    });
+    state.layers.push(layer);
     state.last_value = predicted;
 
     Some(id)
@@ -232,10 +225,6 @@ pub fn drop_confirmed_layers(state: &mut OptimisticState, cursor: Option<i64>) -
     let Some(reached) = cursor else {
         return false;
     };
-
-    if state.layers.is_empty() {
-        return false;
-    }
 
     let before = state.layers.len();
 

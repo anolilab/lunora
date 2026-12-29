@@ -1,11 +1,6 @@
 /// Shape subscriptions and the poke protocol — partial replication of a keyed
 /// view, ported from `packages/client`.
 ///
-/// Its own file because it is genuinely self-contained: two maps nothing else
-/// reads, its own frame types, and no interaction with the RPC, optimistic or
-/// offline-queue paths. [LunoraClient] holds one [ShapeRegistry] and forwards
-/// the four frames that belong to it.
-///
 /// A poke is an atomically-applied batch of diffs — `pokeStart`, zero or more
 /// `pokePart`, then `pokeEnd`. See `protocol/README.md` §5.3.
 library;
@@ -174,17 +169,7 @@ class ShapeRegistry {
   /// the process's life. Built, not sent: the caller writes a socket this
   /// registry does not own, and a write that synchronously unsubscribes would
   /// otherwise mutate `_shapes` while it is being iterated.
-  List<Map<String, Object?>> resendFrames() => <Map<String, Object?>>[
-        for (final entry in _shapes.entries)
-          buildSubscribeFrame(
-            entry.key,
-            entry.value.name,
-            args: entry.value.args,
-            sinceCheckpoint: entry.value.checkpoint,
-            sinceEpoch: entry.value.epoch,
-            sinceCheckpointSig: entry.value.checkpointSig,
-          ),
-      ];
+  List<Map<String, Object?>> resendFrames() => <Map<String, Object?>>[for (final id in _shapes.keys) resubscribeFrame(id)!];
 
   /// Begin buffering a poke.
   void beginPoke(Map<String, Object?> frame) {

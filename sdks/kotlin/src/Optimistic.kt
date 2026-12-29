@@ -51,16 +51,12 @@ import java.util.concurrent.atomic.AtomicLong
  * callbacks carrying the same value, never a missing one.
  */
 object Optimistic {
-    /**
-     * Derives the value to display from the value displayed now.
-     *
-     * It is re-run on every rebase, so it must derive from its input rather than
-     * remember: a transform that closed over what it produced last time would
-     * compound its own effect on each server frame.
-     */
     private val nextLayerId = AtomicLong()
 
-    /** One active optimistic transform layered onto a subscription. */
+    /**
+     * One active optimistic transform layered onto a subscription. [transform] is re-run on every
+     * rebase, so it must derive from its input: remembering its last result compounds the effect.
+     */
     class Layer(val transform: (WireValue) -> WireValue) {
         val id: Long = nextLayerId.incrementAndGet()
 

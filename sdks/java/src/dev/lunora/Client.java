@@ -93,9 +93,7 @@ public final class Client {
         void send(Map<String, Object> frame);
     }
 
-    /**
-     * Applies one frame read from the socket it was returned for; see {@link #attachSocketHandler}.
-     */
+    /** Applies one frame read from the socket it was returned for; see {@link #attachSocket}. */
     public interface FrameHandler {
         String handle(String raw);
     }
@@ -442,7 +440,6 @@ public final class Client {
         final String argsKey;
 
         final String shardKey;
-        final Consumer<Object> onData;
         final Consumer<SubscriptionError> onError;
         Object cursor;
         Object epoch;
@@ -483,7 +480,6 @@ public final class Client {
             this.argsKey =
                     Key.stableWireKey(args == null ? new LinkedHashMap<String, Object>() : args);
             this.shardKey = shardKey;
-            this.onData = onData;
             this.onError = onError;
 
             if (onData != null) {
@@ -788,20 +784,11 @@ public final class Client {
      * write made before the FIRST connect fails fast by default, so a misconfigured endpoint
      * surfaces on the first write instead of silently filling a queue that will never flush.
      *
-     * <p>A reader that passes this socket's frames to {@link #handleFrame} cannot tell them from a
-     * later socket's; {@link #attachSocketHandler} attaches the same way and returns a handler that
-     * can.
+     * <p>It returns this socket's frame handler: {@link #handleFrame}, except that a whisper topic
+     * refusal it reads once a later attach or a detach has replaced the socket reaches no listener
+     * and is not kept. Feed this socket's frames through it.
      */
-    public void attachSocket(FrameSender sender, Map<String, Object> context) {
-        attachSocketHandler(sender, context);
-    }
-
-    /**
-     * {@link #attachSocket}, returning this socket's frame handler: {@link #handleFrame}, except
-     * that a whisper topic refusal it reads once a later attach or a detach has replaced the socket
-     * reaches no listener and is not kept. Feed this socket's frames through it.
-     */
-    public FrameHandler attachSocketHandler(FrameSender sender, Map<String, Object> context) {
+    public FrameHandler attachSocket(FrameSender sender, Map<String, Object> context) {
         Supplier<String> provider;
         long generation;
         int credential;
@@ -1616,6 +1603,23 @@ public final class Client {
         return rpcFull(functionPath, args, shardKey, mutationId, null, authToken).result();
     }
 
+    /** The headers every POST carries. Throws when there is no poster to send them. */
+    private Map<String, String> baseHeaders(String token) {
+        if (poster == null) {
+            throw new ApiException("INTERNAL", "no HTTP poster configured", null, false);
+        }
+
+        Map<String, String> headers = new LinkedHashMap<>();
+
+        headers.put("content-type", "application/json");
+
+        if (token != null) {
+            headers.put("authorization", "Bearer " + token);
+        }
+
+        return headers;
+    }
+
     /** One RPC round-trip: the decoded result plus the commit cursor the response echoed. */
     public record RpcReply(Object result, Long commitCursor) {}
 
@@ -1635,17 +1639,7 @@ public final class Client {
             String mutationId,
             String issuingClientId,
             String token) {
-        if (poster == null) {
-            throw new ApiException("INTERNAL", "no HTTP poster configured", null, false);
-        }
-
-        Map<String, String> headers = new LinkedHashMap<>();
-
-        headers.put("content-type", "application/json");
-
-        if (token != null) {
-            headers.put("authorization", "Bearer " + token);
-        }
+        Map<String, String> headers = baseHeaders(token);
 
         if (mutationId != null) {
             headers.put("x-lunora-mutation-id", mutationId);
@@ -1687,17 +1681,7 @@ public final class Client {
      * token} as for {@link #rpcFull}.
      */
     BatchReply rpcBatch(List<Object> calls, String token) {
-        if (poster == null) {
-            throw new ApiException("INTERNAL", "no HTTP poster configured", null, false);
-        }
-
-        Map<String, String> headers = new LinkedHashMap<>();
-
-        headers.put("content-type", "application/json");
-
-        if (token != null) {
-            headers.put("authorization", "Bearer " + token);
-        }
+        Map<String, String> headers = baseHeaders(token);
 
         Map<String, Object> envelope = new LinkedHashMap<>();
 
@@ -2418,8 +2402,8 @@ public final class Client {
      * protocol's forward-compatibility rule.
      *
      * <p>The frame is taken as the attached socket's. A socket's own reader passes its frames to
-     * the {@link FrameHandler} {@link #attachSocketHandler} returned instead, which knows the
-     * socket they came from.
+     * the {@link FrameHandler} {@link #attachSocket} returned instead, which knows the socket they
+     * came from.
      *
      * <p>A frame a sender hands over from inside a whisper join or leave this client writes is
      * applied once that write returns, after the client's lock is released, and null is returned
@@ -2536,13 +2520,7 @@ public final class Client {
                 try {
                     value = Wire.decode(payload);
                 } catch (RuntimeException error) {
-                    // Same shape as the Json.parse guard above: Wire.decode can throw a
-                    // Wire.WireFormatException OR an unwrapped RuntimeException from a
-                    // nested decoder (e.g. Base64's IllegalArgumentException on a
-                    // malformed bytes tag), and either must reach the consumer's error
-                    // callback rather than vanish or escape handleFrame — silently
-                    // dropping the frame trades a crash for a subscription that goes
-                    // quietly stale.
+                    // Unchecked too: a nested decoder throws its own (Base64's IAE).
                     Consumer<SubscriptionError> onError = null;
                     String code = CODE_INVALID_FRAME;
 
@@ -2571,10 +2549,7 @@ public final class Client {
                     }
 
                     if (onError != null) {
-                        // Same code and same kind as the other seven ports: a
-                        // consumer switching on error.code() got null from here
-                        // alone, and a frame reported as "data" reads as one that
-                        // was delivered.
+                        // All ports report this with the same code, as an error.
                         onError.accept(
                                 new SubscriptionError(
                                         code, "malformed wire value: " + error.getMessage()));
@@ -2894,9 +2869,6 @@ public final class Client {
             }
             case "pokePart" -> bufferPokePart(frame);
             case "pokeEnd" -> applyPoke(frame);
-            default -> {
-                // Ignored.
-            }
         }
 
         return kind;
@@ -2984,10 +2956,8 @@ public final class Client {
         }
     }
 
-    /** One `onRows` callback plus the rows it is to be handed, snapshotted. */
     private record Delivery(Consumer<List<Object>> onRows, List<Object> rows) {}
 
-    /** One `onError` callback plus the error it is to be handed. */
     private record ErrorDelivery(Consumer<SubscriptionError> onError, SubscriptionError error) {}
 
     private void applyPoke(Map<String, Object> frame) {
@@ -3190,11 +3160,6 @@ public final class Client {
 
         return endpoint + (endpoint.contains("?") ? "&" : "?") + String.join("&", params);
     }
-
-    // --- Offline-capable writes ------------------------------------------------------------
-    //
-    // The write path itself lives in {@link Submit}; what follows is the client-facing surface it
-    // hangs off, plus the two lookups it needs into the subscription registry.
 
     /**
      * Writes, sending it now or queueing it until the socket is back.

@@ -62,12 +62,9 @@ fi
 
 ALL=(python go ruby rust swift java kotlin dart)
 
-# ALL is hardcoded here, again in `lint-all.sh`, again in `run-all.sh`, and a fourth
-# time as the CI matrix in `.github/workflows/test.yml` — so a ninth SDK missed in
-# any one of them is silently never checked by that gate. Reconcile against what is
-# actually on disk, which is the only copy that cannot be forgotten. Same block as
-# lint-all.sh and run-all.sh, on purpose: four copies of one list need one
-# reconciliation idiom, not four.
+# ALL is copied by hand in several places, so reconcile it against what is on disk:
+# a new SDK missing from a copy would be silently unchecked. Same block as
+# lint-all.sh and run-all.sh, on purpose.
 # Everything under sdks/ is a port unless it is listed here. An explicit ignore
 # list rather than a marker-file heuristic: a marker SKIPS what it does not
 # match, so a new port that forgot the marker is absent from both this list and

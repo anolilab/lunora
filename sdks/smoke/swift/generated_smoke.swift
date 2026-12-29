@@ -1,9 +1,7 @@
 // Runs a generated call, rather than only compiling one.
 //
 // `swift build` proves the shapes line up. It does not prove a call reaches the
-// wire: Java shipped a surface that compiled and threw on the first invocation,
-// and Ruby one whose every method raised NoMethodError, both with the
-// compile-or-parse gate green.
+// wire.
 //
 // An executable rather than an XCTest case, because `sdks/generated-check.sh
 // swift` builds it as a throwaway consumer PACKAGE that depends on the generated

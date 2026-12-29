@@ -511,7 +511,7 @@ def _decode_bytes(value: list) -> Any:
         return data
 
     if ctor != "ArrayBuffer":
-        size = TYPED_ARRAY_ELEMENT_SIZES.get(ctor)
+        size = TYPED_ARRAY_ELEMENT_SIZES.get(ctor) if isinstance(ctor, str) else None
 
         # An UNKNOWN ctor name decodes to raw bytes, dropping the name — the
         # forward-compat rule in protocol/README.md §2.1. Keeping it re-encoded
@@ -615,8 +615,6 @@ def _format_number(value: Any) -> str:
     another's frames and optimistic overlays.
     """
 
-    if isinstance(value, bool):  # pragma: no cover - handled before this is reached
-        return "true" if value else "false"
     if isinstance(value, int):
         return str(value)
     if not math.isfinite(value):  # pragma: no cover - tagged before this is reached

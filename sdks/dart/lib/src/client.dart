@@ -225,8 +225,8 @@ class LunoraClient {
 
   /// Apply a credential change, and retire the previous identity's session when
   /// it changed the identity FROM a set one — a sign-out, or another user
-  /// signing in. The identity is [identityFingerprint]: the subject, so a token
-  /// refresh for the same subject is not a change.
+  /// signing in. The identity is [LunoraTransport.identityFingerprint]: the
+  /// subject, so a token refresh for the same subject is not a change.
   ///
   /// Every resume cursor and epoch was that identity's position in the
   /// changelog, and every shape row was a row IT could see; resuming from them
@@ -311,10 +311,6 @@ class LunoraClient {
 
   /// Decodes one RPC response — see [LunoraTransport.parseRpcResponse].
   static Object? parseRpcResponse(Object? body, {required int status}) => LunoraTransport.parseRpcResponse(body, status: status);
-
-  /// The identity a queued write is stamped with — see
-  /// [LunoraTransport.identityFingerprint].
-  String? identityFingerprint() => transport.identityFingerprint();
 
   /// The socket URL — see [LunoraTransport.wsUrl].
   String wsUrl({String? shardKey, String? ticket}) => transport.wsUrl(shardKey: shardKey, ticket: ticket);
@@ -827,21 +823,10 @@ class LunoraClient {
     }
   }
 
-  /// Projects a generated model into the tree [encodeWire] accepts, through the
-  /// `toJson()` quicktype renders on every model.
-  ///
-  /// A faithful pass-through, deliberately. It used to prune null fields, which
-  /// was wrong for half the schemas it saw: an unset `v.optional()` must reach
-  /// the wire as an ABSENT key, but a `v.nullable()` set to null must reach it as
-  /// a PRESENT key holding null, and nothing at this boundary can tell the two
-  /// apart — the model has already flattened both to a null field. Pruning broke
-  /// every nullable argument; not pruning broke every unset optional.
-  ///
-  /// So the distinction is drawn where it is still visible, in the emitter:
-  /// `guardOptionalFields` in `targets/dart.ts` makes `toJson()` omit an unset
-  /// optional and keep a required null, using the `required` marker quicktype
-  /// itself puts in the constructor. By the time a map arrives here it is already
-  /// right, and second-guessing it is what caused the bug.
+  /// Projects a generated model into the tree [encodeWire] accepts: its
+  /// `toJson()`, unchanged, nulls included. An unset `v.optional()` must be an
+  /// absent key and a `v.nullable()` null a present one, which cannot be told
+  /// apart here, so `guardOptionalFields` in `targets/dart.ts` decides.
   static Object? wireValue(dynamic model) => model == null || model is Map || model is List ? model : model.toJson();
 
   // ─── Frame builders ───────────────────────────────────────────────────────
@@ -905,8 +890,6 @@ class LunoraClient {
     Object? sinceCheckpointSig,
   }) =>
       ShapeRegistry.buildSubscribeFrame(id, name, args: args, sinceCheckpoint: sinceCheckpoint, sinceEpoch: sinceEpoch, sinceCheckpointSig: sinceCheckpointSig);
-
-  static Map<String, Object?> buildShapeUnsubscribeFrame(String id) => ShapeRegistry.buildUnsubscribeFrame(id);
 
   static Map<String, Object?> buildWhisperSubscribeFrame(String topic) => <String, Object?>{'topic': topic, 'type': 'whisper_subscribe'};
 

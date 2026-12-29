@@ -1,12 +1,9 @@
 // Runs a generated call, rather than only analysing one.
 //
 // `dart analyze` proves the shapes line up. It does not prove a call reaches the
-// wire: Java shipped a surface that compiled and threw on the first invocation,
-// Ruby one whose every method raised NoMethodError, and Rust one that sent
-// `"limit": null` for an unset optional — all three with the compile-or-parse
-// gate green.
+// wire.
 //
-// That last one is exactly what this leg guards. quicktype's Dart `toJson()`
+// An unset optional is what this leg guards. quicktype's Dart `toJson()`
 // emits EVERY field, so `MessagesListArgs(channelId: …)` with no `limit`
 // produces `{"channelId": "chan_1", "limit": null}` — and `v.optional()` rejects
 // an explicit null. The assertion below is on the frame, so it fails if the

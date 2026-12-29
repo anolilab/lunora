@@ -13,37 +13,16 @@ final class SubscriptionRetryTests: XCTestCase {
         var errors: [LunoraSubscriptionError] = []
     }
 
-    private func fixturesDirectory() throws -> URL {
-        var directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-
-        for _ in 0..<8 {
-            let candidate = directory.appendingPathComponent("protocol/fixtures")
-
-            if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
-
-            let parent = directory.deletingLastPathComponent()
-
-            if parent.path == directory.path { break }
-
-            directory = parent
-        }
-
-        throw FixturesUnreachable()
-    }
+    // corelibs XCTest (Linux) has no argument-less XCTestCase initialiser.
+    #if canImport(Darwin)
+    private let helper = ConformanceTests()
+    #else
+    private let helper = ConformanceTests(name: "helper", testClosure: { _ in })
+    #endif
 
     private func retryGolden() throws -> [String: Any] {
-        let url = try fixturesDirectory().appendingPathComponent("ws-frames.json")
-        let data = try Data(contentsOf: url)
-        let document = try XCTUnwrap(LunoraJSON.parse(data) as? [String: Any])
-
-        return try XCTUnwrap(document["subscriptionRetry"] as? [String: Any])
+        try XCTUnwrap(helper.fixture("ws-frames.json")["subscriptionRetry"] as? [String: Any])
     }
-
-    private func json(_ value: Any) throws -> String {
-        String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
-    }
-
-    private func canonical(_ value: Any?) -> String { Wire.stableStringify(value) }
 
     /// A client with `sub_1` subscribed on an open socket, holding the golden seed frame and
     /// nothing else. The socket's frames are recorded from the first open onward.
@@ -57,7 +36,7 @@ final class SubscriptionRetryTests: XCTestCase {
             onData: nil,
             onError: { recorder.errors.append($0) }
         )
-        _ = client.handleFrame(try json(try XCTUnwrap(retry["seedFrame"])))
+        _ = client.handleFrame(helper.frameText(try XCTUnwrap(retry["seedFrame"])))
         recorder.frames.removeAll()
 
         return client
@@ -67,7 +46,7 @@ final class SubscriptionRetryTests: XCTestCase {
     private func hinted(_ retry: [String: Any], _ recorder: Recorder) throws -> LunoraClient {
         let client = try openSubscribed(retry, recorder)
 
-        _ = client.handleFrame(try json(try XCTUnwrap(retry["hintFrame"])))
+        _ = client.handleFrame(helper.frameText(try XCTUnwrap(retry["hintFrame"])))
 
         XCTAssertNotNil(client.nextSubscriptionRetryAt, "the golden hint must schedule a retry")
 
@@ -80,7 +59,7 @@ final class SubscriptionRetryTests: XCTestCase {
         let client = try openSubscribed(retry, recorder)
 
         let t0 = ProcessInfo.processInfo.systemUptime
-        _ = client.handleFrame(try json(try XCTUnwrap(retry["hintFrame"])))
+        _ = client.handleFrame(helper.frameText(try XCTUnwrap(retry["hintFrame"])))
         let t1 = ProcessInfo.processInfo.systemUptime
 
         let due = try XCTUnwrap(client.nextSubscriptionRetryAt)
@@ -94,8 +73,8 @@ final class SubscriptionRetryTests: XCTestCase {
         XCTAssertEqual(client.retryDueSubscriptions(now: due), 1)
         XCTAssertEqual(recorder.frames.count, 1)
         XCTAssertEqual(
-            canonical(recorder.frames.first),
-            canonical(retry["retryFrame"]),
+            helper.canonical(recorder.frames.first),
+            helper.canonical(retry["retryFrame"]),
             "the retry frame must be the cold subscribe golden, with no resume cursor"
         )
 
@@ -108,7 +87,7 @@ final class SubscriptionRetryTests: XCTestCase {
         let recorder = Recorder()
         let client = try openSubscribed(retry, recorder)
 
-        _ = client.handleFrame(try json(try XCTUnwrap(retry["hintFrame"])))
+        _ = client.handleFrame(helper.frameText(try XCTUnwrap(retry["hintFrame"])))
 
         XCTAssertEqual(recorder.errors.count, 1, "the error callback must still fire once for a hinted error")
         XCTAssertEqual(recorder.errors.first?.code, "SUBSCRIPTION_REFRESH_FAILED")
@@ -121,7 +100,7 @@ final class SubscriptionRetryTests: XCTestCase {
 
         let first = try XCTUnwrap(client.nextSubscriptionRetryAt)
 
-        _ = client.handleFrame(try json(try XCTUnwrap(retry["laterHintFrame"])))
+        _ = client.handleFrame(helper.frameText(try XCTUnwrap(retry["laterHintFrame"])))
 
         let second = try XCTUnwrap(client.nextSubscriptionRetryAt)
 
@@ -138,7 +117,7 @@ final class SubscriptionRetryTests: XCTestCase {
             let recorder = Recorder()
             let client = try hinted(retry, recorder)
 
-            _ = client.handleFrame(try json(try XCTUnwrap(entry["frame"])))
+            _ = client.handleFrame(helper.frameText(try XCTUnwrap(entry["frame"])))
 
             let name = entry["name"] as? String ?? "?"
 
@@ -158,7 +137,7 @@ final class SubscriptionRetryTests: XCTestCase {
             let recorder = Recorder()
             let client = try openSubscribed(retry, recorder)
 
-            _ = client.handleFrame(try json(try XCTUnwrap(entry["frame"])))
+            _ = client.handleFrame(helper.frameText(try XCTUnwrap(entry["frame"])))
 
             let name = entry["name"] as? String ?? "?"
 
@@ -181,8 +160,8 @@ final class SubscriptionRetryTests: XCTestCase {
             onError: nil
         )
 
-        _ = unsubscribing.handleFrame(try json(try XCTUnwrap(retry["seedFrame"])))
-        _ = unsubscribing.handleFrame(try json(try XCTUnwrap(retry["hintFrame"])))
+        _ = unsubscribing.handleFrame(helper.frameText(try XCTUnwrap(retry["seedFrame"])))
+        _ = unsubscribing.handleFrame(helper.frameText(try XCTUnwrap(retry["hintFrame"])))
         unsubscribe()
 
         XCTAssertNil(unsubscribing.nextSubscriptionRetryAt, "an unsubscribe must cancel the pending retry")
@@ -214,7 +193,7 @@ final class SubscriptionRetryTests: XCTestCase {
         let t0 = ProcessInfo.processInfo.systemUptime
 
         _ = client.handleFrame(
-            try json(
+            helper.frameText(
                 [
                     "id": "sub_1",
                     "type": "error",
@@ -249,8 +228,8 @@ final class SubscriptionRetryTests: XCTestCase {
             recorder.frames.append(frame)
         }
         unsubscribe = client.subscribe("messages:list", args: ["channel": "general"], onData: nil)
-        _ = client.handleFrame(try json(try XCTUnwrap(retry["seedFrame"])))
-        _ = client.handleFrame(try json(try XCTUnwrap(retry["hintFrame"])))
+        _ = client.handleFrame(helper.frameText(try XCTUnwrap(retry["seedFrame"])))
+        _ = client.handleFrame(helper.frameText(try XCTUnwrap(retry["hintFrame"])))
         let due = try XCTUnwrap(client.nextSubscriptionRetryAt)
         recorder.frames.removeAll()
         armed = true
@@ -265,7 +244,7 @@ final class SubscriptionRetryTests: XCTestCase {
         let client = try openSubscribed(retry, Recorder())
 
         _ = client.handleFrame(#"{"cursor":13,"data":[{"_id":"m1"}],"epoch":"e1","id":"sub_1","type":"data"}"#)
-        _ = client.handleFrame(try json(try XCTUnwrap(retry["hintFrame"])))
+        _ = client.handleFrame(helper.frameText(try XCTUnwrap(retry["hintFrame"])))
         _ = client.handleFrame(
             #"{"delta":{"key":"m2","op":"insert","row":{"_id":"m2"},"table":"messages"},"id":"sub_1","more":true,"type":"delta"}"#
         )
@@ -283,13 +262,13 @@ final class SubscriptionRetryTests: XCTestCase {
         let detached = try openSubscribed(retry, Recorder())
 
         detached.detachSocket()
-        _ = detached.handleFrame(try json(try XCTUnwrap(retry["hintFrame"])))
+        _ = detached.handleFrame(helper.frameText(try XCTUnwrap(retry["hintFrame"])))
         XCTAssertNil(detached.nextSubscriptionRetryAt, "a hint arriving after detach must not arm a retry")
 
         let closed = try openSubscribed(retry, Recorder())
 
         closed.close()
-        _ = closed.handleFrame(try json(try XCTUnwrap(retry["hintFrame"])))
+        _ = closed.handleFrame(helper.frameText(try XCTUnwrap(retry["hintFrame"])))
         XCTAssertNil(closed.nextSubscriptionRetryAt, "a hint arriving after close must not arm a retry")
     }
 }
