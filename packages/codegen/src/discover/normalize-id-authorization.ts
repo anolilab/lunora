@@ -1,8 +1,8 @@
-import type { CallExpression, Node as TsNode, Project } from "ts-morph";
+import type { CallExpression, Node as TsNode, Project, VariableDeclaration } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { NormalizeIdAuthorizationIR } from "../ir";
-import { chainRootOf, descendantsOfKind, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
+import { chainRootOf, descendantsOfKind, flatMapLunoraSources } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { chainUsesWrappedCall } from "./builder-chain";
 import { contextSurfaceNodesIn, contextSurfacePathOf } from "./context-root";
@@ -227,11 +227,7 @@ const handlerMentionsOwnership = (handler: InspectableHandler): boolean => {
 };
 
 /** Reduce one exported `query`/`mutation` declaration to its `normalizeId`-as-authorization rows (deduped by binding). */
-const normalizeIdAuthorizationsInDeclaration = (declaration: TsNode, relativePath: string): NormalizeIdAuthorizationIR[] => {
-    if (!Node.isVariableDeclaration(declaration)) {
-        return [];
-    }
-
+const normalizeIdAuthorizationsInDeclaration = (declaration: VariableDeclaration, relativePath: string): NormalizeIdAuthorizationIR[] => {
     const initializer = declaration.getInitializer();
 
     if (initializer === undefined || !Node.isCallExpression(initializer)) {
@@ -305,19 +301,9 @@ const normalizeIdAuthorizationsInDeclaration = (declaration: TsNode, relativePat
  * filters to `visibility === "public"`, drops rows carrying `.use(rls(...))` or an
  * ownership mention, and joins `table` against the schema's RLS mode before flagging.
  */
-const discoverNormalizeIdAuthorization = (project: Project, lunoraDirectory: string): NormalizeIdAuthorizationIR[] => {
-    const rows: NormalizeIdAuthorizationIR[] = [];
-
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-        const relativePath = lunoraRelativePath(lunoraDirectory, filePath);
-
-        for (const declaration of exportedVariableDeclarationsOf(sourceFile)) {
-            rows.push(...normalizeIdAuthorizationsInDeclaration(declaration, relativePath));
-        }
-    }
-
-    return rows;
-};
+const discoverNormalizeIdAuthorization = (project: Project, lunoraDirectory: string): NormalizeIdAuthorizationIR[] =>
+    flatMapLunoraSources(project, lunoraDirectory, (sourceFile, relativePath) =>
+        exportedVariableDeclarationsOf(sourceFile).flatMap((declaration) => normalizeIdAuthorizationsInDeclaration(declaration, relativePath)),
+    );
 
 export default discoverNormalizeIdAuthorization;

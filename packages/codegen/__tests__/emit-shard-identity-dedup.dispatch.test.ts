@@ -18,19 +18,13 @@ import { DatabaseSync } from "node:sqlite";
 import { definePolicies, definePolicy, initLunora, mask, rls, v } from "@lunora/server";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import type { FakeSocket } from "./_helpers/fake-socket";
+import { lastData } from "./_helpers/fake-socket";
+import { sqliteExec, sqliteTransaction } from "./_helpers/sqlite-host";
 import { LUNORA_FUNCTIONS as GLOBAL_APP_FUNCTIONS } from "./fixtures/delta-sync/lunora/_generated/functions";
 import { createShardDO as createGlobalAppShardDO } from "./fixtures/delta-sync/lunora/_generated/shard";
 import { LUNORA_FUNCTIONS } from "./fixtures/random-replay/lunora/_generated/functions";
 import { createShardDO } from "./fixtures/random-replay/lunora/_generated/shard";
-
-interface FakeSocket {
-    attachment: unknown;
-    close: () => void;
-    deserializeAttachment: () => unknown;
-    send: (data: string) => void;
-    sent: string[];
-    serializeAttachment: (value: unknown) => void;
-}
 
 interface Shard {
     fetch: (request: Request) => Promise<Response>;
@@ -40,11 +34,7 @@ interface Shard {
 /** No `waitUntil`, so a write's refresh pass has finished when its `/rpc` resolves. */
 const createState = (sockets: FakeSocket[]): unknown => {
     const database = new DatabaseSync(":memory:");
-    const run = (query: string, ...parameters: unknown[]): unknown => {
-        const rows = database.prepare(query).all(...(parameters as never[])) as unknown[];
-
-        return { one: () => rows[0], toArray: () => rows, [Symbol.iterator]: () => rows[Symbol.iterator]() };
-    };
+    const run = sqliteExec(database);
 
     return {
         acceptWebSocket: (ws: FakeSocket) => {
@@ -54,21 +44,7 @@ const createState = (sockets: FakeSocket[]): unknown => {
         id: { name: "shard-a" },
         storage: {
             sql: { exec: run },
-            transaction: async <R>(closure: () => Promise<R>): Promise<R> => {
-                run("BEGIN");
-
-                try {
-                    const result = await closure();
-
-                    run("COMMIT");
-
-                    return result;
-                } catch (error) {
-                    run("ROLLBACK");
-
-                    throw error;
-                }
-            },
+            transaction: sqliteTransaction(run),
         },
     };
 };
@@ -327,10 +303,6 @@ const createHarness = ({
     };
 };
 
-/** The data of the last `{type:"data"}` frame a socket received. */
-const lastData = (ws: FakeSocket): unknown =>
-    ws.sent.map((line) => JSON.parse(line) as { data?: unknown; type: string }).findLast((frame) => frame.type === "data")?.data;
-
 /** Subscribes every user, one after another, and returns the handler runs the next write causes. */
 const subscribeAllThenWrite = async (
     path: string,
@@ -428,13 +400,18 @@ describe("emitted shard — live runs shared across identities", () => {
         expect(sockets.map((ws) => (lastData(ws) as { ip: string }).ip)).toStrictEqual(addresses);
     });
 
-    it("keeps sharing a public query after a client calls it over /rpc with a replay key", async () => {
+    // The replay key only scopes ids and random draws, so none of these reads the caller.
+    it.each([
+        ["a public query", "it never reads them", "live:public"],
+        ["a query that draws random", "a query's random sequence never uses the replay key", "live:drawsRandom"],
+        ["a query that mints an id", "a query is never replayed, so its ids never use the replay key", "live:mintsId"],
+    ])("keeps sharing %s after a client calls it over /rpc with a replay key: %s", async (_query, _reason, path) => {
         expect.assertions(2);
 
         const harness = createHarness();
         const response = await harness.shard.fetch(
             new Request("https://shard.internal/rpc", {
-                body: JSON.stringify({ args: {}, functionPath: "live:public" }),
+                body: JSON.stringify({ args: {}, functionPath: path }),
                 headers: { "content-type": "application/json", "x-lunora-mutation-id": "replay-1", "x-lunora-userid": "user-A" },
                 method: "POST",
             }),
@@ -442,49 +419,8 @@ describe("emitted shard — live runs shared across identities", () => {
 
         expect(response.ok).toBe(true);
 
-        const { delta } = await subscribeAllThenWrite("live:public", 1, harness);
+        const { delta } = await subscribeAllThenWrite(path, 1, harness);
 
-        // The replay key only scopes ids and random draws; a handler that never reads them never read the caller.
-        expect(delta).toBe(1);
-    });
-
-    it("keeps sharing a query that draws random after a client calls it over /rpc with a replay key", async () => {
-        expect.assertions(2);
-
-        const harness = createHarness();
-        const response = await harness.shard.fetch(
-            new Request("https://shard.internal/rpc", {
-                body: JSON.stringify({ args: {}, functionPath: "live:drawsRandom" }),
-                headers: { "content-type": "application/json", "x-lunora-mutation-id": "replay-1", "x-lunora-userid": "user-A" },
-                method: "POST",
-            }),
-        );
-
-        expect(response.ok).toBe(true);
-
-        const { delta } = await subscribeAllThenWrite("live:drawsRandom", 1, harness);
-
-        // A query's random sequence never uses the replay key, so drawing from it must not read the caller.
-        expect(delta).toBe(1);
-    });
-
-    it("keeps sharing a query that mints an id after a client calls it over /rpc with a replay key", async () => {
-        expect.assertions(2);
-
-        const harness = createHarness();
-        const response = await harness.shard.fetch(
-            new Request("https://shard.internal/rpc", {
-                body: JSON.stringify({ args: {}, functionPath: "live:mintsId" }),
-                headers: { "content-type": "application/json", "x-lunora-mutation-id": "replay-1", "x-lunora-userid": "user-A" },
-                method: "POST",
-            }),
-        );
-
-        expect(response.ok).toBe(true);
-
-        const { delta } = await subscribeAllThenWrite("live:mintsId", 1, harness);
-
-        // A query is never replayed, so its ids never use the replay key and minting one must not read the caller.
         expect(delta).toBe(1);
     });
 

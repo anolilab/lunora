@@ -3,15 +3,10 @@
  *
  * It is distinct from `wrangler.jsonc` (the Cloudflare worker config): this is
  * Lunora-level project settings the CLI + Vite plugin read. It carries `remote`,
- * which opts the project into remote-binding dev (PLAN5 §5.3) without needing
- * the `--remote` flag or `LUNORA_REMOTE` env on every run, `target`, which
- * selects the deploy target (plan 114 §5.3/§5.5), and `app`, the hook a
- * Vite-first project composes its generated worker entry with.
- *
- * It replaces `lunora.config.*`. The two were always the same question — "how is
- * this project wired?" — split across a format boundary that existed only
- * because the CLI could not read TypeScript. It can now: `@lunora/codegen` owns
- * one `jiti`-backed loader for the file, and this module reads `remote` off it.
+ * which opts the project into remote-binding dev without needing the `--remote`
+ * flag or `LUNORA_REMOTE` env on every run, `target`, which selects the deploy
+ * target, and `app`, the hook a Vite-first project composes its generated worker
+ * entry with.
  *
  * The file is optional, and these readers never throw: a missing file, a config
  * that throws, or a `remote` they cannot read degrades to "no project
@@ -20,7 +15,7 @@
  * of the wrong type (`@lunora/codegen`'s `project-config-validate.ts`).
  */
 
-import { readProjectConfigLiterals, readProjectTarget as readCodegenProjectTarget } from "@lunora/codegen";
+import { readProjectConfigLiterals, readProjectTarget } from "@lunora/codegen";
 
 import canonicalPath from "./canonical-path";
 import { BUILD_ROOT_ENV, BUILD_TARGET_ENV } from "./codegen-env";
@@ -62,17 +57,6 @@ const interpretRemote = (value: unknown): RemotePreference => {
  * usable one — the caller then falls through to the env/flag layers.
  */
 const readProjectRemotePreference = (projectRoot: string): RemotePreference => interpretRemote(readProjectConfigLiterals(projectRoot).remote);
-
-/**
- * Read the project's deploy `target` from `lunora.config.*`, or `undefined` when
- * absent.
- *
- * Delegates to `@lunora/codegen` rather than re-reading the file here.
- * `runCodegen` has to resolve the same key without this package (config
- * depends on codegen, not the reverse), so the parser lives there and this is a
- * re-export — two readers of one key is exactly the kind of copy that drifts.
- */
-const readProjectTarget = (projectRoot: string): string | undefined => readCodegenProjectTarget(projectRoot);
 
 /**
  * Resolve the deploy target for a command: an explicit `--target` wins, then
@@ -142,4 +126,6 @@ const assertBuildTargetMatches = (target: string, projectRoot: string): void => 
 };
 
 export type { RemotePreference };
-export { assertBuildTargetMatches, interpretRemote, readProjectRemotePreference, readProjectTarget, resolveProjectTarget, resolveTargetOrThrow };
+export { assertBuildTargetMatches, interpretRemote, readProjectRemotePreference, resolveProjectTarget, resolveTargetOrThrow };
+// Re-exported: `runCodegen` resolves the same key and cannot depend on this package.
+export { readProjectTarget } from "@lunora/codegen";

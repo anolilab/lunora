@@ -77,9 +77,7 @@ interface SqlEditorSurface {
  * tracking, the keyboard map, gutter/overlay scroll sync, and diagnostic reveal.
  *
  * One hook because all of it is about the same DOM node, and all of it is about
- * where the caret is. It was seven handlers and an effect interleaved with the run
- * path in the panel, which is what made the panel hard to read — the editing
- * behaviour and the query lifecycle looked like one thing.
+ * where the caret is.
  */
 const useSqlEditorSurface = ({
     inlineEditEnabled,
@@ -114,11 +112,6 @@ const useSqlEditorSurface = ({
         refresh: refreshAutocomplete,
         state: autocompleteState,
     } = autocomplete;
-
-    // Pick the suggestion at `index` from the mouse path (mirror the keyboard commit).
-    const onPickSuggestion = (index: number): void => {
-        commitAutocompleteAt(index);
-    };
 
     // Re-derive completions once a probe resolves new columns: a `tbl.` qualifier
     // typed before its columns loaded would otherwise show an empty popover until
@@ -311,7 +304,7 @@ const useSqlEditorSurface = ({
             onSelect: onEditorSelect,
         },
         listboxId,
-        onPickSuggestion,
+        onPickSuggestion: commitAutocompleteAt,
         editorRef,
         gutterRef,
         overlayRef,

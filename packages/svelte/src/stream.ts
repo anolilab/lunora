@@ -2,6 +2,7 @@ import type { ArgsOf, FunctionReference, LunoraClient, ReturnOf } from "@lunora/
 import type { Readable } from "svelte/store";
 import { readable, writable } from "svelte/store";
 
+import { consumeStream } from "../../../shared/consume-stream";
 import { isBrowser } from "../../../shared/is-browser";
 import { getLunoraClient } from "./context";
 import { isFunctionReference } from "./is-function-reference";
@@ -100,13 +101,7 @@ function stream<F extends FunctionReference<"stream">>(
         // Server-render guard: svelte's server runtime subscribes to `{$store}`
         // during `render()`, so this start callback runs on the server too. See
         // `query.ts`. The stores stay at their inert values until hydration.
-        if (!isBrowser()) {
-            statusStore.set("idle");
-
-            return () => undefined;
-        }
-
-        if (args === "skip") {
+        if (!isBrowser() || args === "skip") {
             statusStore.set("idle");
 
             return () => undefined;
@@ -114,53 +109,26 @@ function stream<F extends FunctionReference<"stream">>(
 
         statusStore.set("streaming");
 
-        let active = true;
         let current: ReadonlyArray<ReturnOf<F>> = [];
-        const iterable = client.stream(functionRef, args, { durable, maxBuffer, shardKey });
-        const cancelIterable = (): void => {
-            iterable.cancel();
-        };
+        const { cancel: cancelIterable, cleanup } = consumeStream(client.stream(functionRef, args, { durable, maxBuffer, shardKey }), {
+            onChunk: (chunk) => {
+                // Append immutably so consumers comparing by identity see a change.
+                current = [...current, chunk];
+                set(current);
+            },
+            onComplete: () => {
+                statusStore.set("complete");
+            },
+            onError: (streamError) => {
+                errorStore.set(streamError);
+                statusStore.set("error");
+            },
+        });
 
         cancelCurrent = cancelIterable;
 
-        // Consume in a background async IIFE so the start callback stays
-        // synchronous; the cancel handle is what the stop callback uses. The IIFE
-        // owns its own try/catch so any error already lands in the stores; the
-        // trailing `.catch` is a belt-and-braces guard that can never fire.
-        (async () => {
-            try {
-                for await (const chunk of iterable) {
-                    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `active` is flipped to `false` by the stop closure between awaits; TS's static flow analysis can't see the async mutation, so this guard is real, not dead.
-                    if (!active) {
-                        return;
-                    }
-
-                    // Append immutably so consumers comparing by identity see a change.
-                    current = [...current, chunk];
-                    set(current);
-                }
-
-                // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `active` may have been flipped to `false` by the stop closure while the iterator was awaiting; the guard is real, not dead.
-                if (active) {
-                    statusStore.set("complete");
-                }
-            } catch (streamError: unknown) {
-                // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `active` may have been flipped to `false` by the stop closure while the iterator was awaiting; the guard is real, not dead.
-                if (!active) {
-                    return;
-                }
-
-                errorStore.set(streamError instanceof Error ? streamError : new Error(String(streamError)));
-                statusStore.set("error");
-            }
-        })().catch(() => {
-            // Unreachable: the IIFE's own try/catch already routes errors into the
-            // stores. This satisfies no-floating-promises.
-        });
-
         return () => {
-            active = false;
-            cancelIterable();
+            cleanup();
 
             if (cancelCurrent === cancelIterable) {
                 cancelCurrent = undefined;

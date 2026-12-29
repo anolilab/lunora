@@ -139,13 +139,6 @@ const assertNoWorkflowAgentCollision = (workflows: ReadonlyArray<WorkflowIR>, ag
 
 /**
  * Everything the phase resolved, for the rest of the run to read.
- *
- * The per-capability booleans that used to sit here — `hasAi`, `hasKv`,
- * `hasPayments`, and nine more — are gone: each was a verbatim restatement of
- * `featureUsage` keyed by capability, so call sites read that map directly. Only the two
- * whose value is NOT a plain capability read survive as their own fields, and
- * each says why below. `hasBrowser` was a third until `browserTool` usage moved
- * INTO the gate's input, where it belongs — it is `featureUsage.browser` now.
  */
 interface DeclarationSurface {
     agents: ReadonlyArray<AgentIR>;
@@ -158,12 +151,10 @@ interface DeclarationSurface {
     crons: ReadonlyArray<CronJobIR>;
     /** `_generated/dataModel.ts`, rendered. Not written — see the module docblock. */
     dataModelContent: string;
-    /** Declared dependency names, or `undefined` when the manifest is absent/unreadable. */
-    declaredDependencies: ReadonlySet<string> | undefined;
     /** `lunora/events.ts` exists, default-exports a catalog and is not excluded, whatever the target's verdict. */
     declaresEvents: boolean;
 
-    /** The same names with the absent case flattened to an empty set. */
+    /** Declared dependency names, empty when the manifest is absent/unreadable. */
     dependencies: ReadonlySet<string>;
 
     /**
@@ -335,12 +326,8 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
     // tool. An app that builds its own browser with `createBrowser` imports `@lunora/browser` without needing it.
     const browserHelperUsed = capabilitySignals.contextReads.has("browser") || sandboxUsage.usesSandboxBrowser;
 
-    // `@lunora/agent`'s `browserTool` drives `ctx.browser` too, so it is browser
-    // USAGE and has to enter the gate as such. Folded in here rather than OR'd
-    // onto the gate's output downstream, which is where it used to live: that OR
-    // ran after the gate had already turned `browser` off, so importing the tool
-    // both suppressed the diagnostic and re-emitted the surface — and provisioned
-    // the BROWSER binding — on a target with no headless browser at all.
+    // `@lunora/agent`'s `browserTool` drives `ctx.browser` too, so it must enter the gate as usage: OR'd onto
+    // the gate's output it would re-emit the surface, and provision the BROWSER binding, on a target without one.
     usage.browser = usage.browser || sandboxUsage.usesSandboxBrowser;
 
     const target = resolveCodegenTarget(projectRoot, options.target);
@@ -350,9 +337,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
         // key rather than inherited from `workflows`.
         agents: agents.length > 0,
         cloudflareModuleImports: needsCloudflareModuleWalk(target) ? discoverCloudflareModuleImports(project, lunoraDirectory, options.workerEntry) : [],
-        // Read off the SAME IR as `globalTables` below. Until this was wired, a
-        // target whose matrix rates `commitOrderedTables` as `unsupported` emitted
-        // the full surface and silently dropped the ordering guarantee.
+        // Read off the SAME IR as `globalTables` below.
         commitOrderedTables: schema.tables.some((table) => table.commitOrdered === true),
         // Declared crons, not `ctx.scheduler` usage: `cronJobs` is imported from
         // `@lunora/server`, so the `featureUsage` arm (which keys `scheduler` on
@@ -452,7 +437,6 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
         containers,
         crons,
         dataModelContent: emitDataModel(schema),
-        declaredDependencies,
         dependencies,
         entryCronTriggers,
         workerEntryCrons,

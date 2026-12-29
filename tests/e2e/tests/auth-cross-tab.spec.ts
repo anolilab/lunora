@@ -1,6 +1,4 @@
-import type { Page, WebSocket } from "@playwright/test";
-
-import { expect, test } from "../fixtures/lunora";
+import { expect, test, trackLunoraSockets } from "../fixtures/lunora";
 
 /**
  * A cookie-session sign-out in one tab, seen from another.
@@ -15,27 +13,6 @@ import { expect, test } from "../fixtures/lunora";
 test.beforeEach(async ({ resetServer }) => {
     await resetServer();
 });
-
-/** Every Lunora socket the page opens, and the `identity` frames they carry. */
-const trackLunoraSockets = (page: Page): { identities: { subject: unknown }[]; sockets: WebSocket[] } => {
-    const sockets: WebSocket[] = [];
-    const identities: { subject: unknown }[] = [];
-
-    page.on("websocket", (socket) => {
-        if (!socket.url().includes("/_lunora/ws")) {
-            return;
-        }
-
-        sockets.push(socket);
-        socket.on("framereceived", ({ payload }) => {
-            if (typeof payload === "string" && payload.includes(`"type":"identity"`)) {
-                identities.push(JSON.parse(payload) as { subject: unknown });
-            }
-        });
-    });
-
-    return { identities, sockets };
-};
 
 test("a sign-out in one tab retires the other tab's session without a reload", async ({ signedInPage: first }) => {
     const second = await first.context().newPage();

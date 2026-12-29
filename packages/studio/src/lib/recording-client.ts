@@ -1,20 +1,14 @@
 import type { LunoraAdminClient } from "@lunora/client/admin";
 
+import { ADMIN_FUNCTION_PREFIX } from "./admin";
+import { errorMessage } from "./internal";
 import { operationLogOf } from "./operation-log";
 
 /**
  * Wrap a {@link LunoraAdminClient} so every admin RPC the Studio issues lands on the
  * operation tape.
  *
- * **Why here and not at the call sites.** The first cut of this recorded inside a
- * `recordedCall` helper that callers had to opt into, and exactly one caller did
- * (`useAdminQuery`'s read fetcher). The other ~53 dispatches — every write among
- * them: `writeRow`, `deleteRows`, `runMigration`, `pitrRestore`, `importShard`,
- * `runSql` — went unrecorded, which gutted the feature: the operations an
- * operator most needs to reconstruct after a failure were the ones missing. A
- * per-call-site convention is only as good as the next contributor's memory of
- * it. Wrapping the client once makes coverage true by CONSTRUCTION, and covers
- * `dispatchByKind` and any future call site for free.
+ * Wrapping the client, rather than opting in per call site, records every dispatch, future ones included.
  *
  * Only `__lunora_admin__:` paths are recorded — a Studio embedded in a host app
  * shares the client with the host's own traffic, which is none of this tape's
@@ -24,9 +18,6 @@ import { operationLogOf } from "./operation-log";
  * `setAuthToken`, `onTokenExpired`, the workflow helpers) forwards to the target
  * bound to the target, so ownership and lifecycle are unchanged.
  */
-
-/** The reserved prefix every Studio-issued admin RPC path carries. */
-const ADMIN_PREFIX = "__lunora_admin__:";
 
 /**
  * The dispatch methods that take a `FunctionReference` and return a promise.
@@ -93,7 +84,7 @@ const adminPathOf = (reference: unknown): string | undefined => {
 
     const path = (reference as { __lunoraRef?: unknown }).__lunoraRef;
 
-    return typeof path === "string" && path.startsWith(ADMIN_PREFIX) ? path : undefined;
+    return typeof path === "string" && path.startsWith(ADMIN_FUNCTION_PREFIX) ? path : undefined;
 };
 
 /** Read the shard key out of a dispatch's options argument, defaulting to the root shard. */
@@ -147,7 +138,7 @@ const withOperationRecording = (client: LunoraAdminClient): LunoraAdminClient =>
 
                     return result;
                 } catch (error: unknown) {
-                    operationLog.settle(seq, { error: error instanceof Error ? error.message : String(error) });
+                    operationLog.settle(seq, { error: errorMessage(error) });
                     tagWithSeq(error, seq);
 
                     throw error;

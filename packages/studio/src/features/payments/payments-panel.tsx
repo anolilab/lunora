@@ -15,11 +15,6 @@ import type { FacetResult, TableInfo, TablePage } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { formatTimestamp } from "../../lib/internal";
 
-interface PaymentsPanelProps {
-    /** Newest-N rows to load per table (default 100). */
-    readonly limit?: number;
-}
-
 type Row = Record<string, unknown>;
 
 // The `@lunora/payment` store tables this panel reads — used as the runtime
@@ -76,7 +71,7 @@ const badgeVariant = (state: string): "default" | "destructive" | "outline" => {
  * generic `readTablePage` admin RPC — payment tables are ordinary app tables, so
  * no payment-specific server endpoint is needed.
  */
-const PaymentsPanel = ({ limit = 100 }: PaymentsPanelProps): ReactElement => {
+const PaymentsPanel = (): ReactElement => {
     const t = useT();
 
     // The codegen `payments` signal — the same real signal (payment store tables
@@ -100,13 +95,13 @@ const PaymentsPanel = ({ limit = 100 }: PaymentsPanelProps): ReactElement => {
     // Payment tables are ordinary app tables, read through the generic
     // `readTablePage` RPC (no payment-specific endpoint). The structural query
     // key dedupes the inline args, so a fresh object each render is harmless.
-    // Newest first, server-side: with no sort the page is the OLDEST `limit`
+    // Newest first, server-side: with no sort the page is the OLDEST 100
     // rows in insertion order, which a "recent" list must never show.
     const subscriptionsQuery = useAdminQuery<TablePage>(
         ADMIN_FUNCTIONS.readTablePage,
         {
             filters: [],
-            limit,
+            limit: 100,
             offset: 0,
             orderBy: { column: "updatedAt", direction: "desc" },
             search: "",
@@ -249,5 +244,4 @@ const PaymentsPanel = ({ limit = 100 }: PaymentsPanelProps): ReactElement => {
     );
 };
 
-export { PaymentsPanel };
-export type { PaymentsPanelProps };
+export default PaymentsPanel;

@@ -6,6 +6,7 @@ import { ConfirmButton } from "../../components/confirm-button";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
 import { EmptyState } from "../../components/ui/empty-state";
+import { Icon } from "../../components/ui/icon";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import { useClientQuery } from "../../hooks/use-admin-query";
 import { useAutoRefresh } from "../../hooks/use-auto-refresh";
@@ -100,19 +101,7 @@ export const DeadLetterJobs = ({ instance, loadJobs, removeJob, retryJob }: Dead
             {jobs?.length === 0 && (
                 <EmptyState
                     description={t("Jobs that exhaust their retry budget are parked here instead of being dropped.")}
-                    icon={
-                        <svg
-                            aria-hidden="true"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={1.6}
-                            viewBox="0 0 24 24"
-                        >
-                            <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
-                        </svg>
-                    }
+                    icon={<Icon d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />}
                     testId="dlq-empty"
                     title={t("No dead-letter jobs.")}
                 />

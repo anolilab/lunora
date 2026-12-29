@@ -10,9 +10,9 @@ import { EmptyState } from "../../components/ui/empty-state";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { Textarea } from "../../components/ui/textarea";
-import useStudioClient from "../../hooks/use-studio-client";
+import useDiscoveredFunctions from "../../hooks/use-discovered-functions";
 import { useT } from "../../i18n/i18n-context";
-import { errorMessage, fireAndForget, jsonRowReplacer } from "../../lib/internal";
+import { fireAndForget, jsonRowReplacer } from "../../lib/internal";
 import type { FunctionDescriptor } from "../../lib/types";
 import type { ProbeOutcome } from "./use-run-as-probe";
 import useRunAsProbe from "./use-run-as-probe";
@@ -154,14 +154,10 @@ const ProbeRunControls = ({
  * still renders but the run button is disabled.
  */
 export const PermissionsPlayground = ({ functions: functionsProp, prefill, runAsIdentity = false }: PermissionsPlaygroundProps = {}): ReactElement => {
-    const client = useStudioClient();
     const t = useT();
     const probe = useRunAsProbe();
 
-    const [discovered, setDiscovered] = useState<FunctionDescriptor[] | null>(null);
-    const [discoverError, setDiscoverError] = useState<null | string>(null);
-
-    const functions = functionsProp ?? discovered ?? [];
+    const { discoverError, functions } = useDiscoveredFunctions(functionsProp);
 
     const [selectedPath, setSelectedPath] = useState<string>("");
     const [argsText, setArgsText] = useState<string>("{}");
@@ -179,33 +175,6 @@ export const PermissionsPlayground = ({ functions: functionsProp, prefill, runAs
     // and clears the outcome, so a probe still in flight for the previous one
     // must not paint its verdict back in.
     const probeSeq = useRef(0);
-
-    useEffect(() => {
-        if (functionsProp !== undefined) {
-            return undefined;
-        }
-
-        let cancelled = false;
-
-        client
-            .listFunctions()
-            .then((list) => {
-                if (!cancelled) {
-                    setDiscovered(list);
-                }
-
-                return list;
-            })
-            .catch((error_: unknown) => {
-                if (!cancelled) {
-                    setDiscoverError(errorMessage(error_));
-                }
-            });
-
-        return () => {
-            cancelled = true;
-        };
-    }, [client, functionsProp]);
 
     // A matrix "Probe this" click seeds the selected function; the bumped nonce
     // makes a repeat click on the same target re-apply. Ref-guarded + deferred via
@@ -299,7 +268,7 @@ export const PermissionsPlayground = ({ functions: functionsProp, prefill, runAs
 
     return (
         <div className="flex flex-col gap-3" data-testid="lunora-permissions-playground">
-            {discoverError !== null && (
+            {discoverError !== undefined && (
                 <p className="text-sm text-destructive" data-testid="pp-discover-error" role="alert">
                     {discoverError}
                 </p>

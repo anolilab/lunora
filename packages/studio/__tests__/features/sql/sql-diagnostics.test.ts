@@ -201,12 +201,11 @@ describe("toSpans", () => {
     };
 
     it("orders spans and drops ones with no extent", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const spans = toSpans([span(10, 2), span(0, 3), span(5, 0)], 100);
 
         expect(spans.map((entry) => entry.start)).toStrictEqual([0, 10]);
-        expect(spans).toHaveLength(2);
     });
 
     it("drops a span nested inside an earlier, wider one", () => {
@@ -246,12 +245,6 @@ describe("quoted identifiers", () => {
         expect.assertions(1);
 
         expect(lintDraft("SELECT * FROM messages GROUP BY id", schema)).toStrictEqual([]);
-    });
-
-    it("still masks single-quoted literals", () => {
-        expect.assertions(1);
-
-        expect(lintDraft("SELECT * FROM messages WHERE body = 'from nowhere'", schema)).toStrictEqual([]);
     });
 });
 

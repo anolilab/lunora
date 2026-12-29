@@ -41,7 +41,7 @@ describe("checkClientOnlyProvider", () => {
     });
 
     it("warns when the only provider is `plugins/lunora.client.ts` — the defect (a client-only plugin never runs on the server, so SSR has no provider)", () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         directory = mkdtempSync(join(tmpdir(), "lunora-nuxt-"));
 
@@ -53,18 +53,7 @@ describe("checkClientOnlyProvider", () => {
         expect(warn).toHaveBeenCalledTimes(1);
         expect(warn.mock.calls[0]?.[0]).toMatch(/only plugin providing a `LunoraClient` is client-only/u);
         expect(warn.mock.calls[0]?.[0]).toContain(src);
-    });
-
-    it("names `<ClientOnly>` as the case where a client-only provider is legitimate, so the warning is not a bare defect claim", () => {
-        expect.assertions(1);
-
-        directory = mkdtempSync(join(tmpdir(), "lunora-nuxt-"));
-
-        const src = writePlugin(directory, "lunora.client.ts");
-        const warn = vi.fn<(message: string) => void>();
-
-        checkClientOnlyProvider([{ mode: "client", src }], warn);
-
+        // A provider confined to `<ClientOnly>` is legitimate, so the warning must not read as a bare defect claim.
         expect(warn.mock.calls[0]?.[0]).toMatch(/confined to `<ClientOnly>`/u);
     });
 

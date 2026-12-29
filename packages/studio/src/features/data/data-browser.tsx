@@ -430,11 +430,8 @@ export const DataBrowser = ({
 
     // Fetch the table list for a given shard key — used by the ShardExplorer to
     // show a live table/row-count summary when the operator picks a recent shard.
-    const onFetchShardTables = async (targetShard: string): Promise<ReadonlyArray<TableInfo> | undefined> => {
-        const result = (await client.query(LIST_TABLES, {}, callOptions(targetShard))) as ReadonlyArray<TableInfo>;
-
-        return result;
-    };
+    const onFetchShardTables = async (targetShard: string): Promise<ReadonlyArray<TableInfo> | undefined> =>
+        (await client.query(LIST_TABLES, {}, callOptions(targetShard))) as ReadonlyArray<TableInfo>;
 
     // Generate & insert dummy rows via the local seed endpoint (Node-side @lunora/seed).
     const onRefreshAfterGenerate = (): void => {
@@ -486,7 +483,7 @@ export const DataBrowser = ({
     };
 
     // Inject the current view into the query bar's save handler, so the bar only has
-    // to collect a name. Stable as long as the view / host handler are.
+    // to collect a name.
     const onSaveQuery = queryBar?.onSaveQuery;
     const saveCurrentQuery = (name: string): void => {
         onSaveQuery?.(name, currentView);

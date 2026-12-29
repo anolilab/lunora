@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { canonicalTypeText } from "../../../src/discover/functions/internal/canonical-type-text";
+import canonicalTypeText from "../../../src/discover/functions/internal/canonical-type-text";
 
 describe(canonicalTypeText, () => {
     it.each([

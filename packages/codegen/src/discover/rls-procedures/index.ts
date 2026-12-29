@@ -2,7 +2,7 @@ import type { CallExpression, Node as TsNode, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
 import type { RlsProcedureIR } from "../../ir";
-import { declarationLineOf, findObjectProperty, listLunoraSourceFiles, lunoraRelativePath } from "../ast";
+import { declarationLineOf, flatMapLunoraSources, stringPropertyOf } from "../ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "../attribution";
 import { tablesAccessedIn } from "../database-calls";
 import { classifyProcedureCall } from "../functions/classify-procedure-call";
@@ -17,25 +17,8 @@ import policyObjectLiterals from "./internal/policies";
  * list), returns `[]` (conservative: `usesRls` is still `true` but table names are
  * unknown).
  */
-const extractPolicyTables = (rlsCall: CallExpression): string[] => {
-    const tables: string[] = [];
-
-    for (const { object } of policyObjectLiterals(rlsCall)) {
-        const tableProperty = findObjectProperty(object, "table");
-
-        if (!tableProperty || !Node.isPropertyAssignment(tableProperty)) {
-            continue;
-        }
-
-        const initializer = tableProperty.getInitializer();
-
-        if (initializer && Node.isStringLiteral(initializer)) {
-            tables.push(initializer.getLiteralText());
-        }
-    }
-
-    return tables;
-};
+const extractPolicyTables = (rlsCall: CallExpression): string[] =>
+    policyObjectLiterals(rlsCall).flatMap(({ object }) => stringPropertyOf(object, "table") ?? []);
 
 /**
  * Lint view of a builder chain: whether it carries any `.use(rls(...))` and the
@@ -46,10 +29,6 @@ const rlsFromBuilderChain = (receiver: TsNode): { rlsTables: string[]; usesRls: 
 
     return { rlsTables: calls.flatMap((call) => extractPolicyTables(call)), usesRls: calls.length > 0 };
 };
-
-// ---------------------------------------------------------------------------
-// Table-access discovery inside a function body
-// ---------------------------------------------------------------------------
 
 /**
  * Read-access call sites: `ctx.db.query("table")` / `db.query("table")`,
@@ -106,22 +85,6 @@ const WRITE_METHODS = new Set([
     "upsertMany",
 ]);
 
-// ---------------------------------------------------------------------------
-// Top-level discovery
-// ---------------------------------------------------------------------------
-
-/**
- * Discover RLS usage for every exported Lunora procedure under the lunora source
- * directory. For each procedure, records whether its builder chain includes
- * `.use(rls(...))`, which tables the `rls(policies)` argument names, and which
- * tables the procedure reads/writes through `ctx.db`.
- *
- * Only functions registered via the **builder** form (`c.use(...).query(...)`)
- * can carry `.use(rls(...))`; the bare-factory form (`query({ handler })`) never
- * has a builder chain, so those procedures are always `usesRls: false` with empty
- * `rlsTables`. Both forms are still included so the lint can flag bare-factory
- * procedures that touch policy-covered tables.
- */
 const procedureIrFromDeclaration = (declaration: TsNode, relativePath: string): RlsProcedureIR | undefined => {
     if (!Node.isVariableDeclaration(declaration)) {
         return undefined;
@@ -133,16 +96,12 @@ const procedureIrFromDeclaration = (declaration: TsNode, relativePath: string): 
         return undefined;
     }
 
-    // Shared classification (kind + visibility + builder receiver) —
-    // single source of truth with function discovery.
     const classified = classifyProcedureCall(initializer);
 
     if (!classified) {
         return undefined;
     }
 
-    // Only the builder form (`c.use(...).query(...)`) can carry
-    // `.use(rls(...))`; a bare factory has no chain → never uses RLS.
     const chain = classified.receiver ? rlsFromBuilderChain(classified.receiver) : { rlsTables: [], usesRls: false };
     const { tablesRead, tablesWritten } = tablesAccessedIn(declaration, READ_METHODS, WRITE_METHODS);
 
@@ -159,23 +118,21 @@ const procedureIrFromDeclaration = (declaration: TsNode, relativePath: string): 
     };
 };
 
-const discoverRlsProcedures = (project: Project, lunoraDirectory: string): RlsProcedureIR[] => {
-    const procedures: RlsProcedureIR[] = [];
-
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-        const relativePath = lunoraRelativePath(lunoraDirectory, filePath);
-
-        for (const declaration of exportedVariableDeclarationsOf(sourceFile)) {
-            const ir = procedureIrFromDeclaration(declaration, relativePath);
-
-            if (ir) {
-                procedures.push(ir);
-            }
-        }
-    }
-
-    return procedures;
-};
+/**
+ * Discover RLS usage for every exported Lunora procedure under the lunora source
+ * directory. For each procedure, records whether its builder chain includes
+ * `.use(rls(...))`, which tables the `rls(policies)` argument names, and which
+ * tables the procedure reads/writes through `ctx.db`.
+ *
+ * Only functions registered via the **builder** form (`c.use(...).query(...)`)
+ * can carry `.use(rls(...))`; the bare-factory form (`query({ handler })`) never
+ * has a builder chain, so those procedures are always `usesRls: false` with empty
+ * `rlsTables`. Both forms are still included so the lint can flag bare-factory
+ * procedures that touch policy-covered tables.
+ */
+const discoverRlsProcedures = (project: Project, lunoraDirectory: string): RlsProcedureIR[] =>
+    flatMapLunoraSources(project, lunoraDirectory, (sourceFile, relativePath) =>
+        exportedVariableDeclarationsOf(sourceFile).flatMap((declaration) => procedureIrFromDeclaration(declaration, relativePath) ?? []),
+    );
 
 export default discoverRlsProcedures;

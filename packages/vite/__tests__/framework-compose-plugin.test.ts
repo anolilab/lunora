@@ -13,11 +13,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import type { DetectedFramework, FrameworkClass } from "@lunora/config";
 import { GENERATED_CLASS_MODULES } from "@lunora/config";
 import type { Plugin } from "vite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { DetectedFramework, FrameworkClass } from "../src/detect-framework";
 import {
     buildWorkerEntrySource,
     frameworkComposePlugin,
@@ -279,17 +279,6 @@ describe("framework-compose-plugin", () => {
             expect(code).toContain('export * from "./lunora/_generated/agents"');
             expect(code).toContain('export * from "./lunora/_generated/containers"');
             expect(code).toContain('export * from "./lunora/_generated/workflows"');
-        });
-
-        it("re-exports the generated container classes when the project declares containers", async () => {
-            expect.hasAssertions();
-
-            // wrangler requires every container class_name to be exported by the
-            // worker; a class-A app has no hand-written entry, so the composed one
-            // must forward them.
-            const code = buildWorkerEntrySource("tanstack-start", "./lunora/_generated", { classModules: ["containers"] });
-
-            expect(code).toContain('export * from "./lunora/_generated/containers"');
         });
 
         it("adds no shard-config call when none is declared", async () => {

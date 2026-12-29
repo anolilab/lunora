@@ -41,10 +41,4 @@ describe("lunora() — runnable target guard", () => {
         expect(plugins.some((plugin) => plugin.name === "lunora:target-runtime-notice")).toBe(true);
         expect(lunora({ target: "cloudflare" }).some((plugin) => plugin.name === "lunora:target-runtime-notice")).toBe(false);
     });
-
-    it("accepts a target that can actually be built", () => {
-        expect.assertions(1);
-
-        expect(() => lunora({ target: "cloudflare" })).not.toThrow();
-    });
 });

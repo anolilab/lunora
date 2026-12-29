@@ -53,17 +53,11 @@ export const reconcileWranglerCompatibilityDate = (projectRoot: string): Reconci
         return { changed: false, date: currentDate || undefined, reason: "cache not enabled", wranglerPath };
     }
 
-    // Already sufficient (or newer than required).
     if (currentDate >= WORKERS_CACHE_MIN_DATE) {
         return { changed: false, date: currentDate, reason: `compatibility_date already >= ${WORKERS_CACHE_MIN_DATE}`, wranglerPath };
     }
 
-    // Bump to the minimum required date.
     const edits = modify(text, ["compatibility_date"], WORKERS_CACHE_MIN_DATE, FORMATTING);
-
-    if (edits.length === 0) {
-        return { changed: false, date: currentDate || undefined, reason: "no structural edit produced", wranglerPath };
-    }
 
     writeFileSync(wranglerPath, applyEdits(text, edits), "utf8");
 

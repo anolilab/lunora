@@ -9,7 +9,6 @@ import { join } from "node:path";
 
 import { DEV_VARS_FILE, ensureGitignoreEntries } from "@lunora/config/cli";
 
-import { devVariablesFileFor as devVariablesFileForEnvironment } from "../../../../shared/dev-vars-file";
 import type { Logger } from "./logger";
 
 /**
@@ -22,15 +21,6 @@ import type { Logger } from "./logger";
  * while it sits below every pattern that would otherwise catch the example file.
  */
 const DEV_VARS_IGNORE_PATTERNS = [".dev.vars", ".dev.vars.*", "!.dev.vars.example"];
-
-/**
- * The file for `environment`: the bare `.dev.vars` for the default environment
- * (the one `lunora dev` reads), `.dev.vars.<name>` for a named one so its
- * values are never shared with local dev. `undefined` when the name is not a
- * safe filename fragment or names the committed example file. The rule is shared
- * with the startup helper that writes the dev marker (`shared/dev-vars-file.ts`).
- */
-const devVariablesFileFor = (environment: string | undefined): string | undefined => devVariablesFileForEnvironment(environment);
 
 /**
  * Add the ignore patterns, returning why that failed, or `undefined` once `.gitignore` covers every `.dev.vars` file.
@@ -202,7 +192,6 @@ const removeUnconfirmedMint = (raw: string, key: string): string =>
         .join("\n");
 
 export {
-    devVariablesFileFor,
     ensureDevVariablesIgnored,
     isDevVariablesFileTracked,
     linkedDevVariablesFile,
@@ -211,3 +200,4 @@ export {
     UNCONFIRMED_MINT_MARKER,
     unconfirmedMintKeys,
 };
+export { devVariablesFileFor } from "../../../../shared/dev-vars-file";

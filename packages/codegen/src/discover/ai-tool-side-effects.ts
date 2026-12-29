@@ -1,9 +1,9 @@
-import type { CallExpression, Node as TsNode, ObjectLiteralExpression, Project, SourceFile } from "ts-morph";
+import type { CallExpression, Node as TsNode, ObjectLiteralExpression, Project } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import { referencesArgs } from "../argument-taint";
 import type { AiToolSideEffectIR } from "../ir";
-import { bindingKeyName, descendantsOfKind, listLunoraSourceFiles, lunoraRelativePath, propertyKeyName } from "./ast";
+import { bindingKeyName, collectCallRows, propertyKeyName } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { calleeName } from "./callee";
 import { contextSurfaceText } from "./context-root";
@@ -140,52 +140,46 @@ const hasUserDerivedInput = (optionsObject: ObjectLiteralExpression): boolean =>
     return false;
 };
 
-/** Every `generateText` / `streamText` call in one source file whose `tools` reach a privileged side effect, tagged with whether the model input is user-derived. */
-const generationsInSourceFile = (sourceFile: SourceFile, relativePath: string): AiToolSideEffectIR[] => {
-    const rows: AiToolSideEffectIR[] = [];
+/** The row for a `generateText` / `streamText` call whose `tools` reach a privileged side effect, tagged with whether the model input is user-derived. */
+const generationFromCall = (call: CallExpression, relativePath: string): AiToolSideEffectIR | undefined => {
+    const callee = calleeName(call.getExpression());
 
-    for (const call of descendantsOfKind(sourceFile, SyntaxKind.CallExpression)) {
-        const callee = calleeName(call.getExpression());
-
-        if (callee === undefined || !GENERATION_CALLEES.has(callee)) {
-            continue;
-        }
-
-        const [optionsArgument] = call.getArguments();
-
-        if (optionsArgument === undefined || !Node.isObjectLiteralExpression(optionsArgument)) {
-            continue;
-        }
-
-        let sideEffect: string | undefined;
-
-        for (const toolCall of optionsArgument.getDescendantsOfKind(SyntaxKind.CallExpression)) {
-            if (calleeName(toolCall.getExpression()) !== "tool") {
-                continue;
-            }
-
-            sideEffect = toolSideEffect(toolCall);
-
-            if (sideEffect !== undefined) {
-                break;
-            }
-        }
-
-        if (sideEffect === undefined) {
-            continue;
-        }
-
-        rows.push({
-            scope: callSiteScopeOf(call),
-            file: relativePath,
-            line: call.getStartLineNumber(),
-            method: callee as AiToolSideEffectIR["method"],
-            sideEffect,
-            userInputDerived: hasUserDerivedInput(optionsArgument),
-        });
+    if (callee === undefined || !GENERATION_CALLEES.has(callee)) {
+        return undefined;
     }
 
-    return rows;
+    const [optionsArgument] = call.getArguments();
+
+    if (optionsArgument === undefined || !Node.isObjectLiteralExpression(optionsArgument)) {
+        return undefined;
+    }
+
+    let sideEffect: string | undefined;
+
+    for (const toolCall of optionsArgument.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+        if (calleeName(toolCall.getExpression()) !== "tool") {
+            continue;
+        }
+
+        sideEffect = toolSideEffect(toolCall);
+
+        if (sideEffect !== undefined) {
+            break;
+        }
+    }
+
+    if (sideEffect === undefined) {
+        return undefined;
+    }
+
+    return {
+        scope: callSiteScopeOf(call),
+        file: relativePath,
+        line: call.getStartLineNumber(),
+        method: callee as AiToolSideEffectIR["method"],
+        sideEffect,
+        userInputDerived: hasUserDerivedInput(optionsArgument),
+    };
 };
 
 /**
@@ -205,16 +199,7 @@ const generationsInSourceFile = (sourceFile: SourceFile, relativePath: string): 
  * `ctx.*` sink chains and single-hop arg taint are tracked, to hold the
  * false-positive rate down on an inherently heuristic rule.
  */
-const discoverAiToolSideEffects = (project: Project, lunoraDirectory: string): AiToolSideEffectIR[] => {
-    const rows: AiToolSideEffectIR[] = [];
-
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-
-        rows.push(...generationsInSourceFile(sourceFile, lunoraRelativePath(lunoraDirectory, filePath)));
-    }
-
-    return rows;
-};
+const discoverAiToolSideEffects = (project: Project, lunoraDirectory: string): AiToolSideEffectIR[] =>
+    collectCallRows(project, lunoraDirectory, generationFromCall);
 
 export default discoverAiToolSideEffects;

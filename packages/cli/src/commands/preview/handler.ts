@@ -63,6 +63,7 @@ import {
     keepLease,
     listRecords,
     lockDatabase,
+    pause,
     readRecord,
     recordedResourceState,
     recordKey,
@@ -277,12 +278,7 @@ const accountRequest = (options: PreviewCommandOptions, config: PreviewConfig): 
         };
     }
 
-    const sleep =
-        options.sleep ??
-        (async (ms: number) =>
-            new Promise<void>((resolve) => {
-                setTimeout(resolve, ms);
-            }));
+    const sleep = options.sleep ?? pause;
 
     return {
         // KV takes about one write per second to a key, and a deploy writes its record several times in a row. A 429 means
@@ -667,6 +663,60 @@ interface Hold {
 }
 
 /**
+ * Run `run` while this run holds the preview. A hold another run has, or one that cannot be taken, fails without
+ * running it. The hold is renewed while `run` works and let go of afterwards; one lost on the way fails the result.
+ */
+const withPreviewLease = async (
+    { appId, logger, request, slug }: { appId: string; logger: Logger; request: Request; slug: string },
+    run: (hold: Hold) => Promise<PreviewCommandResult>,
+): Promise<PreviewCommandResult> => {
+    let database: string;
+    let token: string;
+
+    try {
+        database = await lockDatabase(request);
+
+        const lease = await takeLease(request, database, appId, slug);
+
+        if (lease.held !== undefined) {
+            return fail(logger, heldMessage(slug, lease.held));
+        }
+
+        ({ token } = lease);
+    } catch (error) {
+        return fail(logger, `preview "${slug}": ${reason(error)}`, EXIT_CODE.FAILURE);
+    }
+
+    const hold: Hold = {
+        lost: false,
+        verify: async () => {
+            if (!(await renewLease(request, database, appId, slug, token))) {
+                hold.lost = true;
+                throw new Error(`the hold on preview "${slug}" is no longer this run's, so its record was left as the other run has it`);
+            }
+        },
+    };
+    const stop = keepLease(request, database, appId, slug, token, () => {
+        hold.lost = true;
+    });
+    // An interrupt skips the `finally` below: the hold is also let go of there, or the preview stays locked for its lifetime.
+    const disarm = guardCleanup(async () => {
+        stop();
+        await releaseLease(request, database, appId, slug, token);
+    });
+
+    try {
+        const result = await run(hold);
+
+        return hold.lost ? holdLost(logger, slug, result) : result;
+    } finally {
+        stop();
+        await releaseLease(request, database, appId, slug, token);
+        disarm();
+    }
+};
+
+/**
  * What the account says about the preview's Worker after a deploy: `present` when it was deployed as this preview,
  * `absent` when there is none (or one this preview did not deploy), `unknown` when the lookup failed, which decides nothing.
  */
@@ -890,53 +940,17 @@ const shipPreview = async (
 
     let namespace: string;
     let subdomain: string;
-    let database: string;
-    let token: string;
 
     try {
         subdomain = await workersSubdomain(request);
         namespace = (await registryNamespace(request, true)) ?? "";
-
-        database = await lockDatabase(request);
-
-        const lease = await takeLease(request, database, appId, plan.slug);
-
-        if (lease.held !== undefined) {
-            return fail(logger, heldMessage(plan.slug, lease.held));
-        }
-
-        ({ token } = lease);
     } catch (error) {
         return fail(logger, `preview "${plan.slug}": ${reason(error)}`, EXIT_CODE.FAILURE);
     }
 
-    const hold: Hold = {
-        lost: false,
-        verify: async () => {
-            if (!(await renewLease(request, database, appId, plan.slug, token))) {
-                hold.lost = true;
-                throw new Error(`the hold on preview "${plan.slug}" is no longer this run's, so its record was left as the other run has it`);
-            }
-        },
-    };
-    const stop = keepLease(request, database, appId, plan.slug, token, () => {
-        hold.lost = true;
-    });
-    // An interrupt skips the `finally` below: the hold is also let go of there, or the preview stays locked for its lifetime.
-    const disarm = guardCleanup(async () => {
-        stop();
-        await releaseLease(request, database, appId, plan.slug, token);
-    });
-
-    try {
-        const result = await shipHeld(context, plan, variables, options, request, { appId, hold, namespace, secrets, subdomain });
-
-        return hold.lost ? holdLost(logger, plan.slug, result) : result;
-    } finally {
-        stop();
-        await releaseLease(request, database, appId, plan.slug, token);
-        disarm();
-    }
+    return withPreviewLease({ appId, logger, request, slug: plan.slug }, (hold) =>
+        shipHeld(context, plan, variables, options, request, { appId, hold, namespace, secrets, subdomain }),
+    );
 };
 
 /**
@@ -1439,50 +1453,13 @@ const deletePreview = async (context: PreviewContext, options: PreviewCommandOpt
     }
 
     const { appId } = context;
-    let database: string;
-    let token: string;
 
     try {
-        database = await lockDatabase(request);
-
-        const lease = await takeLease(request, database, appId, names.slug);
-
-        if (lease.held !== undefined) {
-            return fail(logger, heldMessage(names.slug, lease.held));
-        }
-
-        ({ token } = lease);
+        return await withPreviewLease({ appId, logger, request, slug: names.slug }, (hold) =>
+            deleteRecorded(context, options, { hold, names, namespace, request }),
+        );
     } catch (error) {
         return fail(logger, `preview "${names.slug}": ${reason(error)}`, EXIT_CODE.FAILURE);
-    }
-
-    const hold: Hold = {
-        lost: false,
-        verify: async () => {
-            if (!(await renewLease(request, database, appId, names.slug, token))) {
-                hold.lost = true;
-                throw new Error(`the hold on preview "${names.slug}" is no longer this run's, so its record was left as the other run has it`);
-            }
-        },
-    };
-    const stop = keepLease(request, database, appId, names.slug, token, () => {
-        hold.lost = true;
-    });
-    const disarm = guardCleanup(async () => {
-        stop();
-        await releaseLease(request, database, appId, names.slug, token);
-    });
-
-    try {
-        const result = await deleteRecorded(context, options, { hold, names, namespace, request });
-
-        return hold.lost ? holdLost(logger, names.slug, result) : result;
-    } catch (error) {
-        return fail(logger, `preview "${names.slug}": ${reason(error)}`, EXIT_CODE.FAILURE);
-    } finally {
-        stop();
-        await releaseLease(request, database, appId, names.slug, token);
-        disarm();
     }
 };
 

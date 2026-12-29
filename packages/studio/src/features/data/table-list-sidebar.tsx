@@ -2,6 +2,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import type { CSSProperties, ReactElement, ReactNode } from "react";
 import { useMemo, useRef, useState } from "react";
 
+import { Icon } from "../../components/ui/icon";
 import { useT } from "../../i18n/i18n-context";
 import { cn } from "../../lib/utils";
 import flooredRectObserver from "../../lib/virtual-rect";
@@ -26,11 +27,7 @@ interface TableListButtonProps {
     readonly start: number;
 }
 
-/**
- * One sidebar table entry, absolutely positioned at its virtualized `start`.
- * Extracted so each binds its `onClick` through a stable `useCallback` (closing
- * over the table name) and its position `style` through a `useMemo`.
- */
+/** One sidebar table entry, absolutely positioned at its virtualized `start`. */
 const TableListButton = ({ item, onSelect, prefix, selected, start }: TableListButtonProps): ReactElement => {
     const onClick = (): void => {
         onSelect(item.name);
@@ -64,7 +61,6 @@ interface TableListSidebarProps {
     readonly onSelect: (name: string) => void;
     /** Scopes `data-testid`s: `{prefix}-table-list`, `{prefix}-table-<name>`, `{prefix}-load-tables`. */
     readonly prefix: string;
-    readonly reloadLabel?: string;
     readonly selected: null | string;
     readonly tables: ReadonlyArray<TableListItem>;
 }
@@ -79,7 +75,7 @@ interface TableListSidebarProps {
  * The list is virtualized so a schema with hundreds of tables only mounts the rows
  * in view (+ overscan) instead of one button per table.
  */
-const TableListSidebar = ({ header, onReload, onSelect, prefix, reloadLabel, selected, tables }: TableListSidebarProps): ReactElement => {
+const TableListSidebar = ({ header, onReload, onSelect, prefix, selected, tables }: TableListSidebarProps): ReactElement => {
     const t = useT();
     const [query, setQuery] = useState<string>("");
     const scrollRef = useRef<HTMLUListElement | null>(null);
@@ -113,25 +109,14 @@ const TableListSidebar = ({ header, onReload, onSelect, prefix, reloadLabel, sel
                 <span className="font-mono text-[11px] tracking-wide uppercase text-muted-foreground">{t("Tables")}</span>
                 {onReload !== undefined && (
                     <button
-                        aria-label={reloadLabel ?? t("Refresh")}
+                        aria-label={t("Refresh")}
                         className="flex size-6 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:bg-accent"
                         data-testid={`${prefix}-load-tables`}
                         onClick={onReload}
-                        title={reloadLabel ?? t("Refresh")}
+                        title={t("Refresh")}
                         type="button"
                     >
-                        <svg
-                            aria-hidden="true"
-                            className="size-3.5"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={1.6}
-                            viewBox="0 0 24 24"
-                        >
-                            <path d="M4 12a8 8 0 0 1 13.7-5.6L20 8M20 4v4h-4M20 12a8 8 0 0 1-13.7 5.6L4 16m0 4v-4h4" />
-                        </svg>
+                        <Icon className="size-3.5" d="M4 12a8 8 0 0 1 13.7-5.6L20 8M20 4v4h-4M20 12a8 8 0 0 1-13.7 5.6L4 16m0 4v-4h4" />
                     </button>
                 )}
             </div>

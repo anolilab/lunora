@@ -3,7 +3,7 @@ import { effectScope, nextTick, ref } from "vue";
 
 import type { HeartbeatReference, ListPresentReference } from "../src/use-presence";
 import { usePresence } from "../src/use-presence";
-import { createFakeClient } from "./fake-client";
+import { createFakeClient, flushAsync } from "./fake-client";
 
 const HEARTBEAT = { __lunoraRef: "presence:heartbeat" } as unknown as HeartbeatReference;
 const LIST_PRESENT = { __lunoraRef: "presence:listPresent" } as unknown as ListPresentReference;
@@ -75,11 +75,6 @@ const createPresenceFakeClient = () => {
     };
 
     return { ...fake, acquireConnectionContext, contextFor };
-};
-
-const flushAsync = async (): Promise<void> => {
-    await vi.waitFor(() => undefined);
-    await nextTick();
 };
 
 describe("usePresence (Vue)", () => {
@@ -581,9 +576,6 @@ describe("usePresence (Vue)", () => {
         scope.stop();
     });
 
-    // An RLS denial or a session expiry on the `listPresent` subscription used to be
-    // dropped on the floor: `present` simply froze at its last value with nothing to
-    // read and no handler to call. Matches React's `usePresence` error channel.
     it("setData during SSR (no window) sends no heartbeat", async () => {
         const fake = createPresenceFakeClient();
 

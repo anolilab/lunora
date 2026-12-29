@@ -126,7 +126,7 @@ const remapStorageReferences = (
         // and flagging every unresolvable string underneath one would bury the
         // real finding in noise. `storageColumns` addresses columns, so that is
         // the depth it can speak about.
-        if (topLevel && typeof value === "string" && value.length > 0 && isMappedColumn(column) && storageColumns !== undefined) {
+        if (topLevel && typeof value === "string" && value.length > 0 && isMappedColumn(column)) {
             unmigrated.push({ column, storageId: value, table });
         }
 

@@ -15,9 +15,8 @@
  * wording lives in one place.
  */
 import { existsSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 
-import join from "../path";
 import { claimOncePerProcessTree, isClaimedInProcessTree } from "../process-tree-once";
 import { findWranglerFile } from "./wrangler-path";
 

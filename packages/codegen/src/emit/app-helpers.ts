@@ -71,10 +71,7 @@ interface EmitAppOptions {
      * (usage OR a declared `@lunora/bindings` dependency), NOT on the `kv` capability,
      * so a visible KV tab always has a working backend — never the reverse.
      *
-     * Kept separate from the `kv` usage flag deliberately: the two were accidentally equal
-     * while the dependency arm in `discover/studio-features.ts` matched a subpath
-     * and could never fire. Fixing that arm made them diverge, and the shared flag
-     * emitted a `.kv()` builder whose `ShardConfig["kv"]` type did not exist.
+     * Not the `kv` usage flag: sharing it would emit a `.kv()` builder whose `ShardConfig["kv"]` type does not exist.
      */
     hasKvIntrospector: boolean;
 
@@ -96,12 +93,6 @@ interface EmitAppOptions {
      * Schema declares `.source(...)` tables → emit `.sourceClient()` (the resolver
      * the shard's ingest poll turns a wrangler Hyperdrive binding into a SQL client
      * with).
-     *
-     * Same shape as `cdc`: `ShardDOConfig` declares `sourceClient` and the emitted
-     * poll loop reads it, but nothing on the builder reached it — and
-     * `createShardDO` is called from this file and nowhere else in a `defineApp()`
-     * project. So every sourced table hit the "no sourceClient resolved for
-     * binding" branch on every tick forever, stayed empty, and codegen exited 0.
      */
     hasSourcedTables: boolean;
 
@@ -516,34 +507,13 @@ const buildSessionExec = (database: D1DatabaseLike, constraint: string, onBookma
                 .bind(...parameters)
                 .all<Record<string, unknown>>();
 
-            // \`all\` carries writes, not just reads: D1 runs
-            // \`UPDATE/DELETE … RETURNING\` through it exactly like \`.run()\`, and
-            // that is precisely what \`@lunora/sql-store\` issues for its
-            // optimistic-concurrency compare-and-swap — so \`patch\`, \`replace\`
-            // and \`delete\` all land here and nowhere else. Without this the
-            // bookmark those writes produced was never reported, and the next
-            // read could pin a replica that has not seen them: read-your-writes
-            // lost on the exact path the bookmark exists for. Reporting it after
-            // a plain \`SELECT\` too is harmless and correct — the session's
-            // bookmark only ever moves forward, and the sink takes the last
-            // value.
+            // \`all\` carries writes too (\`UPDATE/DELETE … RETURNING\`), so it must report the bookmark for read-your-writes.
             onBookmark?.(session?.getBookmark() ?? undefined);
             meter(sql, result.meta);
 
             return result.results;
         },
-        // D1's own \`batch\` runs the whole array as one atomic SQLite
-        // transaction. Guarded because \`batch\` is optional in the structural
-        // type (test doubles may omit it) — real D1 always has it; a double
-        // without it still works through the store's sequential fallback.
-        // Invoked via \`.call(target, ...)\` rather than \`target.batch(...)\`
-        // directly so TS can narrow the captured \`batchFn\` across the closure
-        // boundary (a property-access narrowing like
-        // \`hasBatch = typeof target.batch === "function"\` does not survive
-        // into a nested arrow function); \`.call\` still binds \`this\` to
-        // \`target\`, so the real workerd \`D1Database\`/session doesn't throw
-        // \`TypeError: Illegal invocation\` the way a detached
-        // \`const fn = target.batch; fn(...)\` capture would.
+        // D1's \`batch\` is one atomic transaction. \`.call(target, ...)\`: a detached call throws "Illegal invocation".
         ...(batchFn ? {
             batch: async (statements) => {
                 const results = await batchFn.call(

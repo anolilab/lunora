@@ -1,9 +1,9 @@
-import type { EnvironmentProviders, Injector } from "@angular/core";
+import type { Injector } from "@angular/core";
 import { Injector as AngularInjector, runInInjectionContext } from "@angular/core";
 import type { FunctionReference } from "@lunora/client";
 import { describe, expect, it } from "vitest";
 
-import { injectLunoraClient, LUNORA_CLIENT, provideLunora } from "../src/client";
+import { injectLunoraClient, LUNORA_CLIENT } from "../src/client";
 import { liveQuery } from "../src/live-query";
 import { mutate } from "../src/mutate";
 import { createFakeClient } from "./fake-client";
@@ -61,11 +61,5 @@ describe("injection context", () => {
 
         await expect(promise).resolves.toStrictEqual({ id: "msg_1" });
         expect(fake.mutationCalls[0]?.functionPath).toBe("messages:send");
-    });
-
-    it("provideLunora returns EnvironmentProviders", () => {
-        const providers: EnvironmentProviders = provideLunora({ url: "https://api.example.com" });
-
-        expect(providers).toBeDefined();
     });
 });

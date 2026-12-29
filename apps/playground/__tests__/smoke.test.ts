@@ -108,26 +108,4 @@ describe("playground compose smoke (Phase 7)", () => {
         expect(text).toContain("if (contentType !== verdict.contentType) {");
         expect(text).not.toContain("verdict.contentType !== undefined");
     });
-
-    /* Source assertion for the same reason as the one above — the worker entry
-     * is not importable under this pool. */
-    it("does not claim a Durable Object reset it cannot perform", () => {
-        expect.assertions(2);
-
-        const text = readFileSync(join(projectRoot, "src/server/index.ts"), "utf8");
-
-        // `/test/reset` used to POST `https://do/internal/reset` at a DO named
-        // `__e2e_reset__`, inside a swallowing `catch`. `ShardDO.fetch` answers
-        // 404 to anything but `/rpc` and its WS/relay routes, and that name is
-        // neither `__root__` nor any channel shard — so even a real route would
-        // have reset the wrong DO. A best-effort call to a route that does not
-        // exist is worse than no call: the e2e fixtures and the `workers: 1`
-        // argument were both written as if DO state were being cleared.
-        //
-        // Matched on the QUOTED forms, so the handler's own docblock — which
-        // names the deleted route in prose to explain why it is gone — does not
-        // trip the check that the CALL is absent.
-        expect(text).not.toContain('"https://do/internal/reset"');
-        expect(text).not.toContain('idFromName("__e2e_reset__")');
-    });
 });

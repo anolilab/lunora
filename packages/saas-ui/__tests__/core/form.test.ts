@@ -99,9 +99,6 @@ describe("createFormController", () => {
     it("resetOnSuccess empties the fields before onSuccess runs", async () => {
         expect.assertions(3);
 
-        // Ordering is the point: a caller reading state from onSuccess must see the
-        // cleared form, because that is what both view ports relied on when they
-        // hand-rolled this by calling reset() themselves.
         const seen: string[] = [];
         const form = createFormController({
             fields: { name: { initial: "" } },

@@ -21,7 +21,7 @@ import { LunoraClient } from "lunorash/client";
 
 import { api } from "#lunora/_generated/api";
 
-import { environment, parseNumber, percentiles, seedLeague } from "./common.mjs";
+import { createRunStamp, environment, parseNumber, percentiles, seedLeague } from "./common.mjs";
 import { versionOfBoard } from "./verify.mjs";
 import { expectedBoards, playerId, signature, versionsBySignature, writeForVersion } from "./workload.mjs";
 
@@ -55,10 +55,7 @@ for (const rate of rates) {
     }
 }
 
-const runStamp = new Date()
-    .toISOString()
-    .replaceAll(":", "-")
-    .replace(/\.\d+Z$/, "Z");
+const runStamp = createRunStamp();
 const outDir = values.out ?? join(root, "results", `sweep-${runStamp}`);
 const t0 = performance.now();
 const elapsed = (at) => Math.round((at - t0) * 1000) / 1000;

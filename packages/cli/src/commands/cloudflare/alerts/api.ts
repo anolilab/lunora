@@ -151,7 +151,6 @@ const transportFailure = (what: string, error: unknown): CloudflareApiError => {
 interface CloudflareClientOptions {
     accountId: string;
     fetch?: typeof globalThis.fetch;
-    timeoutMs?: number;
     token: string;
 }
 
@@ -167,16 +166,15 @@ interface CloudflareClient {
     graphql: (what: string, query: string, variables?: Record<string, unknown>) => Promise<GraphqlOutcome>;
     /** One Notifications REST call; resolves to the envelope's `result`. */
     notifications: (what: string, method: "DELETE" | "GET" | "POST" | "PUT", path: string, body?: unknown) => Promise<unknown>;
-    /** Every page of a paginated Notifications list (`page`/`result_info.total_pages`), up to `maxPages`. */
-    notificationsList: (what: string, path: string, maxPages?: number) => Promise<unknown[]>;
+    /** Every page of a paginated Notifications list (`page`/`result_info.total_pages`), up to {@link MAX_PAGES}. */
+    notificationsList: (what: string, path: string) => Promise<unknown[]>;
 }
 
 /** How many pages a list may take before it stops — the history is advice, not an export. */
-const DEFAULT_MAX_PAGES = 10;
+const MAX_PAGES = 10;
 
 const createCloudflareClient = (options: CloudflareClientOptions): CloudflareClient => {
     const { accountId, token } = options;
-    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
 
     /** One REST call, resolving to the whole v4 envelope. A read failure names Notifications Read, a write Notifications Write. */
@@ -188,7 +186,7 @@ const createCloudflareClient = (options: CloudflareClientOptions): CloudflareCli
                 accountId,
                 apiToken: token,
                 fetch: fetchImpl,
-                init: { method, signal: AbortSignal.timeout(timeoutMs), ...(body === undefined ? {} : { body: JSON.stringify(body) }) },
+                init: { method, signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS), ...(body === undefined ? {} : { body: JSON.stringify(body) }) },
                 path,
             });
         } catch (error) {
@@ -212,7 +210,7 @@ const createCloudflareClient = (options: CloudflareClientOptions): CloudflareCli
                     body: JSON.stringify({ query, variables }),
                     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
                     method: "POST",
-                    signal: AbortSignal.timeout(timeoutMs),
+                    signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
                 });
             } catch (error) {
                 throw transportFailure(what, error);
@@ -237,12 +235,12 @@ const createCloudflareClient = (options: CloudflareClientOptions): CloudflareCli
 
             return envelope["result"];
         },
-        notificationsList: async (what, path, maxPages = DEFAULT_MAX_PAGES) => {
+        notificationsList: async (what, path) => {
             const page = async (number: number): Promise<unknown[]> => {
                 const envelope = await rest(what, "GET", `${path}${path.includes("?") ? "&" : "?"}page=${String(number)}`);
                 const items = Array.isArray(envelope["result"]) ? (envelope["result"] as unknown[]) : [];
                 const info = envelope["result_info"] as { total_pages?: unknown } | undefined;
-                const more = typeof info?.total_pages === "number" && number < info.total_pages && number < maxPages;
+                const more = typeof info?.total_pages === "number" && number < info.total_pages && number < MAX_PAGES;
 
                 return more ? [...items, ...(await page(number + 1))] : items;
             };

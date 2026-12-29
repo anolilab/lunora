@@ -63,7 +63,7 @@ export const saas = definePlugin("saas", {
         tables: {
             /**
              * The per-tenant activity feed — the dashboard's live surface and
-             * the audit trail an admin reads. Written only by `recordActivity`,
+             * the audit trail an admin reads. Written only by the saas handlers,
              * inside the same mutation as the change it describes, so a feed
              * entry cannot survive a rolled-back write.
              */

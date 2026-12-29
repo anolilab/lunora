@@ -7,7 +7,7 @@ import { parseObjectShape, parseValidator, resolveObjectLiteral } from "../parse
 import { listLunoraSourceFiles, lunoraRelativePath, unwrapToCallExpression } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { unwrapHandlerReturn } from "./functions/unwrap-handler-return";
-import { HTTP_ROUTE_TERMINAL_STEPS, httpRouteChainOf } from "./http-route-grammar";
+import httpRouteChainOf from "./http-route-grammar";
 
 /** The builder steps that accumulate a validator map keyed by field name. */
 const MAP_STEPS = new Set(["body", "params", "searchParams"]);
@@ -99,10 +99,6 @@ const chunkTypeFromStreamTerminal = (call: CallExpression): string => {
  */
 const routeFromTerminal = (call: CallExpression, callee: PropertyAccessExpression, exportName: string, filePath: string): HttpRouteIR | undefined => {
     const step = callee.getName();
-
-    if (!HTTP_ROUTE_TERMINAL_STEPS.has(step)) {
-        return undefined;
-    }
 
     const state = walkRouteChain(call, step);
 

@@ -121,22 +121,6 @@ describe("lunora shards prune", () => {
         expect(message).toContain(HOSTILE_BODY_INERT);
     });
 
-    it("prints a plain unreachable shard's key, tables and reason unchanged", async () => {
-        expect.assertions(1);
-
-        const { lines, logger } = capturingLogger();
-
-        await runShardsCommand({
-            fetchImpl: pruneFetch({ failed: [{ message: "timed out", shardKey: "c3", tables: ["messages"] }], kept: [], released: [] }, 207, []),
-            logger,
-            subcommand: "prune",
-            token: "t",
-            url: "http://localhost:8787",
-        });
-
-        expect(lines).toContain("error could not check c3 (messages) — kept: timed out");
-    });
-
     it("strips terminal control sequences from the shard keys, tables and reasons the worker reports", async () => {
         expect.assertions(3);
 

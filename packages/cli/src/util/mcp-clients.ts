@@ -189,10 +189,7 @@ const claudeDesktopPaths = ({ home, platform }: McpPathContext): Partial<Record<
 const codexSnippet = (name: string, spec: McpServerSpec): string =>
     stringify({
         mcp_servers: {
-            [name]:
-                spec.transport === "http"
-                    ? { url: spec.url }
-                    : { args: [...spec.args], command: spec.command, ...(spec.env === undefined ? {} : { env: spec.env }) },
+            [name]: spec.transport === "http" ? { url: spec.url } : stdioEntry(spec),
         },
     });
 
@@ -231,8 +228,6 @@ const MCP_CLIENTS: ReadonlyArray<McpClient> = [
     },
     {
         buildEntry: standardEntry,
-        // Project-only: VS Code keeps user-level MCP config inside its per-OS
-        // user-settings directory, which we do not resolve confidently.
         // No global entry: VS Code keeps user-level MCP config inside its per-OS
         // user-settings directory, which we do not resolve confidently.
         paths: ({ projectRoot }: McpPathContext): Partial<Record<McpScope, string>> => {
@@ -284,8 +279,6 @@ const MCP_CLIENTS: ReadonlyArray<McpClient> = [
     },
     {
         buildEntry: clineEntry,
-        // Global-only: Cline documents `~/.cline/mcp.json`; the IDE extension
-        // stores its own copy where we cannot resolve it.
         // Cline documents `~/.cline/mcp.json`; the IDE extension keeps its own
         // copy where we cannot resolve it.
         paths: ({ home }: McpPathContext): Partial<Record<McpScope, string>> => {

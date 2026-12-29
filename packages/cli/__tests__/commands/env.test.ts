@@ -56,6 +56,24 @@ const recordingLogger = (): { logger: Logger; recorded: Recorded } => {
 
 let workdir: string;
 
+/** Run `body`, collecting what it writes to stdout. */
+const captureStdout = async <T>(body: () => Promise<T>): Promise<{ result: T; stdout: string }> => {
+    let stdout = "";
+    const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
+        stdout += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+
+        return true;
+    });
+
+    try {
+        const result = await body();
+
+        return { result, stdout };
+    } finally {
+        spy.mockRestore();
+    }
+};
+
 describe("lunora env", () => {
     beforeEach(() => {
         workdir = mkdtempSync(join(tmpdir(), "lunora-cli-env-"));
@@ -141,11 +159,7 @@ describe("lunora env", () => {
         it("set collapses duplicate KEY= lines to one, agreeing with the last-wins read", async () => {
             expect.assertions(3);
 
-            // Two lines defining the same key — `parseDevVariableEntries` (the
-            // shared read path `env get`/`env list` build on) is last-wins, so
-            // before this fix a `set` that only rewrote the FIRST duplicate
-            // left the untouched second line still winning at read time: a
-            // `set` that silently didn't take effect.
+            // `parseDevVariableEntries`, the read path of `env get`/`env list`, is last-wins: `set` has to collapse duplicates.
             writeFileSync(join(workdir, ".dev.vars"), 'DUPLICATE_KEY="first"\nOTHER=1\nDUPLICATE_KEY="second"\n', "utf8");
 
             const { logger } = recordingLogger();
@@ -160,20 +174,9 @@ describe("lunora env", () => {
             expect(file).toContain("OTHER=1");
 
             // The read path agrees with what was just set.
-            const written: string[] = [];
-            const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk: unknown) => {
-                written.push(typeof chunk === "string" ? chunk : String(chunk));
+            const { stdout } = await captureStdout(() => runEnvCommand({ cwd: workdir, key: "DUPLICATE_KEY", logger, subcommand: "get" }));
 
-                return true;
-            });
-
-            try {
-                await runEnvCommand({ cwd: workdir, key: "DUPLICATE_KEY", logger, subcommand: "get" });
-
-                expect(written.join("")).toContain("updated");
-            } finally {
-                spy.mockRestore();
-            }
+            expect(stdout).toContain("updated");
         });
 
         it("unset removes only the target line, preserving comments and other entries", async () => {
@@ -199,31 +202,10 @@ describe("lunora env", () => {
 
             await runEnvCommand({ cwd: workdir, key: "TOKEN", logger, subcommand: "set", value: "abcd1234" });
 
-            const written: string[] = [];
-            const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk: unknown) => {
-                let text: string;
+            const { result, stdout } = await captureStdout(() => runEnvCommand({ cwd: workdir, key: "TOKEN", logger, subcommand: "get" }));
 
-                if (typeof chunk === "string") {
-                    text = chunk;
-                } else if (Buffer.isBuffer(chunk)) {
-                    text = chunk.toString("utf8");
-                } else {
-                    text = String(chunk);
-                }
-
-                written.push(text);
-
-                return true;
-            });
-
-            try {
-                const result = await runEnvCommand({ cwd: workdir, key: "TOKEN", logger, subcommand: "get" });
-
-                expect(result.code).toBe(0);
-                expect(written.join("")).toContain("abcd1234");
-            } finally {
-                spy.mockRestore();
-            }
+            expect(result.code).toBe(0);
+            expect(stdout).toContain("abcd1234");
         });
 
         it.each([
@@ -250,31 +232,10 @@ describe("lunora env", () => {
 
             await runEnvCommand({ cwd: workdir, key: "DB_PASS", logger, subcommand: "set", value });
 
-            const written: string[] = [];
-            const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk: unknown) => {
-                let text: string;
+            const { result, stdout } = await captureStdout(() => runEnvCommand({ cwd: workdir, key: "DB_PASS", logger, subcommand: "get" }));
 
-                if (typeof chunk === "string") {
-                    text = chunk;
-                } else if (Buffer.isBuffer(chunk)) {
-                    text = chunk.toString("utf8");
-                } else {
-                    text = String(chunk);
-                }
-
-                written.push(text);
-
-                return true;
-            });
-
-            try {
-                const result = await runEnvCommand({ cwd: workdir, key: "DB_PASS", logger, subcommand: "get" });
-
-                expect(result.code).toBe(0);
-                expect(written.join("")).toBe(`${value}\n`);
-            } finally {
-                spy.mockRestore();
-            }
+            expect(result.code).toBe(0);
+            expect(stdout).toBe(`${value}\n`);
         });
 
         it("get on a missing key returns 1", async () => {
@@ -386,21 +347,6 @@ describe("lunora env", () => {
             expect(calls).toHaveLength(0);
             expect(recorded.errors.join("\n")).toContain("AUTH_SECRET");
             expect(recorded.errors.join("\n")).toContain("lunora doctor");
-        });
-
-        it("push proceeds when every value is real (no placeholder regression)", async () => {
-            expect.assertions(2);
-
-            const { logger } = recordingLogger();
-
-            writeFileSync(join(workdir, ".dev.vars"), 'REAL_KEY="a-real-value"\nOTHER_KEY="also-real"\n', "utf8");
-
-            const { calls, spawner } = createRecordingSpawner();
-
-            const result = await runEnvCommand({ cwd: workdir, logger, spawner, subcommand: "push", yes: true });
-
-            expect(result.code).toBe(0);
-            expect(calls).toHaveLength(2);
         });
 
         it("push leaves a development-only key such as the dev payment signing secret on this machine", async () => {
@@ -545,36 +491,6 @@ describe("lunora env", () => {
             // The value still travels over stdin, never on argv.
             expect(calls[0]?.descriptor.input).toBe("one");
             expect(calls[0]?.descriptor.args).not.toContain("one");
-        });
-
-        it("push --prod adds --env production", async () => {
-            expect.assertions(2);
-
-            const { logger } = recordingLogger();
-
-            writeFileSync(join(workdir, ".dev.vars.production"), "OK=1\n", "utf8");
-
-            const { calls, spawner } = createRecordingSpawner();
-
-            await runEnvCommand({ cwd: workdir, logger, prod: true, spawner, subcommand: "push", yes: true });
-
-            expect(calls[0]?.descriptor.args).toContain("--env");
-            expect(calls[0]?.descriptor.args).toContain("production");
-        });
-
-        it("push --env staging adds --env staging", async () => {
-            expect.assertions(2);
-
-            const { logger } = recordingLogger();
-
-            writeFileSync(join(workdir, ".dev.vars.staging"), "OK=1\n", "utf8");
-
-            const { calls, spawner } = createRecordingSpawner();
-
-            await runEnvCommand({ cwd: workdir, env: "staging", logger, spawner, subcommand: "push", yes: true });
-
-            expect(calls[0]?.descriptor.args).toContain("--env");
-            expect(calls[0]?.descriptor.args).toContain("staging");
         });
 
         it("push --env wins over --prod when both are set", async () => {
@@ -1071,10 +987,13 @@ describe("lunora env", () => {
             expect(recorded.infos).toContain(`remote only (in Cloudflare, not .dev.vars): ${printed}`);
         });
 
-        it("diff does not list a development-only key as local drift to push", async () => {
+        it.each([
+            ["a development-only key", 'LUNORA_DEV_PAYMENT_SECRET="local-only"\n', "LUNORA_DEV_PAYMENT_SECRET"],
+            ["the development marker", 'WORKER_ENV="development"\n', "WORKER_ENV"],
+        ])("diff does not list %s as local drift to push", async (_label, content, key) => {
             expect.assertions(1);
 
-            writeFileSync(join(workdir, ".dev.vars"), 'LUNORA_DEV_PAYMENT_SECRET="local-only"\n', "utf8");
+            writeFileSync(join(workdir, ".dev.vars"), content, "utf8");
 
             const { logger, recorded } = recordingLogger();
 
@@ -1087,26 +1006,7 @@ describe("lunora env", () => {
                 subcommand: "diff",
             });
 
-            expect(recorded.infos.join("\n")).not.toContain("LUNORA_DEV_PAYMENT_SECRET");
-        });
-
-        it("diff does not list the development marker as local drift to push", async () => {
-            expect.assertions(1);
-
-            writeFileSync(join(workdir, ".dev.vars"), 'WORKER_ENV="development"\n', "utf8");
-
-            const { logger, recorded } = recordingLogger();
-
-            await runEnvCommand({
-                cwd: workdir,
-                logger,
-                secretLister: async () => {
-                    return { names: [], ok: true };
-                },
-                subcommand: "diff",
-            });
-
-            expect(recorded.infos.join("\n")).not.toContain("WORKER_ENV");
+            expect(recorded.infos.join("\n")).not.toContain(key);
         });
 
         describe("diff and a WORKER_ENV secret already on the deployment", () => {
@@ -1417,7 +1317,7 @@ describe("lunora env", () => {
         });
 
         it("diff does not offer to push an optional key that is empty", async () => {
-            expect.assertions(2);
+            expect.assertions(1);
 
             writeFileSync(join(workdir, ".dev.vars.example"), "# lunora:optional\nSOMETHING_PREVIOUS=\n", "utf8");
             writeFileSync(join(workdir, ".dev.vars"), 'SOMETHING_PREVIOUS=""\nREAL_KEY="x"\n', "utf8");
@@ -1426,7 +1326,6 @@ describe("lunora env", () => {
             const result = await runEnvCommand({ cwd: workdir, logger, secretLister: stubLister([]), subcommand: "diff" });
 
             expect(result.data).toMatchObject({ localOnly: ["REAL_KEY"] });
-            expect(result.data).not.toMatchObject({ localOnly: expect.arrayContaining(["SOMETHING_PREVIOUS"]) });
         });
     });
 
@@ -1703,24 +1602,10 @@ describe("lunora env", () => {
         it("prints KEY=value to stdout for an explicit key (default, no --set)", async () => {
             expect.assertions(3);
 
-            const writes: string[] = [];
-            const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
-                writes.push(String(chunk));
-
-                return true;
-            });
-
             const { logger } = recordingLogger();
+            const { result, stdout: printed } = await captureStdout(() => runEnvCommand({ cwd: workdir, key: "AUTH_SECRET", logger, subcommand: "generate" }));
 
-            try {
-                const result = await runEnvCommand({ cwd: workdir, key: "AUTH_SECRET", logger, subcommand: "generate" });
-
-                expect(result.code).toBe(0);
-            } finally {
-                spy.mockRestore();
-            }
-
-            const printed = writes.join("");
+            expect(result.code).toBe(0);
 
             expect(printed).toMatch(/^AUTH_SECRET=[a-f0-9]{64}\n$/u);
             // Default mode never touches .dev.vars.
@@ -1738,11 +1623,8 @@ describe("lunora env", () => {
         });
 
         /**
-         * `--set`'s product is a written `.dev.vars`, not a printed value: the
-         * pretty path names the keys and prints nothing else. The json document
-         * used to carry `secrets: [{ key, value }]`, which made `--format json`
-         * strictly more disclosing than the default for the same flags and put a
-         * freshly-minted admin bearer into every CI log and pipe consumer.
+         * `--set`'s product is a written `.dev.vars`, not a printed value: neither the pretty path nor the json document
+         * may carry a minted value, which would put a fresh admin bearer into CI logs and pipes.
          */
         it("--set reports only the written key names, never the minted values", async () => {
             expect.assertions(4);

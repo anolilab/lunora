@@ -49,10 +49,7 @@ const linkedProviderIds = (accounts: ReadonlyArray<AuthAccount>): ReadonlyArray<
  * The providers still available to link: `social` minus what is already
  * attached.
  *
- * Derived here rather than in each view. Every port needs the same complement,
- * and computing it five times meant five chances to forget the
- * {@link NON_SOCIAL_PROVIDERS} filter — which every port had already forgotten,
- * harmlessly today only because `credential` never appears in `social`.
+ * Derived here so no view has to remember the {@link NON_SOCIAL_PROVIDERS} filter.
  */
 const linkableProviders = (accounts: ReadonlyArray<AuthAccount>, social: ReadonlyArray<string>): ReadonlyArray<string> => {
     const linked = new Set(linkedProviderIds(accounts));

@@ -15,7 +15,7 @@ import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { CLOUDFLARE_DURABLE_OBJECTS_URL } from "../../lib/cf-links";
 import { adminRef, callOptions, errorMessage, fireAndForget } from "../../lib/internal";
 import { loadRecentShards, recordShard, useShardScope } from "../../lib/shard-history";
-import { InstrumentsTable } from "./instruments-table";
+import InstrumentsTable from "./instruments-table";
 import type { ShardMetricsResult } from "./metrics-aggregate";
 import { aggregateMetrics, computeLatencyPercentiles, enrichQueryStats, shardsToAggregate } from "./metrics-aggregate";
 import MetricsAggregateView from "./metrics-aggregate-view";
@@ -127,17 +127,6 @@ const useShardAggregate = (
     const client = useStudioClient();
     const shardScope = useShardScope();
 
-    // Avoid setState after unmount from the manual all-shards aggregate.
-    const mountedRef = useRef(true);
-
-    useEffect(() => {
-        mountedRef.current = true;
-
-        return () => {
-            mountedRef.current = false;
-        };
-    }, []);
-
     // Per-shard results for the shards we know about
     // (root + current + recently-visited). `null` = aggregate view not loaded.
     // Tagged with the shard in the input when the fan-out started: the set it
@@ -166,13 +155,9 @@ const useShardAggregate = (
                 }),
             );
 
-            if (mountedRef.current) {
-                setAggregated({ results, shard: startedFor });
-            }
+            setAggregated({ results, shard: startedFor });
         } finally {
-            if (mountedRef.current) {
-                setAggregating(false);
-            }
+            setAggregating(false);
         }
     };
 
@@ -191,24 +176,11 @@ const useShardAggregate = (
     };
 };
 
-/**
- * Enriched query stats, when the snapshot carries `queryStats`.
- * `MetricsSnapshot` extends `ShardMetrics` with the optional `queryStats`
- * field surfaced by post-feature workers. Use an `in` guard to narrow safely
- * without a cast that the type-assertion lint flags.
- */
-const queryStatsOf = (metrics: ShardMetrics | null): ReturnType<typeof enrichQueryStats> | undefined => {
-    if (!metrics || !("queryStats" in metrics)) {
-        return undefined;
-    }
+/** Enriched query stats, when the snapshot carries `queryStats` (post-feature workers only). */
+const queryStatsOf = (metrics: MetricsSnapshot | null): ReturnType<typeof enrichQueryStats> | undefined => {
+    const snapQs = metrics?.queryStats;
 
-    const snapQs = (metrics as MetricsSnapshot).queryStats;
-
-    if (!snapQs || !Array.isArray(snapQs)) {
-        return undefined;
-    }
-
-    return enrichQueryStats(snapQs);
+    return Array.isArray(snapQs) ? enrichQueryStats(snapQs) : undefined;
 };
 
 const tabClass = (active: boolean): string =>

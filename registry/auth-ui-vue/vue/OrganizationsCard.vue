@@ -47,16 +47,12 @@ const onSetActive = (id?: string): void => {
     }
 };
 
-// Takes the optional id straight from the row: the template can't narrow,
-// so the guard lives here rather than as a cast at the call site.
 const onLeave = (id?: string): void => {
     if (id !== undefined) {
         void actions.leave(id);
     }
 };
 
-// Takes the optional id straight from the row: the template can't narrow,
-// so the guard lives here rather than as a cast at the call site.
 const onRemove = (id?: string): void => {
     if (id !== undefined) {
         void actions.remove(id);

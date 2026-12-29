@@ -702,7 +702,6 @@ interface MockablePage {
     route: (url: string, handler: (route: MockRoute) => Promise<void> | void) => Promise<void>;
     routeWebSocket: (url: RegExp | string, handler: (ws: MockWebSocketRoute) => void) => Promise<void>;
     unroute: (url: string) => Promise<void>;
-    unrouteAll?: () => Promise<void>;
 }
 ```
 

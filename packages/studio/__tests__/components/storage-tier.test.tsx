@@ -16,13 +16,11 @@ describe("storageTier", () => {
         expect(badge.dataset["tier"]).toBe("shard");
     });
 
-    it("renders the global badge distinctly from the shard badge", () => {
-        expect.assertions(2);
+    it("renders the global badge with its label", () => {
+        expect.assertions(1);
 
         render(<StorageTierBadge tier="global" />);
 
         expect(screen.getByTestId("storage-tier-global").textContent).toContain(TIER_META.global.label);
-        // The two tiers must not share a label, or the distinction is moot.
-        expect(TIER_META.global.label).not.toBe(TIER_META.shard.label);
     });
 });

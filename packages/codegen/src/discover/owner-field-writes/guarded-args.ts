@@ -2,7 +2,7 @@ import type { CallExpression, Node as TsNode } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import { singleHopInitializer } from "../../argument-taint";
-import { bindingKeyName, descendantsOfKind, isConstDeclaration, memberAccessOf, unwrapExpression } from "../ast";
+import { bindingKeyName, descendantsOfKind, isConstDeclaration, isSameNode, memberAccessOf, unwrapExpression } from "../ast";
 import { declarationOf } from "../attribution";
 import { isServerImport } from "../callee";
 import { contextSurfacePathOf } from "../context-root";
@@ -91,7 +91,7 @@ const isIdentity = (node: TsNode, whole = false): boolean => {
 
         return path.length === 1 ? whole : OWNERSHIP_FIELDS.has(path.slice(1).join("."));
     };
-    const unwrapped = unwrapExpression(node) ?? node;
+    const unwrapped = unwrapExpression(node);
 
     if (readsIdentity(unwrapped)) {
         return true;
@@ -138,7 +138,7 @@ const argumentFieldsOf = (value: TsNode, hops = 2): Set<string> => {
  * but `args.isAdmin && args.p !== id` says nothing about `args.p`.
  */
 const provenFields = (condition: TsNode): string[] => {
-    const node = unwrapExpression(condition) ?? condition;
+    const node = unwrapExpression(condition);
 
     if (!Node.isBinaryExpression(node)) {
         return [];
@@ -154,7 +154,7 @@ const provenFields = (condition: TsNode): string[] => {
 
     if (operator === SyntaxKind.AmpersandAmpersandToken) {
         const conjunct = (truthy: TsNode, other: TsNode): string[] => {
-            const field = argumentFieldOf(unwrapExpression(truthy) ?? truthy);
+            const field = argumentFieldOf(unwrapExpression(truthy));
 
             return field === undefined ? [] : provenFields(other).filter((proven) => proven === field);
         };
@@ -167,8 +167,8 @@ const provenFields = (condition: TsNode): string[] => {
     }
 
     const fields: string[] = [];
-    const leftField = argumentFieldOf(unwrapExpression(left) ?? left);
-    const rightField = argumentFieldOf(unwrapExpression(right) ?? right);
+    const leftField = argumentFieldOf(unwrapExpression(left));
+    const rightField = argumentFieldOf(unwrapExpression(right));
 
     if (leftField !== undefined && isIdentity(right)) {
         fields.push(leftField);
@@ -187,7 +187,7 @@ const provenFields = (condition: TsNode): string[] => {
  * import to the file that declares it. The declaration is the marker, not the name.
  */
 const isDeclaredIdentityGuard = (callee: TsNode): boolean => {
-    const unwrapped = unwrapExpression(callee) ?? callee;
+    const unwrapped = unwrapExpression(callee);
 
     if (!Node.isIdentifier(unwrapped)) {
         return false;
@@ -219,7 +219,7 @@ const assertedFields = (call: CallExpression): string[] => {
     const args = call.getArguments();
 
     return args.flatMap((argument, index) => {
-        const field = argumentFieldOf(unwrapExpression(argument) ?? argument);
+        const field = argumentFieldOf(unwrapExpression(argument));
         // The whole ctx (`assertMember(ctx, args.organizationId)`) carries the caller, so the guard can check against it.
         const hasIdentity = args.some((other, otherIndex) => otherIndex !== index && (isIdentity(other, true) || contextSurfacePathOf(other)?.length === 0));
 
@@ -256,7 +256,7 @@ const isFunctionNode = (node: TsNode): boolean =>
  */
 const runsUnconditionally = (node: TsNode, handler: TsNode): boolean => {
     for (let ancestor = node.getParent(); ancestor !== undefined; ancestor = ancestor.getParent()) {
-        if (ancestor === handler || ancestor.compilerNode === handler.compilerNode) {
+        if (isSameNode(ancestor, handler)) {
             return true;
         }
 

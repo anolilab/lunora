@@ -7,16 +7,13 @@ import { DatabaseSync } from "node:sqlite";
 
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { sqliteExec } from "./_helpers/sqlite-host";
 import { LUNORA_FUNCTIONS } from "./fixtures/delta-sync/lunora/_generated/functions";
 import { createShardDO } from "./fixtures/delta-sync/lunora/_generated/shard";
 
 const createState = (): unknown => {
     const database = new DatabaseSync(":memory:");
-    const run = (query: string, ...parameters: unknown[]): unknown => {
-        const rows = database.prepare(query).all(...(parameters as never[])) as unknown[];
-
-        return { one: () => rows[0], toArray: () => rows, [Symbol.iterator]: () => rows[Symbol.iterator]() };
-    };
+    const run = sqliteExec(database);
 
     return {
         acceptWebSocket: () => undefined,

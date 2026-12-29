@@ -21,11 +21,27 @@ const isDatabaseAccessor = (receiver: TsNode): boolean =>
     (Node.isIdentifier(receiver) && receiver.getText() === "db") ||
     denotesContextDatabase(receiver);
 
+/** Whether `call` is `<database>.<method>(...)` for a method in `methods`. */
+const isDatabaseMethodCall = (call: CallExpression, methods: ReadonlySet<string> | string): boolean => {
+    const callee = call.getExpression();
+
+    if (!Node.isPropertyAccessExpression(callee)) {
+        return false;
+    }
+
+    const name = callee.getName();
+
+    return (typeof methods === "string" ? name === methods : methods.has(name)) && isDatabaseAccessor(callee.getExpression());
+};
+
 /**
  * List reads whose options object the `ctx.db` read feeders inspect. Only
  * `findMany` / `findFirst` / `findFirstOrThrow` / `findUnique` take an options
  * object — the by-id `get` is id-only and the fluent `query(...)` reader carries
  * no options object, so both are excluded.
+ *
+ * `findUnique` takes an ordinary `where` and reads up to two rows in creation order to assert
+ * there is only one, so an index can serve its sort as it does the other list reads'.
  *
  * A read method missing from this set is INVISIBLE to every feeder that reads
  * through `readTargetOf` — the soft-delete, relation-load and find-read analyses — so adding
@@ -62,13 +78,8 @@ const readTargetOf = (call: CallExpression): { options: TsNode | undefined; tabl
 
     // Facade form: the receiver is `ctx.db.<table>` (or `db.<table>`) — its inner
     // expression is the `db` accessor and its own name is the table.
-    if (Node.isPropertyAccessExpression(receiver)) {
-        const inner = receiver.getExpression();
-        const onDatabase = isDatabaseAccessor(inner);
-
-        if (onDatabase) {
-            return { options: call.getArguments()[0], table: receiver.getName() };
-        }
+    if (Node.isPropertyAccessExpression(receiver) && isDatabaseAccessor(receiver.getExpression())) {
+        return { options: call.getArguments()[0], table: receiver.getName() };
     }
 
     return undefined;
@@ -132,4 +143,4 @@ const tablesAccessedIn = (
     return { tablesRead: [...tablesRead], tablesWritten: [...tablesWritten] };
 };
 
-export { isDatabaseAccessor, readTargetOf, tablesAccessedIn };
+export { isDatabaseAccessor, isDatabaseMethodCall, READ_METHODS, readTargetOf, tablesAccessedIn };

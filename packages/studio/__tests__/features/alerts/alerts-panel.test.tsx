@@ -65,6 +65,14 @@ describe("alertsPanel", () => {
         expect(screen.getByTestId("alerts-rule-new-errors").textContent).toContain("ops");
     });
 
+    it("renders the rules of a worker that answers without the other lists", async () => {
+        expect.assertions(1);
+
+        render(renderPanel(createClient({ rules: [errorRate] } as unknown as AlertsResult)));
+
+        await expect(screen.findByTestId("alerts-rule-error-spike")).resolves.toBeDefined();
+    });
+
     it("shows an empty state when the app declares no rules", async () => {
         expect.assertions(1);
 

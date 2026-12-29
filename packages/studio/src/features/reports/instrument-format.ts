@@ -1,8 +1,6 @@
 // Pure formatting helpers for the Instruments table, kept out of the component
 // file so it exports only its component (Fast Refresh preserves state), mirroring
 // how `traces-panel` keeps its geometry in `trace-geometry`.
-// Bundler-inlined, zero-dep canonical JSON encoder (the same one the server's
-// series identity uses), imported by relative path per CLAUDE.md `shared/` rules.
 import { stableStringify } from "@lunora/wire";
 
 import type { MetricHistoryPoint, MetricKind, MetricSeries } from "../../lib/admin";
@@ -49,7 +47,6 @@ const pointValue = (kind: MetricKind, point: MetricHistoryPoint): number => proj
 const metricHeadline = (series: MetricSeries): number => projectByKind(series.kind, series);
 
 /** Format a metric value: grouped integer, or up to 2 decimals for a fractional one. */
-const formatMetricValue = (value: number): string =>
-    Number.isInteger(value) ? value.toLocaleString() : value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+const formatMetricValue = (value: number): string => value.toLocaleString(undefined, { maximumFractionDigits: 2 });
 
 export { formatMetricValue, metricHeadline, pointValue, seriesMatchKey };

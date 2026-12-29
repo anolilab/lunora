@@ -83,18 +83,8 @@ const toolsAt = (level: AiOptInLevel): string[] => {
 };
 
 /**
- * The deployment's AI data-sharing level, and the ladder it sits on.
- *
- * **Here rather than beside the assistant**, which was the other candidate: the
- * lowest rung HIDES every assistant surface, so an operator on `disabled` — the
- * one most likely to be wondering why the assistant is missing — could never
- * reach a readout that lived inside it. Settings is also already the read-only
- * view of exactly this kind of thing: a wrangler var the studio shows and cannot
- * edit.
- *
- * Strictly a readout. The level is decided server-side (`LUNORA_AI_OPT_IN`, read
- * by the worker that serves the chat op) and there is deliberately no control
- * here — a level the browser could raise would not be a gate.
+ * The deployment's AI data-sharing level: a readout only, decided server-side.
+ * It lives in Settings because `disabled` hides every assistant surface.
  */
 const DataSharingCard = (): ReactElement => {
     const t = useT();
@@ -178,16 +168,15 @@ const ShortcutRow = ({ modifier, name, label }: { readonly label: string; readon
             return;
         }
 
+        event.preventDefault();
+
         // A binding that needs Shift can never fire: `useConsoleShortcut` requires
         // `!event.shiftKey`, so storing `?` would produce a shortcut the operator
         // cannot trigger and cannot see is broken.
         if (event.shiftKey) {
-            event.preventDefault();
-
             return;
         }
 
-        event.preventDefault();
         setShortcut(name, event.key);
     };
 

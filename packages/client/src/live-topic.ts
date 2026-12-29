@@ -182,7 +182,26 @@ const liveTopicSubscription = <Payload>(
     };
 };
 
-export { liveTopicSubscription, subscribeLiveTopic };
-export type { LiveTopicOptions, SubscribeLiveTopicOptions };
+/** The fields that decide which connection and subscription a topic needs. Callbacks are excluded. */
+type LiveTopicConnection = Pick<
+    SubscribeLiveTopicOptions,
+    "headers" | "idleTimeoutMs" | "maxDelayMs" | "retryDelay" | "sessionKey" | "topic" | "url" | "withCredentials"
+>;
+
+const connectionOf = (options: SubscribeLiveTopicOptions): LiveTopicConnection => {
+    return {
+        headers: options.headers,
+        idleTimeoutMs: options.idleTimeoutMs,
+        maxDelayMs: options.maxDelayMs,
+        retryDelay: options.retryDelay,
+        sessionKey: options.sessionKey,
+        topic: options.topic,
+        url: options.url,
+        withCredentials: options.withCredentials,
+    };
+};
+
+export { connectionOf, liveTopicSubscription, subscribeLiveTopic };
+export type { LiveTopicConnection, LiveTopicOptions, SubscribeLiveTopicOptions };
 
 export { type LiveTopicRef } from "../../../shared/live-stream";

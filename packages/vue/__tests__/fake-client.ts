@@ -1,7 +1,7 @@
 import type { ArgsOf, FunctionReference, LunoraClient, ReturnOf, StreamHandle, StreamIterable, SubscriptionErrorCallback, Unsubscribe } from "@lunora/client";
 import { createStream } from "@lunora/client";
 import { vi } from "vitest";
-import { createApp } from "vue";
+import { createApp, nextTick } from "vue";
 
 import { LUNORA_INJECTION_KEY } from "../src/lunora-provider";
 
@@ -236,5 +236,11 @@ const createFakeClient = (): FakeClient => {
     };
 };
 
+/** Let pending promise callbacks run, then Vue's scheduler. */
+const flushAsync = async (): Promise<void> => {
+    await vi.waitFor(() => undefined);
+    await nextTick();
+};
+
 export type { FakeClient };
-export { createFakeClient };
+export { createFakeClient, flushAsync };

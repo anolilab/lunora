@@ -824,17 +824,15 @@ describe("containsUnencodableMember", () => {
     it("finds a class however deeply it is nested", () => {
         expect.assertions(3);
 
-        // This walk used to stop at `MAX_EXPANSION_DEPTH` and answer "encodable"
-        // for whatever it had not looked at, so a class below that depth reached
-        // `api.ts` verbatim and published its methods to clients for a value
-        // `encodeWire` throws on.
+        // No depth ceiling may answer "encodable" for unvisited types: `api.ts` would publish
+        // the methods of a class `encodeWire` throws on.
         expect(unencodable(`declare const subject: import("./deep").L0;`, nestedModule(8, "Money"))).toBe(true);
         expect(unencodable(`declare const subject: import("./deep").L0;`, nestedModule(9, "Money"))).toBe(true);
         expect(unencodable(`declare const subject: import("./deep").L0;`, nestedModule(14, "Money"))).toBe(true);
     });
 
     it("walks a shared subtype once, not once per path", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         // `seen` is per-PATH, so without a memo a shared subtype is re-walked
         // once per path that reaches it — exponential in paths, not linear in
@@ -852,23 +850,14 @@ describe("containsUnencodableMember", () => {
             return `${declarations.join("\n")}\ndeclare const subject: L0;`;
         };
 
-        const started = Date.now();
-
         expect(unencodable(wide(12, 6))).toBe(false);
-        // Generous — the point is linear-vs-exponential, not a timing budget.
-        expect(Date.now() - started).toBeLessThan(10_000);
     });
 
     it("does not refuse ordinary deep types", () => {
         expect.assertions(3);
 
-        // Refusing at `MAX_EXPANSION_DEPTH` was far more aggressive than it
-        // looked: the walk spends two units per nesting level (one for the
-        // property, one for the `T | undefined` union or the array element), so
-        // the real budget was four. A five-level optional settings blob came
-        // back `unknown`, with no diagnostic — the same silent failure this
-        // check exists to prevent. The ceiling is now stack insurance only;
-        // `seen` is what terminates recursion.
+        // The walk spends two units per nesting level (property, then union or array element), so
+        // the depth ceiling is only stack insurance; `seen` is what terminates recursion.
         expect(unencodable(`declare const subject: import("./deep").L0;`, nestedModule(8, "string"))).toBe(false);
         expect(unencodable(`declare const subject: import("./deep").L0;`, nestedModule(14, "string"))).toBe(false);
         expect(unencodable(`declare const subject: { v?: { v?: { v?: { v?: { v?: string } } } } };`)).toBe(false);

@@ -33,7 +33,6 @@ const FRAMEWORKS = [
 const sync = createUiRegistrySync({
     check: new Set(process.argv.slice(2)).has("--check"),
     frameworks: FRAMEWORKS,
-    handAuthored: new Set(["registry.json", "README.md"]),
     label: "saas-ui",
     onViewDrift: (views) =>
         `packages/saas-ui/src holds ${String(views.length)} view director(y|ies) with no FRAMEWORKS row, so\n` +

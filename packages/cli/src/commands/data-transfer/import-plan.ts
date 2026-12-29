@@ -12,6 +12,7 @@ import { LunoraError } from "@lunora/errors";
 import type { Logger } from "../../util/logger";
 import type { ExportedRow, ExportTarget } from "./export-rows";
 import { forEachExportedRow } from "./export-rows";
+import { isPlainObject } from "./mapping-shapes";
 
 /**
  * How an import treats the rows a target already holds:
@@ -42,10 +43,6 @@ const overwrites = (mode: ImportMode): boolean => mode === "upsert" || mode === 
 /** The source file's rows per table, and the `_id`s they carry. */
 type SourceIndex = Map<string, { duplicates: number; ids: Set<string>; rows: number; unkeyed: number }>;
 
-/** `value` as a plain object, or `undefined` for anything else (including an array). */
-const asRecord = (value: unknown): Record<string, unknown> | undefined =>
-    typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-
 /**
  * Record one wire row (`{"table":…,"doc":…}`) the import will send. `keepIds: false` counts it without keeping its `_id`, for a run that
  * never reads the ids: a file of millions of rows would otherwise hold every id for nothing.
@@ -60,9 +57,10 @@ const recordSourceRow = (index: SourceIndex, wireRow: string, { keepIds = true }
         return;
     }
 
-    const envelope = asRecord(parsed);
+    const envelope = isPlainObject(parsed) ? parsed : undefined;
     const table = envelope?.["table"];
-    const id = asRecord(envelope?.["doc"])?.["_id"];
+    const document = envelope?.["doc"];
+    const id = isPlainObject(document) ? document["_id"] : undefined;
 
     if (typeof table !== "string") {
         return;

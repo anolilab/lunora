@@ -91,7 +91,7 @@ describe("the privacy coverage lint", () => {
         rmSync(workdir, { force: true, recursive: true });
     });
 
-    it("does not check an app that does not use the privacy package", () => {
+    it("does not check an app that declares the package but has no definePrivacy", () => {
         expect.assertions(1);
 
         writeApp({ declaresPackage: true });

@@ -266,7 +266,7 @@ const handOverHashes = (
 ): void => {
     for (const [path, hash] of removed.flatMap(([, item]) => Object.entries(item.files))) {
         const state = inspectFile(lock, projectRoot, path);
-        const isCurrent = (state === "unchanged" || state === "edited") && hashContent(readFileSync(join(projectRoot, path), "utf8")) === hash;
+        const isCurrent = state === "unchanged" && hashContent(readFileSync(join(projectRoot, path), "utf8")) === hash;
 
         for (const [, user] of usersOf(remaining, path)) {
             if (isCurrent || user.files[path] === undefined) {

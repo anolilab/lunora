@@ -198,10 +198,6 @@ const defaultSourceReadsTheNetwork = async (driver: SourceDriver, source: Source
     mounted.dispose();
 };
 
-const defaultSourceLeftOut = async (driver: SourceDriver): Promise<void> => defaultSourceReadsTheNetwork(driver, undefined);
-
-const defaultSourceSpelledOut = async (driver: SourceDriver): Promise<void> => defaultSourceReadsTheNetwork(driver, "network");
-
 const localReadsTheReplica = async (driver: SourceDriver): Promise<void> => {
     const fake = createSourceClient();
     const mounted = driver.query(fake.client, LIST, NO_ARGS, "local");
@@ -330,8 +326,11 @@ const serverRenderScenario = async (driver: SourceDriver): Promise<void> => {
 
 /** Run from each adapter's `source-modes.test.ts` as `it.each(sourceScenarios)("$name", ({ run }) => run(driver))`. */
 const sourceScenarios: SourceScenario[] = [
-    { name: "the default source, left out, reads the network and never touches the replica", run: defaultSourceLeftOut },
-    { name: "the default source, spelled network, reads the network and never touches the replica", run: defaultSourceSpelledOut },
+    { name: "the default source, left out, reads the network and never touches the replica", run: (driver) => defaultSourceReadsTheNetwork(driver, undefined) },
+    {
+        name: "the default source, spelled network, reads the network and never touches the replica",
+        run: (driver) => defaultSourceReadsTheNetwork(driver, "network"),
+    },
     { name: 'source "local" returns the replica rows, opts the query in, and ignores the network value', run: localReadsTheReplica },
     { name: 'source "local-then-network" returns the replica rows first and the network value once it arrives', run: localThenNetworkSwitchesToTheNetwork },
     { name: 'source "skip" args read nothing in either local mode', run: skipReadsNothing },

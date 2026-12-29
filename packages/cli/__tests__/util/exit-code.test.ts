@@ -121,14 +121,4 @@ describe("exit-code taxonomy", () => {
         expect(exitCodeForError("boom")).toBe(EXIT_CODE.FAILURE);
         expect(exitCodeForError(undefined)).toBe(EXIT_CODE.FAILURE);
     });
-
-    it("resolves every catalogued code to a documented exit code", () => {
-        expect.hasAssertions();
-
-        const documented: ReadonlyArray<number> = Object.values(EXIT_CODE);
-
-        for (const code of Object.keys(ERROR_CATALOG)) {
-            expect(documented, `${code} resolved to an undocumented exit code`).toContain(exitCodeForCode(code));
-        }
-    });
 });

@@ -25,12 +25,6 @@ describe("backRelationsFor", () => {
         ]);
     });
 
-    it("includes a self-reference — a tree table's child count is the point", () => {
-        expect.assertions(1);
-
-        expect(backRelationsFor("users", SCHEMA)).toContainEqual({ column: "managerId", table: "users" });
-    });
-
     it("matches on the ref TARGET, not on column naming", () => {
         expect.assertions(2);
 

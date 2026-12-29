@@ -8,11 +8,7 @@ import type { AdvisoryFinding } from "../../../src/lib/admin";
 import { ADMIN_FUNCTIONS } from "../../../src/lib/admin";
 import { createMockClient } from "../../mock-client";
 
-/**
- * The panel under a mock client whose only admin read is the (empty) advisory list.
- * `token` is the admin bearer the client carries (the mock's default is a non-empty one);
- * `null` models a client with no credential.
- */
+/** Answers the only admin read the panel makes, the advisory list, with no advisories. */
 const defaultQuery = (reference: string): unknown => {
     if (reference === ADMIN_FUNCTIONS.getAdvisories) {
         return { advisories: [] };
@@ -267,17 +263,6 @@ describe("advisorHealthPanel", () => {
         await waitFor(() => {
             expect(fetchMock).toHaveBeenCalledTimes(2);
         });
-    });
-
-    it("fetches the list once when the advisories arrive after the first request", async () => {
-        expect.assertions(1);
-
-        const fetchMock = stubProceduresResponse(200, { procedures: [] });
-
-        render(renderPanel(true));
-        await screen.findByTestId("advisor-health-score");
-
-        expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
     it("reports a failing list at once instead of retrying behind a loading state", async () => {

@@ -32,11 +32,10 @@ describe("discoverSoftDeleteReads", () => {
     });
 
     it("records a hardcoded includeDeleted: true on a public facade read", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         write("trash.ts", `export const listTrash = query(async ({ ctx }) => ctx.db.posts.findMany({ includeDeleted: true }));`);
 
-        expect(rowFor("listTrash")).toBeDefined();
         expect(rowFor("listTrash")).toMatchObject({ fromArgs: false, hardcodedTrue: true, table: "posts", visibility: "public" });
     });
 

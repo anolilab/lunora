@@ -1,7 +1,7 @@
-import type { Dialog, Page, WebSocket } from "@playwright/test";
+import type { Dialog } from "@playwright/test";
 
 import { BASE_URL } from "../origin";
-import { expect, test } from "../fixtures/lunora";
+import { expect, test, trackLunoraSockets } from "../fixtures/lunora";
 
 /**
  * Cookie-session identity changes inside one tab — no reload in between.
@@ -22,27 +22,6 @@ import { expect, test } from "../fixtures/lunora";
 test.beforeEach(async ({ resetServer }) => {
     await resetServer();
 });
-
-/** Every Lunora socket the page opens, and the `identity` frames they carry. */
-const trackLunoraSockets = (page: Page): { identities: { subject: unknown }[]; sockets: WebSocket[] } => {
-    const sockets: WebSocket[] = [];
-    const identities: { subject: unknown }[] = [];
-
-    page.on("websocket", (socket) => {
-        if (!socket.url().includes("/_lunora/ws")) {
-            return;
-        }
-
-        sockets.push(socket);
-        socket.on("framereceived", ({ payload }) => {
-            if (typeof payload === "string" && payload.includes(`"type":"identity"`)) {
-                identities.push(JSON.parse(payload) as { subject: unknown });
-            }
-        });
-    });
-
-    return { identities, sockets };
-};
 
 test("a sign-out and another user's sign-in in the same tab never show the previous user's notes", async ({ makeUser, signedInPage: page }) => {
     const userB = await makeUser("user-b");

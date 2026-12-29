@@ -2,34 +2,16 @@ import type { Injector, Signal } from "@angular/core";
 import { DestroyRef, inject, signal } from "@angular/core";
 import type {
     LiveStreamSubscribeError,
+    LiveTopicConnection,
     LiveTopicOptions as ClientLiveTopicOptions,
     LiveTopicRef,
     LunoraClient,
     SubscribeLiveTopicOptions,
 } from "@lunora/client";
-import { liveTopicSubscription, subscribeLiveTopic } from "@lunora/client";
+import { connectionOf, liveTopicSubscription, subscribeLiveTopic } from "@lunora/client";
 
 import { resolveLunoraClient } from "./client";
 import { attachReactiveArgs, shouldOpenSubscription } from "./platform";
-
-/** The fields that decide which connection and subscription a topic needs. Callbacks are excluded. */
-type LiveTopicConnection = Pick<
-    SubscribeLiveTopicOptions,
-    "headers" | "idleTimeoutMs" | "maxDelayMs" | "retryDelay" | "sessionKey" | "topic" | "url" | "withCredentials"
->;
-
-const connectionOf = (options: SubscribeLiveTopicOptions): LiveTopicConnection => {
-    return {
-        headers: options.headers,
-        idleTimeoutMs: options.idleTimeoutMs,
-        maxDelayMs: options.maxDelayMs,
-        retryDelay: options.retryDelay,
-        sessionKey: options.sessionKey,
-        topic: options.topic,
-        url: options.url,
-        withCredentials: options.withCredentials,
-    };
-};
 
 /**
  * `LiveTopicOptions` is part of the experimental `@lunora/angular` API and may change without a major version bump.

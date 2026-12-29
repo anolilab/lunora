@@ -1,4 +1,6 @@
-import { expect, test } from "../fixtures/lunora";
+import type { Page } from "@playwright/test";
+
+import { expect, signUpViaPage, test } from "../fixtures/lunora";
 import { BASE_URL } from "../origin";
 
 /**
@@ -21,26 +23,12 @@ test.beforeEach(async ({ resetServer }) => {
     await resetServer();
 });
 
-/**
- * Pre-create a user through the API. Absolute URL + explicit `Origin` because
- * better-auth rejects cross-origin posts — without it the sign-up quietly fails
- * and the card, correctly, reports invalid credentials later.
- */
-const signUpViaApi = async (page: import("@playwright/test").Page, email: string, password: string): Promise<void> => {
-    const response = await page.request.post(`${BASE_URL}/api/auth/sign-up/email`, {
-        data: { email, name: email, password },
-        headers: { Origin: BASE_URL },
-    });
-
-    expect(response.status()).toBe(200);
-};
-
-const fill = async (page: import("@playwright/test").Page, label: string, value: string): Promise<void> => {
+const fill = async (page: Page, label: string, value: string): Promise<void> => {
     await page.getByLabel(label, { exact: true }).fill(value);
 };
 
 /** Scoped to the card's form: the demo's nav has its own "Show …" buttons. */
-const submit = async (page: import("@playwright/test").Page, name: string): Promise<void> => {
+const submit = async (page: Page, name: string): Promise<void> => {
     await page.locator("form").getByRole("button", { name, exact: true }).click();
 };
 
@@ -65,7 +53,7 @@ test("sign-in card authenticates an existing user", async ({ page }) => {
     const email = `authui-signin-${Date.now()}@lunora.test`;
     const password = "test-password-1234"; // gitleaks:allow
 
-    await signUpViaApi(page, email, password);
+    await signUpViaPage(page, email, password);
     // Start from a clean jar so the card, not the cookie, does the signing in.
     await page.context().clearCookies();
 
@@ -99,7 +87,7 @@ test("submitting an empty form validates client-side instead of calling the API"
 test("a wrong password surfaces the mapped error on the card", async ({ page }) => {
     const email = `authui-badpw-${Date.now()}@lunora.test`;
 
-    await signUpViaApi(page, email, "test-password-1234"); // gitleaks:allow
+    await signUpViaPage(page, email, "test-password-1234"); // gitleaks:allow
     await page.context().clearCookies();
 
     await page.goto("/?authui=1");
@@ -124,8 +112,8 @@ test("a wrong password surfaces the mapped error on the card", async ({ page }) 
  */
 
 /** Sign up through the API, then land on the account screen with that session. */
-const signInToAccount = async (page: import("@playwright/test").Page, email: string, password: string): Promise<void> => {
-    await signUpViaApi(page, email, password);
+const signInToAccount = async (page: Page, email: string, password: string): Promise<void> => {
+    await signUpViaPage(page, email, password);
     await page.goto("/?authui=account");
     await expect(page.getByRole("heading", { name: "Profile" })).toBeVisible();
 };
@@ -174,15 +162,14 @@ test("sessions card revokes the other sessions and leaves this one signed in", a
     const email = `authui-sessions-${Date.now()}@lunora.test`;
     const password = "test-password-1234"; // gitleaks:allow
 
-    await signUpViaApi(page, email, password);
+    await signUpViaPage(page, email, password);
 
     /*
      * A SECOND session for the same account, in its own cookie jar (the `request`
      * fixture's, which the page's context does not share). Without one there is
      * nothing whose revocation could be observed: the card lists a single row,
      * the click has nothing to do, and the only post-click assertion — that the
-     * Profile heading is still there — was already true before it. That version
-     * of this test stayed green with `revokeOthers` replaced by a stub.
+     * Profile heading is still there — is already true before it.
      */
     const second = await request.post(`${BASE_URL}/api/auth/sign-in/email`, {
         data: { email, password },

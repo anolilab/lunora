@@ -39,12 +39,10 @@
  */
 
 import type { SchemaPath, SdkMethod, SdkNamespace } from "../spec";
-import { argsChoice, assertDistinctMembers, commentText, generatedHeaderLines, stringLiteral, toPascalCase, toSnakeCase } from "../spec";
+import { argsChoice, assertDistinctMembers, commentedHeader, commentText, stringLiteral, toPascalCase, toSnakeCase } from "../spec";
 import type { SdkRenderInput, SdkTarget } from "../target";
 
-const GENERATED_HEADER = `${generatedHeaderLines("rust")
-    .map((line) => `// ${line}`)
-    .join("\n")}\n\n`;
+const GENERATED_HEADER = commentedHeader("rust", "//");
 
 /** The crate root, declaring the two generated modules. */
 const CRATE_ROOT = `${GENERATED_HEADER}pub mod api;\npub mod models;\n`;
@@ -157,8 +155,6 @@ const memberName = (raw: string): string => {
 /** The runtime verb constant for a method's kind. */
 const verbConstant = (verb: string): string => `Verb::${toPascalCase(verb)}`;
 
-/** One function as a method posting the RPC envelope. */
-
 /**
  * `&[&["limit"][..], &["rows", "*", "tag"][..]]` — the paths `from_model_json`
  * prunes at.
@@ -171,10 +167,6 @@ const rustPaths = (paths: ReadonlyArray<SchemaPath>): string =>
     paths.length === 0 ? "&[]" : `&[${paths.map((path) => `&["${path.map((segment) => stringLiteral(segment)).join('", "')}"][..]`).join(", ")}]`;
 
 const renderCall = (method: SdkMethod): string => {
-    // A function whose args no model can express (a `v.bigint()`/`v.bytes()` schema, or
-    // a shape this backend could not name) still TAKES arguments — wire-shaped ones.
-    // Dropping the parameter made those functions uncallable with arguments, which is
-    // what the JVM targets already got right.
     const parameters = argsChoice(method, {
         none: "&self, shard_key: Option<&str>",
         typed: (type) => `&self, args: &${type}, shard_key: Option<&str>`,
@@ -209,18 +201,25 @@ const renderCall = (method: SdkMethod): string => {
     ].join("\n");
 };
 
+/** The leading argument and the owned payload both live forms share. */
+const liveParts = (method: SdkMethod): { argument: string; payload: string } => {
+    return {
+        argument: argsChoice(method, { none: "", typed: (type) => `args: &${type}, `, untyped: "args: &WireValue, " }),
+        payload: argsChoice(method, {
+            none: "WireValue::Object(Vec::new())",
+            typed: () =>
+                `from_model_json(&serde_json::to_value(args).map_err(|error| ClientError::Transport(error.to_string()))?, ${rustPaths(method.argsNullPaths.optional)})`,
+            untyped: "args.clone()",
+        }),
+    };
+};
+
 /**
  * A query's live-subscription method. Only queries get one — the WS `subscribe`
  * frame names a query the server re-runs on every write to the tables it read.
  */
 const renderSubscribe = (method: SdkMethod): string => {
-    const argument = argsChoice(method, { none: "", typed: (type) => `args: &${type}, `, untyped: "args: &WireValue, " });
-    const payload = argsChoice(method, {
-        none: "WireValue::Object(Vec::new())",
-        typed: () =>
-            `from_model_json(&serde_json::to_value(args).map_err(|error| ClientError::Transport(error.to_string()))?, ${rustPaths(method.argsNullPaths.optional)})`,
-        untyped: "args.clone()",
-    });
+    const { argument, payload } = liveParts(method);
 
     return [
         `    /// live ${commentText(method.summary)} — re-runs on every write to the tables it reads.`,
@@ -245,13 +244,7 @@ const renderSubscribe = (method: SdkMethod): string => {
  * A query's stream form: the live query as a receiver. Each event arrives on it.
  */
 const renderWatch = (method: SdkMethod): string => {
-    const argument = argsChoice(method, { none: "", typed: (type) => `args: &${type}, `, untyped: "args: &WireValue, " });
-    const payload = argsChoice(method, {
-        none: "WireValue::Object(Vec::new())",
-        typed: () =>
-            `from_model_json(&serde_json::to_value(args).map_err(|error| ClientError::Transport(error.to_string()))?, ${rustPaths(method.argsNullPaths.optional)})`,
-        untyped: "args.clone()",
-    });
+    const { argument, payload } = liveParts(method);
 
     return [
         `    /// live ${commentText(method.summary)}, as a receiver — each event arrives on it; \`unsubscribe\` the id to stop.`,

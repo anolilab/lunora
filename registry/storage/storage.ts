@@ -191,13 +191,6 @@ const makeStorage = (publicBaseUrl?: string): Storage => {
  * cross-user IDOR) and the minted URL's pathname starts `/storage/` — which is
  * what the Worker route in the README matches on (see {@link KEY_PREFIX}).
  *
- * Fails closed for unauthenticated callers instead of bucketing them into a
- * shared `public/` namespace. A shared anonymous prefix would let any anonymous
- * client read, overwrite, or delete every other anonymous client's objects, so
- * we require an authenticated identity. If you want a public namespace, add a
- * separate, read-only public path — never wire `deleteObject` /
- * `generateUploadUrl` to a shared anonymous prefix.
- *
  * The userId must be exactly one key segment. A `/` in it nests one user's
  * folder inside another's: user `a` with key `b/x` and user `a/b` with key `x`
  * are both `storage/a/b/x`, and `a`'s `listObjects` enumerates `a/b`'s objects.
@@ -311,14 +304,8 @@ interface StorageObject {
 /**
  * List the caller's stored objects under an optional sub-prefix. Returns the R2
  * page cursor + `truncated` flag for pagination; keys are returned relative to
- * the caller's tenant prefix.
- *
- * **An action, not a query** — like {@link generateUploadUrl} and
- * {@link getDownloadUrl}, and for the same reason. R2 is not a reactive source:
- * a query here would never re-run when a file is uploaded (so the list would go
- * stale silently), while Lunora *would* re-evaluate it on every unrelated
- * mutation to the shard — issuing a billable R2 LIST each time. Refetch it after
- * an upload/delete instead of subscribing to it.
+ * the caller's tenant prefix. It is an action (see the module header), so
+ * refetch it after an upload/delete instead of subscribing to it.
  */
 export const listObjects = action
     .input({

@@ -4,6 +4,7 @@ import { createApp, effectScope, nextTick } from "vue";
 
 import { LUNORA_INJECTION_KEY } from "../src/lunora-provider";
 import { useAuth } from "../src/use-auth";
+import { flushAsync } from "./fake-client";
 
 /** A minimal fake client exercising only the auth surface. */
 const createAuthFakeClient = () => {
@@ -58,11 +59,6 @@ const createAuthFakeClient = () => {
     const provide = <T>(fn: () => T): T => app.runWithContext(fn);
 
     return { client, getAuthToken, getCurrentUser, onAuthTokenChange, onConnectionStatus, provide, setAuthToken, setCurrentUser };
-};
-
-const flushAsync = async (): Promise<void> => {
-    await vi.waitFor(() => undefined);
-    await nextTick();
 };
 
 // The composable gates its listeners on a browser `window` (the SSR guard the

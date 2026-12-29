@@ -205,16 +205,13 @@ describe("discoverOwnerFieldWrites: ctx rows changed after they are read", () =>
         expectReported(rowAt(discover(source), markerLine(source, "write")));
     });
 
-    it.each([["a reassigned primitive member destructure", `let { ownerId } = row;\n        ownerId = args.targetUserId;`]])(
-        "keeps a ctx row's owner server-scoped after %s",
-        (_label, statement) => {
-            expect.assertions(1);
+    it("keeps a ctx row's owner server-scoped after a reassigned primitive member destructure", () => {
+        expect.assertions(1);
 
-            const source = `import { merge } from "./helpers";\n${ownerMutator(`        ${read}\n        ${statement}\n        await ${insert("row.ownerId")}; // @write`)}`;
+        const source = `import { merge } from "./helpers";\n${ownerMutator(`        ${read}\n        let { ownerId } = row;\n        ownerId = args.targetUserId;\n        await ${insert("row.ownerId")}; // @write`)}`;
 
-            expect(rowAt(discover(source), markerLine(source, "write"))).toBeUndefined();
-        },
-    );
+        expect(rowAt(discover(source), markerLine(source, "write"))).toBeUndefined();
+    });
 
     it.each([
         ["`JSON.stringify`", `JSON.stringify(row);`],

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
 import { createInMemoryPersistence } from "../src/persistence";
-import type { FunctionReference } from "../src/types";
+import { fnRef, jsonResponse } from "./lib/harness";
 
 /**
  * The client half of `.dropStalePatches()`: the CDC baseline a write is composed
@@ -78,12 +78,6 @@ const createMockWebSocket = (): typeof WebSocket => {
 
     return WS as unknown as typeof WebSocket;
 };
-
-const fnRef = (ref: string): FunctionReference => {
-    return { __lunoraRef: ref };
-};
-
-const jsonResponse = (body: unknown): Response => Response.json(body, { headers: { "content-type": "application/json" }, status: 200 });
 
 /** The request URL of a `fetch` call, whichever of the three input shapes it used. */
 const urlOf = (input: RequestInfo | URL): string => {

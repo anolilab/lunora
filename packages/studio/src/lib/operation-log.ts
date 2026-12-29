@@ -28,6 +28,7 @@
  */
 
 import type { ADMIN_FUNCTIONS } from "./admin";
+import { ADMIN_FUNCTION_PREFIX } from "./admin";
 
 /** How many operations the tape keeps before evicting the oldest. */
 const OPERATION_LOG_LIMIT = 300;
@@ -122,13 +123,9 @@ const describePredicate = (args: Record<string, unknown>): string => {
  * covered set is discoverable from the type.
  */
 const SUMMARISERS: Readonly<Partial<Record<keyof typeof ADMIN_FUNCTIONS, ArgumentSummariser>>> = {
-    // Whole-table truncate. Without an entry its tape line read "table" — the
-    // argument KEY, not which table — for the second-most destructive action here.
     clearTable: (args) => joinParts([scalar(args.table), "whole table"]),
-    // "no predicate" is the load-bearing part: a `deleteRows` with neither filters
-    // nor a search term deletes every row, exactly like `clearTable`, and a count
-    // of `0 filters` renders as nothing at all — so the tape could not tell a
-    // targeted delete from a truncate.
+    // "no predicate" is the load-bearing part: such a `deleteRows` deletes every row, and `0 filters`
+    // renders as nothing, so the tape could not tell it from a targeted delete.
     deleteRows: (args) => joinParts([scalar(args.table), describePredicate(args)]),
     facetColumn: (args) => joinParts([scalar(args.table), scalar(args.column)]),
     // The ROWS are operator-supplied data and are not recorded — only how many,
@@ -138,10 +135,7 @@ const SUMMARISERS: Readonly<Partial<Record<keyof typeof ADMIN_FUNCTIONS, Argumen
             return "";
         }
 
-        // `operationLog.start` runs BEFORE dispatch, so a malformed row never
-        // reaches server validation: reading `.table` off a `null` entry threw
-        // here and took the whole operation down with a TypeError instead of the
-        // RPC's own error. Narrow to real objects first.
+        // `operationLog.start` runs BEFORE dispatch, so rows are not server-validated yet: narrow to objects.
         const tables = [
             ...new Set(
                 args.rows
@@ -189,15 +183,12 @@ const SUMMARISERS: Readonly<Partial<Record<keyof typeof ADMIN_FUNCTIONS, Argumen
     writeRow: (args) => joinParts([scalar(args.table), "1 row"]),
 };
 
-/** The `__lunora_admin__:` prefix every Studio RPC path carries. */
-const ADMIN_PREFIX = "__lunora_admin__:";
-
 /**
  * Summarise a call's arguments without recording any value the summariser was
  * not explicitly written for.
  */
 const summariseArgs = (functionPath: string, args: Record<string, unknown>): string => {
-    const name = functionPath.startsWith(ADMIN_PREFIX) ? functionPath.slice(ADMIN_PREFIX.length) : functionPath;
+    const name = functionPath.startsWith(ADMIN_FUNCTION_PREFIX) ? functionPath.slice(ADMIN_FUNCTION_PREFIX.length) : functionPath;
     const summariser = SUMMARISERS[name as keyof typeof ADMIN_FUNCTIONS];
 
     if (summariser !== undefined) {
@@ -304,11 +295,6 @@ class OperationLog {
         // A channel that already failed keeps its error status; closing it is just
         // the teardown of something already reported broken.
         this.patch(seq, (entry) => (entry.status === "error" ? entry : { ...entry, durationMs: Date.now() - entry.startedAt, status: "closed" }));
-    }
-
-    /** The most recent entry that failed, for "show me what just broke". */
-    public lastErrorSeq(): number | undefined {
-        return this.entries.findLast((entry) => entry.status === "error")?.seq;
     }
 
     /** Close out a dispatch with its outcome. A `seq` no longer in the buffer is ignored. */

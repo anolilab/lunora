@@ -32,8 +32,7 @@ interface BuildCommandOptions {
     /**
      * Per-run override for the schema-drift gate. `build` runs the same gate
      * `deploy` does (it IS `deploy --dry-run` underneath), so the blocked-drift
-     * message it prints tells the operator to pass this — and it used to be
-     * rejected as an unknown option by the command that had just printed it.
+     * message it prints tells the operator to pass this.
      *
      * Per-run only: a build publishes nothing, so it never advances the
      * committed baseline (see `schema-drift-gate.ts`).
@@ -70,7 +69,7 @@ interface BuildCommandOptions {
      * Fail the build on ERROR-level codegen advisories. `undefined` leaves the
      * CI-vs-local default (`resolveStrictAdvisories`) in charge. `build` runs the
      * same gate `deploy` does and prints the same remediation, so it has to take
-     * the same opt-out — the gate named a flag `build` rejected.
+     * the same opt-out.
      */
     strictAdvisories?: boolean;
 
@@ -199,9 +198,6 @@ const runBuildCommand = async (options: BuildCommandOptions): Promise<BuildComma
     const outDirectory = options.outDir ?? DEFAULT_OUT_DIR;
     const jsonMode = options.format === "json";
 
-    // `build` owns its `--format json` payload instead of delegating to deploy's:
-    // the bundle measurement below is what a CI consumer runs this command for,
-    // and the deploy result has no field to carry it.
     const { logger } = options;
     const projectRoot = options.cwd ?? process.cwd();
     // Wrangler follows CLOUDFLARE_ENV for a build as for a deploy, and the client build and the D1 ids must agree with it. `deploy`
@@ -291,7 +287,7 @@ const runBuildCommand = async (options: BuildCommandOptions): Promise<BuildComma
     try {
         logger.success(`build complete — bundle written to ${outDirectory}`);
 
-        const bundle = reportBundle(resolve(options.cwd ?? process.cwd(), outDirectory), outDirectory, logger);
+        const bundle = reportBundle(outDirectoryPath, outDirectory, logger);
 
         await profileStartup(projectRoot, startupBundle, logger, options.spawner ?? defaultSpawner);
 

@@ -45,14 +45,8 @@ const NEXT_STATUSES: Record<AlertStatus, ReadonlyArray<SettableAlertStatus>> = {
 /** The key one incident is busy under: its shard too, since several shards can hold an incident of the same rule and subject. */
 const incidentKey = (shard: string, ruleName: string, subject: string): string => `${shard}\u0000${ruleName}\u0000${subject}`;
 
-/** Coerce a (possibly partial) `getAlerts` result: a payload that predates a field yields empty lists, not `undefined` rows. */
-const alertsOf = (result: AlertsResult | undefined): AlertsResult => {
-    return {
-        deliveries: Array.isArray(result?.deliveries) ? result.deliveries : [],
-        rules: Array.isArray(result?.rules) ? result.rules : [],
-        states: Array.isArray(result?.states) ? result.states : [],
-    };
-};
+/** What renders until the first `getAlerts` result arrives. */
+const NO_ALERTS: AlertsResult = { deliveries: [], rules: [], states: [] };
 
 /** Badge variant per incident state: firing is urgent, acknowledged is being handled, a removed rule's is only history, resolved and cleared are calm. */
 const statusVariant = (status: AlertStatus): "secondary" | "success" | "warning" => {
@@ -115,7 +109,8 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
     const { data, error, liveError } = useAdminQuery<AlertsResult>(ADMIN_FUNCTIONS.getAlerts, {}, { live: true, shardKey: queryShardKey });
     const invalidateAdmin = useInvalidateAdmin();
 
-    const { deliveries, rules, states } = alertsOf(data);
+    // A worker older than this studio may omit a list.
+    const { deliveries, rules, states } = { ...NO_ALERTS, ...data };
     const loaded = data !== undefined;
     const declared = new Set(rules.map((rule) => rule.name));
 
@@ -168,6 +163,13 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
 
         reread(shard);
     };
+
+    /** The incident buttons, in display order; each row shows those `NEXT_STATUSES` allows. */
+    const stateActions: ReadonlyArray<{ label: string; status: SettableAlertStatus; testPrefix: string; variant: "ghost" | "outline" }> = [
+        { label: t("Acknowledge"), status: "acked", testPrefix: "alerts-ack", variant: "outline" },
+        { label: t("Resolve"), status: "resolved", testPrefix: "alerts-resolve", variant: "outline" },
+        { label: t("Reopen"), status: "firing", testPrefix: "alerts-reopen", variant: "ghost" },
+    ];
 
     let requeueResult: string | undefined;
 
@@ -298,45 +300,23 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
                                                         </TableCell>
                                                         <TableCell className="text-right">
                                                             <div className="flex justify-end gap-1">
-                                                                {actionable && NEXT_STATUSES[state.status].includes("acked") && (
-                                                                    <Button
-                                                                        data-testid={`alerts-ack-${state.ruleName}-${state.subject}`}
-                                                                        disabled={busy}
-                                                                        onClick={(): void => {
-                                                                            fireAndForget(setState(state, "acked"));
-                                                                        }}
-                                                                        size="xs"
-                                                                        variant="outline"
-                                                                    >
-                                                                        {t("Acknowledge")}
-                                                                    </Button>
-                                                                )}
-                                                                {actionable && NEXT_STATUSES[state.status].includes("resolved") && (
-                                                                    <Button
-                                                                        data-testid={`alerts-resolve-${state.ruleName}-${state.subject}`}
-                                                                        disabled={busy}
-                                                                        onClick={(): void => {
-                                                                            fireAndForget(setState(state, "resolved"));
-                                                                        }}
-                                                                        size="xs"
-                                                                        variant="outline"
-                                                                    >
-                                                                        {t("Resolve")}
-                                                                    </Button>
-                                                                )}
-                                                                {actionable && NEXT_STATUSES[state.status].includes("firing") && (
-                                                                    <Button
-                                                                        data-testid={`alerts-reopen-${state.ruleName}-${state.subject}`}
-                                                                        disabled={busy}
-                                                                        onClick={(): void => {
-                                                                            fireAndForget(setState(state, "firing"));
-                                                                        }}
-                                                                        size="xs"
-                                                                        variant="ghost"
-                                                                    >
-                                                                        {t("Reopen")}
-                                                                    </Button>
-                                                                )}
+                                                                {actionable &&
+                                                                    stateActions
+                                                                        .filter(({ status }) => NEXT_STATUSES[state.status].includes(status))
+                                                                        .map(({ label, status, testPrefix, variant }) => (
+                                                                            <Button
+                                                                                data-testid={`${testPrefix}-${state.ruleName}-${state.subject}`}
+                                                                                disabled={busy}
+                                                                                key={status}
+                                                                                onClick={(): void => {
+                                                                                    fireAndForget(setState(state, status));
+                                                                                }}
+                                                                                size="xs"
+                                                                                variant={variant}
+                                                                            >
+                                                                                {label}
+                                                                            </Button>
+                                                                        ))}
                                                             </div>
                                                         </TableCell>
                                                     </TableRow>

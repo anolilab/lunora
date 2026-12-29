@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 
 import { mapError } from "../core/map-error";
 import { createProjectFormController, NAME_MAX_LENGTH } from "../core/project-form";
@@ -9,7 +9,7 @@ import type { ProjectsView } from "../core/projects";
 import { DEFAULT_VIEW, projectCounts, selectProjects } from "../core/projects";
 import type { ProjectRow } from "../core/types";
 import { Card, Empty, FieldError } from "./primitives";
-import { useForm } from "./use-form";
+import { useForm, useLatest } from "./use-form";
 
 interface ProjectsCardProps {
     /** Whether the caller may create and archive. False hides the controls entirely. */
@@ -36,11 +36,7 @@ const ProjectsCard = ({ canWrite, onArchive, onCreate, rows }: ProjectsCardProps
     // Built once, reading the latest `onCreate` through a ref: a parent passing
     // a fresh arrow each render must not rebuild the controller, which would
     // wipe the typed name and orphan an in-flight submit.
-    const onCreateRef = useRef(onCreate);
-
-    useEffect(() => {
-        onCreateRef.current = onCreate;
-    }, [onCreate]);
+    const onCreateRef = useLatest(onCreate);
 
     const [form, controller] = useForm(() => createProjectFormController(async (name) => onCreateRef.current(name)));
 

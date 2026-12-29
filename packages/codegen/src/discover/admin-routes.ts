@@ -2,9 +2,9 @@ import type { Node as TsNode, Project, SourceFile, VariableDeclaration } from "t
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { AdminRouteIR } from "../ir";
-import { declarationLineOf, listLunoraSourceFiles, lunoraRelativePath, unwrapToCallExpression } from "./ast";
+import { declarationLineOf, flatMapLunoraSources, unwrapToCallExpression } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
-import { httpRouteChainOf } from "./http-route-grammar";
+import httpRouteChainOf from "./http-route-grammar";
 
 /** A path is admin/privileged-looking when a segment names an administrative surface. */
 const ADMIN_PATH_RE = /\/(?:_|admin|internal|superuser|sudo|root|debug)/iu;
@@ -109,16 +109,7 @@ const adminRoutesInSourceFile = (sourceFile: SourceFile, relativePath: string): 
  * session/admin check is an authorization gap, so only the path + guard-presence
  * fact is recorded; the lint decides severity.
  */
-const discoverAdminRoutes = (project: Project, lunoraDirectory: string): AdminRouteIR[] => {
-    const routes: AdminRouteIR[] = [];
-
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-
-        routes.push(...adminRoutesInSourceFile(sourceFile, lunoraRelativePath(lunoraDirectory, filePath)));
-    }
-
-    return routes;
-};
+const discoverAdminRoutes = (project: Project, lunoraDirectory: string): AdminRouteIR[] =>
+    flatMapLunoraSources(project, lunoraDirectory, adminRoutesInSourceFile);
 
 export default discoverAdminRoutes;

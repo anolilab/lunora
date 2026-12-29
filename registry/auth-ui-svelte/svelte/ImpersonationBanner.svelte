@@ -8,7 +8,7 @@
 <script lang="ts">
     import { isFlowEnabled } from "../core/flow-gate";
     import { createImpersonationController, impersonationLabel } from "../core/impersonation";
-    import { useAuthUI } from "./context";
+    import { themeStyleString, useAuthUI } from "./context";
     import { controllerStore } from "./controller-store";
     import FormBanner from "./FormBanner.svelte";
 
@@ -16,13 +16,7 @@
     const t = context.localization;
     const enabled = isFlowEnabled(context, "admin", "ImpersonationBanner");
     const { actions, state: flow } = controllerStore((context_) => createImpersonationController(context_, { autoLoad: enabled }));
-    // `null` rather than "" so an unthemed banner renders no style attribute.
-    const themeStyle =
-        Object.keys(context.themeVariables).length === 0
-            ? null
-            : Object.entries(context.themeVariables)
-                  .map(([property, value]) => `${property}:${value}`)
-                  .join(";");
+    const themeStyle = themeStyleString(context.themeVariables);
 </script>
 
 {#if $flow.user !== undefined}

@@ -129,11 +129,7 @@ describe("lunora run", () => {
     it("surfaces a non-JSON error body without throwing on a consumed stream", async () => {
         expect.assertions(3);
 
-        // Mirror undici/Node fetch: reading the body twice throws. The old
-        // code did `json()` (which disturbs the stream on non-JSON input) then
-        // fell back to `text()` on the consumed body — throwing "Body is
-        // unusable" and masking the real server message. The fix reads the
-        // body exactly once via text(), so this must surface the plain text.
+        // As in undici, a second body read throws.
         let bodyRead = false;
 
         const fetchImpl: FetchLike = async () => {
@@ -236,14 +232,13 @@ describe("lunora run", () => {
     it("returns non-zero when --args parses to a non-object", async () => {
         expect.assertions(2);
 
-        const errors: string[] = [];
         const { called, fetchImpl } = recordingFetch();
 
         const result = await runRpcCommand({
             args: "5",
             fetchImpl,
             functionPath: "x:y",
-            logger: { ...silentLogger(), error: (message) => errors.push(message) },
+            logger: silentLogger(),
         });
 
         expect(result.code).toBe(EXIT_CODE.USAGE);
@@ -256,9 +251,7 @@ describe("lunora run", () => {
         const errors: string[] = [];
         const { called, fetchImpl } = recordingFetch();
 
-        // Regression: `claims` was only threaded into the `runAs` branch, so this
-        // exited 0 having made an ANONYMOUS call — an authoritative-looking wrong
-        // answer when debugging a claims-gated procedure.
+        // Dropping `claims` here would make an anonymous call that exits 0.
         const result = await runRpcCommand({
             claims: JSON.stringify({ role: "admin" }),
             fetchImpl,

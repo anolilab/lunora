@@ -10,7 +10,7 @@ import svelteKitWorker from "../.svelte-kit/cloudflare/_worker.js";
 import { lunora } from "../lunora/app";
 
 /**
- * Single-worker entry (PLAN4 §3, class-B), finishing the app builder defined
+ * Single-worker entry, finishing the app builder defined
  * in `lunora/app.ts`. `.buildFrameworkWorker(svelteKitWorker)` folds the
  * adapter-emitted SvelteKit handler in as the framework host: the reserved
  * `/_lunora/{rpc,ws,admin}` endpoints route into Lunora (forwarded to the

@@ -5,24 +5,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import { LunoraProvider } from "../src/lunora-provider";
 import { usePaginatedQuery } from "../src/use-paginated-query";
-import { createMockClient } from "./mock-client";
+import { createMockClient, createPaginator } from "./mock-client";
 
 const makeRef = (ref: string): FunctionReference => {
     return { __lunoraRef: ref };
 };
-
-/** Keyset-style backend over a fixed list, cursor = next offset as a string. */
-const makePaginator =
-    (items: string[]) =>
-    (_ref: string, args: unknown): { continueCursor: null | string; isDone: boolean; page: string[] } => {
-        const { paginationOpts } = args as { paginationOpts: { cursor: null | string; numItems: number } };
-        const offset = paginationOpts.cursor ? Number(paginationOpts.cursor) : 0;
-        const end = offset + paginationOpts.numItems;
-        const page = items.slice(offset, end);
-        const isDone = end >= items.length;
-
-        return { continueCursor: isDone ? null : String(end), isDone, page };
-    };
 
 interface HarnessProps {
     initialNumItems?: number;
@@ -51,7 +38,7 @@ const Harness = ({ initialNumItems: initialNumberItems = 2, onError, onLoadMore,
 
 /** A paginator that rejects for the page starting at `failAtCursor`, and serves the rest. */
 const makeFailingPaginator = (items: string[], failAtCursor: null | string) => {
-    const serve = makePaginator(items);
+    const serve = createPaginator(items);
 
     return (ref: string, args: unknown): { continueCursor: null | string; isDone: boolean; page: string[] } => {
         const { paginationOpts } = args as { paginationOpts: { cursor: null | string } };
@@ -126,7 +113,7 @@ describe("usePaginatedQuery", () => {
     it("restarts from the first page when a loaded page's cursor no longer decodes, without reporting it", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient(makePaginator(["a", "b", "c", "d", "e"]));
+        const mock = createMockClient(createPaginator(["a", "b", "c", "d", "e"]));
         const onError = vi.fn<SubscriptionErrorCallback>();
         const stale = { code: "INVALID_CURSOR", message: "invalid cursor" };
         const opts = (args: unknown): { cursor: null | string; endCursor: null | string } =>
@@ -201,7 +188,7 @@ describe("usePaginatedQuery", () => {
     it("restarts once, silently, when every loaded page refuses its cursor in the same burst", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient(makePaginator(["a", "b", "c", "d", "e"]));
+        const mock = createMockClient(createPaginator(["a", "b", "c", "d", "e"]));
         const onError = vi.fn<SubscriptionErrorCallback>();
         const stale = { code: "INVALID_CURSOR", message: "invalid cursor" };
 
@@ -333,7 +320,7 @@ describe("usePaginatedQuery", () => {
     it("reports a second cursor refusal instead of restarting again, when nothing past the head loaded in between", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient(makePaginator(["a", "b", "c", "d", "e"]));
+        const mock = createMockClient(createPaginator(["a", "b", "c", "d", "e"]));
         const onError = vi.fn<SubscriptionErrorCallback>();
         const stale = { code: "INVALID_CURSOR", message: "invalid cursor" };
         const isTail = (args: unknown): boolean => (args as { paginationOpts: { cursor: null | string } }).paginationOpts.cursor === "2";
@@ -383,7 +370,7 @@ describe("usePaginatedQuery", () => {
     it("reports a second refusal when the refused fetch itself is all that updated the cache", async () => {
         expect.hasAssertions();
 
-        const serve = makePaginator(["a", "b", "c", "d", "e"]);
+        const serve = createPaginator(["a", "b", "c", "d", "e"]);
         // Every page that carries a cursor comes back refused from its HTTP fetch, with no socket frame.
         const mock = createMockClient((ref: string, args: unknown) => {
             const { cursor, endCursor } = (args as { paginationOpts: { cursor: null | string; endCursor: null | string } }).paginationOpts;
@@ -438,7 +425,7 @@ describe("usePaginatedQuery", () => {
     it("lets a page from before a page-size change fail without restarting the new feed", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient(makePaginator(["a", "b", "c", "d", "e"]));
+        const mock = createMockClient(createPaginator(["a", "b", "c", "d", "e"]));
         const stale = { code: "INVALID_CURSOR", message: "invalid cursor" };
         const sink: { current?: SubscriptionErrorCallback } = {};
         // Renders after the hook, in the same pass: the hook has reset for the new page size, but its
@@ -500,7 +487,7 @@ describe("usePaginatedQuery", () => {
     it("loads the first page and reports CanLoadMore when more remain", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient(makePaginator(["a", "b", "c", "d", "e"]));
+        const mock = createMockClient(createPaginator(["a", "b", "c", "d", "e"]));
 
         render(
             <LunoraProvider client={mock.asClient}>
@@ -522,7 +509,7 @@ describe("usePaginatedQuery", () => {
     it("loadMore appends pages and reaches Exhausted on the final page", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient(makePaginator(["a", "b", "c", "d", "e"]));
+        const mock = createMockClient(createPaginator(["a", "b", "c", "d", "e"]));
 
         let loadMore: (numberItems: number) => void = (_numberItems) => undefined;
 
@@ -566,7 +553,7 @@ describe("usePaginatedQuery", () => {
     it("loadMore is a no-op once Exhausted", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient(makePaginator(["a", "b"]));
+        const mock = createMockClient(createPaginator(["a", "b"]));
 
         let loadMore: (numberItems: number) => void = (_numberItems) => undefined;
 
@@ -599,7 +586,7 @@ describe("usePaginatedQuery", () => {
     it('"skip" short-circuits — no query and stays LoadingFirstPage', () => {
         expect.assertions(4);
 
-        const mock = createMockClient(makePaginator(["a", "b"]));
+        const mock = createMockClient(createPaginator(["a", "b"]));
 
         render(
             <LunoraProvider client={mock.asClient}>
@@ -616,7 +603,7 @@ describe("usePaginatedQuery", () => {
     it("a WS delta replaces a loaded page in place", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient(makePaginator(["a", "b"]));
+        const mock = createMockClient(createPaginator(["a", "b"]));
 
         render(
             <LunoraProvider client={mock.asClient}>

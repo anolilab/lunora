@@ -128,20 +128,11 @@ const sourcePollAtCache = new WeakMap<object, Map<string, number>>();
                         polledAt.set(table, Date.now());
                     } catch (error) {
                         if (error instanceof LunoraError && error.code === "TRANSACTION_LIMIT_EXCEEDED") {
-                            // Batch full, not a genuine failure. Incremental mode only
-                            // persists its watermark AFTER a full apply (see
-                            // \`pullExternalSourceIncrementalTick\`), so this throw left it
-                            // untouched — the next tick safely re-pulls/re-applies the
-                            // SAME slice (idempotent upsert). Full-pull mode (and an
-                            // incremental source's own occasional full-pull/reconcile
-                            // sweep) has no resumable cursor at all — deliberately not
-                            // inventing one here; a retry just redoes the whole pull,
-                            // safe if wasteful. Either way: warn instead of
-                            // \`recordExternalSourceError\`, and leave \`polledAt\`
-                            // UNCHANGED (skip the stamp below via \`continue\`) so this
-                            // table stays "due" and \`nextPollAlarmTarget\`'s existing
-                            // due-now floor re-arms the shared alarm promptly — not a
-                            // fresh \`setAlarm(now)\`.
+                            // Batch full, not a failure. An incremental watermark is persisted only after a
+                            // full apply, so the next tick re-pulls the same slice (idempotent upsert); a
+                            // full pull has no cursor and simply redoes itself. So warn rather than record an
+                            // error, and \`continue\` with \`polledAt\` unstamped: the table stays due and
+                            // \`nextPollAlarmTarget\`'s due-now floor re-arms the shared alarm.
                             this.recordExternalSourceWarning(
                                 table,
                                 \`external-source poll for "\${table}" hit the transaction limit mid-batch; resuming next tick: \${error.message}\`,

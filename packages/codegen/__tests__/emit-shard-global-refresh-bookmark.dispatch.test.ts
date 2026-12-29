@@ -12,17 +12,10 @@ import { DatabaseSync } from "node:sqlite";
 import { initLunora } from "@lunora/server";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import type { FakeSocket } from "./_helpers/fake-socket";
+import { sqliteExec, sqliteTransaction } from "./_helpers/sqlite-host";
 import { LUNORA_FUNCTIONS } from "./fixtures/delta-sync/lunora/_generated/functions";
 import { createShardDO } from "./fixtures/delta-sync/lunora/_generated/shard";
-
-interface FakeSocket {
-    attachment: unknown;
-    close: () => void;
-    deserializeAttachment: () => unknown;
-    send: (data: string) => void;
-    sent: string[];
-    serializeAttachment: (value: unknown) => void;
-}
 
 interface Shard {
     fetch: (request: Request) => Promise<Response>;
@@ -38,11 +31,7 @@ interface GlobalRequest {
 /** No `waitUntil`, so a write's refresh pass has finished when its `/rpc` resolves. */
 const createState = (sockets: FakeSocket[]): unknown => {
     const database = new DatabaseSync(":memory:");
-    const run = (query: string, ...parameters: unknown[]): unknown => {
-        const rows = database.prepare(query).all(...(parameters as never[])) as unknown[];
-
-        return { one: () => rows[0], toArray: () => rows, [Symbol.iterator]: () => rows[Symbol.iterator]() };
-    };
+    const run = sqliteExec(database);
 
     return {
         acceptWebSocket: (ws: FakeSocket) => {
@@ -52,21 +41,7 @@ const createState = (sockets: FakeSocket[]): unknown => {
         id: { name: "shard-a" },
         storage: {
             sql: { exec: run },
-            transaction: async <R>(closure: () => Promise<R>): Promise<R> => {
-                run("BEGIN");
-
-                try {
-                    const result = await closure();
-
-                    run("COMMIT");
-
-                    return result;
-                } catch (error) {
-                    run("ROLLBACK");
-
-                    throw error;
-                }
-            },
+            transaction: sqliteTransaction(run),
         },
     };
 };

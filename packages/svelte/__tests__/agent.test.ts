@@ -1,9 +1,10 @@
-import type { FunctionReference, LunoraClient, SubscriptionError } from "@lunora/client";
+import type { FunctionReference, SubscriptionError } from "@lunora/client";
 import { get } from "svelte/store";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { AgentApi } from "../src/agent";
 import { agent } from "../src/agent";
+import { createFakeClient } from "./fake-client";
 
 const makeRef = (reference: string): FunctionReference => {
     return { __lunoraRef: reference };
@@ -13,57 +14,12 @@ const THREAD_REF = "agents:agentThread";
 const RUN_REF = "chat:startRun";
 const CANCEL_REF = "chat:cancelRun";
 
-interface SubscribeCall {
-    args: { key: string };
-    callback: (value: unknown) => void;
-    functionPath: string;
-    onError?: (error: SubscriptionError) => void;
-}
-
 const buildApi = (): AgentApi =>
     ({
         agents: {
             agentThread: makeRef(THREAD_REF),
         },
     }) as unknown as AgentApi;
-
-const createFakeClient = () => {
-    const subscribeCalls: SubscribeCall[] = [];
-    const unsubscribeSpy = vi.fn<() => void>();
-    const mutationSpy = vi.fn<() => Promise<{ resolved: boolean }>>(async () => {
-        return { resolved: true };
-    });
-
-    const subscribe = vi.fn<
-        (
-            function_: FunctionReference,
-            args: SubscribeCall["args"],
-            callback: (value: unknown) => void,
-            options?: { onError?: (error: SubscriptionError) => void },
-        ) => () => void
-    >((function_, args, callback, options) => {
-        subscribeCalls.push({ args, callback, functionPath: function_["__lunoraRef"], onError: options?.onError });
-
-        return unsubscribeSpy;
-    });
-
-    const client = { mutation: mutationSpy, subscribe } as unknown as LunoraClient;
-
-    return {
-        client,
-        mutationSpy,
-        /** Push `value` to every subscription opened on `functionPath`. */
-        push: (functionPath: string, value: unknown): void => {
-            for (const call of subscribeCalls) {
-                if (call.functionPath === functionPath) {
-                    call.callback(value);
-                }
-            }
-        },
-        subscribeCalls,
-        unsubscribeSpy,
-    };
-};
 
 // Solid (`createEffect`/`onMount`) and Angular (`shouldOpenSubscription`/
 // `PLATFORM_ID`) are SSR-safe by construction — do not port this guard there
@@ -116,7 +72,7 @@ describe(agent, () => {
             threadKey: "t1",
         });
 
-        fake.subscribeCalls[0]?.onError?.({ code: "UNAUTHORIZED", message: "session expired" });
+        fake.subscribeCalls[0]?.options.onError?.({ code: "UNAUTHORIZED", message: "session expired" });
 
         expect(errors).toStrictEqual([{ code: "UNAUTHORIZED", message: "session expired" }]);
     });

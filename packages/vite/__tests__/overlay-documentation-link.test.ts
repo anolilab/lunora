@@ -103,6 +103,30 @@ const createOverlayHarness = (finders: ReadonlyArray<SolutionFinder> = lunoraSol
     };
 };
 
+/** The installed overlay on a stand-in dev server: `listeners` take browser events, `sent` resolves with the server's answer. */
+const createInstalledOverlay = (solutionFinders: SolutionFinder[]) => {
+    const listeners = new Map<string, Listener>();
+    const sent = Promise.withResolvers<{ solution?: Solution }>();
+    const client = { send: sent.resolve } as unknown as WebSocketClient;
+    const server = {
+        config: { logger: { error: () => undefined, info: () => undefined }, root: "/project", server: { port: 5173 } },
+        moduleGraph: { idToModuleMap: new Map() },
+        transformRequest: () => Promise.resolve(null),
+        ws: {
+            on: (event: string, listener: Listener) => {
+                listeners.set(event, listener);
+            },
+            send: () => undefined,
+        },
+    } as unknown as ViteDevServer;
+    const overlay = errorOverlayPlugin({ interceptUnhandledRejection: false, solutionFinders });
+
+    (withOverlayDocumentationContext(overlay).configureServer as (server: ViteDevServer) => void)(server);
+    (overlayDocumentationLinkPlugin(["error"]).configureServer as (server: ViteDevServer) => void)(server);
+
+    return { client, listeners, overlay, sent: sent.promise };
+};
+
 const SHARED = { message: "Only one document was expected", name: "LunoraError" };
 
 describe("overlayDocumentationLinkPlugin", () => {
@@ -574,31 +598,14 @@ describe("withOverlayDocumentationContext", () => {
     it("carries the link into the installed overlay's own finder run", async () => {
         expect.assertions(1);
 
-        const listeners = new Map<string, Listener>();
-        const sent = Promise.withResolvers<{ err?: unknown; solution?: Solution }>();
-        const client = { send: sent.resolve } as unknown as WebSocketClient;
-        const server = {
-            config: { logger: { error: () => undefined, info: () => undefined }, root: "/project" },
-            moduleGraph: { idToModuleMap: new Map() },
-            transformRequest: () => Promise.resolve(null),
-            ws: {
-                on: (event: string, listener: Listener) => {
-                    listeners.set(event, listener);
-                },
-                send: () => undefined,
-            },
-        } as unknown as ViteDevServer;
-        const overlay = errorOverlayPlugin({ interceptUnhandledRejection: false, solutionFinders: [...lunoraSolutionFinders] });
-
-        (withOverlayDocumentationContext(overlay).configureServer as (server: ViteDevServer) => void)(server);
-        (overlayDocumentationLinkPlugin(["error"]).configureServer as (server: ViteDevServer) => void)(server);
+        const { client, listeners, sent } = createInstalledOverlay([...lunoraSolutionFinders]);
 
         const error = { message: "Only one document was expected", name: "LunoraError", stack: "LunoraError: Only one document was expected" };
 
         listeners.get(OVERLAY_DOCS_EVENT)?.({ ...error, docsUrl: "https://lunora.sh/docs/errors#not_unique" }, client);
         listeners.get(OVERLAY_ERROR_EVENT)?.(error, client);
 
-        const payload = await sent.promise;
+        const payload = await sent;
 
         expect(payload.solution?.body).toContain("https://lunora.sh/docs/errors#not_unique");
     });
@@ -606,24 +613,7 @@ describe("withOverlayDocumentationContext", () => {
     it("links an error reported through the overlay's browser API, running both real client scripts", async () => {
         expect.assertions(1);
 
-        const listeners = new Map<string, Listener>();
-        const sent = Promise.withResolvers<{ solution?: Solution }>();
-        const client = { send: sent.resolve } as unknown as WebSocketClient;
-        const server = {
-            config: { logger: { error: () => undefined, info: () => undefined }, root: "/project", server: { port: 5173 } },
-            moduleGraph: { idToModuleMap: new Map() },
-            transformRequest: () => Promise.resolve(null),
-            ws: {
-                on: (event: string, listener: Listener) => {
-                    listeners.set(event, listener);
-                },
-                send: () => undefined,
-            },
-        } as unknown as ViteDevServer;
-        const overlay = errorOverlayPlugin({ interceptUnhandledRejection: false, solutionFinders: [...lunoraSolutionFinders] });
-
-        (withOverlayDocumentationContext(overlay).configureServer as (server: ViteDevServer) => void)(server);
-        (overlayDocumentationLinkPlugin(["error"]).configureServer as (server: ViteDevServer) => void)(server);
+        const { client, listeners, overlay, sent } = createInstalledOverlay([...lunoraSolutionFinders]);
 
         const { tags } = await (overlay.transformIndexHtml as (html: string, context: unknown) => Promise<{ tags: HtmlTagDescriptor[] }>)("", {
             filename: "/project/index.html",
@@ -650,7 +640,7 @@ describe("withOverlayDocumentationContext", () => {
             Object.assign(new Error("Only one document was expected"), { docsUrl: "https://lunora.sh/docs/errors#not_unique" }),
         );
 
-        const { solution } = await sent.promise;
+        const { solution } = await sent;
 
         expect(solution?.body).toContain('<a href="https://lunora.sh/docs/errors#not_unique">');
     });
@@ -664,34 +654,14 @@ describe("withOverlayDocumentationContext", () => {
     ])("renders the link outside the code block of a user's fix with %s", async (_label, fix) => {
         expect.assertions(3);
 
-        const listeners = new Map<string, Listener>();
-        const sent = Promise.withResolvers<{ solution?: Solution }>();
-        const client = { send: sent.resolve } as unknown as WebSocketClient;
-        const server = {
-            config: { logger: { error: () => undefined, info: () => undefined }, root: "/project" },
-            moduleGraph: { idToModuleMap: new Map() },
-            transformRequest: () => Promise.resolve(null),
-            ws: {
-                on: (event: string, listener: Listener) => {
-                    listeners.set(event, listener);
-                },
-                send: () => undefined,
-            },
-        } as unknown as ViteDevServer;
         const custom: SolutionFinder = { handle: () => Promise.resolve({ body: fix }), name: "custom", priority: 200 };
         const resolved = resolveOverlayOption({ solutionFinders: [custom] });
-        const overlay = errorOverlayPlugin({
-            interceptUnhandledRejection: false,
-            solutionFinders: resolved === false ? [] : [...(resolved.solutionFinders ?? [])],
-        });
-
-        (withOverlayDocumentationContext(overlay).configureServer as (server: ViteDevServer) => void)(server);
-        (overlayDocumentationLinkPlugin(["error"]).configureServer as (server: ViteDevServer) => void)(server);
+        const { client, listeners, sent } = createInstalledOverlay(resolved === false ? [] : [...(resolved.solutionFinders ?? [])]);
 
         listeners.get(OVERLAY_DOCS_EVENT)?.({ ...SHARED, docsUrl: "https://lunora.sh/docs/errors#not_unique" }, client);
         listeners.get(OVERLAY_ERROR_EVENT)?.(SHARED, client);
 
-        const { solution } = await sent.promise;
+        const { solution } = await sent;
         const body = solution?.body ?? "";
         const anchor = body.indexOf('<a href="https://lunora.sh/docs/errors#not_unique">');
         const before = body.slice(0, Math.max(anchor, 0));

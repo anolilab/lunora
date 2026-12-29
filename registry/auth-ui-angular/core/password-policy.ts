@@ -1,25 +1,9 @@
 /**
  * The password rules, and the live feedback that shows them being met.
  *
- * # Why the policy is configurable
- *
- * The rule that matters is the server's — better-auth rejects what it rejects,
- * and `emailAndPassword.minPasswordLength` is set there. A UI with its own
- * hard-coded minimum is guessing: set it lower and the user is told "too short"
- * only after a round-trip; set it higher and you refuse passwords the server
- * would have accepted. Neither is a validation bug you can see in a screenshot,
- * which is why it stays wrong for a long time.
- *
- * So {@link PasswordPolicy} exists to be matched to the server's, and
- * {@link DEFAULT_PASSWORD_POLICY} is only a floor that agrees with better-auth's
- * own default of 8.
- *
- * # Why the meter reports requirements, not a score
- *
- * A bare "weak / strong" bar tells someone their password is unacceptable
- * without telling them what to change, so they add another `!` and try again.
- * {@link passwordRequirements} returns each rule with whether it is met; the
- * score is derived from that for the bar, not the other way round.
+ * The server's rule is the one that counts, so {@link PasswordPolicy} exists to
+ * be matched to it: a lower UI minimum only reports "too short" after a
+ * round-trip, a higher one refuses passwords the server would accept.
  */
 import type { Localization } from "./localization";
 

@@ -141,6 +141,19 @@ export declare const probeQuery: { input<A>(validators: A): { query<R>(handler: 
 
 let workdir: string;
 
+/** The error `run` throws, and its message. */
+const captureThrown = (run: () => unknown): { message: string; thrown: unknown } => {
+    let thrown: unknown;
+
+    try {
+        run();
+    } catch (error: unknown) {
+        thrown = error;
+    }
+
+    return { message: thrown instanceof Error ? thrown.message : String(thrown), thrown };
+};
+
 describe("run-codegen", () => {
     beforeEach(() => {
         workdir = mkdtempSync(join(tmpdir(), "lunora-codegen-"));
@@ -322,13 +335,8 @@ export default defineSchema({
         it("rejects two http-stream route files whose namespaces collide", () => {
             expect.assertions(1);
 
-            // `renderHttpStreamsRef` groups streaming routes by `sanitizeNamespace(file)`
-            // into both the `HttpStreamsRef` interface and the `httpStreams` object
-            // literal, but http routes were never fed to the collision assert — so
-            // `feed-a.ts` + `feed_a.ts` emitted the key `feed_a` twice (TS2300 in the
-            // interface, TS1117 in the literal) inside generated code, with nothing
-            // naming either source file. That is the exact failure the assert exists
-            // to replace.
+            // `renderHttpStreamsRef` groups streaming routes by `sanitizeNamespace(file)`, so `feed-a.ts` + `feed_a.ts` would emit
+            // the key twice (TS2300 in the interface, TS1117 in the literal) without the collision assert.
             writeFileSync(
                 join(workdir, "lunora", "feed-a.ts"),
                 `import { httpRoute } from "@lunora/server";
@@ -674,13 +682,8 @@ export default defineSchema({
         it("rejects a shape when the mask() policy names its table with a quoted key", () => {
             expect.assertions(1);
 
-            // A quoted key is ordinary TypeScript and fully enumerable, so neither
-            // non-literal guard fires. `memberName` used to hand back the name
-            // node's SOURCE TEXT, recording the table as `"users"` — quotes and all
-            // — while `ShapeIR.table` is the unquoted `users`. The masked-column map
-            // lookup missed, `assertNoMaskedShapeTable` cleared the shape, and the
-            // masked column shipped raw to every subscriber. Both names must
-            // normalize to the same string for the guard to see the collision.
+            // A quoted key must normalize to the same name as `ShapeIR.table`, or the guard misses the collision and the
+            // masked column ships raw to every subscriber.
             writeFileSync(
                 join(workdir, "lunora", "userMask.ts"),
                 `
@@ -701,15 +704,11 @@ export default defineSchema({
             );
         });
 
-        it("rejects a shape when a mask() policies object literal spreads a variable (fail closed on spread/computed mask keys, plan 257)", () => {
+        it("rejects a shape when a mask() policies object literal spreads a variable (fail closed on spread/computed mask keys)", () => {
             expect.assertions(1);
 
-            // `mask({ ...sharedPolicies })`'s argument IS an object literal, so the
-            // pre-plan-257 non-literal-policy guard (which only rejected a
-            // non-object-literal argument) let this through — `extractMaskColumns`
-            // still contributes ZERO pairs for the spread member, so a shape over
-            // "users" would have shipped raw. Pre-fix this build SUCCEEDS; post-fix
-            // it must throw MASK_UNSUPPORTED.
+            // `mask({ ...sharedPolicies })` is an object literal, but the spread contributes no column pairs, so a shape over
+            // "users" would ship raw: it must fail closed.
             writeFileSync(
                 join(workdir, "lunora", "userMask.ts"),
                 `
@@ -1433,7 +1432,7 @@ export default defineFlags({ provider: (env) => env.PROVIDER, identify: (auth) =
             // Flags surface routed through the umbrella…
             expect(result.generated.shard).toContain('import { createFlags } from "lunorash/flags"');
             expect(result.generated.server).toContain('readonly flags: import("lunorash/flags").LunoraFlags;');
-            // …and never the granular `@lunora/flags` specifier (the pre-fix bug).
+            // …and never the granular `@lunora/flags` specifier.
             expect(result.generated.shard).not.toContain("@lunora/flags");
             expect(result.generated.server).not.toContain("@lunora/flags");
         });
@@ -1610,12 +1609,8 @@ export default crons;
         it("wires the vector introspector on exactly the condition studioFeatures.vectors gates the nav on", () => {
             expect.assertions(6);
 
-            // A visible tab with no backend: `studioFeatures.vectors` was true for
-            // every vector-indexed app (and for any app merely depending on
-            // `@lunora/bindings`), while `defineApp().build()` wired no
-            // `vectorIntrospector` at all — so the Vectors page and the home
-            // screen's "Vectorize Indexes" card both answered 400
-            // `VECTORS_NOT_CONFIGURED`. The two must move together.
+            // The studio nav and `defineApp().build()`'s `vectorIntrospector` must move together, or the Vectors page
+            // answers 400 `VECTORS_NOT_CONFIGURED`.
             writeFileSync(
                 join(workdir, "package.json"),
                 `{ "name": "vectorish", "dependencies": { "@lunora/bindings": "*", "@lunora/d1": "*", "@lunora/storage": "*" } }`,
@@ -1942,14 +1937,8 @@ export default app.extend(() => ({ backupCron: "0 4 * * *" })).build();
 
             const result = runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] });
 
-            // `createCaller(ctx).ns.someMutation()` used to invoke the handler
-            // directly, so a mutation composed this way from an action or a stream
-            // got none of what `ctx.runMutation` gets: no BEGIN/COMMIT span, no
-            // deferred schedules, no deferred-delete flush. Its writes autocommitted
-            // one row at a time and its `ctx.scheduler` calls dispatched at once, so
-            // a mid-handler throw left the earlier writes durable and the job
-            // already enqueued. A query goes through \`ctx.runQuery\` so it gets the
-            // same origin-free query view it would get composed directly.
+            // `createCaller` must go through `ctx.runMutation` / `ctx.runQuery`: a direct handler call gets no BEGIN/COMMIT span,
+            // no deferred schedules or deleted-file flush, and no origin-free query view.
             expect(result.generated.functions).toContain('if (registered.kind === "mutation" || registered.kind === "query") {');
             expect(result.generated.functions).toContain('[registered.kind === "mutation" ? "runMutation" : "runQuery"]');
             expect(result.generated.functions).toContain("await run.call(context, { __lunoraRef: functionPath }, args ?? {})");
@@ -1967,15 +1956,11 @@ export default app.extend(() => ({ backupCron: "0 4 * * *" })).build();
             expect(result.generated.shard).toContain('if ((callerKind === "query" || callerKind === "stream") && expected !== "query") {');
         });
 
-        it("keeps dataModel.ts importable by a package with no server dependency (#18)", () => {
+        it("keeps dataModel.ts importable by a package with no server dependency", () => {
             expect.assertions(4);
 
-            // A sibling package — a web app, another Worker — consumes `api.ts` for
-            // its `Doc`/`Id` types. `api.ts` imports `dataModel.ts`, so every server
-            // type `dataModel.ts` named had to be resolvable in that consumer too:
-            // installing a SERVER package to compile a branded string and a few
-            // interfaces. The query-DSL bindings that need it now live in
-            // `server.ts`, which no consumer imports.
+            // Consumers import `api.ts`, which imports `dataModel.ts`, so `dataModel.ts` must name no server-package type;
+            // the query-DSL bindings that need one live in `server.ts`, which no consumer imports.
             const { api, dataModel } = runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] }).generated;
 
             // The property, stated directly: no imports at all.
@@ -2315,13 +2300,8 @@ export default app.extend(() => ({ backupCron: "0 4 * * *" })).build();
         it("renders a v.from() column as typed plain text, not a JSON column", () => {
             expect.assertions(3);
 
-            // `v.from()` used to be rejected in a column. It now maps to plain
-            // TEXT — NOT the `mode: "json"` group — because that is how the value
-            // actually round-trips: `sqliteEncode` keys off the runtime JS type,
-            // so a `v.from(z.string())` column holds a bare `hello`, and drizzle's
-            // json mode would `JSON.parse` that and throw on every read. The
-            // `$type<…>()` annotation still carries the type recovered from
-            // `~standard.types.output`, so `Doc_*` sees the real shape.
+            // `v.from()` maps to plain TEXT, not `mode: "json"`: `sqliteEncode` keys off the runtime JS type, so a string
+            // column holds a bare `hello` that drizzle's json mode would fail to `JSON.parse`. `$type<…>()` keeps the recovered type.
             writeFileSync(
                 join(workdir, "lunora", "schema.ts"),
                 `import { defineSchema, defineTable, v } from "@lunora/server";
@@ -2349,11 +2329,8 @@ export const schema = defineSchema({
         it("rebases a v.from() column type that names a sibling module", () => {
             expect.assertions(4);
 
-            // The column position is the one place a recovered `v.from()` type had
-            // no rebasing: `api.ts`/`functions.ts` got it, `dataModel.ts` and the
-            // drizzle view did not — because a `v.from()` column used to be
-            // rejected outright, so the path was unreachable. The type is relative
-            // to `lunora/schema.ts`, and both files sit one directory deeper.
+            // The recovered type is relative to `lunora/schema.ts`; `dataModel.ts` and the drizzle view sit one directory deeper,
+            // so it must be rebased.
             mkdirSync(join(workdir, "lunora", "lib"), { recursive: true });
             writeFileSync(
                 join(workdir, "lunora", "lib", "schemas.ts"),
@@ -2678,9 +2655,7 @@ export const authorize = onWhisper(async (ctx, event) => { void ctx; return even
         it("emits self-referential FKs and Id-bearing json columns that typecheck under strict TS", () => {
             expect.assertions(5);
 
-            // Two defects, both found by running `tsc --noEmit` over a real
-            // port's `_generated/`. A folder tree and a supersession chain are the
-            // ordinary shapes that hit them, so they land on most non-trivial apps.
+            // A self-referential FK and a JSON column holding a nested `Id` must both typecheck under strict TS.
             writeFileSync(
                 join(workdir, "lunora", "schema.ts"),
                 `import { defineSchema, defineTable, v } from "@lunora/server";
@@ -2705,13 +2680,11 @@ export default schema;
 
             const result = runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] });
 
-            // #2: without the annotation TypeScript cannot infer through the cycle
-            // (TS7022 on the binding, TS7024 on the callback) under noImplicitAny.
+            // Without the annotation TypeScript cannot infer through the cycle (TS7022 / TS7024) under noImplicitAny.
             expect(result.generated.drizzleShard).toContain('parentId: text("parentId").references((): AnySQLiteColumn => folders._id)');
             expect(result.generated.drizzleShard).toContain('import type { AnySQLiteColumn } from "@lunora/server/drizzle";');
 
-            // #3: the annotation references `Id`, which used to be emitted without
-            // an import → TS2304 "Cannot find name 'Id'".
+            // The annotation references `Id`, so it must be imported.
             expect(result.generated.drizzleShard).toContain('Id<"folders">');
             expect(result.generated.drizzleShard).toContain('import type { Id } from "./dataModel.js";');
 
@@ -2723,10 +2696,8 @@ export default schema;
         it("types a .nullable() column as nullable, so strict TS rejects an unguarded read", () => {
             expect.assertions(5);
 
-            // `.nullable()` is recorded on the column meta, not as its own kind,
-            // and the type/drizzle emitters keyed only off the kind: `note` came
-            // out as `note: string` + `.notNull()`, so `doc.note.length` compiled
-            // against a value that is `null` at runtime.
+            // `.nullable()` is recorded on the column meta, not as its own kind, so the type and drizzle emitters
+            // must read the meta too.
             writeFileSync(
                 join(workdir, "lunora", "schema.ts"),
                 `import { defineSchema, defineTable, v } from "@lunora/server";
@@ -2772,9 +2743,7 @@ export default schema;
         it("marks only an EQUALITY filter on _id as primary-key-addressable", () => {
             expect.assertions(2);
 
-            // The regex used to be `[!=]==?`, which also matched `!==`. An
-            // inequality filter is "every row except this one" — not something
-            // `ctx.db.get(table, id)` can express — so flagging it inverted the query.
+            // An inequality filter ("every row except this one") is not something `ctx.db.get(table, id)` can express.
             writeFileSync(
                 join(workdir, "lunora", "reads.ts"),
                 `import { query, v } from "./_generated/server.js";
@@ -2966,12 +2935,7 @@ export const drain = internalMutation.mutation(async ({ ctx }) => {
         it("resolves a hoisted .output() validator to the same type as the inline form (#59)", () => {
             expect.assertions(2);
 
-            // A shared validator (`const vDocumentDoc = v.object({…})`) reused by
-            // several functions is the natural way to write a table's public
-            // shape once. It used to reach the parser as a bare `Identifier`, fall
-            // through to `{ kind: "any" }`, and render `unknown` — so the only way
-            // to get a real type was to inline a 20-field literal at every call
-            // site. Both forms must now render identically.
+            // A hoisted validator arrives as a bare `Identifier`; it must render the same type as the inline form.
             writeFileSync(
                 join(workdir, "lunora", "shared.ts"),
                 `import { query, v } from "./_generated/server.js";
@@ -3051,13 +3015,8 @@ export const one = query.input({}).output(v.object({ title: v.strng() })).query(
         it("renders a recovered v.from() type into the emitted api, end to end", () => {
             expect.assertions(2);
 
-            // A lesson about where to test, as much as a regression. The unit test
-            // in parse-validator-from.test.ts registers the resolver itself and
-            // stops at the IR, so it passed while the real pipeline produced
-            // `unknown` twice over: the resolver was registered AFTER discovery
-            // ran, and `SCALAR_TYPE_BY_KIND` short-circuited `from` before the
-            // switch arm that reads the recovered type. This asserts the thing
-            // users actually get.
+            // End to end on purpose: the resolver must be registered before discovery and `from` must reach the switch arm
+            // that reads the recovered type, which a test stopping at the IR cannot see.
             writeFileSync(
                 join(workdir, "lunora", "profile.ts"),
                 `import { query, v } from "./_generated/server.js";
@@ -3081,13 +3040,8 @@ export const byEmail = query.input({ email: v.from(emailSchema) }).query(async (
         it("rebases a relative import() qualifier that lands in an ARGUMENT type (#60)", () => {
             expect.assertions(4);
 
-            // The #47 family, one position over. A recovered `v.from()` type that
-            // names a type from the handler's own `./lib/…` renders as
-            // `import("./lib/tools").Tool` — correct from `lunora/agent.ts`, but
-            // one directory too deep once inlined into `lunora/_generated/*.ts`,
-            // where it means `lunora/_generated/lib/tools`. Only the RETURN type
-            // was rebased, so this was a TS2307 in a generated file while
-            // `lunora codegen` exited 0.
+            // A recovered `v.from()` type naming `./lib/…` is relative to the handler's file, so it must be rebased for
+            // `_generated/`, one directory deeper (TS2307 otherwise).
             mkdirSync(join(workdir, "lunora", "lib"), { recursive: true });
             writeFileSync(
                 join(workdir, "lunora", "lib", "tools.ts"),
@@ -3126,17 +3080,8 @@ export const run = query.input({ tool: v.from(toolSchema) }).query(async () => 1
         it("qualifies a type IMPORTED into the handler's module instead of leaking a bare name", () => {
             expect.assertions(4);
 
-            // The other half of the same leak. When the handler DOES import the
-            // type, the checker prints it bare (`Tool`) — correct in the source
-            // file, an undeclared identifier (TS2304) once inlined into
-            // `_generated/*`, which imports nothing from the user's modules. The
-            // reachability guard only covered types declared in the handler's OWN
-            // file, so a shared `./lib/types` interface — the ordinary way to
-            // write one — leaked straight through.
-            //
-            // The handler's own `import` names the module, so the alias survives
-            // as an `import("…")` qualifier rebased out of `_generated/`, rather
-            // than being flattened to its members.
+            // A type the handler imports prints bare (`Tool`), which `_generated/*` does not declare (TS2304). The handler's
+            // own `import` names the module, so the alias survives as a rebased `import("…")` qualifier.
             mkdirSync(join(workdir, "lunora", "lib"), { recursive: true });
             writeFileSync(
                 join(workdir, "lunora", "lib", "shapes.ts"),
@@ -3574,9 +3519,7 @@ export const probeListed = query.input({}).query(async () => "x");
         it("registers a procedure exported by a separate export statement under its exported name", () => {
             expect.assertions(4);
 
-            // `export { a as b }` exports `b` and nothing called `a`. Discovery
-            // used to read only the `export` keyword, so the procedure was
-            // missing from `api.ts` and the dispatch table: not callable at all.
+            // `export { a as b }` exports `b` and nothing called `a`, so reading only the `export` keyword is not enough.
             writeFileSync(
                 join(workdir, "lunora", "settings.ts"),
                 `import { query } from "@lunora/server";
@@ -3598,9 +3541,7 @@ export { listSettings as listUserSettings };
         it("dispatches a renamed mutator export by the name the module exports", () => {
             expect.assertions(3);
 
-            // Mutator discovery registered `export { createPost as makePost }` as
-            // `createPost`, so the dispatch table read `mutators.createPost` — a
-            // name the module does not export — and wired `undefined`.
+            // The dispatch table must use the exported name `makePost`; `mutators.createPost` would wire `undefined`.
             writeFileSync(
                 join(workdir, "lunora", "mutators.ts"),
                 `import { defineMutator } from "@lunora/server";
@@ -3621,9 +3562,6 @@ export { createPost as makePost };
         it("lints a procedure exported by a separate specifier exactly like an `export const`", () => {
             expect.hasAssertions();
 
-            // Item 3 made `export { removeIt as deletePost }` callable, so every
-            // per-procedure lint must see it too: a newly callable endpoint must not
-            // get weaker coverage than the keyword-exported twin below.
             const body = `mutation.input({ id: v.any(), note: v.string() }).mutation(async ({ ctx, args }) => {
     const row = await ctx.db.get("posts", args.id);
     await ctx.db.insert("posts", { userId: args.id, title: String(Math.random()) });
@@ -3692,8 +3630,6 @@ export { createPost as makePost };
         it("flags a factory-made procedure behind a separate export statement as an indirect initializer", () => {
             expect.assertions(3);
 
-            // The specifier is registered now, so what still drops this one is
-            // the factory — and that is what the finding has to say.
             writeFileSync(join(workdir, "lunora", "builders.d.ts"), PROBE_BUILDERS);
             writeFileSync(
                 join(workdir, "lunora", "settings.ts"),
@@ -3737,15 +3673,7 @@ export default schema;
 `,
             );
 
-            let thrown: unknown;
-
-            try {
-                runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] });
-            } catch (error: unknown) {
-                thrown = error;
-            }
-
-            const message = thrown instanceof Error ? thrown.message : String(thrown);
+            const { message } = captureThrown(() => runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] }));
 
             expect(message).toContain("codegen reads the field map syntactically");
             expect(message).toContain("Inline the fields into the defineTable(...) call");
@@ -3754,12 +3682,7 @@ export default schema;
         it("emits a hyphenated index name rather than refusing it", () => {
             expect.assertions(2);
 
-            // `emitDataModel` quotes non-identifier index names into its union and
-            // its comment calls them legitimate; `.searchIndex("search-body")`
-            // ships today. The drizzle renderer nonetheless asserted the name was
-            // an identifier, so `.index("by-author")` died with an INTERNAL error
-            // naming no file and no line — while the sibling index kinds accepted
-            // the identical spelling.
+            // Non-identifier index names are legitimate (`emitDataModel` quotes them), so the drizzle renderer must accept them too.
             writeFileSync(
                 join(workdir, "lunora", "schema.ts"),
                 `import { defineSchema, defineTable, v } from "@lunora/server";
@@ -3798,11 +3721,7 @@ export default schema;
         it("names the constraint and the workaround for a nested index path", () => {
             expect.assertions(4);
 
-            // `.index("by_state", ["state.kind"])` is a common
-            // Convex idiom (discriminated-union column with an indexed `kind`).
-            // It used to surface from the drizzle renderer as `drizzle index field
-            // is not a valid JS identifier: "state.kind"`, which names neither the
-            // real constraint nor what to do instead.
+            // `.index("by_state", ["state.kind"])` is a common Convex idiom; the error must name the constraint and the workaround.
             writeFileSync(
                 join(workdir, "lunora", "schema.ts"),
                 `import { defineSchema, defineTable, v } from "@lunora/server";
@@ -3817,15 +3736,7 @@ export default schema;
 `,
             );
 
-            let thrown: unknown;
-
-            try {
-                runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] });
-            } catch (error: unknown) {
-                thrown = error;
-            }
-
-            const message = thrown instanceof Error ? thrown.message : String(thrown);
+            const { message, thrown } = captureThrown(() => runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] }));
 
             expect(thrown).toMatchObject({ code: "INDEX_FIELD_NESTED_PATH" });
             expect(message).toContain('index "by_state" indexes the nested path "state.kind"');
@@ -3838,24 +3749,13 @@ export default schema;
         it("fails before emit when a schema feature's package is not declared", () => {
             expect.assertions(4);
 
-            // Adding one `.global()` table to a project without
-            // @lunora/d1 left codegen succeeding and `tsc` failing with
-            // `Cannot find module '@lunora/d1'` inside generated code — far from
-            // the `.global()` that caused it. The fixture `users` table is
-            // already `.global()`, so a manifest is all this needs.
+            // A `.global()` table without `@lunora/d1` must fail in codegen, not as `Cannot find module` inside generated code.
+            // The fixture `users` table is already `.global()`, so a manifest is all this needs.
             const manifest = join(workdir, "package.json");
 
             writeFileSync(manifest, JSON.stringify({ dependencies: { "@lunora/server": "*" }, name: "app", version: "0.0.0" }));
 
-            let thrown: unknown;
-
-            try {
-                runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] });
-            } catch (error: unknown) {
-                thrown = error;
-            }
-
-            const message = thrown instanceof Error ? thrown.message : String(thrown);
+            const { message } = captureThrown(() => runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] }));
 
             expect(message).toContain("@lunora/d1");
             // No hardcoded `pnpm add` — codegen has no package-manager
@@ -3888,13 +3788,8 @@ export default schema;
         it("writes nothing when discovery fails, instead of emitting an empty api", () => {
             expect.assertions(5);
 
-            // The costliest defect the first large port hit.
-            // A failing codegen that still wrote `api.ts` as an empty shell turned
-            // one invalid cron into ~600 "Property does not exist on
-            // InternalApiTypes" errors spread across every module — each pointing
-            // at a caller, none at the cron. Every write happens in one block
-            // after all discovery, so a discovery throw must leave the tree alone;
-            // this locks that ordering in.
+            // Every write happens in one block after all discovery, so a discovery throw must leave the tree alone: an
+            // empty `api.ts` turns one invalid cron into hundreds of type errors pointing at callers.
             const badCron = `import { cronJobs } from "@lunora/scheduler";
 
 import { internal } from "./_generated/internal.js";
@@ -4266,11 +4161,8 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
         it("overrides runShardExport and runShardImport so the base stubs never answer", () => {
             expect.assertions(4);
 
-            // The base `ShardDO` returns `[]` / `{inserted:{}}` for these two.
-            // Both are success-shaped — indistinguishable from a correct export
-            // of an empty shard — so without the override `lunora backup` on a
-            // sharded schema succeeded and backed up nothing, and an import
-            // reported success and dropped every row.
+            // Without the override the base `ShardDO` returns `[]` / `{inserted:{}}`, success-shaped, so a backup of a
+            // sharded schema would hold nothing and an import would drop every row.
             const output = emitShard({ schema: { tables: [], vectorIndexes: [] } });
 
             expect(output).toContain("protected override async runShardExport(");
@@ -4499,36 +4391,11 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             expect([...columns.keys()].slice(0, 2)).toStrictEqual(["_id", "_creationTime"]);
             expect(columns.get("_id")).toHaveProperty("pk", true);
             expect(columns.get("_creationTime")).toHaveProperty("type", "number");
-            expect(columns.has("title")).toBe(true);
-        });
-
-        it("emits a scalar column with its IR kind as type", () => {
-            expect.assertions(2);
-
-            const schema: SchemaIR = {
-                tables: [
-                    {
-                        indexes: [],
-                        name: "posts",
-                        rankIndexes: [],
-                        relations: [],
-                        searchIndexes: [],
-                        shape: { title: { kind: "string" } },
-                        shardMode: "root",
-                        vectorIndexes: [],
-                    },
-                ],
-                vectorIndexes: [],
-            };
-
-            const columns = columnsOf(emitShard({ schema }), "posts");
-
-            expect(columns.has("title")).toBe(true);
             expect(columns.get("title")).toHaveProperty("type", "string");
         });
 
         it("unwraps v.optional(...) to the inner kind and marks optional: true", () => {
-            expect.assertions(3);
+            expect.assertions(2);
 
             const schema: SchemaIR = {
                 tables: [
@@ -4548,7 +4415,6 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
 
             const columns = columnsOf(emitShard({ schema }), "profiles");
 
-            expect(columns.has("bio")).toBe(true);
             expect(columns.get("bio")).toHaveProperty("optional", true);
             expect(columns.get("bio")).toHaveProperty("type", "string");
         });

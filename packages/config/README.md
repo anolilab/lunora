@@ -67,7 +67,7 @@ if (!report.valid) {
 for (const warning of report.warnings) console.warn(warning);
 ```
 
-If you already hold a parsed config object, `validateWranglerConfig` (aliased as `validateWrangler`) is the pure, I/O-free form. Pass the discovered `SchemaInfo` so it knows which bindings the schema demands:
+If you already hold a parsed config object, `validateWranglerConfig` is the pure, I/O-free form. Pass the discovered `SchemaInfo` so it knows which bindings the schema demands:
 
 ```ts
 import { validateWranglerConfig } from "@lunora/config/cloudflare";

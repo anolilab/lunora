@@ -11,8 +11,6 @@ import { validatePassword } from "./password-policy";
 // only to catch obvious typos before a round-trip.
 const EMAIL_RE = /^[^\s@]+@[^\s@][^\s.@]*\.[^\s@]+$/;
 
-const MIN_PASSWORD_LENGTH = 8;
-
 const required = (value: string, message: string): string | undefined => (value.trim() === "" ? message : undefined);
 
 const email = (value: string, localization: Localization): string | undefined => {
@@ -32,4 +30,4 @@ const email = (value: string, localization: Localization): string | undefined =>
  */
 const password = (value: string, localization: Localization, policy?: PasswordPolicy): string | undefined => validatePassword(value, localization, policy);
 
-export { email, MIN_PASSWORD_LENGTH, password, required };
+export { email, password, required };

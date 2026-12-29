@@ -130,24 +130,32 @@ const Harness = ({ onReady, options }: HarnessProps): ReactElement => {
     );
 };
 
+/** Mount the harness; `latest()` reads the latest committed hook result. */
+const renderChat = (client: LunoraClient, options = buildOptions(), queryClient?: QueryClient): { latest: () => UseAgentChatResult | undefined } => {
+    let latest: UseAgentChatResult | undefined;
+
+    render(
+        <LunoraProvider client={client} queryClient={queryClient}>
+            <Harness
+                // eslint-disable-next-line react-perf/jsx-no-new-function-as-prop -- test harness callback; a stable ref adds no value in a one-shot render.
+                onReady={(result) => {
+                    latest = result;
+                }}
+                options={options}
+            />
+        </LunoraProvider>,
+    );
+
+    return { latest: () => latest };
+};
+
 describe("useAgentChat", () => {
     it("surfaces durable history, live status, and streamed deltas", async () => {
         expect.hasAssertions();
 
         const { client, emit, openStream } = buildClient();
-        let latest: UseAgentChatResult | undefined;
 
-        render(
-            <LunoraProvider client={client}>
-                <Harness
-                    // eslint-disable-next-line react-perf/jsx-no-new-function-as-prop -- test harness callback; a stable ref adds no value in a one-shot render.
-                    onReady={(result) => {
-                        latest = result;
-                    }}
-                    options={buildOptions()}
-                />
-            </LunoraProvider>,
-        );
+        renderChat(client);
 
         // Live thread status flows through from the agentThread subscription.
         await act(async () => {
@@ -189,29 +197,17 @@ describe("useAgentChat", () => {
         });
 
         expect(screen.getByTestId("streaming").textContent).toBe("");
-        expect(latest).toBeDefined();
     });
 
     it("appends an optimistic user turn on send, then reconciles it against durable history", async () => {
         expect.hasAssertions();
 
         const { client, emit, mutation } = buildClient();
-        let latest: UseAgentChatResult | undefined;
 
-        render(
-            <LunoraProvider client={client}>
-                <Harness
-                    // eslint-disable-next-line react-perf/jsx-no-new-function-as-prop -- test harness callback; a stable ref adds no value in a one-shot render.
-                    onReady={(result) => {
-                        latest = result;
-                    }}
-                    options={buildOptions()}
-                />
-            </LunoraProvider>,
-        );
+        const { latest } = renderChat(client);
 
         await act(async () => {
-            await latest?.send("hello there");
+            await latest()?.send("hello there");
         });
 
         // The send mutation fires with the thread key + input merged in.
@@ -236,23 +232,12 @@ describe("useAgentChat", () => {
         expect.hasAssertions();
 
         const { client, emit } = buildClient();
-        let latest: UseAgentChatResult | undefined;
 
-        render(
-            <LunoraProvider client={client}>
-                <Harness
-                    // eslint-disable-next-line react-perf/jsx-no-new-function-as-prop -- test harness callback; a stable ref adds no value in a one-shot render.
-                    onReady={(result) => {
-                        latest = result;
-                    }}
-                    options={buildOptions()}
-                />
-            </LunoraProvider>,
-        );
+        const { latest } = renderChat(client);
 
         // First send of "hi": acked by the server, durable history now has one "hi".
         await act(async () => {
-            await latest?.send("hi");
+            await latest()?.send("hi");
         });
 
         await act(async () => {
@@ -267,7 +252,7 @@ describe("useAgentChat", () => {
         // "hi" that predates this send — the optimistic echo should render until
         // ITS OWN durable row arrives.
         await act(async () => {
-            await latest?.send("hi");
+            await latest()?.send("hi");
         });
 
         const afterSecondSend = JSON.parse(screen.getByTestId("messages").textContent ?? "[]") as Record<string, unknown>[];
@@ -297,7 +282,6 @@ describe("useAgentChat", () => {
         expect.hasAssertions();
 
         const { client, emit } = buildClient();
-        let latest: UseAgentChatResult | undefined;
 
         // A bounded window (limit 50) saturated by 25 completed turns — a user row
         // and an assistant row each, seqs 0..49, so 25 durable user rows.
@@ -310,17 +294,7 @@ describe("useAgentChat", () => {
             );
         }
 
-        render(
-            <LunoraProvider client={client}>
-                <Harness
-                    // eslint-disable-next-line react-perf/jsx-no-new-function-as-prop -- test harness callback; a stable ref adds no value in a one-shot render.
-                    onReady={(result) => {
-                        latest = result;
-                    }}
-                    options={buildOptions({ limit: 50 })}
-                />
-            </LunoraProvider>,
-        );
+        const { latest } = renderChat(client, buildOptions({ limit: 50 }));
 
         await act(async () => {
             emit(MESSAGES_REF, seededWindow);
@@ -328,7 +302,7 @@ describe("useAgentChat", () => {
 
         // Send a new turn — its optimistic row renders atop the saturated window.
         await act(async () => {
-            await latest?.send("new turn");
+            await latest()?.send("new turn");
         });
 
         const withOptimistic = JSON.parse(screen.getByTestId("messages").textContent ?? "[]") as Record<string, unknown>[];
@@ -414,26 +388,15 @@ describe("useAgentChat", () => {
         expect.hasAssertions();
 
         const { client, mutation } = buildClient();
-        let latest: UseAgentChatResult | undefined;
 
-        render(
-            <LunoraProvider client={client}>
-                <Harness
-                    // eslint-disable-next-line react-perf/jsx-no-new-function-as-prop -- test harness callback; a stable ref adds no value in a one-shot render.
-                    onReady={(result) => {
-                        latest = result;
-                    }}
-                    options={buildOptions()}
-                />
-            </LunoraProvider>,
-        );
+        const { latest } = renderChat(client);
 
         // The send fails (offline, server error, …). The optimistic row appears
         // synchronously, but must NOT linger as a ghost once the mutation rejects.
         mutation.mockRejectedValueOnce(new Error("send failed"));
 
         await act(async () => {
-            await expect(latest?.send("will fail")).rejects.toThrow("send failed");
+            await expect(latest()?.send("will fail")).rejects.toThrow("send failed");
         });
 
         const messages = JSON.parse(screen.getByTestId("messages").textContent ?? "[]") as Record<string, unknown>[];
@@ -445,26 +408,15 @@ describe("useAgentChat", () => {
         expect.hasAssertions();
 
         const { client, emit, mutation } = buildClient();
-        let latest: UseAgentChatResult | undefined;
 
-        render(
-            <LunoraProvider client={client}>
-                <Harness
-                    // eslint-disable-next-line react-perf/jsx-no-new-function-as-prop -- test harness callback; a stable ref adds no value in a one-shot render.
-                    onReady={(result) => {
-                        latest = result;
-                    }}
-                    options={buildOptions()}
-                />
-            </LunoraProvider>,
-        );
+        const { latest } = renderChat(client);
 
         await act(async () => {
             emit(THREAD_REF, { instanceId: "wf-1", status: "awaiting_input" });
         });
 
         await act(async () => {
-            await latest?.approve({ approvalSlot: "call-1", toolCallId: "call-1" });
+            await latest()?.approve({ approvalSlot: "call-1", toolCallId: "call-1" });
         });
 
         expect(mutation).toHaveBeenCalledWith(
@@ -474,7 +426,7 @@ describe("useAgentChat", () => {
         );
 
         await act(async () => {
-            await latest?.reject({ approvalSlot: "call-2", toolCallId: "call-2" }, "not allowed");
+            await latest()?.reject({ approvalSlot: "call-2", toolCallId: "call-2" }, "not allowed");
         });
 
         expect(mutation).toHaveBeenCalledWith(
@@ -489,13 +441,13 @@ describe("useAgentChat", () => {
             emit(MESSAGES_REF, PENDING_TWICE);
         });
 
-        const later = latest?.messages.find((message) => message.approvalSlot === "1:call-1");
+        const later = latest()?.messages.find((message) => message.approvalSlot === "1:call-1");
 
         await act(async () => {
-            await latest?.approve(later ?? {});
+            await latest()?.approve(later ?? {});
         });
 
-        await expect(latest?.approve({ toolCallId: "call-1" })).rejects.toThrow("approvalSlot");
+        await expect(latest()?.approve({ toolCallId: "call-1" })).rejects.toThrow("approvalSlot");
 
         expect(mutation.mock.calls.map(([, args]) => args as Record<string, unknown>).filter((args) => "decision" in args)).toStrictEqual([
             { approvalSlot: "call-1", decision: "approve", instanceId: "wf-1", threadKey: "t1", toolCallId: "call-1" },
@@ -508,26 +460,15 @@ describe("useAgentChat", () => {
         expect.hasAssertions();
 
         const { client, emit, mutation } = buildClient();
-        let latest: UseAgentChatResult | undefined;
 
-        render(
-            <LunoraProvider client={client}>
-                <Harness
-                    // eslint-disable-next-line react-perf/jsx-no-new-function-as-prop -- test harness callback; a stable ref adds no value in a one-shot render.
-                    onReady={(result) => {
-                        latest = result;
-                    }}
-                    options={buildOptions()}
-                />
-            </LunoraProvider>,
-        );
+        const { latest } = renderChat(client);
 
         await act(async () => {
             emit(THREAD_REF, { instanceId: "wf-1", status: "awaiting_input" });
         });
 
         await act(async () => {
-            await latest?.approveForThread({ approvalSlot: "call-1", toolCallId: "call-1" }, "ok for this thread");
+            await latest()?.approveForThread({ approvalSlot: "call-1", toolCallId: "call-1" }, "ok for this thread");
         });
 
         expect(mutation).toHaveBeenCalledWith(
@@ -541,21 +482,10 @@ describe("useAgentChat", () => {
         expect.hasAssertions();
 
         const { client, emit, mutation } = buildClient();
-        let latest: UseAgentChatResult | undefined;
 
-        render(
-            <LunoraProvider client={client}>
-                <Harness
-                    // eslint-disable-next-line react-perf/jsx-no-new-function-as-prop -- test harness callback; a stable ref adds no value in a one-shot render.
-                    onReady={(result) => {
-                        latest = result;
-                    }}
-                    options={buildOptions()}
-                />
-            </LunoraProvider>,
-        );
+        const { latest } = renderChat(client);
 
-        expect(latest?.approvalGrants).toStrictEqual([]);
+        expect(latest()?.approvalGrants).toStrictEqual([]);
 
         await act(async () => {
             emit(GRANTS_REF, [
@@ -564,13 +494,13 @@ describe("useAgentChat", () => {
             ]);
         });
 
-        expect(latest?.approvalGrants).toStrictEqual([
+        expect(latest()?.approvalGrants).toStrictEqual([
             { createdAt: 1, toolName: "sendEmail" },
             { createdAt: 2, toolName: "refund" },
         ]);
 
         await act(async () => {
-            await latest?.revokeGrant("sendEmail");
+            await latest()?.revokeGrant("sendEmail");
         });
 
         expect(mutation).toHaveBeenCalledWith(expect.objectContaining({ __lunoraRef: REVOKE_REF }), { threadKey: "t1", toolName: "sendEmail" }, undefined);
@@ -580,33 +510,22 @@ describe("useAgentChat", () => {
             emit(GRANTS_REF, [{ createdAt: 2, toolName: "refund" }]);
         });
 
-        expect(latest?.approvalGrants).toStrictEqual([{ createdAt: 2, toolName: "refund" }]);
+        expect(latest()?.approvalGrants).toStrictEqual([{ createdAt: 2, toolName: "refund" }]);
     });
 
     it("cancel terminates the in-flight run via the cancel mutation", async () => {
         expect.hasAssertions();
 
         const { client, emit, mutation } = buildClient();
-        let latest: UseAgentChatResult | undefined;
 
-        render(
-            <LunoraProvider client={client}>
-                <Harness
-                    // eslint-disable-next-line react-perf/jsx-no-new-function-as-prop -- test harness callback; a stable ref adds no value in a one-shot render.
-                    onReady={(result) => {
-                        latest = result;
-                    }}
-                    options={buildOptions()}
-                />
-            </LunoraProvider>,
-        );
+        const { latest } = renderChat(client);
 
         await act(async () => {
             emit(THREAD_REF, { instanceId: "wf-1", status: "running" });
         });
 
         await act(async () => {
-            await latest?.cancel();
+            await latest()?.cancel();
         });
 
         expect(mutation).toHaveBeenCalledWith(expect.objectContaining({ __lunoraRef: CANCEL_REF }), { instanceId: "wf-1", threadKey: "t1" }, undefined);
@@ -617,26 +536,15 @@ describe("useAgentChat", () => {
 
         const { client, emit, mutation } = buildClient();
         const queryClient = new QueryClient();
-        let latest: UseAgentChatResult | undefined;
 
-        render(
-            <LunoraProvider client={client} queryClient={queryClient}>
-                <Harness
-                    // eslint-disable-next-line react-perf/jsx-no-new-function-as-prop -- test harness callback; a stable ref adds no value in a one-shot render.
-                    onReady={(result) => {
-                        latest = result;
-                    }}
-                    options={buildOptions()}
-                />
-            </LunoraProvider>,
-        );
+        const { latest } = renderChat(client, buildOptions(), queryClient);
 
         await act(async () => {
             emit(THREAD_REF, { instanceId: "wf-1", status: "awaiting_input" });
         });
 
         await act(async () => {
-            await latest?.supplySecret("call-1", SECRET);
+            await latest()?.supplySecret("call-1", SECRET);
         });
 
         // The secret rides in the args only; the options are exactly the online-only flag.
@@ -664,19 +572,8 @@ describe("useAgentChat", () => {
 
         const { client, emit, mutation } = buildClient();
         const failure = new Error("connection is not live");
-        let latest: UseAgentChatResult | undefined;
 
-        render(
-            <LunoraProvider client={client}>
-                <Harness
-                    // eslint-disable-next-line react-perf/jsx-no-new-function-as-prop -- test harness callback; a stable ref adds no value in a one-shot render.
-                    onReady={(result) => {
-                        latest = result;
-                    }}
-                    options={buildOptions()}
-                />
-            </LunoraProvider>,
-        );
+        const { latest } = renderChat(client);
 
         await act(async () => {
             emit(THREAD_REF, { instanceId: "wf-1", status: "awaiting_input" });
@@ -688,7 +585,7 @@ describe("useAgentChat", () => {
 
         await act(async () => {
             try {
-                await latest?.supplySecret("call-1", SECRET);
+                await latest()?.supplySecret("call-1", SECRET);
             } catch (error) {
                 caught = error;
             }
@@ -696,7 +593,7 @@ describe("useAgentChat", () => {
 
         expect(caught).toBe(failure);
         expect((caught as Error).message).not.toContain(SECRET);
-        expect(latest?.error).toBeUndefined();
+        expect(latest()?.error).toBeUndefined();
         expect(document.body.textContent).not.toContain(SECRET);
     });
 
@@ -704,22 +601,11 @@ describe("useAgentChat", () => {
         expect.hasAssertions();
 
         const { client, mutation } = buildClient();
-        let latest: UseAgentChatResult | undefined;
 
-        render(
-            <LunoraProvider client={client}>
-                <Harness
-                    // eslint-disable-next-line react-perf/jsx-no-new-function-as-prop -- test harness callback; a stable ref adds no value in a one-shot render.
-                    onReady={(result) => {
-                        latest = result;
-                    }}
-                    options={buildOptions()}
-                />
-            </LunoraProvider>,
-        );
+        const { latest } = renderChat(client);
 
         await act(async () => {
-            await latest?.declineSecret("call-1");
+            await latest()?.declineSecret("call-1");
         });
 
         expect(mutation).toHaveBeenCalledWith(expect.objectContaining({ __lunoraRef: DECLINE_REF }), { threadKey: "t1", toolCallId: "call-1" }, undefined);
@@ -729,20 +615,9 @@ describe("useAgentChat", () => {
         expect.hasAssertions();
 
         const { client } = buildClient();
-        let latest: UseAgentChatResult | undefined;
 
-        render(
-            <LunoraProvider client={client}>
-                <Harness
-                    // eslint-disable-next-line react-perf/jsx-no-new-function-as-prop -- test harness callback; a stable ref adds no value in a one-shot render.
-                    onReady={(result) => {
-                        latest = result;
-                    }}
-                    options={buildOptions()}
-                />
-            </LunoraProvider>,
-        );
+        const { latest } = renderChat(client);
 
-        await expect(latest?.approve({ approvalSlot: "call-1", toolCallId: "call-1" })).rejects.toThrow("no in-flight run");
+        await expect(latest()?.approve({ approvalSlot: "call-1", toolCallId: "call-1" })).rejects.toThrow("no in-flight run");
     });
 });

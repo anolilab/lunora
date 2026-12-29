@@ -4,13 +4,12 @@
  * app's imports. Shared with the wrangler validator's exported-class check.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 import { parse as lexModule } from "es-module-lexer";
 
 import { readWranglerJsonc, WRANGLER_FILES } from "./cloudflare/wrangler-path";
 import { escapeRegExp } from "./dev-variables-format";
-import join from "./path";
 
 /** Where `@lunora/codegen` writes, relative to the schema directory. */
 const GENERATED_DIRECTORY = "_generated";
@@ -156,10 +155,8 @@ interface WorkerEntry {
  * unprovisioned, which is honest: binding it would name a class the bundle does
  * not export and `wrangler deploy` would reject it.
  *
- * `SchedulerDO` used to be in that sentence. It now reaches the entry through
- * the generated `scheduler` module ({@link GENERATED_CLASS_MODULES}) whenever the
- * app has a scheduler, so `inferLunoraBindings` adds it to this list on that
- * condition — see the call site.
+ * `SchedulerDO` reaches the entry through the generated `scheduler` module
+ * ({@link GENERATED_CLASS_MODULES}), and `inferLunoraBindings` adds it only then.
  */
 const COMPOSED_ENTRY_DURABLE_OBJECTS: DurableObjectClass[] = ["ShardDO"];
 
@@ -368,11 +365,7 @@ const isTypeOnlyExportRegexFallback = (code: string, className: string): boolean
  *
  * Type-only-ness is decided by the same two detectors the generated classes use
  * ({@link lexValueExportNames} per lexer entry, the regex fallback defined just above
- * when the file will not parse). The core classes used to get a weaker,
- * unanchored whole-file `\btype\s+ShardDO\b` instead, which an ordinary
- * `import { type ShardDO, createShardDO }` satisfied — so reconcile refused the
- * SHARD binding and `wrangler-validator` then failed the deploy telling the user
- * their dev server auto-reconciles this on startup.
+ * when the file will not parse).
  */
 const detectExportedDurableObjects = (entryPath: string): DurableObjectSpec[] => {
     const code = readFileSync(entryPath, "utf8");
@@ -413,12 +406,9 @@ interface ClassExportable {
  * star re-export forwards, so the path itself is the signal that every class
  * from that module is exported.
  *
- * One generic replaces what were three near-identical copies
- * (`detectContainerExports`/`detectWorkflowExports`/`detectAgentExports`,
- * differing only in the star-reexport module name and the IR type) — exports
- * are the only safe provisioning signal for all three kinds, since wrangler
- * validates `class_name` against the worker's exports at deploy. Mirrors the
- * same lexer-then-regex-fallback shape as `detectExportedDurableObjects`.
+ * Exports are the only safe provisioning signal, since wrangler validates
+ * `class_name` against the worker's exports at deploy. Same lexer-then-regex
+ * fallback shape as `detectExportedDurableObjects`.
  */
 const detectClassExports = <Definition extends ClassExportable>(
     entry: WorkerEntry,
@@ -480,26 +470,9 @@ const detectClassExports = <Definition extends ClassExportable>(
 };
 
 export type { DurableObjectClass, DurableObjectSpec, GeneratedClassModule, WorkerEntry };
-// `COMPOSED_WORKER_ENTRY`, `WORKER_ENTRY_FALLBACKS` and `LUNORA_WORKER_VIRTUAL_ID`
-// are shared with the wrangler validator's exported-class check, which answers
-// the same question ("which classes does the entry export as runtime values?")
-// against the same file. The validator keeps its own path resolver because it
-// resolves `main` from the `--env` view relative to the config file, which this
-// one (deliberately projectRoot-relative, and reading the top level) does not.
-//
-// It also keeps its own READER: this side lexes with `es-module-lexer` (it is
-// already lexing the same file's IMPORTS for capability inference), the
-// validator parses with ts-morph. That is a real duplication and the two can
-// disagree — this one PROVISIONS a binding, the other now BLOCKS a deploy on
-// one — so they are worth collapsing onto the ts-morph reader. Not done here:
-// this side feeds `reconcile`, and changing what it provisions is a separate
-// change from fixing what the validator reports.
-// `resolveWorkerEntry` returns a {@link WorkerEntry}, not a path: the class-A
-// composed entry (`main: "virtual:lunora/worker"`) has no file, and reading that
-// as "no worker entry" is what left every container/workflow/agent unprovisioned.
-// The composed-entry class list is shared for the same reason: the validator
-// decides that entry's exports from it, so "what class-A composition provisions"
-// and "what class-A composition is allowed to bind" cannot drift.
+// The wrangler validator answers the same question (which classes the entry exports) with its own
+// path resolver (`--env` view, relative to the config file) and its own ts-morph reader, while this
+// side lexes with `es-module-lexer`. They can disagree: this one provisions, that one blocks a deploy.
 
 export {
     collapseMergedDurableObjects,

@@ -815,7 +815,7 @@ describe("lunora dev --tunnel", () => {
 
     describe(signalChild, () => {
         it("force-kills the whole tree with taskkill on Windows, and signals directly elsewhere", () => {
-            expect.assertions(3);
+            expect.assertions(2);
 
             const sent: NodeJS.Signals[] = [];
             const taskkill: ReadonlyArray<string>[] = [];
@@ -838,7 +838,6 @@ describe("lunora dev --tunnel", () => {
             expect(taskkill).toStrictEqual([["taskkill", "/pid", "4321", "/T", "/F"]]);
             // SIGTERM on Windows, and SIGKILL elsewhere, go to the child itself.
             expect(sent).toStrictEqual(["SIGTERM", "SIGKILL"]);
-            expect(taskkill).toHaveLength(1);
         });
     });
 

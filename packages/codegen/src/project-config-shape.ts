@@ -20,6 +20,7 @@ import type { SecurityHeadersOptions } from "../../../shared/security-headers";
 import { HSTS_KEYS, SECURITY_HEADER_KEYS } from "../../../shared/security-headers";
 import { closestMatch } from "../../../shared/suggest";
 import { staticPropertyName } from "./discover/property-name";
+import unwrapExpression from "./discover/unwrap-expression";
 import { staticBooleanOf } from "./static-literal";
 
 /** What a literal value can be, as far as a parse can tell. */
@@ -82,17 +83,6 @@ const SECURITY_HEADERS: FieldShape = {
     keys: Object.fromEntries(SECURITY_HEADER_KEYS.toSorted(compareCodeUnits).map((key) => [key, SECURITY_HEADER_SHAPES[key]])),
 };
 
-/** `value` with any `satisfies`, `as` or parenthesised wrapper peeled off. */
-const unwrapLiteral = (value: TsNode | undefined): TsNode | undefined => {
-    let inner = value;
-
-    while (inner !== undefined && (TsNode.isSatisfiesExpression(inner) || TsNode.isAsExpression(inner) || TsNode.isParenthesizedExpression(inner))) {
-        inner = inner.getExpression();
-    }
-
-    return inner;
-};
-
 /** Whether anything in the file assigns to `name` again: `name = …`, `name += …`, `name++` and the like. */
 const isReassigned = (sourceFile: SourceFile, name: string): boolean =>
     sourceFile.getDescendants().some((node) => {
@@ -129,9 +119,9 @@ const unchangedInitializer = (sourceFile: SourceFile, name: string): TsNode | un
 
 /** `node` unwrapped, and followed when it names a variable in the same file whose value never changes. A method is its own value. */
 const resolveValue = (node: TsNode | undefined, sourceFile: SourceFile): TsNode | undefined => {
-    const value = unwrapLiteral(node);
+    const value = unwrapExpression(node);
 
-    return value !== undefined && TsNode.isIdentifier(value) ? unwrapLiteral(unchangedInitializer(sourceFile, value.getText())) : value;
+    return value !== undefined && TsNode.isIdentifier(value) ? unwrapExpression(unchangedInitializer(sourceFile, value.getText())) : value;
 };
 
 /** The literal kind of a resolved value; `undefined` when a parse cannot tell. */
@@ -326,4 +316,4 @@ const memberProblems = (member: TsNode, field: FieldShape, label: string, source
 };
 
 export type { FieldShape };
-export { BOOLEAN, FUNCTION, objectOf, objectProblems, SECURITY_HEADERS, STRING, STRING_ARRAY, unchangedInitializer, unwrapLiteral };
+export { BOOLEAN, FUNCTION, objectOf, objectProblems, SECURITY_HEADERS, STRING, STRING_ARRAY, unchangedInitializer };

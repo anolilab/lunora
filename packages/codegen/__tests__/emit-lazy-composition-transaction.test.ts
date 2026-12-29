@@ -8,6 +8,27 @@ import { describe, expect, it } from "vitest";
 
 import { deferred, makeGeneratedShard, transactionalHost } from "./_helpers/generated-composition";
 
+/** Shard config whose scheduler and storage record what they were asked to do. */
+const recordingFakes = (scheduled: string[], deleted: string[]): Record<string, unknown> => {
+    return {
+        scheduler: () => {
+            return {
+                runAfter: async (_when: number, target: string) => {
+                    scheduled.push(target);
+                    return target;
+                },
+            };
+        },
+        storage: () => {
+            return {
+                delete: async (object: string) => {
+                    deleted.push(object);
+                },
+            };
+        },
+    };
+};
+
 describe("generated composed mutation transaction ownership", () => {
     it.each([
         { lazyFunctions: true, siblings: false },
@@ -83,23 +104,7 @@ export const block = { args: {}, kind: "mutation", handler: async (ctx) => {
             }
         });
         try {
-            const Shard = await makeGeneratedShard(root, lazyFunctions, {
-                scheduler: () => {
-                    return {
-                        runAfter: async (_when: number, target: string) => {
-                            scheduled.push(target);
-                            return target;
-                        },
-                    };
-                },
-                storage: () => {
-                    return {
-                        delete: async (object: string) => {
-                            deleted.push(object);
-                        },
-                    };
-                },
-            });
+            const Shard = await makeGeneratedShard(root, lazyFunctions, recordingFakes(scheduled, deleted));
             const shard = new Shard(host.state, {});
             const request = (functionPath: string, userId: string): Request =>
                 new Request("https://shard.internal/rpc", {
@@ -177,28 +182,7 @@ export const write = { args: {}, kind: "mutation", handler: async (ctx) => {
         );
         writeFileSync(join(root, "lunora", "blocker.ts"), 'export const block = { args: {}, kind: "mutation", handler: () => null };');
         try {
-            const Shard = await makeGeneratedShard(
-                root,
-                lazyFunctions,
-                {
-                    scheduler: () => {
-                        return {
-                            runAfter: async (_when: number, target: string) => {
-                                scheduled.push(target);
-                                return target;
-                            },
-                        };
-                    },
-                    storage: () => {
-                        return {
-                            delete: async (object: string) => {
-                                deleted.push(object);
-                            },
-                        };
-                    },
-                },
-                "mutation",
-            );
+            const Shard = await makeGeneratedShard(root, lazyFunctions, recordingFakes(scheduled, deleted), "mutation");
             const host = transactionalHost(database);
             const shard = new Shard(host.state, {});
             const outcome = shard.handleRpc("action:run", {}).catch((error: unknown) => error);

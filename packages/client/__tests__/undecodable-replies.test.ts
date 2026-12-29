@@ -1,81 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
-import type { FunctionReference } from "../src/types";
+import type { HarnessSocket } from "./lib/harness";
+import { createSocketHarness, fnRef } from "./lib/harness";
 
 /**
  * Replies the client cannot read a value out of, although the request itself
  * succeeded: a committed write whose `result` does not decode, a 2xx body that
  * is not an object, and a poke carrying a row the codec refuses.
- *
- * Each used to escape as a raw codec or `TypeError` exception — out of a batch
- * replay (losing every later slot for the session), into an endless retry of a
- * write that had already committed, or out of the socket's message handler
- * after half a poke was buffered, with the checkpoint then advanced past rows
- * the view never held.
  */
 
 const UNDECODABLE = ["$lunora.wire$", "bigint", "not-a-number"];
 
-interface MockSocket {
-    open: () => void;
-    receive: (payload: unknown) => void;
-    sent: string[];
-    triggerClose: () => void;
-}
+let harness: ReturnType<typeof createSocketHarness>;
 
-const sockets: MockSocket[] = [];
-
-const createMockWebSocket = (): typeof WebSocket => {
-    class WS {
-        public readyState = 0;
-
-        public sent: string[] = [];
-
-        private readonly listeners = new Map<string, ((event?: unknown) => void)[]>();
-
-        public constructor() {
-            sockets.push(this);
-        }
-
-        public addEventListener(type: string, listener: (event?: unknown) => void): void {
-            this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
-        }
-
-        public open(): void {
-            this.readyState = 1;
-            this.dispatch("open");
-        }
-
-        public receive(payload: unknown): void {
-            this.dispatch("message", { data: JSON.stringify(payload) });
-        }
-
-        public triggerClose(): void {
-            this.readyState = 3;
-            this.dispatch("close");
-        }
-
-        public send(data: string): void {
-            this.sent.push(data);
-        }
-
-        public close(): void {
-            this.triggerClose();
-        }
-
-        private dispatch(type: string, event?: unknown): void {
-            for (const listener of this.listeners.get(type) ?? []) {
-                listener(event);
-            }
-        }
-    }
-
-    return WS as unknown as typeof WebSocket;
-};
-
-const latestSocket = (): MockSocket => {
-    const last = sockets.at(-1);
+const latestSocket = (): HarnessSocket => {
+    const last = harness.sockets.at(-1);
 
     if (!last) {
         throw new Error("no socket has been created yet");
@@ -84,17 +24,13 @@ const latestSocket = (): MockSocket => {
     return last;
 };
 
-const fnRef = (reference: string): FunctionReference => {
-    return { __lunoraRef: reference };
-};
-
 const offlineClient = (fetchImpl: typeof fetch): LunoraClient =>
     new LunoraClient({
         fetch: fetchImpl,
         heartbeatIntervalMs: 0,
         reconnect: { initialDelayMs: 10, jitter: false, maxDelayMs: 10 },
         url: "https://app.example",
-        WebSocket: createMockWebSocket(),
+        WebSocket: harness.WebSocket,
     });
 
 /** Connect once (so writes queue rather than throw), then drop offline. */
@@ -122,7 +58,7 @@ const outcomeOf = (promise: Promise<unknown>): { value?: unknown } => {
 
 describe("replies the client cannot decode", () => {
     beforeEach(() => {
-        sockets.length = 0;
+        harness = createSocketHarness({ emitCloseOnClose: true });
     });
 
     afterEach(() => {
@@ -240,7 +176,7 @@ describe("replies the client cannot decode", () => {
             heartbeatIntervalMs: 0,
             reconnect: { initialDelayMs: 10, jitter: false, maxDelayMs: 10 },
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket: harness.WebSocket,
         });
         const seen: Record<string, unknown>[][] = [];
         const errors: (string | undefined)[] = [];
@@ -299,7 +235,7 @@ describe("replies the client cannot decode", () => {
         const client = new LunoraClient({
             fetch: async () => Response.json({ commitCursor: 7, result: UNDECODABLE }),
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket: harness.WebSocket,
         });
         const received: unknown[] = [];
 

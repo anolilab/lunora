@@ -38,5 +38,3 @@ const namedGlobalDatabases = (tables: ReadonlyArray<TableIR>): string[] =>
     ].toSorted(compareCodeUnits);
 
 export { globalDatabaseOf, isD1GlobalTable, isHyperdriveGlobalTable, namedGlobalDatabases };
-
-export { DEFAULT_GLOBAL_DATABASE } from "../../../shared/global-database";

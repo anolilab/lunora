@@ -1,11 +1,4 @@
-/**
- * Display helpers the cards need but that aren't presentation.
- *
- * These lived inline in all five ports, which meant five copies that had already
- * drifted into three different signatures — and a hard-coded English fallback
- * for the session label sitting next to a localized one for passkeys. Keeping
- * them here makes the fallbacks translatable like everything else.
- */
+/** Display helpers the cards need that aren't presentation. */
 import type { Localization } from "./localization";
 import type { AuthPasskey, AuthSession } from "./types";
 
@@ -57,7 +50,6 @@ const PROVIDER_LABELS: Readonly<Record<string, string>> = {
     gitlab: "GitLab",
     huggingface: "Hugging Face",
     linkedin: "LinkedIn",
-    microsoft: "Microsoft",
     "microsoft-entra-id": "Microsoft Entra ID",
     paypal: "PayPal",
     tiktok: "TikTok",

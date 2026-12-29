@@ -169,6 +169,16 @@ const LOGICAL_OPERATORS: ReadonlySet<SyntaxKind> = new Set<SyntaxKind>([
 const inOptionalChain = (node: TsNode): boolean => ts.isOptionalChain(node.compilerNode);
 
 /**
+ * `true` when `child`, sitting directly in `parent`, is a loop's body or its
+ * update clause: code that runs once per iteration, and may run zero times.
+ * {@link conditionalPosition} also calls these positions conditional. A caller
+ * that cares whether the only guard is a loop can tell the two apart with this.
+ */
+const loopPosition = (child: TsNode, parent: TsNode): boolean =>
+    ((Node.isWhileStatement(parent) || Node.isForInStatement(parent) || Node.isForOfStatement(parent)) && isSameNode(child, parent.getStatement())) ||
+    (Node.isForStatement(parent) && (isSameNode(child, parent.getStatement()) || isSameNode(parent.getIncrementor(), child)));
+
+/**
  * `true` when `child`, sitting directly in `parent`, does not run on every pass
  * of the code around it. Exact rather than kind-based, so a guard is only
  * claimed where one is: an `if`'s condition, a `while`'s test, a `for`'s head,
@@ -180,12 +190,8 @@ const conditionalPosition = (child: TsNode, parent: TsNode): boolean => {
         return !isSameNode(child, parent.getExpression());
     }
 
-    if (Node.isWhileStatement(parent) || Node.isForInStatement(parent) || Node.isForOfStatement(parent)) {
-        return isSameNode(child, parent.getStatement());
-    }
-
-    if (Node.isForStatement(parent)) {
-        return isSameNode(child, parent.getStatement()) || isSameNode(parent.getIncrementor(), child);
+    if (loopPosition(child, parent)) {
+        return true;
     }
 
     if (Node.isCaseClause(parent) || Node.isDefaultClause(parent) || Node.isCatchClause(parent)) {
@@ -244,16 +250,6 @@ const isRevocableSchedule = (site: TsNode): boolean => {
             .some((statement) => statement.getStart() >= site.getEnd() && isSameNode(statement.getFirstAncestor(isFunctionLike), owner)) === true
     );
 };
-
-/**
- * `true` when `child`, sitting directly in `parent`, is a loop's body or its
- * update clause: code that runs once per iteration, and may run zero times.
- * {@link conditionalPosition} also calls these positions conditional. A caller
- * that cares whether the only guard is a loop can tell the two apart with this.
- */
-const loopPosition = (child: TsNode, parent: TsNode): boolean =>
-    ((Node.isWhileStatement(parent) || Node.isForInStatement(parent) || Node.isForOfStatement(parent)) && isSameNode(child, parent.getStatement())) ||
-    (Node.isForStatement(parent) && (isSameNode(child, parent.getStatement()) || isSameNode(parent.getIncrementor(), child)));
 
 /**
  * What, if anything, makes the edge not take effect on every pass of its function:

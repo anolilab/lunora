@@ -126,5 +126,19 @@ const createReplicaMock = ({
     };
 };
 
-export { createReplicaMock };
+// Every window the replica was given, in order: a first-match lookup would pass for the wrong attachment.
+const mirrorWindows = (mock: ReplicaMock): (number | undefined)[] =>
+    mock.subscribe.mock.calls
+        .map((call) => call[3] as { keepWarmMs?: number; mirror?: boolean } | undefined)
+        .filter((options) => options?.mirror === true)
+        .map((options) => options?.keepWarmMs);
+
+// The shard of every mirror attachment, in order.
+const mirrorShards = (mock: ReplicaMock): (string | undefined)[] =>
+    mock.subscribe.mock.calls
+        .map((call) => call[3] as { mirror?: boolean; shardKey?: string } | undefined)
+        .filter((options) => options?.mirror === true)
+        .map((options) => options?.shardKey);
+
+export { createReplicaMock, mirrorShards, mirrorWindows };
 export type { ReplicaMock };

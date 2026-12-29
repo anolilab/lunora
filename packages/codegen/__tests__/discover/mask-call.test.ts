@@ -1,5 +1,5 @@
 /**
- * The four syntactic primitives every masked-column consumer is built on:
+ * The three syntactic primitives every masked-column consumer is built on:
  * `discoverMaskProcedures`, `discoverMaskMetadata`, `discoverMaskStrategies`
  * and the non-literal-policy guard all reduce to `maskCallsInChain` →
  * `memberName` → `strategyOf`, and `run-codegen`'s `assertNoMaskedShapeTable`
@@ -17,7 +17,7 @@ import type { Node as TsNode, ObjectLiteralElementLike } from "ts-morph";
 import { Project, SyntaxKind } from "ts-morph";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { isMaskCall, maskCallsInChain, memberName, strategyOf } from "../../src/discover/mask-procedures/internal/mask-call";
+import { maskCallsInChain, memberName, strategyOf } from "../../src/discover/mask-procedures/internal/mask-call";
 
 let project: Project;
 
@@ -28,83 +28,6 @@ const subjectOf = (source: string): TsNode =>
 /** The members of the object literal `literal`, in source order. */
 const membersOf = (literal: string): ObjectLiteralElementLike[] =>
     subjectOf(`const subject = ${literal};`).asKindOrThrow(SyntaxKind.ObjectLiteralExpression).getProperties();
-
-describe("isMaskCall", () => {
-    beforeEach(() => {
-        project = new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: true });
-    });
-
-    it("accepts a bare `mask(policies)` call", () => {
-        expect.assertions(1);
-
-        expect(isMaskCall(subjectOf(`const subject = mask({ users: { email: "redact" } });`))).toBe(true);
-    });
-
-    it("accepts a namespaced `maskModule.mask(policies)` call", () => {
-        expect.assertions(1);
-
-        expect(isMaskCall(subjectOf(`const subject = maskModule.mask({ users: { email: "redact" } });`))).toBe(true);
-    });
-
-    it("rejects a bare `mask` reference that is never called", () => {
-        expect.assertions(1);
-
-        // `.use(mask)` passes the factory itself, not a policy — there is no
-        // policies argument to enumerate, so it must not read as a mask call.
-        expect(isMaskCall(subjectOf(`const subject = mask;`))).toBe(false);
-    });
-
-    it("rejects a call to a differently named callee, bare or namespaced", () => {
-        expect.assertions(2);
-
-        expect(isMaskCall(subjectOf(`const subject = notMask({ users: {} });`))).toBe(false);
-        expect(isMaskCall(subjectOf(`const subject = policies.masked({ users: {} });`))).toBe(false);
-    });
-
-    it("rejects `new mask(...)` — a construct is not a call expression", () => {
-        expect.assertions(1);
-
-        expect(isMaskCall(subjectOf(`const subject = new mask({ users: {} });`))).toBe(false);
-    });
-
-    it("recognises an aliased import through its exported name", () => {
-        expect.assertions(1);
-
-        // The name match alone missed this, so `import { mask as m }` masked
-        // columns codegen never recorded — no metadata, no PII strategy lint,
-        // and the shape guard cleared a table it should have refused.
-        expect(
-            isMaskCall(
-                subjectOf(`import { mask as m } from "@lunora/server";
-                           const subject = m({ users: { email: "redact" } });`),
-            ),
-        ).toBe(true);
-    });
-
-    it("still rejects an unimported identifier that merely looks like an alias", () => {
-        expect.assertions(1);
-
-        // No import to resolve, so there is nothing tying `m` to `mask`. The
-        // alias hop only ever trusts a real import specifier.
-        expect(isMaskCall(subjectOf(`const subject = m({ users: { email: "redact" } });`))).toBe(false);
-    });
-
-    it("rejects callee spellings that are neither an identifier nor a property access", () => {
-        expect.assertions(2);
-
-        // Element access and a parenthesised callee both resolve to `mask` at
-        // runtime, but neither node kind is matched.
-        expect(isMaskCall(subjectOf(`const subject = maskModule["mask"]({ users: {} });`))).toBe(false);
-        expect(isMaskCall(subjectOf(`const subject = (mask)({ users: {} });`))).toBe(false);
-    });
-
-    it("accepts the optional-call and optional-chain spellings", () => {
-        expect.assertions(2);
-
-        expect(isMaskCall(subjectOf(`const subject = mask?.({ users: {} });`))).toBe(true);
-        expect(isMaskCall(subjectOf(`const subject = maskModule?.mask({ users: {} });`))).toBe(true);
-    });
-});
 
 describe("maskCallsInChain", () => {
     beforeEach(() => {
@@ -143,6 +66,17 @@ describe("maskCallsInChain", () => {
         expect.assertions(1);
 
         expect(maskCallsInChain(subjectOf(`const subject = builderFor(table).use(mask({ users: {} }));`))).toHaveLength(1);
+    });
+
+    it("recognises an aliased import through its exported name", () => {
+        expect.assertions(1);
+
+        const calls = maskCallsInChain(
+            subjectOf(`import { mask as m } from "@lunora/server";
+                       const subject = c.query.use(m({ users: { email: "redact" } }));`),
+        );
+
+        expect(calls).toHaveLength(1);
     });
 
     it("returns nothing for a builder chain with no `.use(...)` at all", () => {

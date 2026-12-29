@@ -21,39 +21,39 @@ Re-exported from `@lunora/react` — signature tracked at its source.
 
 ### `AgentApprovalGrant` (interface)
 
-Re-exported from `@lunora/react` — signature tracked at its source.
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentApprovalTarget` (type)
 
-Re-exported from `@lunora/react` — signature tracked at its source.
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentChatMessage` (interface)
 
-Re-exported from `@lunora/react` — signature tracked at its source.
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentLiveEvent` (type)
 
-Re-exported from `@lunora/react` — signature tracked at its source.
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentProgressEvent` (interface)
 
-Re-exported from `@lunora/react` — signature tracked at its source.
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentThreadRecord` (interface)
 
-Re-exported from `@lunora/react` — signature tracked at its source.
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentThreadStatus` (type)
 
-Re-exported from `@lunora/react` — signature tracked at its source.
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentTokenDelta` (interface)
 
-Re-exported from `@lunora/react` — signature tracked at its source.
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentToolEvent` (type)
 
-Re-exported from `@lunora/react` — signature tracked at its source.
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `ArgsOf` (type)
 

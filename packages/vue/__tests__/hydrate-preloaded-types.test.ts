@@ -14,11 +14,4 @@ describe("hydratePreloaded types", () => {
     it("types the ref as possibly undefined, like useQuery", () => {
         expectTypeOf<ReturnType<typeof hydratePreloaded<Post>>>().toEqualTypeOf<Ref<Post | undefined>>();
     });
-
-    it("rejects an unguarded field read", () => {
-        // @ts-expect-error -- the value is `undefined` after an identity switch; guard first
-        const read = (posts: ReturnType<typeof hydratePreloaded<Post>>): string => posts.value.title;
-
-        expectTypeOf(read).toBeFunction();
-    });
 });

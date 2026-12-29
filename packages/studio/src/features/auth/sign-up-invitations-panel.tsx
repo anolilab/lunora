@@ -9,7 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import { useClientQuery } from "../../hooks/use-admin-query";
 import useStudioClient from "../../hooks/use-studio-client";
 import { useT } from "../../i18n/i18n-context";
-import { fireAndForget, formatTimestamp, workerBaseUrl } from "../../lib/internal";
+import { errorMessage, fireAndForget, formatTimestamp, workerBaseUrl } from "../../lib/internal";
 import type { InvitationRow } from "./invitation-status";
 import { invitationStatus } from "./invitation-status";
 
@@ -154,7 +154,7 @@ const SignUpInvitationsPanel = (): ReactElement => {
                     setEmail("");
                     invitationsQuery.refetch();
                 } catch (error_) {
-                    setError(error_ instanceof Error ? error_.message : String(error_));
+                    setError(errorMessage(error_));
                 }
             })(),
         );
@@ -171,7 +171,7 @@ const SignUpInvitationsPanel = (): ReactElement => {
                 } catch (error_) {
                     // Without this the row simply stays put and the operator is left
                     // to guess whether the click registered.
-                    setError(error_ instanceof Error ? error_.message : String(error_));
+                    setError(errorMessage(error_));
                 }
             })(),
         );

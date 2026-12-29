@@ -10,10 +10,7 @@ import { TRIGGER_SCHEDULER_SOURCE } from "./shard-bindings";
  * The single generated builder for the bare admin/maintenance ctx-db writer —
  * no RLS, no read hooks, just broadcast + CDC over this instance's SQLite.
  *
- * Emitted ONCE per shard class and called by all seven admin entry points
- * (migrations, shard writes, imports, exports, ranks). Inlining it at each
- * call site put seven copies of this block — and seven copies of its comments
- * — into every user's `_generated/shard.ts`, which was ~15% of the file.
+ * Emitted once per shard class and used by every admin entry point.
  */
 const adminWriterMethod = (hasVectorIndexes: boolean, hasGlobalTables: boolean): string => `        /**
          * The bare writer every admin/maintenance entry point writes through.
@@ -239,22 +236,10 @@ ${adminWriterPrelude("headroom ?? this.transactionHeadroom()")}
             return { id: args.id ?? null, op: "patch" };
         }
 
-        // The base \`ShardDO\` cannot build a schema-aware writer, so its
-        // \`runShardExport\`/\`runShardImport\` return \`[]\` and \`{inserted:{}}\`.
-        // Those are success-shaped: an empty export is what a correct export of
-        // an empty shard looks like, so a backup of a populated sharded schema
-        // reported success and wrote nothing, and an import reported success and
-        // dropped every row. Overriding both here is what makes the two admin
-        // RPCs real for a \`.shardBy()\` table.
-        //
-        // NOTE: the admin export RPC is not paginated — \`parseExportShardArgs\`
-        // takes \`tables\`/\`batchSize\` but no cursor, and the coordinator issues
-        // one call per shard — so the rows are collected into a single response.
-        // \`batchSize\` bounds the SQLite scan page, not the reply. A shard holding
-        // more rows than fit in the DO's memory budget will therefore fail the
-        // export rather than stream it. That is a loud failure where the bug this
-        // replaces was a silent empty one, but a cursor on the RPC is what makes
-        // this a complete backup path for large shards.
+        // The base \`ShardDO\` cannot build a schema-aware writer, so its export/import return success-shaped
+        // empty results; these overrides make them real for a \`.shardBy()\` table. The admin export RPC is not
+        // paginated (no cursor), so the rows are collected into one response and a shard too large for the DO's
+        // memory budget fails the export loudly.
         protected override async runShardExport(args: RunShardExportArgs): Promise<ExportRow[]> {
             this.ensureMigrated();
 

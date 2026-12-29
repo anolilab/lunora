@@ -26,6 +26,7 @@ import {
     durableObjectEntries,
     hyperdriveBindingNames,
     isDeclared,
+    isRecord,
     MAIL_QUEUE_NAME,
     mailQueueBindings,
     queueEntries,
@@ -165,8 +166,6 @@ const frameworkRefusal = (projectRoot: string, main: string, configName: string)
     return undefined;
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-
 /** `define` or `alias`: an object of string values, refused otherwise rather than passed to the bundler half-read. */
 const stringMap = (value: unknown, section: string, configName: string): Record<string, string> => {
     if (value === undefined || value === null) {
@@ -204,8 +203,6 @@ const deliveredCronSchedules = async (cronsModule: string): Promise<string[]> =>
 
     return Object.keys(crons.LUNORA_CRONS ?? {});
 };
-
-/** `queues` entries of one kind (`producers`, `consumers`), as records; anything else in the list is dropped. */
 
 /**
  * What of `queues` the server leaves unbound, given the mail producers it binds. A {@link MAIL_QUEUE_NAME} producer is
@@ -549,7 +546,7 @@ const env = { ${WORKER_ENV}: "production", ...CONFIG.vars };
 const declaredNames = new Set([
     ...Object.keys(CONFIG.vars),
     ...CONFIG.workerSecrets,
-    ...(CONFIG.mailEnv ?? []),
+    ...CONFIG.mailEnv,
     ...RUNTIME_ENV,
     ...Object.keys(process.env).filter((name) => name.startsWith("LUNORA_")),
 ]);
@@ -1313,7 +1310,7 @@ const buildNodeContainer = async (projectRoot: string, spawner: Spawner): Promis
         env,
         cronTriggers: project.cronTriggers,
         deliveredCrons: await deliveredCronSchedules(cronsModule),
-        files: [".dockerignore", "Dockerfile", "package-lock.json", "package.json", "README.md", "server.mjs"],
+        files: [...NODE_CONTEXT_FILES],
         unbound: project.unbound,
     };
 };

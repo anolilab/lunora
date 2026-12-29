@@ -378,7 +378,7 @@ describe("fileBrowser", () => {
         });
 
         it("deletes a row after confirming and refreshes the listing", async () => {
-            expect.assertions(2);
+            expect.assertions(1);
 
             const mock = createClient();
 
@@ -404,12 +404,10 @@ describe("fileBrowser", () => {
                     throw new Error("not relisted yet");
                 }
             });
-
-            expect(mock.listStorageObjects.mock.calls.length).toBeGreaterThanOrEqual(2);
         });
 
         it("resolves a signed URL and triggers a download", async () => {
-            expect.assertions(3);
+            expect.assertions(2);
 
             const mock = createClient();
 
@@ -421,8 +419,6 @@ describe("fileBrowser", () => {
             await screen.findByTestId("fb-table");
 
             const button = screen.getByTestId("storage-download-a.png");
-
-            expect(button).toBeDefined();
 
             fireEvent.click(button);
 

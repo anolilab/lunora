@@ -22,30 +22,10 @@ import { useState, useSyncExternalStore } from "react";
 
 import { useLunora, useLunoraQueryClient } from "./lunora-provider";
 
-// ── Prototype: reactive admin/organization auth hooks (plan 237) ──────────
-//
-// `LunoraAdminClient` carries ~35 imperative auth-admin methods (`listAuthUsers`,
-// `createAuthOrganization`, `impersonateAuthUser`, …) hit over `adminFetch` —
-// a plain `fetch()` call, entirely separate from the client's WS/live
-// transport (`ensureSocket`/`sendOn`/`subscribe`). `@lunora/studio`'s auth
-// panels confirm this split explicitly: `useClientQuery` (the studio's
-// TanStack-backed HTTP primitive) is documented as having "No live bridge —
-// these backends are HTTP-only", contrasted with `useAdminQuery` (reserved
-// `__lunora_admin__:*` RPC paths dispatched through the DO, which DO support
-// a `live: true` WS subscription). The auth-admin methods below are the
-// HTTP-only kind: they cannot ride the live transport at all, so these hooks
-// are `@tanstack/react-query`-backed one-shot reads with an explicit
-// `refetch`, not `@lunora/react`'s `useQuery` (which requires a
-// `FunctionReference` and always opens a live subscription).
-//
-// The request builders, the identity-partitioned cache key and the identity
-// subscription are the framework-neutral core in `@lunora/client/auth`; this
-// file is only the TanStack/React plumbing over it. See
-// `plans/237-admin-auth-hooks-design.md` for the full evidence trail and
-// the hooks-vs-copy-in-console recommendation. This file intentionally does
-// NOT reuse the `useClientQuery` name — `@lunora/react` already exports an
-// unrelated `useClientQuery` (a local reactive atom over `createClientQuery`,
-// no network involved at all).
+// Auth-admin reads go over HTTP only (`adminFetch`), with no live transport, so these
+// are one-shot TanStack Query reads with `refetch`. Request builders and the
+// identity-partitioned cache keys live in `@lunora/client/auth`. Not named
+// `useClientQuery`: this package already exports an unrelated local-atom hook by that name.
 
 /** The shape every list hook in this file returns. */
 interface AdminAuthListResult<T> {
@@ -270,7 +250,7 @@ interface UseImpersonateResult {
  * `useMutation` underneath, matching `@lunora/react`'s own `useMutation`
  * ergonomics: `data`/`error`/`pending`/`reset`).
  *
- * **Security note (open question — see the design doc):** Studio's
+ * **Security note (open question):** Studio's
  * `user-detail-drawer.tsx` (`onImpersonate`) mints the token and displays it
  * in a read-only text field; it never calls `client.setAuthToken(token, userId)` on
  * the admin's own client instance. This hook preserves that discipline
@@ -295,9 +275,7 @@ const useImpersonate = (): UseImpersonateResult => {
     // No `onSuccess` invalidation here — see the docstring above.
     const mutation = useTanStackMutation<AuthImpersonation, Error, string>(adminAuthImpersonateMutation(client), queryClient);
 
-    const { mutateAsync, reset } = mutation;
-
-    const impersonate = (userId: string): Promise<AuthImpersonation> => mutateAsync(userId);
+    const { mutateAsync: impersonate, reset } = mutation;
 
     return {
         data: mutation.data,

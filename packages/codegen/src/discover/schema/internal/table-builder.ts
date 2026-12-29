@@ -26,7 +26,6 @@ import { findObjectProperty, memberValueOf, propertyKeyName, symbolConstInitiali
 import { staticPropertyName } from "../../property-name";
 import { asMetric, getBooleanProperty, getNumberProperty, getStringArrayProperty, getStringProperty, indexNameOf, stringArrayPropertyOf } from "./properties";
 import type { SiteLocator } from "./sites";
-import { noSite } from "./sites";
 
 const ON_DELETE_ACTIONS = new Set(["cascade", "restrict", "set null"]);
 
@@ -43,8 +42,7 @@ const ON_DELETE_ACTIONS = new Set(["cascade", "restrict", "set null"]);
  * The list is restated here rather than derived, because codegen must not take a
  * runtime dependency on the engine (and interface members are erased anyway).
  * `__tests__/discover/reserved-table-names.test.ts` parses `DatabaseWriterLike`
- * from source and fails when the two diverge — the drift is the thing gated, and
- * it went unnoticed long enough for twenty-plus members to accumulate unguarded.
+ * from source and fails when the two diverge.
  */
 const RESERVED_TABLE_NAMES = new Set([
     "aggregate",
@@ -295,10 +293,6 @@ const parseRelations = (argument: Node, locate: SiteLocator): RelationIR[] => {
  * a discriminated-union state column with an indexed `kind` is a common idiom
  * there — so ports hit this. Lunora indexes only top-level columns: SQLite would
  * need a generated column, which the schema has no way to declare.
- *
- * Without this the failure surfaced from the drizzle renderer as `drizzle index
- * field is not a valid JS identifier: "state.kind"`, which names neither the
- * real constraint nor what to do instead.
  */
 const assertTopLevelIndexField = (element: TsNode, field: string, indexName: string): void => {
     if (!field.includes(".")) {
@@ -864,12 +858,6 @@ const assertNoFtsShadowCollision = (expression: Expression, table: string, searc
                 continue;
             }
 
-            // The consequence differs by suffix, so the message must too.
-            // SQLite's five shadow names are RESERVED: the second `CREATE
-            // VIRTUAL TABLE` is rejected, which aborts the shard migration.
-            // `__vocab` is Lunora's own and is created `IF NOT EXISTS`, so
-            // nothing is rejected — the second index binds to the first's vocab
-            // table and returns wrong results with no error at all.
             const consequence =
                 suffix === "__vocab"
                     ? `the \`fts5vocab\` companion for "${shadowed}" is created \`IF NOT EXISTS\`, so it silently resolves to "${index.name}"'s — the second index then reads the wrong vocabulary and returns wrong results, with no error`
@@ -1010,7 +998,7 @@ const tableSourceReader = (name: string): ((node: TsNode) => TsNode) => {
     let hops = 0;
 
     return (node) => {
-        let current: TsNode = unwrapExpression(node) ?? node;
+        let current: TsNode = unwrapExpression(node);
 
         while (Node.isIdentifier(current)) {
             hops += 1;
@@ -1029,7 +1017,7 @@ const tableSourceReader = (name: string): ((node: TsNode) => TsNode) => {
             }
 
             assertBindingNotMutatedElsewhere(current, initializer, name);
-            current = unwrapExpression(initializer) ?? initializer;
+            current = unwrapExpression(initializer);
         }
 
         return current;
@@ -1077,7 +1065,7 @@ const defineTableShape = (first: TsNode | undefined, name: string): Record<strin
 };
 
 /** The table a `defineTable(...)` chain declares; `locate` gives the base `defineTable(...)` call's site. */
-const parseTableBuilder = (expression: Expression, name: string, locate: SiteLocator = noSite): TableIR => {
+const parseTableBuilder = (expression: Expression, name: string, locate: SiteLocator): TableIR => {
     const accumulator: TableBuilderAccumulator = {
         aggregateIndexed: false,
         commitOrdered: false,
@@ -1173,7 +1161,7 @@ const parseTableBuilder = (expression: Expression, name: string, locate: SiteLoc
  */
 const parseBaseTables = (
     object: ObjectLiteralExpression,
-    locate: SiteLocator = noSite,
+    locate: SiteLocator,
     tables: TableIR[] = [],
     seenNames = new Set<string>(),
     visited = new Set<Node>(),

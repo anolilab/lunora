@@ -2,7 +2,7 @@ import type { Node as TsNode, Project } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { RelationLoadIR } from "../ir";
-import { descendantsOfKind, listLunoraSourceFiles, lunoraRelativePath, propertyInitializer, propertyKeyName } from "./ast";
+import { descendantsOfKind, flatMapLunoraSources, propertyInitializer, propertyKeyName } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { readTargetOf } from "./database-calls";
 import { classifyProcedureCall } from "./functions/classify-procedure-call";
@@ -90,19 +90,9 @@ const relationLoadsInDeclaration = (declaration: TsNode, relativePath: string): 
  * visibility; the lint resolves the relation target and joins it against the
  * discovered mask evidence before flagging.
  */
-const discoverRelationLoads = (project: Project, lunoraDirectory: string): RelationLoadIR[] => {
-    const rows: RelationLoadIR[] = [];
-
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-        const relativePath = lunoraRelativePath(lunoraDirectory, filePath);
-
-        for (const declaration of exportedVariableDeclarationsOf(sourceFile)) {
-            rows.push(...relationLoadsInDeclaration(declaration, relativePath));
-        }
-    }
-
-    return rows;
-};
+const discoverRelationLoads = (project: Project, lunoraDirectory: string): RelationLoadIR[] =>
+    flatMapLunoraSources(project, lunoraDirectory, (sourceFile, relativePath) =>
+        exportedVariableDeclarationsOf(sourceFile).flatMap((declaration) => relationLoadsInDeclaration(declaration, relativePath)),
+    );
 
 export default discoverRelationLoads;

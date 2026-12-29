@@ -46,12 +46,4 @@ describe("r2sql_outside_action", () => {
 
         expect(run(calls)).toHaveLength(1);
     });
-
-    it("is clean for an action (the feeder omits action handlers)", () => {
-        expect.assertions(1);
-
-        // The feeder records accesses only inside query/mutation handlers, so a
-        // ctx.r2sql call in an action never reaches the lint — modelled here by empty evidence.
-        expect(run([])).toHaveLength(0);
-    });
 });

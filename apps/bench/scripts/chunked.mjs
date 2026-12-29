@@ -34,7 +34,7 @@ import { gzipSync } from "node:zlib";
 
 import { startupActiveMs, summarize } from "./worker-startup-measure.js";
 import { appDirectory, sizeFromArgs } from "./generate.mjs";
-import { benchDirectory, buildMode, countArg, quietEnv, rotated, sizeLabel, withSizedApp, wrangler } from "./sized-app.mjs";
+import { benchDirectory, buildMode, countArg, mib, printTable, quietEnv, rotated, sizeLabel, withSizedApp, wrangler } from "./sized-app.mjs";
 
 const { values } = parseArgs({
     options: {
@@ -197,7 +197,6 @@ const file = join(benchDirectory, "results", `chunked-${presetName}-${report.at.
 
 writeFileSync(file, `${JSON.stringify(report, undefined, 4)}\n`, "utf8");
 
-const mib = (bytes) => `${(bytes / 1024 / 1024).toFixed(2)} MiB`;
 const rows = Object.entries(report.artifacts).map(([name, artifact]) => [
     name,
     artifact.active === undefined
@@ -207,10 +206,9 @@ const rows = Object.entries(report.artifacts).map(([name, artifact]) => [
     `${mib(artifact.bytes)} (${mib(artifact.gzipBytes)} gz)`,
 ]);
 const header = ["artifact", "Active ms med/min/max", "JS modules", "JS bytes"];
-const widths = header.map((title, index) => Math.max(title.length, ...rows.map((row) => row[index].length)));
-const line = (cells) => cells.map((cell, index) => cell.padEnd(widths[index])).join("  ");
 
 process.stdout.write(
     `\nchunked — ${presetName} (${String(runs)} interleaved runs, load ${loadBefore[0].toFixed(1)} → ${loadavg()[0].toFixed(1)}, ${gitSha})\n`,
 );
-process.stdout.write(`${line(header)}\n${line(widths.map((width) => "-".repeat(width)))}\n${rows.map((row) => line(row)).join("\n")}\n\n${file}\n`);
+printTable(header, rows);
+process.stdout.write(`\n${file}\n`);

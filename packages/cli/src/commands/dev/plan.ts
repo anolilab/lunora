@@ -25,7 +25,7 @@ import { findWranglerFile, materializeDevWranglerConfig, materializeServiceDevCo
 import { servesDevInProcess } from "../../util/deploy-target-resolve";
 import { detectPackageManager, execArgsFor, runScriptCommand, toolchainExecArgs } from "../../util/detect-package-manager";
 import { findAvailablePort } from "../../util/free-port";
-import { hasIpv6Loopback } from "../../util/loopback";
+import hasIpv6Loopback from "../../util/loopback";
 import type { SpawnDescriptor } from "../../util/spawn";
 import type { DevFlavor } from "./lifecycle";
 import { codegenRequested, detectDevFlavor, viteDevCommand, withViteChildEnv } from "./lifecycle";
@@ -412,13 +412,10 @@ const remoteDataChildEnv = (session: RemoteDataSession | undefined, runsWorker: 
 };
 
 /**
- * The plan's `--remote-data` half on the Vite flavors. Only where the dev server wires the shard worker itself does the
+ * The plan's `--remote-data` half. Only where the Vite dev server wires the shard worker itself does the
  * session wait for its confirmation: a dependency on `@lunora/vite` does not prove that `lunora()` runs.
  */
-const remoteDataPlan = (
-    session: RemoteDataSession | undefined,
-    flavor: "framework-worker" | "vite",
-): Pick<DevCommandPlan, "awaitRemoteDataAck" | "remoteData"> => {
+const remoteDataPlan = (session: RemoteDataSession | undefined, flavor: DevFlavor): Pick<DevCommandPlan, "awaitRemoteDataAck" | "remoteData"> => {
     if (session === undefined) {
         return {};
     }
@@ -599,15 +596,8 @@ const planDevCommand = (options: DevCommandOptions): DevCommandPlan => {
             : `this project uses ${detection.framework} — the worker runs inside Vite there. run \`${runScriptCommand(manager, "dev")}\` for the full app (frontend + HMR); \`lunora dev\` starts only the worker.`;
     const workerPort = options.workerPort ?? DEFAULT_WORKER_PORT;
     const remote = resolveRemotePlan(options, cwd);
-    // `--var WORKER_ENV:development` flags the worker as a dev deployment so the
-    // runtime streams every RPC dispatch summary to the terminal by default
-    // (`@lunora/do`'s `isDevEnvironment`). `wrangler dev` only — never `deploy` —
-    // so it can't leak into production; a `WORKER_ENV` in wrangler config / a
-    // `--var` the user passes still wins. Mirrors the Vite plugin's injection.
-    // `--config <temp>` (when remote) points wrangler at a config whose D1/KV/R2
-    // bindings carry `"remote": true`.
-    // On a host without IPv6 loopback, prepend `--ip 127.0.0.1` so workerd doesn't
-    // abort trying to bind its default `[::1]` (see resolveLoopbackArgs).
+    // `--var WORKER_ENV:development` turns on the runtime's dev behaviour. It is injected for `wrangler dev` only, never
+    // `deploy`, so it cannot leak into production, and a `WORKER_ENV` the user sets (wrangler config or `--var`) wins.
     const loopbackArgs = resolveLoopbackArgs(cwd, options.hasIpv6Loopback ?? hasIpv6Loopback);
     // Only when something actually asked for a port. Passing wrangler's own
     // default here would pin 9229 for every project — including the ones relying
@@ -633,15 +623,7 @@ const planDevCommand = (options: DevCommandOptions): DevCommandPlan => {
         frameworkHint,
         ipv4LoopbackForced: loopbackArgs.length > 0,
         remote: { ...remote.plan, withheld: [...remote.plan.withheld, ...services.withheld] },
-        ...(options.remoteDataSession === undefined
-            ? {}
-            : {
-                  remoteData: {
-                      environment: options.remoteDataSession.environment,
-                      origin: options.remoteDataSession.origin,
-                      writable: options.remoteDataSession.writes,
-                  },
-              }),
+        ...remoteDataPlan(options.remoteDataSession, flavor),
         serviceConfigCleanup: services.cleanup,
         studioEnabled: options.studio !== false,
         studioPort: options.port ?? DEFAULT_STUDIO_PORT,

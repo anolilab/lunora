@@ -6,18 +6,10 @@ import { describe, expect, it } from "vitest";
 
 import { LunoraProvider } from "../src/lunora-provider";
 import { usePaginatedQuery } from "../src/use-paginated-query";
-import { createMockClient } from "./mock-client";
+import { createMockClient, createPaginator } from "./mock-client";
 
 const ref: FunctionReference = { __lunoraRef: "items:list" };
 const ITEMS = Array.from({ length: 40 }, (_v, index) => `item-${index.toString()}`);
-
-const paginate = (_ref: string, args: unknown): { continueCursor: null | string; isDone: boolean; page: string[] } => {
-    const { paginationOpts } = args as { paginationOpts: { cursor: null | string; numItems: number } };
-    const offset = paginationOpts.cursor ? Number(paginationOpts.cursor) : 0;
-    const end = offset + paginationOpts.numItems;
-
-    return { continueCursor: end >= ITEMS.length ? null : String(end), isDone: end >= ITEMS.length, page: ITEMS.slice(offset, end) };
-};
 
 describe("usePaginatedQuery results identity", () => {
     it("keeps `results` the same array across renders that moved no page", async () => {
@@ -53,7 +45,7 @@ describe("usePaginatedQuery results identity", () => {
         };
 
         render(
-            <LunoraProvider client={createMockClient(paginate).asClient}>
+            <LunoraProvider client={createMockClient(createPaginator(ITEMS)).asClient}>
                 <Harness />
             </LunoraProvider>,
         );

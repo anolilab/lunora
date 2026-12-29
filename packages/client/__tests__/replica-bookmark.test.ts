@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
-import type { FunctionReference } from "../src/types";
+import { fnRef } from "./lib/harness";
 
 /**
  * Read-your-writes across region-local read replicas.
@@ -12,10 +12,6 @@ import type { FunctionReference } from "../src/types";
  * that write. Everything here is inert on a deployment with `replicaReads` off —
  * the header is simply ignored.
  */
-
-const fnRef = (ref: string): FunctionReference => {
-    return { __lunoraRef: ref };
-};
 
 class NoopSocket {
     public readonly readyState = 0;

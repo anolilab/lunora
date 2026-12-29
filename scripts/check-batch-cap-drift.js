@@ -38,10 +38,6 @@
  * makes the 413 a split-and-retry. Prevention here is what the reconciliation is
  * for, and the reconciliation is this file.
  *
- * The same `scripts/check-*.js` + `lint:*` + lint.yml shape as
- * `check-node-capabilities-docs.js` and `check-roadmap-tiers.js`, which reconcile a
- * constant against its hand-maintained mirrors for the same reason.
- *
  * Fail-closed three times over:
  *   - a pattern that matches NOTHING is an error, not a pass. A renamed or moved
  *     declaration would otherwise quietly reduce this to a check of the copies that
@@ -55,8 +51,7 @@
  * fails every CI job at its setup step, with the cause invisible in the job that
  * reports it.
  */
-import { readFileSync } from "node:fs";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 

@@ -54,18 +54,11 @@ test("tab B sees a message from tab A within 1.5s via WS subscription", async ({
 
     await pageA.getByPlaceholder("Type a message…").fill(marker);
 
-    const sentAt = Date.now();
-
     await pageA.getByRole("button", { name: "Send" }).click();
 
     // Tab B's list of <li>s grows. We tolerate 1500ms to leave headroom for
     // CI; the local-dev p95 is ~80ms.
     await expect(pageB.getByText(marker)).toBeVisible({ timeout: 1500 });
-
-    const elapsed = Date.now() - sentAt;
-
-    // eslint-disable-next-line no-console -- progress for the person running the suite
-    console.info(`[e2e:subscriptions] B-saw-A in ${elapsed}ms`);
 
     await contextA.close();
     await contextB.close();

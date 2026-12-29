@@ -51,11 +51,6 @@ export default createConfig(
             "**/dist/**",
             "**/node_modules/**",
             "**/coverage/**",
-            /*
-             * Nothing framework-shaped is ignored any more. The SFC dialects get
-             * their own parser blocks below; Solid and Angular are plain TS/TSX
-             * and were only ever ignored by being lumped in with them.
-             */
             "**/*.md/**",
             "**/vitest.config.ts",
             "**/wrangler.jsonc",

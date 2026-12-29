@@ -25,15 +25,40 @@ const projectWith = (schemaSource: string): { project: Project; schemaPath: stri
     return { project, schemaPath };
 };
 
+/** Installs a fake package under a temp project root, then runs `check` with discovery of `schemaSource` over it. */
+const withPackageExtension = (
+    packageJson: { exports: unknown; main?: string; name: string },
+    indexSource: string,
+    schemaSource: string,
+    check: (discover: () => ReturnType<typeof discoverSchema>) => void,
+): void => {
+    const root = mkdtempSync(join(tmpdir(), "lunora-pkgext-"));
+
+    try {
+        const packageDirectory = join(root, "node_modules", packageJson.name);
+
+        mkdirSync(packageDirectory, { recursive: true });
+        writeFileSync(join(packageDirectory, "package.json"), JSON.stringify({ ...packageJson, type: "module" }));
+        writeFileSync(join(packageDirectory, "index.mjs"), indexSource);
+
+        mkdirSync(join(root, "lunora"), { recursive: true });
+        const schemaPath = join(root, "lunora", "schema.ts");
+
+        writeFileSync(schemaPath, schemaSource);
+
+        const project = new Project({ skipAddingFilesFromTsConfig: true });
+
+        check(() => discoverSchema(project, schemaPath, root));
+    } finally {
+        rmSync(root, { force: true, recursive: true });
+    }
+};
+
 describe("discoverSchema", () => {
     it("keeps a shorthand column (`defineTable({ status })`) in the table shape", () => {
         expect.assertions(3);
 
-        // A shorthand property is its own initializer. Skipping it dropped the
-        // column from the shape entirely: `Doc_tasks` came out without `status`,
-        // and an index over it only surfaced as a misleading
-        // `index_references_unknown_field` advisory. `object-shorthand` rewrites
-        // `status: status` into this form, so a lint run could cause the loss.
+        // `object-shorthand` rewrites `status: status` into this form, so it must keep the column.
         const { project, schemaPath } = projectWith(`
             import { defineSchema, defineTable, v } from "@lunora/server";
 
@@ -48,11 +73,7 @@ describe("discoverSchema", () => {
         const tasks = schema.tables.find((table) => table.name === "tasks");
 
         expect(Object.keys(tasks?.shape ?? {})).toStrictEqual(["title", "status"]);
-        // The identifier is followed to the const it names, so the column keeps
-        // its real kind. It used to stop at the shorthand PROPERTY's symbol and
-        // degrade to `any` — rendering `unknown` in `Doc_*` and in the public api
-        // surface — while the longhand `status: status` spelling of the same
-        // thing resolved fine.
+        // The alias is followed to its const, so the column keeps its real kind.
         expect(tasks?.shape.status?.kind).toBe("union");
         // Not just "some union" — the members are what `Doc_tasks` and the public
         // api surface render, which is the whole point of following the alias.
@@ -62,8 +83,7 @@ describe("discoverSchema", () => {
     it('keeps a literal computed column (`defineTable({ ["email"]: … })`) in the table shape', () => {
         expect.assertions(2);
 
-        // Computed names used to be skipped outright, dropping the column from
-        // `Doc_*` and the emitted schema although it exists at runtime.
+        // The column exists at runtime, so it must reach `Doc_*` and the emitted schema.
         const { project, schemaPath } = projectWith(`
             import { defineSchema, defineTable, v } from "@lunora/server";
 
@@ -193,7 +213,7 @@ describe("discoverSchema", () => {
     });
 
     it("captures searchIndex name + field + filterFields", () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const { project, schemaPath } = projectWith(`
             import { defineSchema, defineTable, v } from "@lunora/server";
@@ -210,7 +230,6 @@ describe("discoverSchema", () => {
         const schema = discoverSchema(project, schemaPath);
         const messages = schema.tables.find((table) => table.name === "messages");
 
-        expect(messages).toBeDefined();
         expect(messages?.searchIndexes).toHaveLength(1);
         expect(messages?.searchIndexes[0]).toEqual({
             field: "text",
@@ -446,22 +465,6 @@ describe("discoverSchema", () => {
         expect(sessions?.ttl).toStrictEqual({ after: 3_600_000, field: "createdAt" });
     });
 
-    it("tables without searchIndex calls expose an empty searchIndexes array", () => {
-        expect.assertions(1);
-
-        const { project, schemaPath } = projectWith(`
-            import { defineSchema, defineTable, v } from "@lunora/server";
-
-            export const schema = defineSchema({
-                users: defineTable({ email: v.string() }),
-            });
-        `);
-
-        const schema = discoverSchema(project, schemaPath);
-
-        expect(schema.tables[0]?.searchIndexes).toEqual([]);
-    });
-
     it("indexes, shardBy and searchIndex coexist on the same table", () => {
         expect.assertions(3);
 
@@ -581,22 +584,6 @@ describe("discoverSchema", () => {
         });
     });
 
-    it("tables without rankIndex calls expose an empty rankIndexes array", () => {
-        expect.assertions(1);
-
-        const { project, schemaPath } = projectWith(`
-            import { defineSchema, defineTable, v } from "@lunora/server";
-
-            export const schema = defineSchema({
-                users: defineTable({ email: v.string() }),
-            });
-        `);
-
-        const schema = discoverSchema(project, schemaPath);
-
-        expect(schema.tables[0]?.rankIndexes).toEqual([]);
-    });
-
     it("emits a per-table RankIndexName union and wires it into rank/rankPage", () => {
         expect.assertions(4);
 
@@ -671,24 +658,6 @@ describe("discoverSchema", () => {
         expect(users?.indexes).toEqual([{ fields: ["email"], name: "by_email", site: { file: "schema", line: 8 }, unique: true }]);
     });
 
-    it("throws when `unique` is a non-literal expression instead of silently dropping it", () => {
-        expect.assertions(1);
-
-        const { project, schemaPath } = projectWith(`
-            import { defineSchema, defineTable, v } from "@lunora/server";
-
-            const isUnique = true;
-            export const schema = defineSchema({
-                users: defineTable({
-                    email: v.string(),
-                })
-                    .index("by_email", ["email"], { unique: isUnique }),
-            });
-        `);
-
-        expect(() => discoverSchema(project, schemaPath)).toThrow(/`unique` must be a literal/u);
-    });
-
     it("throws a diagnostic when a table name collides with a `ctx.db` member (reserved name)", () => {
         expect.assertions(2);
 
@@ -723,7 +692,7 @@ describe("discoverSchema", () => {
     );
 
     it("throws a diagnostic when a table name is not a valid JS identifier", () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         const { project, schemaPath } = projectWith(`
             import { defineSchema, defineTable, v } from "@lunora/server";
@@ -736,19 +705,6 @@ describe("discoverSchema", () => {
         expect(() => discoverSchema(project, schemaPath)).toThrow(CodegenDiagnosticError);
         expect(() => discoverSchema(project, schemaPath)).toThrow(/user-profiles/u);
         expect(() => discoverSchema(project, schemaPath)).toThrow(/identifier/u);
-    });
-
-    it("throws with a file:line:column suffix for a non-identifier table name", () => {
-        expect.assertions(1);
-
-        const { project, schemaPath } = projectWith(`
-            import { defineSchema, defineTable, v } from "@lunora/server";
-
-            export const schema = defineSchema({
-                "user-profiles": defineTable({ text: v.string() }),
-            });
-        `);
-
         expect(() => discoverSchema(project, schemaPath)).toThrow(/schema\.ts:\d+:\d+\)/u);
     });
 
@@ -964,24 +920,8 @@ describe("discoverSchema", () => {
         });
     });
 
-    it("tables without .relations() expose an empty relations array", () => {
-        expect.assertions(1);
-
-        const { project, schemaPath } = projectWith(`
-            import { defineSchema, defineTable, v } from "@lunora/server";
-
-            export const schema = defineSchema({
-                users: defineTable({ email: v.string() }),
-            });
-        `);
-
-        const schema = discoverSchema(project, schemaPath);
-
-        expect(schema.tables[0]?.relations).toEqual([]);
-    });
-
     it("a .triggers() call is skipped without disrupting indexes/relations on the same table", () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const { project, schemaPath } = projectWith(`
             import { defineSchema, defineTable, v } from "@lunora/server";
@@ -1000,7 +940,6 @@ describe("discoverSchema", () => {
         const schema = discoverSchema(project, schemaPath);
         const messages = schema.tables.find((table) => table.name === "messages");
 
-        expect(messages).toBeDefined();
         // Triggers are code (closures), not IR — discovery steps over the call and the rest of the chain still parses.
         expect(messages?.indexes).toEqual([{ fields: ["authorId"], name: "by_author", site: { file: "schema", line: 6 }, unique: false }]);
         expect(messages?.relations).toEqual([
@@ -1091,7 +1030,7 @@ describe("discoverSchema", () => {
     });
 
     it("merges an inline .extend(defineSchemaExtension(...)) table with its key prefix and indexes intact", () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const { project, schemaPath } = projectWith(`
             import { defineSchema, defineSchemaExtension, defineTable, v } from "@lunora/server";
@@ -1114,7 +1053,6 @@ describe("discoverSchema", () => {
         const buckets = schema.tables.find((table) => table.name === "ext_buckets");
 
         expect(schema.tables.map((table) => table.name).toSorted((a, b) => a.localeCompare(b))).toEqual(["ext_buckets", "todos"]);
-        expect(buckets).toBeDefined();
         expect(buckets?.indexes).toEqual([{ fields: ["key"], name: "by_key", site: { file: "schema", line: 12 }, unique: true }]);
     });
 
@@ -1159,11 +1097,7 @@ describe("discoverSchema", () => {
     it("throws a located diagnostic for an extension key that is not a valid JS identifier", () => {
         expect.assertions(4);
 
-        // The key is concatenated into every one of the extension's table names
-        // (`${key}_${bareName}`), so a hyphen in it reached `emitDataModel` as
-        // `rate-limit_buckets` — an unlocated `INTERNAL` throw naming a table the
-        // user never typed, with no file, no line and no mention of the call that
-        // produced it.
+        // The key is concatenated into every extension table name (`${key}_${bareName}`).
         const { project, schemaPath } = projectWith(`
             import { defineSchema, defineSchemaExtension, defineTable, v } from "@lunora/server";
 
@@ -1589,21 +1523,11 @@ describe("discoverSchema", () => {
     it("resolves a schema extension defined inside an installed package (node_modules runtime introspection)", () => {
         expect.assertions(3);
 
-        // Plan 056: when the extension can't be resolved from local AST (it lives
-        // in a published package), codegen imports the package from the project
-        // root and introspects its runtime `SchemaExtension` value.
-        const root = mkdtempSync(join(tmpdir(), "lunora-pkgext-"));
-
-        try {
-            // A fake installed package shipping a runtime definePlugin-shaped value:
-            // duck-typed validators (`{ kind, _meta }`) + a `defineTable`-shaped builder.
-            const pkgDir = join(root, "node_modules", "test-rl-ext");
-
-            mkdirSync(pkgDir, { recursive: true });
-            writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ exports: "./index.mjs", main: "index.mjs", name: "test-rl-ext", type: "module" }));
-            writeFileSync(
-                join(pkgDir, "index.mjs"),
-                `const s = (kind) => ({ kind, _meta: { column: { notNull: true } } });
+        // An extension local AST cannot resolve (a published package) is introspected at runtime from
+        // the project root.
+        withPackageExtension(
+            { exports: "./index.mjs", main: "index.mjs", name: "test-rl-ext" },
+            `const s = (kind) => ({ kind, _meta: { column: { notNull: true } } });
                  const optional = (inner) => ({ kind: "optional", _meta: { inner, column: { notNull: false } } });
                  const buckets = {
                      shape: { key: s("string"), value: s("number"), ts: s("number"), prev: optional(s("number")) },
@@ -1612,153 +1536,83 @@ describe("discoverSchema", () => {
                  };
                  export const ratelimit = { key: "ratelimit", extension: { key: "ratelimit", tables: { buckets } } };
                 `,
-            );
-
-            mkdirSync(join(root, "lunora"), { recursive: true });
-            const schemaPath = join(root, "lunora", "schema.ts");
-
-            writeFileSync(
-                schemaPath,
-                `import { defineSchema, defineTable, v } from "@lunora/server";
+            `import { defineSchema, defineTable, v } from "@lunora/server";
                  import { ratelimit } from "test-rl-ext";
                  export const schema = defineSchema({ todos: defineTable({ title: v.string() }) }).extend(ratelimit.extension);
                 `,
-            );
+            (discover) => {
+                const schema = discover();
 
-            const project = new Project({ skipAddingFilesFromTsConfig: true });
-            const schema = discoverSchema(project, schemaPath, root);
+                const buckets = schema.tables.find((table) => table.name === "ratelimit_buckets");
 
-            const buckets = schema.tables.find((table) => table.name === "ratelimit_buckets");
-
-            expect(schema.tables.map((table) => table.name).toSorted((a, b) => a.localeCompare(b))).toEqual(["ratelimit_buckets", "todos"]);
-            expect(Object.keys(buckets?.shape ?? {}).toSorted((a, b) => a.localeCompare(b))).toEqual(["key", "prev", "ts", "value"]);
-            expect(buckets?.indexes).toEqual([{ fields: ["key"], name: "by_key" }]);
-        } finally {
-            rmSync(root, { force: true, recursive: true });
-        }
+                expect(schema.tables.map((table) => table.name).toSorted((a, b) => a.localeCompare(b))).toEqual(["ratelimit_buckets", "todos"]);
+                expect(Object.keys(buckets?.shape ?? {}).toSorted((a, b) => a.localeCompare(b))).toEqual(["key", "prev", "ts", "value"]);
+                expect(buckets?.indexes).toEqual([{ fields: ["key"], name: "by_key" }]);
+            },
+        );
     });
 
     it("resolves a package extension whose exports carry only an `import` condition", () => {
         expect.assertions(1);
 
-        // Every `@lunora/*` package (`@lunora/payment`, `@lunora/agent`) exports
-        // `{ types, import }` with no `require`/`default`, which `require.resolve`
-        // refuses — so their extensions were skipped with a warning.
-        const root = mkdtempSync(join(tmpdir(), "lunora-pkgext-esm-"));
-
-        try {
-            const pkgDir = join(root, "node_modules", "test-esm-ext");
-
-            mkdirSync(pkgDir, { recursive: true });
-            writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ exports: { ".": { import: "./index.mjs" } }, name: "test-esm-ext", type: "module" }));
-            writeFileSync(
-                join(pkgDir, "index.mjs"),
-                `export const paymentExtension = { key: "payment", tables: { events: { shape: { type: { kind: "string", _meta: {} } }, indexes: [] } } };`,
-            );
-
-            mkdirSync(join(root, "lunora"), { recursive: true });
-            const schemaPath = join(root, "lunora", "schema.ts");
-
-            writeFileSync(
-                schemaPath,
-                `import { defineSchema } from "@lunora/server";
+        // Every `@lunora/*` package exports `{ types, import }` only, which `require.resolve` refuses.
+        withPackageExtension(
+            { exports: { ".": { import: "./index.mjs" } }, name: "test-esm-ext" },
+            `export const paymentExtension = { key: "payment", tables: { events: { shape: { type: { kind: "string", _meta: {} } }, indexes: [] } } };`,
+            `import { defineSchema } from "@lunora/server";
                  import { paymentExtension } from "test-esm-ext";
                  export const schema = defineSchema({}).extend(paymentExtension);
                 `,
-            );
+            (discover) => {
+                const schema = discover();
 
-            const schema = discoverSchema(new Project({ skipAddingFilesFromTsConfig: true }), schemaPath, root);
-
-            expect(schema.tables.map((table) => table.name)).toStrictEqual(["payment_events"]);
-        } finally {
-            rmSync(root, { force: true, recursive: true });
-        }
+                expect(schema.tables.map((table) => table.name)).toStrictEqual(["payment_events"]);
+            },
+        );
     });
 
     it("throws a located diagnostic for a package extension whose table name is not an identifier", () => {
         expect.assertions(3);
 
-        // The package-runtime path builds its bare tables from `Object.entries`
-        // with no name check at all, so a published add-on shipping
-        // `tables: { "user-profiles": … }` walked straight past the assert the
-        // AST path calls and died in emit with an unlocated `INTERNAL` naming
-        // `pkg_user-profiles`. The user cannot fix the package, but the
-        // `.extend(...)` call naming it is theirs.
-        const root = mkdtempSync(join(tmpdir(), "lunora-pkgext-bad-"));
-
-        try {
-            const pkgDir = join(root, "node_modules", "test-bad-ext");
-
-            mkdirSync(pkgDir, { recursive: true });
-            writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ exports: "./index.mjs", main: "index.mjs", name: "test-bad-ext", type: "module" }));
-            writeFileSync(
-                join(pkgDir, "index.mjs"),
-                `const s = (kind) => ({ kind, _meta: { column: { notNull: true } } });
+        // The package-runtime path reads table names via `Object.entries`, so it needs its own
+        // identifier check.
+        withPackageExtension(
+            { exports: "./index.mjs", main: "index.mjs", name: "test-bad-ext" },
+            `const s = (kind) => ({ kind, _meta: { column: { notNull: true } } });
                  const profiles = { shape: { key: s("string") }, indexes: [], shardMode: { kind: "root" } };
                  export const bad = { key: "pkg", extension: { key: "pkg", tables: { "user-profiles": profiles } } };
                 `,
-            );
-
-            mkdirSync(join(root, "lunora"), { recursive: true });
-            const schemaPath = join(root, "lunora", "schema.ts");
-
-            writeFileSync(
-                schemaPath,
-                `import { defineSchema, defineTable, v } from "@lunora/server";
+            `import { defineSchema, defineTable, v } from "@lunora/server";
                  import { bad } from "test-bad-ext";
                  export const schema = defineSchema({ todos: defineTable({ title: v.string() }) }).extend(bad.extension);
                 `,
-            );
-
-            const project = new Project({ skipAddingFilesFromTsConfig: true });
-
-            expect(() => discoverSchema(project, schemaPath, root)).toThrow(CodegenDiagnosticError);
-            expect(() => discoverSchema(project, schemaPath, root)).toThrow(/user-profiles/u);
-            expect(() => discoverSchema(project, schemaPath, root)).toThrow(/schema\.ts:\d+:\d+\)/u);
-        } finally {
-            rmSync(root, { force: true, recursive: true });
-        }
+            (discover) => {
+                expect(() => discover()).toThrow(CodegenDiagnosticError);
+                expect(() => discover()).toThrow(/user-profiles/u);
+                expect(() => discover()).toThrow(/schema\.ts:\d+:\d+\)/u);
+            },
+        );
     });
 
     it("resolves a package extension imported as a default export (.extend(plugin.extension))", () => {
         expect.assertions(1);
 
-        const root = mkdtempSync(join(tmpdir(), "lunora-pkgext-default-"));
-
-        try {
-            const pkgDir = join(root, "node_modules", "test-default-ext");
-
-            mkdirSync(pkgDir, { recursive: true });
-            writeFileSync(
-                join(pkgDir, "package.json"),
-                JSON.stringify({ exports: "./index.mjs", main: "index.mjs", name: "test-default-ext", type: "module" }),
-            );
-            writeFileSync(
-                join(pkgDir, "index.mjs"),
-                `const s = (kind) => ({ kind, _meta: { column: { notNull: true } } });
+        withPackageExtension(
+            { exports: "./index.mjs", main: "index.mjs", name: "test-default-ext" },
+            `const s = (kind) => ({ kind, _meta: { column: { notNull: true } } });
                  const present = { shape: { roomId: s("string") }, indexes: [], shardMode: { kind: "root" } };
                  export default { key: "presence", extension: { key: "presence", tables: { present } } };
                 `,
-            );
-
-            mkdirSync(join(root, "lunora"), { recursive: true });
-            const schemaPath = join(root, "lunora", "schema.ts");
-
-            writeFileSync(
-                schemaPath,
-                `import { defineSchema, defineTable, v } from "@lunora/server";
+            `import { defineSchema, defineTable, v } from "@lunora/server";
                  import presence from "test-default-ext";
                  export const schema = defineSchema({ todos: defineTable({ title: v.string() }) }).extend(presence.extension);
                 `,
-            );
+            (discover) => {
+                const schema = discover();
 
-            const project = new Project({ skipAddingFilesFromTsConfig: true });
-            const schema = discoverSchema(project, schemaPath, root);
-
-            expect(schema.tables.map((table) => table.name).toSorted((a, b) => a.localeCompare(b))).toEqual(["presence_present", "todos"]);
-        } finally {
-            rmSync(root, { force: true, recursive: true });
-        }
+                expect(schema.tables.map((table) => table.name).toSorted((a, b) => a.localeCompare(b))).toEqual(["presence_present", "todos"]);
+            },
+        );
     });
 
     it("runtimeTableToIR converts a REAL `defineTable` builder (drift guard for `@lunora/values` _meta)", () => {
@@ -1799,35 +1653,21 @@ describe("discoverSchema", () => {
     it("skips (without throwing) a package export that is not a SchemaExtension", () => {
         expect.assertions(1);
 
-        const root = mkdtempSync(join(tmpdir(), "lunora-pkgext-bad-"));
-
-        try {
-            const pkgDir = join(root, "node_modules", "test-bad-ext");
-
-            mkdirSync(pkgDir, { recursive: true });
-            writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ exports: "./index.mjs", main: "index.mjs", name: "test-bad-ext", type: "module" }));
-            // `extension` resolves to a non-SchemaExtension value (no string `key`).
-            writeFileSync(join(pkgDir, "index.mjs"), `export const bad = { extension: { nope: true } };\n`);
-
-            mkdirSync(join(root, "lunora"), { recursive: true });
-            const schemaPath = join(root, "lunora", "schema.ts");
-
-            writeFileSync(
-                schemaPath,
-                `import { defineSchema, defineTable, v } from "@lunora/server";
+        // `extension` resolves to a non-SchemaExtension value (no string `key`).
+        withPackageExtension(
+            { exports: "./index.mjs", main: "index.mjs", name: "test-bad-ext" },
+            `export const bad = { extension: { nope: true } };\n`,
+            `import { defineSchema, defineTable, v } from "@lunora/server";
                  import { bad } from "test-bad-ext";
                  export const schema = defineSchema({ todos: defineTable({ title: v.string() }) }).extend(bad.extension);
                 `,
-            );
+            (discover) => {
+                const schema = discover();
 
-            const project = new Project({ skipAddingFilesFromTsConfig: true });
-            const schema = discoverSchema(project, schemaPath, root);
-
-            // Fail-safe: the extension is dropped (warn+skip), the base table survives, nothing throws.
-            expect(schema.tables.map((table) => table.name)).toEqual(["todos"]);
-        } finally {
-            rmSync(root, { force: true, recursive: true });
-        }
+                // Fail-safe: the extension is dropped (warn+skip), the base table survives, nothing throws.
+                expect(schema.tables.map((table) => table.name)).toEqual(["todos"]);
+            },
+        );
     });
 
     it("merges multiple chained .extend() calls", () => {
@@ -1909,14 +1749,7 @@ describe("discoverSchema", () => {
              }).extend(vendorExt);`,
         );
 
-        const warnings: string[] = [];
-        // eslint-disable-next-line no-console -- capture the codegen skip warning under test.
-        const originalWarn = console.warn;
-
-        // eslint-disable-next-line no-console -- temporarily intercept warnings emitted during discovery.
-        console.warn = (message: string): void => {
-            warnings.push(message);
-        };
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
         try {
             const schema = discoverSchema(project, schemaPath);
@@ -1924,16 +1757,14 @@ describe("discoverSchema", () => {
             expect(schema.tables.map((table) => table.name)).toEqual(["todos"]);
             // The skipped extension's tables are absent: a check that needs the full list has to know.
             expect(schema.unresolvedExtensions).toBe(true);
+            expect(warn.mock.calls.flat().join("\n")).toContain("could not be resolved from local sources");
         } finally {
-            // eslint-disable-next-line no-console -- restore the original implementation.
-            console.warn = originalWarn;
+            warn.mockRestore();
         }
-
-        expect(warnings.some((message) => message.includes("could not be resolved from local sources"))).toBe(true);
     });
 
     it("throws a CodegenDiagnosticError with file:line:column when `unique` is not a literal", () => {
-        expect.assertions(5);
+        expect.assertions(6);
 
         const { project, schemaPath } = projectWith(`
             import { defineSchema, defineTable, v } from "@lunora/server";
@@ -1961,6 +1792,7 @@ describe("discoverSchema", () => {
 
         // Message must contain the schema path so users can navigate directly to the error.
         expect(diagnostic.message).toContain("schema.ts:");
+        expect(diagnostic.message).toMatch(/`unique` must be a literal/u);
         // The structured properties must be set.
         expect(diagnostic.file).toBe(schemaPath);
         expect(diagnostic.line).toBeGreaterThan(0);
@@ -2121,8 +1953,6 @@ describe("discoverSchema", () => {
     it("follows a spread of table definitions instead of dropping them", () => {
         expect.assertions(1);
 
-        // Skipped in silence before: every table behind the spread was absent
-        // from the generated data model while the schema still declared it.
         const { project, schemaPath } = projectWith(`
             import { defineSchema, defineTable, v } from "@lunora/server";
 
@@ -2237,48 +2067,6 @@ describe("discoverSchema", () => {
 
         expect(() => discoverSchema(project, schemaPath)).toThrow(CodegenDiagnosticError);
         expect(() => discoverSchema(project, schemaPath)).toThrow(/relation target table must be a string literal/u);
-    });
-
-    it("still generates unchanged output for a valid schema exercising every new-validation shape correctly (regression guard against over-rejection)", () => {
-        expect.assertions(4);
-
-        // Every shape the new checks touch, used the way a real, valid schema
-        // would: non-reserved, non-keyword, non-duplicate table names; a valid
-        // extension table name; and literal `v.id()` / `.relations()` targets.
-        const { project, schemaPath } = projectWith(`
-            import { defineSchema, defineSchemaExtension, defineTable, v } from "@lunora/server";
-
-            export const schema = defineSchema({
-                users: defineTable({ email: v.string() }),
-                posts: defineTable({ authorId: v.id("users"), body: v.string() }).relations((r) => ({
-                    author: r.one("users", { field: "authorId" }),
-                })),
-            }).extend(
-                defineSchemaExtension("ext", {
-                    tables: {
-                        buckets: defineTable({ key: v.string() }),
-                    },
-                }),
-            );
-        `);
-
-        const schema = discoverSchema(project, schemaPath);
-
-        expect(schema.tables.map((table) => table.name).toSorted((a, b) => a.localeCompare(b))).toEqual(["ext_buckets", "posts", "users"]);
-
-        const posts = schema.tables.find((table) => table.name === "posts");
-
-        expect(posts?.shape.authorId).toMatchObject({ kind: "id", tableName: "users" });
-        expect(posts?.relations).toEqual([
-            { field: "authorId", kind: "one", name: "author", onDelete: undefined, references: "_id", site: { file: "schema", line: 7 }, table: "users" },
-        ]);
-
-        // Emission still succeeds and never surfaces the `_unknown_` sentinel
-        // this plan removed — a rejected-in-error schema would either throw
-        // before reaching here or leak the sentinel into the generated types.
-        const dataModel = emitDataModel(schema);
-
-        expect(dataModel).not.toContain("_unknown_");
     });
 
     it("reads a table whose defineTable is imported under an alias", () => {

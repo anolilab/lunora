@@ -66,14 +66,16 @@ const fixture = (...args: Parameters<typeof createFixture>): string => {
 };
 
 /** A production (one-shot) compiler over `root`, with the plugin applied. */
-const productionCompiler = (root: string, wranglerArgs?: string[]): Compiler =>
+const productionCompiler = (root: string, { schemaDir, wranglerArgs }: { schemaDir?: string; wranglerArgs?: string[] } = {}): Compiler =>
     rspack({
         context: root,
         entry: "./index.js",
         mode: "production",
         output: { path: join(root, "dist") },
         plugins: [
-            wranglerArgs === undefined ? lunoraRspack({ projectRoot: root }) : new LunoraRspackPlugin(resolveOptions({ projectRoot: root }), wranglerArgs),
+            wranglerArgs === undefined
+                ? lunoraRspack({ projectRoot: root, schemaDir })
+                : new LunoraRspackPlugin(resolveOptions({ projectRoot: root, schemaDir }), wranglerArgs),
         ],
     });
 
@@ -100,21 +102,23 @@ const originLine = (value: string): string => `LUNORA_ORIGIN_URL=${JSON.stringif
 const cfWarnings = (warn: { mock: { calls: unknown[][] } }): string[] =>
     warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes("cloudflare.config.ts"));
 
+/** {@link WRANGLER} with a `SCHEDULER` Durable Object, so `LUNORA_ORIGIN_URL` is required. */
+const WRANGLER_WITH_SCHEDULER = WRANGLER.replace(
+    '[{ "name": "SHARD", "class_name": "ShardDO" }]',
+    '[{ "name": "SHARD", "class_name": "ShardDO" }, { "name": "SCHEDULER", "class_name": "SchedulerDO" }]',
+).replace('["ShardDO"]', '["ShardDO", "SchedulerDO"]');
+
+/** The `console.warn` lines about `LUNORA_ORIGIN_URL`, from a spy. */
+const originWarnings = (warn: { mock: { calls: unknown[][] } }): string[] =>
+    warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes("LUNORA_ORIGIN_URL"));
+
 /** The compilation's error messages, as plain strings. */
 const errorsOf = (stats: Stats): string[] => stats.toJson({ all: false, errors: true }).errors?.map((entry) => entry.message ?? "") ?? [];
 
-/** Promisified `Watching#close` — module scope so the teardown chain stays flat. */
-const closeWatching = async (watching: { close: (callback: () => void) => void }): Promise<void> =>
+/** Promisified close of a `Watching` or `Compiler`; leaving either open keeps the vitest worker alive. */
+const closeWith = async (closable: { close: (callback: () => void) => void }): Promise<void> =>
     new Promise((resolve) => {
-        watching.close(() => {
-            resolve();
-        });
-    });
-
-/** Promisified `Compiler#close`. Leaving either open keeps the vitest worker alive. */
-const closeCompiler = async (compiler: Compiler): Promise<void> =>
-    new Promise((resolve) => {
-        compiler.close(() => {
+        closable.close(() => {
             resolve();
         });
     });
@@ -158,10 +162,10 @@ const watchRun = async (
                 clearTimeout(deadline);
 
                 if (watching !== undefined) {
-                    await closeWatching(watching);
+                    await closeWith(watching);
                 }
 
-                await closeCompiler(compiler);
+                await closeWith(compiler);
             })();
 
             await closing;
@@ -363,7 +367,7 @@ describe("rspack build (real compiler)", () => {
             );
 
             try {
-                const stats = await runOnce(productionCompiler(root, ["--env", "staging"]));
+                const stats = await runOnce(productionCompiler(root, { wranglerArgs: ["--env", "staging"] }));
 
                 expect(errorsOf(stats).join("\n")).not.toContain("SHARD");
             } finally {
@@ -610,18 +614,8 @@ describe("rspack watch (real compiler)", () => {
             const root = fixture();
             const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-            writeFileSync(
-                join(root, "wrangler.jsonc"),
-                WRANGLER.replace(
-                    '[{ "name": "SHARD", "class_name": "ShardDO" }]',
-                    '[{ "name": "SHARD", "class_name": "ShardDO" }, { "name": "SCHEDULER", "class_name": "SchedulerDO" }]',
-                ).replace('["ShardDO"]', '["ShardDO", "SchedulerDO"]'),
-                "utf8",
-            );
+            writeFileSync(join(root, "wrangler.jsonc"), WRANGLER_WITH_SCHEDULER, "utf8");
             writeFileSync(join(root, ".dev.vars"), originLine("http://localhost:5173"), "utf8");
-
-            const originWarnings = (): string[] =>
-                warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes("LUNORA_ORIGIN_URL"));
 
             let warningsBeforeEdit: string[] | undefined;
 
@@ -636,7 +630,7 @@ describe("rspack watch (real compiler)", () => {
                         }
 
                         if (buildNumber === 2) {
-                            warningsBeforeEdit = originWarnings();
+                            warningsBeforeEdit = originWarnings(warn);
 
                             // Only the local env changes: schema, tsconfig and wrangler config are untouched.
                             writeFileSync(join(root, ".dev.vars"), originLine(""), "utf8");
@@ -646,7 +640,7 @@ describe("rspack watch (real compiler)", () => {
                 );
 
                 expect(warningsBeforeEdit).toStrictEqual([]);
-                expect(originWarnings()).toHaveLength(1);
+                expect(originWarnings(warn)).toHaveLength(1);
             } finally {
                 warn.mockRestore();
             }
@@ -664,29 +658,19 @@ describe("rspack watch (real compiler)", () => {
             const root = fixture();
             const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-            writeFileSync(
-                join(root, "wrangler.jsonc"),
-                WRANGLER.replace(
-                    '[{ "name": "SHARD", "class_name": "ShardDO" }]',
-                    '[{ "name": "SHARD", "class_name": "ShardDO" }, { "name": "SCHEDULER", "class_name": "SchedulerDO" }]',
-                ).replace('["ShardDO"]', '["ShardDO", "SchedulerDO"]'),
-                "utf8",
-            );
+            writeFileSync(join(root, "wrangler.jsonc"), WRANGLER_WITH_SCHEDULER, "utf8");
             writeFileSync(join(root, ".dev.vars.staging"), originLine("http://localhost:5173"), "utf8");
-
-            const originWarnings = (): string[] =>
-                warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes("LUNORA_ORIGIN_URL"));
 
             try {
                 await watchRun(root, () => {}, { expectedBuilds: 1, settleMs: 500, wranglerArgs: ["--env", "staging"] });
 
                 // `--env staging` reads `.dev.vars.staging`, which sets the var.
-                expect(originWarnings()).toStrictEqual([]);
+                expect(originWarnings(warn)).toStrictEqual([]);
 
                 await watchRun(root, () => {}, { expectedBuilds: 1, settleMs: 500 });
 
                 // Without it the worker reads `.dev.vars` (absent), so the var is unset.
-                expect(originWarnings()).toHaveLength(1);
+                expect(originWarnings(warn)).toHaveLength(1);
             } finally {
                 warn.mockRestore();
                 vi.unstubAllEnvs();
@@ -890,15 +874,7 @@ describe("rspack watch (real compiler)", () => {
             // A one-shot pass first, so codegen's own writes land before the watch starts. Without
             // it, the writes after the first watch build fire a second build that runs the pass
             // with the nested config already in place, and the test passes with the watch broken.
-            await runOnce(
-                rspack({
-                    context: root,
-                    entry: "./index.js",
-                    mode: "production",
-                    output: { path: join(root, "dist") },
-                    plugins: [lunoraRspack({ projectRoot: root, schemaDir: "web/lunora" })],
-                }),
-            );
+            await runOnce(productionCompiler(root, { schemaDir: "web/lunora" }));
 
             await watchRun(
                 root,
@@ -929,15 +905,7 @@ describe("rspack watch (real compiler)", () => {
             renameSync(join(root, "lunora"), join(root, "apps", "web", "lunora"));
             writeFileSync(join(root, "apps", "lunora.config.ts"), 'export default { codegen: { exclude: ["seed/**"] } };\n', "utf8");
 
-            await runOnce(
-                rspack({
-                    context: root,
-                    entry: "./index.js",
-                    mode: "production",
-                    output: { path: join(root, "dist") },
-                    plugins: [lunoraRspack({ projectRoot: root, schemaDir: "apps/web/lunora" })],
-                }),
-            );
+            await runOnce(productionCompiler(root, { schemaDir: "apps/web/lunora" }));
 
             await watchRun(
                 root,
@@ -999,15 +967,7 @@ describe("rspack watch (real compiler)", () => {
             mkdirSync(join(root, "web"));
             renameSync(join(root, "lunora"), join(root, "web", "lunora"));
 
-            await runOnce(
-                rspack({
-                    context: root,
-                    entry: "./index.js",
-                    mode: "production",
-                    output: { path: join(root, "dist") },
-                    plugins: [lunoraRspack({ projectRoot: root, schemaDir: "web/lunora" })],
-                }),
-            );
+            await runOnce(productionCompiler(root, { schemaDir: "web/lunora" }));
 
             await watchRun(
                 root,

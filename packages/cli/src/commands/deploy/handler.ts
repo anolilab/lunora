@@ -17,6 +17,7 @@ import {
     resolveDeployDriver,
     resolveLazyFunctions,
     resolveSchemaDirectory,
+    runPostCodegenHook,
 } from "@lunora/config";
 import type { WranglerConfig } from "@lunora/config/cloudflare";
 import {
@@ -53,7 +54,6 @@ import { EXIT_CODE } from "../../util/exit-code";
 import { runLazySmokeLoad } from "../../util/lazy-smoke-load";
 import type { Logger } from "../../util/logger";
 import reportPlatformDiagnostics from "../../util/platform-diagnostics";
-import { runPostCodegenHook } from "../../util/post-codegen-hook";
 import projectRootFor from "../../util/project-root";
 import { buildRailpackImages } from "../../util/railpack";
 import { resolveWorkerUrl } from "../../util/resolve-target";
@@ -109,12 +109,7 @@ const isInteractive = (options: DeployCommandOptions): boolean => {
  * Returns an error message when a build is blocked or fails, else `undefined`.
  */
 const buildContainerImages = async (cwd: string, options: DeployCommandOptions): Promise<string | undefined> => {
-    // A dry run publishes nothing, and this pushes to the Cloudflare Registry —
-    // which a dry run must never do. The comment at the call site
-    // called this "deploy-only" while nothing enforced it, so `lunora build` and
-    // `deploy --dry-run` both shipped an image. The read-only container checks
-    // (missing build dir / Dockerfile) still run in `runPreDeployChecks`, so a
-    // dry run keeps reporting what a real deploy would reject.
+    // A dry run must not push to the Cloudflare Registry; the read-only container checks still run in `runPreDeployChecks`.
     if (options.dryRun === true) {
         return undefined;
     }
@@ -915,7 +910,6 @@ const runPreDeployPipeline = async (options: DeployCommandOptions, command: PreD
     const cwd = options.cwd ?? process.cwd();
     const interactive = isInteractive(options);
     const strictAdvisories = resolveStrictAdvisories(options);
-    const empty = { problems: [], wranglerPath: undefined };
 
     const preflight = preflightDeploy(options, command, false);
 
@@ -934,7 +928,7 @@ const runPreDeployPipeline = async (options: DeployCommandOptions, command: PreD
 
         // Not a usage error: the project is fine and the machine is not — the same
         // bucket the Docker check uses.
-        return { code: EXIT_CODE.MISSING_DEPENDENCY, error: toolchainError, target, validation: empty };
+        return { code: EXIT_CODE.MISSING_DEPENDENCY, error: toolchainError, target, validation: NO_VALIDATION };
     }
 
     const schemaDirectory = resolveSchemaDirectory(cwd);
@@ -980,7 +974,7 @@ const runPreDeployPipeline = async (options: DeployCommandOptions, command: PreD
                 error: `schema drift gate blocked ${command}`,
                 schemaDrift: { blocked: true, reason: gate.reason },
                 target,
-                validation: empty,
+                validation: NO_VALIDATION,
             };
         }
 

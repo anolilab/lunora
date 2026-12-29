@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { findProjectConfigFile, loadProjectConfig } from "@lunora/codegen";
-import type { GeneratedClassModule } from "@lunora/config";
+import type { DetectedFramework, GeneratedClassModule } from "@lunora/config";
 import {
     DURABLE_OBJECT_BINDINGS,
     GENERATED_CLASS_MODULES,
@@ -14,7 +14,6 @@ import {
 import { LunoraError } from "@lunora/errors";
 import type { Plugin } from "vite";
 
-import type { DetectedFramework } from "./detect-framework";
 import type { LunoraPluginContext } from "./framework-detect-plugin";
 import type { LunoraShardConfig, ResolvedLunoraPluginOptions } from "./types";
 
@@ -125,23 +124,7 @@ const isAutoComposable = (context: LunoraPluginContext): boolean => {
     return detected?.class === "A" && CLASS_A_WIRING[detected.framework] !== undefined;
 };
 
-/** Trailing `.ts` on the app-config path — the bundler resolves the extension, so the emitted specifier drops it. */
-
-/**
- * Build the source of the virtual class-A worker entry. Pure (no fs / no Vite),
- * so the emitted composition is unit-testable in isolation.
- *
- * The emitted module imports the framework SSR handler and the project's
- * generated `defineApp()` builder, and mounts the handler as the app's
- * `httpRouter` — reserved `/_lunora/*` paths route to Lunora, everything else
- * falls through to the framework SSR handler. `.build()` yields the whole
- * module worker (`fetch` / `scheduled` / `queue` / `email`) plus `ShardDO`. The
- * `generatedImportBase` MUST be an absolute filesystem path to the `_generated`
- * directory. Virtual modules have no real filesystem path, so relative specifiers
- * like `./lunora/_generated/functions` cannot be resolved by Vite/rolldown from a
- * virtual module id. Absolute paths are resolved correctly in all environments
- * (Vite 8 + rolldown 1.x confirmed).
- */
+/** Inputs for {@link buildWorkerEntrySource} beyond the framework and the `_generated` path. */
 interface WorkerEntryComposition {
     /** Whether to allow unauthenticated shard access — `.extend(...)` on the builder. */
     allowUnauthenticatedShardAccess?: boolean;
@@ -207,6 +190,12 @@ const durableObjectWiring = (base: string, classModules: ReadonlyArray<Generated
     };
 };
 
+/**
+ * Build the source of the virtual class-A worker entry. Pure (no fs / no Vite). The SSR handler is
+ * mounted as `httpRouter`, so `/_lunora/*` routes to Lunora and the rest to the framework.
+ * `generatedImportBase` MUST be an absolute path to the `_generated` directory: a virtual module has
+ * no filesystem path, so Vite/rolldown cannot resolve relative specifiers from it.
+ */
 const buildWorkerEntrySource = (framework: DetectedFramework, generatedImportBase: string, composition: WorkerEntryComposition = {}): string => {
     const { allowUnauthenticatedShardAccess = false, appConfigModule, classModules = [], mergeDurableObjects = false, shard = {} } = composition;
 
@@ -265,15 +254,8 @@ const buildWorkerEntrySource = (framework: DetectedFramework, generatedImportBas
         ? `\n    .adminRevocations((env) => ${durableObjects.namespace("adminRevocations")})`
         : "";
 
-    // `configureApp` receives the builder and returns it, so the framework wiring
-    // below (`.httpRouter`, `.build`) stays ours and the app's own capabilities
-    // are chained in between. See the docs for why the seam exists at all.
-    // Carries its OWN leading newline so an app without the module gets output
-    // byte-identical to before, rather than a gratuitous blank line. The `.ts` is
-    // stripped for the same reason the sibling `/app` import has none: the
-    // bundler resolves the extension.
-    // Carries its OWN leading newline so a project without an `app` hook gets
-    // output byte-identical to before, rather than a gratuitous blank line.
+    // The app's `app` hook wraps the builder chain before `.httpRouter` / `.build`. The import carries its
+    // own leading newline so a project without the hook gets no blank line.
     const appConfigImport = appConfigModule === undefined ? "" : `\nimport lunoraConfig from "${appConfigModule}";`;
     // Called directly, with no `?? identity` fallback. The host already asserted
     // the hook is a function; a fallback could only fire if the config changed
@@ -295,23 +277,8 @@ const buildWorkerEntrySource = (framework: DetectedFramework, generatedImportBas
         .map(([key, value]) => `\n    .${key}(${JSON.stringify(value)})`)
         .join("");
 
-    // The composed entry goes through the generated `defineApp()` builder rather
-    // than calling `composeWorker` itself.
-    //
-    // A class-A app has no hand-written worker entry to call `defineApp()` FROM,
-    // so this file is its only route to it — and hand-rolling `composeWorker`
-    // here meant re-deriving, by hand, everything codegen already knows: the
-    // module worker's `scheduled` / `queue` / `email` entrypoints, `cronJobs`,
-    // `listSchemaTables`, `logArchive`, the studio's KV + vector introspectors,
-    // `identity`, `jurisdiction`, `workflowsClient`, `notifySubscriptionStore`,
-    // the `.global()` D1 writer, and the whole `createShardDO` config. It
-    // derived four of them, so `lunora deploy` would provision a cron trigger
-    // (or a queue consumer) into a worker with no `scheduled` (or `queue`)
-    // export and Cloudflare fired it into nothing.
-    //
-    // `.build()` returns the module-worker object itself, so every handler
-    // codegen wired is forwarded by construction — a handler added later cannot
-    // go missing here again.
+    // Goes through the generated `defineApp()` builder, not `composeWorker`: `.build()` forwards every
+    // handler codegen wired (scheduled/queue/email, cron, ShardDO config), which a hand-rolled entry drops.
     return `// Generated by @lunora/vite — class-A worker composition (PLAN4 M2).
 // Do not edit: emitted from the detected framework (${framework}). Point your
 // wrangler \`main\` here (or re-export it) instead of hand-wiring createWorker.
@@ -382,10 +349,6 @@ const appConfigSpecifier = async (projectRoot: string): Promise<{ error?: string
  * option would break it.
  */
 export const frameworkComposePlugin = (options: ResolvedLunoraPluginOptions, context: LunoraPluginContext): Plugin => {
-    // Virtual modules have no real filesystem path, so relative specifiers like
-    // "./lunora/_generated/functions" cannot be resolved by Vite/rolldown from
-    // `\0virtual:lunora/worker`. We must use an absolute path so the bundler can
-    // locate the files regardless of the virtual module's (non-existent) base dir.
     const generatedImportBase = resolve(options.projectRoot, options.generatedDir.replace(TRAILING_SLASH, ""));
 
     // Both hooks declare `filter.id`, so Rolldown (and Vite's dev container) skip

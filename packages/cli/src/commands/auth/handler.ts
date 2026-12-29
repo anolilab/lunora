@@ -5,7 +5,7 @@ import { displaySafe } from "../../../../../shared/display-safe";
 import { resolveAdminCredential, targetsRemoteWorker } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
-import { defineHandler } from "../../util/command";
+import { defineHandler, failure } from "../../util/command";
 import { EXIT_CODE, exitCodeForStatus } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { OutputFormat } from "../../util/output-format";
@@ -57,7 +57,7 @@ interface SeededOrganization {
 
 /** What a dry run would send. A user's password is named by its environment variable, never read into the plan. */
 interface AuthSeedPlan {
-    organizations: { members: { email: string; role: string }[]; name: string; owner: string; slug: string }[];
+    organizations: SeedOrganization[];
     users: { email: string; passwordEnv?: string; role?: string }[];
 }
 
@@ -85,12 +85,6 @@ class SeedRequestError extends Error {
         this.status = status;
     }
 }
-
-const failure = (logger: Logger, error: string, code: number): AuthCommandResult => {
-    logger.error(error);
-
-    return { code, error };
-};
 
 interface PlannedUser {
     password?: string;
@@ -125,16 +119,7 @@ const resolvePasswords = (
 
 const planOf = (file: SeedFile, planned: PlannedUser[]): AuthSeedPlan => {
     return {
-        organizations: file.organizations.map(({ members, name, owner, slug }) => {
-            return {
-                members: members.map(({ email, role }) => {
-                    return { email, role };
-                }),
-                name,
-                owner,
-                slug,
-            };
-        }),
+        organizations: file.organizations,
         users: planned.map(({ passwordEnv, user }) => {
             return { email: user.email, passwordEnv, role: user.role };
         }),
@@ -502,4 +487,3 @@ const execute: CommandHandler<AuthOptions> = defineHandler<AuthOptions, AuthSeed
 });
 
 export { execute, runAuthCommand };
-export type { AuthCommandOptions, AuthCommandResult, AuthSeedData, AuthSeedPlan };

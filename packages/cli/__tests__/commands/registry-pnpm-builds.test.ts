@@ -12,13 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
 import { runAddCommand } from "../../src/commands/registry/index";
-import type { Logger } from "../../src/util/logger";
-
-const silentLogger = (): Logger => {
-    const noop = (): void => {};
-
-    return { error: noop, info: noop, success: noop, warn: noop };
-};
+import silentLogger from "../helpers/silent-logger";
 
 let registryRoot: string;
 let root: string;

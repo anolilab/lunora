@@ -7,11 +7,10 @@
  * (validator) or ignorable (inference).
  */
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 import type { ProjectOptions } from "ts-morph";
 import { Project } from "ts-morph";
-
-import join from "./path";
 
 interface DiscoverIrResult<T> {
     /** Parse error message, when the file exists but could not be analyzed. */

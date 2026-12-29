@@ -2,6 +2,7 @@ import type { ArgsOf, FunctionReference, ReturnOf, SubscriptionError, Subscripti
 import type { Accessor } from "solid-js";
 import { createMemo, createSignal, onCleanup } from "solid-js";
 
+import { isBrowser } from "../../../shared/is-browser";
 import { assertPresenceInterval } from "../../../shared/presence-interval";
 import { holdPresenceRow, onReconnected, sendPresenceHeartbeat, sendPresenceLeave } from "../../../shared/presence-writes";
 import { randomSessionId } from "../../../shared/random-session-id";
@@ -130,7 +131,7 @@ const createPresence = <H extends HeartbeatReference, L extends ListPresentRefer
     // The memo below runs eagerly on the server, where an accessor such as
     // `() => window.location.hash` throws; effects never run there anyway, so stay idle until the
     // client takes over. `solid-js/web`'s `isServer` is not importable from both majors.
-    if ((globalThis as { window?: unknown }).window === undefined) {
+    if (!isBrowser()) {
         return { error, present, sessionId, setData };
     }
 
@@ -215,7 +216,6 @@ const createPresence = <H extends HeartbeatReference, L extends ListPresentRefer
             unsubscribe?.();
 
             // The old room stops listing this session now, instead of when its last heartbeat ages out — unless
-
             // another mounted view still shows the same session there.
             if (releaseRow() && leave !== undefined) {
                 const write = async () => client.mutation(leave, { roomId: room, sessionId }, { onlineOnly: true, shardKey });

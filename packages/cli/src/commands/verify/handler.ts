@@ -273,9 +273,6 @@ const runVerifyCommand = async (options: VerifyCommandOptions): Promise<VerifyCo
     let schemaBaseline: SchemaBaselineReport | undefined;
 
     try {
-        // `dryRun` keeps `lunora/_generated/` untouched but still returns the
-        // current schema snapshot, so the read-only drift gate can run without
-        // mutating any file (verify never writes — see `readOnly: true`).
         // Validated even though verify never writes: the drift gate compares a
         // snapshot emitted for this target against the committed baseline, so
         // an unrecognized name silently checks the wrong surface.
@@ -286,9 +283,7 @@ const runVerifyCommand = async (options: VerifyCommandOptions): Promise<VerifyCo
 
             logger.error(message);
 
-            // Exit 2, the same bucket the `--format` guard above uses: an
-            // unresolved `--target` is a flag naming a driver that does not
-            // exist, not a verification that found a problem.
+            // USAGE, not FAILURE: an unknown `--target` is a bad flag, not a problem verification found.
             return { code: EXIT_CODE.USAGE, error: message, errors: [message], warnings: [], wranglerPath: undefined };
         }
 
@@ -366,7 +361,7 @@ const execute: CommandHandler<VerifyOptions> = defineHandler<VerifyOptions, Veri
         allowSchemaDrift: options.allowSchemaDrift === true,
         apiSpec: parseApiSpec(options.apiSpec),
         checkBaseline: options.checkBaseline === true,
-        lazyFunctions: resolveLazyFunctions(options.lazyFunctions),
+        lazyFunctions: options.lazyFunctions,
         cwd,
         env: effectiveEnvironment(options.env, cwd),
         format,

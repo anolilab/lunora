@@ -2,19 +2,9 @@
  * The `hyperdrive-shape` fixture: `delta-sync` with its `.global()` table moved
  * to the Hyperdrive backend.
  *
- * **Why it exists.** `delta-sync` pins the shape overrides, but only against D1,
- * and the two backends emit different code on the very lines those overrides
- * live on — `config.d1` vs `config.hyperdriveGlobal`, whose declared request
- * types differ. So the Hyperdrive spelling had no compiled output anywhere, and
- * shipped emitting a `shard.ts` that does not typecheck: `readGlobalChangedTables`
- * handed the narrower Hyperdrive thunk an inline object literal carrying a
- * `bookmark` the thunk does not declare (TS2353). Every Hyperdrive-global app
- * with a `defineShape` got an uncompilable generated tree, and codegen exited 0.
- *
- * The load-bearing layer is the type-only import of the generated `shard.ts`
- * below: it pulls the fixture's whole generated tree into the program, where
- * `lint:types` compiles it. The substring assertions only report the defect by
- * name when it comes back.
+ * The Hyperdrive thunk's declared request type has no `bookmark`, so the emitted shard must not pass one
+ * in an inline literal (TS2353). The type-only re-export of the generated `shard.ts` below pulls the whole
+ * generated tree into the program, where `lint:types` compiles it.
  */
 import { readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -24,18 +14,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { CodegenResult } from "../src/index";
 import { runCodegen } from "../src/index";
-import type { createShardDO } from "./fixtures/hyperdrive-shape/lunora/_generated/shard";
 import { GOLDEN_OUTPUTS, makeFixtureWorkdir } from "./golden-fixtures";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixtureRoot = join(here, "fixtures", "hyperdrive-shape");
 const expectedDirectory = join(fixtureRoot, "lunora", "_generated");
-
-/** The emitted `createShardDO` config, read off the committed fixture rather than a hand-written mirror. */
-type ShardConfig = NonNullable<Parameters<typeof createShardDO>[0]>;
-
-/** The per-request context the shard hands its Hyperdrive global-writer thunk. */
-type HyperdriveGlobalRequest = NonNullable<Parameters<NonNullable<ShardConfig["hyperdriveGlobal"]>>[1]>;
 
 let workdir: string;
 let generated: CodegenResult["generated"];
@@ -84,17 +67,7 @@ describe("hyperdrive-shape fixture", () => {
         expect([...shard.matchAll(/const globalRequest = \{/gu)]).toHaveLength(4);
         expect(shard).not.toMatch(/hyperdriveGlobal\?\.\(env, \{/u);
     });
-
-    it("types the Hyperdrive global request through the emitted config (compile-checked)", () => {
-        expect.assertions(2);
-
-        // Verified by `tsc` via `lint:types`, not at runtime. `bookmark` is
-        // deliberately absent from this type — the assertion is that the emitter
-        // knows that and does not try to pass one inline.
-        const cdc: HyperdriveGlobalRequest["cdc"] = true;
-        const hasBookmark = "bookmark" in ({} as HyperdriveGlobalRequest);
-
-        expect(cdc).toBe(true);
-        expect(hasBookmark).toBe(false);
-    });
 });
+
+// eslint-disable-next-line import/prefer-default-export -- keeps the generated tree in the `lint:types` program
+export type { createShardDO } from "./fixtures/hyperdrive-shape/lunora/_generated/shard";

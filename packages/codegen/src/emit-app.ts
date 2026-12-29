@@ -16,9 +16,6 @@ type IdentityMemoStore = WeakMap<object, ReturnType<typeof memoizeIdentity>>;
 `
         : "";
 
-/** Whether anything the worker reads only once a request arrives is loaded on demand (see {@link buildDeferredModules}). */
-const hasDeferredModules = (options: ResolvedAppOptions): boolean => options.hasAuth;
-
 /**
  * The modules the worker reads only while it is built on the first request:
  * `@lunora/auth` (better-auth, zod, jose, … — the largest closure an app pulls in).
@@ -35,7 +32,7 @@ const hasDeferredModules = (options: ResolvedAppOptions): boolean => options.has
  * `worker ??= …`, so concurrent cold requests still build the worker once.
  */
 const buildDeferredModules = (options: ResolvedAppOptions): string => {
-    if (!hasDeferredModules(options)) {
+    if (!options.hasAuth) {
         return "";
     }
 
@@ -86,7 +83,7 @@ const eventWorkerWiring = (
 const deferredWiring = (
     options: ResolvedAppOptions,
 ): { asyncIfDeferred: string; deferredArgument: string; deferredParameter: string; loadDeferredLine: string } =>
-    hasDeferredModules(options)
+    options.hasAuth
         ? {
               asyncIfDeferred: "async ",
               deferredArgument: ", deferred",
@@ -297,22 +294,6 @@ const buildSchemaAuthBlock = (options: ResolvedAppOptions): string =>
 `
         : "";
 
-/**
- * Emit `_generated/app.ts` — a fluent, feature-specialized worker-composition
- * builder. Only the methods for capabilities THIS app uses are emitted, so the
- * builder's type surface (IntelliSense) lists exactly what can be configured.
- *
- * Each capability declaration is fanned into BOTH runtime surfaces: the DO-side
- * `createShardDO(...)` factory that backs `ctx.*`, and the worker-side
- * `createWorker(...)` options that back the studio/admin endpoints — so storage
- * / scheduler / global are declared once instead of twice. The builder is pure
- * sugar over the public `createWorker` / `createShardDO`; both stay usable.
- *
- * Lives in generated code (not `@lunora/runtime`, which is dependency-free) so
- * it can import the add-on packages the app installed (`@lunora/auth`,
- * `@lunora/storage`, …) directly.
- */
-
 /*
  * Why the auth request instance is constructed before `ensureMigrated` (the
  * emitted comment is deliberately short — it ships into every user's generated
@@ -344,6 +325,21 @@ const resolveGlobalDatabases = (rawOptions: EmitAppOptions): Pick<ResolvedAppOpt
     return { globalDatabases, hasNamedGlobalDatabases: globalDatabases.length > 0 };
 };
 
+/**
+ * Emit `_generated/app.ts` — a fluent, feature-specialized worker-composition
+ * builder. Only the methods for capabilities THIS app uses are emitted, so the
+ * builder's type surface (IntelliSense) lists exactly what can be configured.
+ *
+ * Each capability declaration is fanned into BOTH runtime surfaces: the DO-side
+ * `createShardDO(...)` factory that backs `ctx.*`, and the worker-side
+ * `createWorker(...)` options that back the studio/admin endpoints — so storage
+ * / scheduler / global are declared once instead of twice. The builder is pure
+ * sugar over the public `createWorker` / `createShardDO`; both stay usable.
+ *
+ * Lives in generated code (not `@lunora/runtime`, which is dependency-free) so
+ * it can import the add-on packages the app installed (`@lunora/auth`,
+ * `@lunora/storage`, …) directly.
+ */
 const emitApp = (rawOptions: EmitAppOptions): string => {
     // `hasVectors` arrives as the platform gate's VERDICT and is consumed as
     // "emit `.vectors()`" — the AND with the app's own declaration happens once,

@@ -2,26 +2,16 @@ import { describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
 import { createInMemoryPersistence } from "../src/persistence";
-import type { FunctionReference } from "../src/types";
+import { createSocketHarness, fnRef } from "./lib/harness";
 
 /**
- * FIFO across the offline queue and the live socket.
+ * FIFO across the offline queue and the live socket. A queued write can be HELD at flush time
+ * (`replayGateVerdict` returns `"hold"` while a sticky subject labels an unconfirmed credential), and a
+ * held queue leaves no entry in `offlineFlushes` for `mutation()`'s ordering barrier to wait on.
  *
- * A write queued offline can be HELD at flush time — `replayGateVerdict`
- * returns `"hold"` while a sticky subject labels a credential the session has
- * not re-confirmed. A held queue leaves no entry in `offlineFlushes`, so the
- * ordering barrier at the top of `mutation()` sees nothing to wait for: a
- * later write to the same document went out live over the open socket and
- * landed BEFORE the older queued one, and last-writer-wins resurrected the
- * older value.
- *
- * The server's observed order is what these assert — not merely that both
- * writes arrived.
+ * These check that a live write goes out directly when nothing is queued for the shard, and that a
+ * durable replay re-entering under its original mutation id is sent rather than re-queued.
  */
-
-const fnRef = (reference: string): FunctionReference => {
-    return { __lunoraRef: reference };
-};
 
 const settle = async (): Promise<void> => {
     for (let index = 0; index < 8; index += 1) {
@@ -32,60 +22,8 @@ const settle = async (): Promise<void> => {
     }
 };
 
-interface MockSocket {
-    open: () => void;
-}
-
-const createMockWebSocket = (sockets: MockSocket[]): typeof WebSocket => {
-    class WS {
-        public readyState = 0;
-
-        private readonly sent: string[] = [];
-
-        private readonly listeners = new Map<string, ((event?: unknown) => void)[]>();
-
-        public constructor() {
-            sockets.push({
-                open: () => {
-                    this.readyState = 1;
-                    this.emit("open");
-                },
-            });
-        }
-
-        public addEventListener(type: string, listener: (event?: unknown) => void): void {
-            const existing = this.listeners.get(type) ?? [];
-
-            existing.push(listener);
-            this.listeners.set(type, existing);
-        }
-
-        public close(): void {
-            this.readyState = 3;
-        }
-
-        public removeEventListener(type: string): void {
-            this.listeners.delete(type);
-        }
-
-        public send(raw: string): void {
-            // The writes under test ride HTTP, not the socket — recorded only so
-            // a frame the client sends is observable if a test needs it.
-            this.sent.push(raw);
-        }
-
-        private emit(type: string, event?: unknown): void {
-            for (const listener of this.listeners.get(type) ?? []) {
-                listener(event);
-            }
-        }
-    }
-
-    return WS as unknown as typeof WebSocket;
-};
-
 /** Every write marker the server saw, in the order the requests reached it. */
-const MARKERS = /OLDER|NEWER|LIVE|REPLAYED/g;
+const MARKERS = /LIVE|REPLAYED/g;
 
 /**
  * Records the order the server observed across both replay transports — the
@@ -132,7 +70,7 @@ describe("offline queue ordering vs a live mutation", () => {
     it("still sends a live write directly when nothing is queued for the shard", async () => {
         expect.hasAssertions();
 
-        const sockets: MockSocket[] = [];
+        const { sockets, WebSocket } = createSocketHarness();
         const server = createServer();
         const client = new LunoraClient({
             fetch: server.fetch,
@@ -140,7 +78,7 @@ describe("offline queue ordering vs a live mutation", () => {
             offlineQueue: { queueBeforeFirstConnect: true },
             persistence: createInMemoryPersistence(),
             url: "http://app.test",
-            WebSocket: createMockWebSocket(sockets),
+            WebSocket,
         });
 
         client.setAuthToken("jwt-1", "user-1");
@@ -156,7 +94,7 @@ describe("offline queue ordering vs a live mutation", () => {
     it("does not re-queue a durable replay that re-enters with its original mutation id", async () => {
         expect.hasAssertions();
 
-        const sockets: MockSocket[] = [];
+        const { sockets, WebSocket } = createSocketHarness();
         const server = createServer();
         const client = new LunoraClient({
             fetch: server.fetch,
@@ -164,7 +102,7 @@ describe("offline queue ordering vs a live mutation", () => {
             offlineQueue: { queueBeforeFirstConnect: true },
             persistence: createInMemoryPersistence(),
             url: "http://app.test",
-            WebSocket: createMockWebSocket(sockets),
+            WebSocket,
         });
 
         client.setAuthToken("jwt-1", "user-1");

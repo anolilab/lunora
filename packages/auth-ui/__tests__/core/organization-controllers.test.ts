@@ -8,8 +8,7 @@ import {
     organizationCreateBlock,
     resolveContext,
 } from "../../src/core";
-
-const ok = <T>(data: T = null as T): Promise<AuthResponse<T>> => Promise.resolve({ data, error: null });
+import { ok } from "../fake-client";
 
 const fullOrg = {
     id: "org-1",

@@ -9,7 +9,6 @@ import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
-import type { OutputFormat } from "../../util/output-format";
 import type { Connection } from "./connect";
 import { connect, dialectFromUrl } from "./connect";
 import type { EmittedFile } from "./emit";
@@ -29,8 +28,6 @@ interface IntrospectCommandOptions {
     dryRun?: boolean;
     /** Overwrite files that already exist. */
     force?: boolean;
-    /** Output format: `pretty` (default) or `json`. */
-    format?: OutputFormat;
     logger: Logger;
     /** Emit `list`/`get` procedure modules alongside the schema. Defaults to `true`. */
     procedures?: boolean;
@@ -157,8 +154,6 @@ const mergeExistingSchema = async (
  */
 const runIntrospectCommand = async (options: IntrospectCommandOptions): Promise<IntrospectCommandResult> => {
     const cwd = options.cwd ?? process.cwd();
-    // Routed once so the per-file "wrote …" progress and the dry-run preview land
-    // on stderr in json mode, leaving stdout to the result document.
 
     if (options.connection === undefined && (options.url === undefined || options.url === "")) {
         const message = "`lunora introspect` needs a database URL: pass --url, or set DATABASE_URL.";
@@ -235,12 +230,11 @@ const runIntrospectCommand = async (options: IntrospectCommandOptions): Promise<
 };
 
 /** `lunora introspect` handler (lazy-loaded via the command's `loader`). */
-const execute: CommandHandler<IntrospectOptions> = defineHandler<IntrospectOptions, IntrospectData>(async ({ cwd, format, logger, options }) => {
+const execute: CommandHandler<IntrospectOptions> = defineHandler<IntrospectOptions, IntrospectData>(async ({ cwd, logger, options }) => {
     const result = await runIntrospectCommand({
         cwd,
         dryRun: options.dryRun === true,
         force: options.force === true,
-        format,
         logger,
         procedures: options.procedures !== false,
         schema: options.schema,

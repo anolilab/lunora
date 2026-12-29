@@ -1,4 +1,4 @@
-import type { CallExpression, Node as TsNode, ObjectLiteralElementLike, ObjectLiteralExpression, Project, SourceFile, Symbol as TsSymbol } from "ts-morph";
+import type { CallExpression, Node as TsNode, ObjectLiteralElementLike, ObjectLiteralExpression, Project, Symbol as TsSymbol } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import { CLAIM_NAME, MAX_CLAIM_NAMES, RESERVED_CLAIMS, SENSITIVE_FIELDS } from "../../../../shared/identity-claims";
@@ -314,7 +314,7 @@ const readAuthClaims = (options: ObjectLiteralExpression): AuthClaimDiscovery =>
 };
 
 /** Whether `call` is `<app builder>.auth(…)`: a `.auth` method on any other object is not the auth declaration. */
-const isBuilderAuthCall = (sourceFile: SourceFile, call: CallExpression): boolean => {
+const isBuilderAuthCall = (call: CallExpression): boolean => {
     const callee = call.getExpression();
 
     if (!Node.isPropertyAccessExpression(callee) || callee.getName() !== "auth") {
@@ -323,7 +323,7 @@ const isBuilderAuthCall = (sourceFile: SourceFile, call: CallExpression): boolea
 
     const receiver = callee.getExpression();
 
-    return isAppBuilderReceiver(sourceFile, receiver) || isAppBuilderType(receiver);
+    return isAppBuilderReceiver(receiver) || isAppBuilderType(receiver);
 };
 
 /** Whether a spread or computed key follows `options` in the `.auth()` argument, so it may replace the options the literal names. */
@@ -379,7 +379,7 @@ const discoverAuthClaims = (project: Project, lunoraDirectory: string): AuthClai
     for (const { filePath } of listSecurityScanFiles(lunoraDirectory)) {
         const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
 
-        declarations.push(...descendantsOfKind(sourceFile, SyntaxKind.CallExpression).filter((call) => isBuilderAuthCall(sourceFile, call)));
+        declarations.push(...descendantsOfKind(sourceFile, SyntaxKind.CallExpression).filter((call) => isBuilderAuthCall(call)));
     }
 
     const [declaration, ...others] = declarations;

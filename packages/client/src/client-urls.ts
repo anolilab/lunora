@@ -1,18 +1,6 @@
 /** Build the `&bucket=…` query fragment for a storage admin request, or `""` when no bucket is selected. */
 const bucketQuery = (bucket?: string): string => (bucket === undefined || bucket === "" ? "" : `&bucket=${encodeURIComponent(bucket)}`);
 
-const deriveWsUrl = (url: string): string => {
-    if (url.startsWith("https://")) {
-        return `wss://${url.slice("https://".length)}`;
-    }
-
-    if (url.startsWith("http://")) {
-        return `ws://${url.slice("http://".length)}`;
-    }
-
-    return url;
-};
-
 const joinUrl = (base: string, path: string): string => {
     const trimmed = base.endsWith("/") ? base.slice(0, -1) : base;
 
@@ -54,4 +42,4 @@ const serializeSocketUrl = (url: URL, original: string): string => {
     return original.startsWith("//") ? `//${url.host}${path}` : path;
 };
 
-export { bucketQuery, deriveWsUrl, joinUrl, parseSocketUrl, serializeSocketUrl, withQuery };
+export { bucketQuery, joinUrl, parseSocketUrl, serializeSocketUrl, withQuery };

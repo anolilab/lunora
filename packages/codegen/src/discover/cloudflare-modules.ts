@@ -338,8 +338,7 @@ const resolveAlias = (project: Project, filePath: string, specifier: string): st
  * anything but a declaration file (`.d.ts`, `.d.mts`, `.d.cts`), `node_modules` or
  * `_generated/` output.
  */
-const isFollowable = (root: string, file: string): boolean =>
-    !DECLARATION_EXTENSIONS.some((extension) => file.endsWith(extension)) && !isOutsideAppCode(root, file);
+const isFollowable = (root: string, file: string): boolean => !isDeclaration(file) && !isOutsideAppCode(root, file);
 
 /** The files a module's specifiers may reach, relative or through an alias, that the walk follows. */
 const appFilesReachedFrom = (project: Project, root: string, filePath: string, specifiers: ReadonlyArray<string>): string[] =>

@@ -11,7 +11,7 @@
  * through here, so they cannot disagree about which keys count.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import { readProjectEnvOptional } from "@lunora/codegen";
 
@@ -20,7 +20,6 @@ import { findWranglerFile, readWranglerJsonc } from "./cloudflare/wrangler-path"
 import { DEV_VARS_EXAMPLE_FILE, readDevVariableMarkers } from "./dev-variables-format";
 import type { LocalWorkerEnvOptions } from "./local-worker-env";
 import { activeScope } from "./local-worker-env";
-import join from "./path";
 import { isPlaceholderValue } from "./scaffold-dev-variables";
 
 interface AppSecretDeclarations {
@@ -138,8 +137,8 @@ const readExampleMarkers = (projectRoot: string): ReturnType<typeof readDevVaria
 
 /**
  * What the app declares about its secrets for `environment`, a wrangler environment name, or the top level when absent. The caller
- * passes the environment its command resolved (the `--env` flag, else `CLOUDFLARE_ENV`), so this never reads the variable itself:
- * a second reading could disagree with the one the command already acted on.
+ * passes the environment its command resolved (the `--env` flag, else `CLOUDFLARE_ENV`); only the generated-copy staleness check
+ * ({@link isForAnotherEnvironment}) falls back to the variable itself.
  *
  * `credentials` are the names the packages read as secrets, which a spelling cannot show (a renamed signing key): a `vars` entry
  * never supplies one of them.

@@ -241,23 +241,4 @@ export const replaySlotVerdict = (inner: RpcEnvelopeBody | undefined, responseHe
     }
 };
 
-export {
-    defaultReplayRetryDelayMs,
-    isTransientReplayFailure,
-    MAX_BATCH_BODY_BYTES,
-    REPLAY_BASE_DELAY_MS,
-    REPLAY_MAX_DELAY_MS,
-    replayRetryDelayMs,
-    unparseableResponseError,
-    utf8ByteLength,
-};
-
-export {
-    errorEnvelopeOf,
-    isUndecodableResult,
-    retryAfterData,
-    retryAfterHeaderMs,
-    type RpcEnvelopeBody,
-    undecodableResultError,
-    unreadableSlotError,
-} from "./wire-errors";
+export { defaultReplayRetryDelayMs, isTransientReplayFailure, MAX_BATCH_BODY_BYTES, replayRetryDelayMs, unparseableResponseError, utf8ByteLength };

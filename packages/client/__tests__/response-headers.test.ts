@@ -1,11 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
-import type { FunctionReference } from "../src/types";
-
-const fnRef = (ref: string): FunctionReference => {
-    return { __lunoraRef: ref };
-};
+import { fnRef } from "./lib/harness";
 
 // RPC-only tests never open a socket; this stub just satisfies the option type.
 class NoopSocket {

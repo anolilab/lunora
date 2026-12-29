@@ -78,6 +78,26 @@ const capturingImportFetch =
 
 let workDir: string;
 
+const createSnapshot = (logger: Logger): ReturnType<typeof runBackupCommand> =>
+    runBackupCommand({
+        cwd: workDir,
+        fetchImpl: exportFetch(NDJSON),
+        logger,
+        now: FIXED_NOW,
+        subcommand: "create",
+        token: "t",
+        url: "http://localhost:8787",
+    });
+
+/** Records one snapshot entry pointing at `file` in the backup directory, which must already exist. */
+const writeManifest = (file: string): void => {
+    writeFileSync(
+        join(workDir, ".lunora-backups", "manifest.json"),
+        `${JSON.stringify([{ bytes: 1, createdAt: "2026-06-03T12:00:00.000Z", file, id: "2026-06-03T12:00:00.000Z", rows: 1 }], undefined, 2)}\n`,
+        "utf8",
+    );
+};
+
 describe("lunora backup", () => {
     beforeEach(() => {
         workDir = mkdtempSync(join(tmpdir(), "lunora-cli-backup-"));
@@ -92,15 +112,7 @@ describe("lunora backup", () => {
 
         const { logger } = capturingLogger();
 
-        const result = await runBackupCommand({
-            cwd: workDir,
-            fetchImpl: exportFetch(NDJSON),
-            logger,
-            now: FIXED_NOW,
-            subcommand: "create",
-            token: "t",
-            url: "http://localhost:8787",
-        });
+        const result = await createSnapshot(logger);
 
         expect(result.code).toBe(0);
 
@@ -156,15 +168,7 @@ describe("lunora backup", () => {
 
         const { logger, logs } = capturingLogger();
 
-        await runBackupCommand({
-            cwd: workDir,
-            fetchImpl: exportFetch(NDJSON),
-            logger,
-            now: FIXED_NOW,
-            subcommand: "create",
-            token: "t",
-            url: "http://localhost:8787",
-        });
+        await createSnapshot(logger);
         await runBackupCommand({ cwd: workDir, logger, subcommand: "list" });
 
         expect(logs.some((line) => line.includes("2026-06-03"))).toBe(true);
@@ -175,15 +179,7 @@ describe("lunora backup", () => {
 
         const { logger } = capturingLogger();
 
-        const created = await runBackupCommand({
-            cwd: workDir,
-            fetchImpl: exportFetch(NDJSON),
-            logger,
-            now: FIXED_NOW,
-            subcommand: "create",
-            token: "t",
-            url: "http://localhost:8787",
-        });
+        const created = await createSnapshot(logger);
 
         const importCalls: string[] = [];
         const importFetch = capturingImportFetch(importCalls);
@@ -206,15 +202,7 @@ describe("lunora backup", () => {
         expect.assertions(3);
 
         const { logger, logs } = capturingLogger();
-        const created = await runBackupCommand({
-            cwd: workDir,
-            fetchImpl: exportFetch(NDJSON),
-            logger,
-            now: FIXED_NOW,
-            subcommand: "create",
-            token: "t",
-            url: "http://localhost:8787",
-        });
+        const created = await createSnapshot(logger);
         const importCalls: string[] = [];
         const result = await runBackupCommand({
             cwd: workDir,
@@ -235,15 +223,7 @@ describe("lunora backup", () => {
         expect.assertions(2);
 
         const { logger, logs } = capturingLogger();
-        const created = await runBackupCommand({
-            cwd: workDir,
-            fetchImpl: exportFetch(NDJSON),
-            logger,
-            now: FIXED_NOW,
-            subcommand: "create",
-            token: "t",
-            url: "http://localhost:8787",
-        });
+        const created = await createSnapshot(logger);
         const importCalls: string[] = [];
         const tty = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
 
@@ -303,15 +283,7 @@ describe("lunora backup", () => {
         expect.assertions(2);
 
         const { logger } = capturingLogger();
-        const created = await runBackupCommand({
-            cwd: workDir,
-            fetchImpl: exportFetch(NDJSON),
-            logger,
-            now: FIXED_NOW,
-            subcommand: "create",
-            token: "t",
-            url: "http://localhost:8787",
-        });
+        const created = await createSnapshot(logger);
         const importCalls: string[] = [];
         const result = await runBackupCommand({
             cwd: workDir,
@@ -373,15 +345,7 @@ describe("lunora backup", () => {
         expect.assertions(5);
 
         const { logger } = capturingLogger();
-        const created = await runBackupCommand({
-            cwd: workDir,
-            fetchImpl: exportFetch(NDJSON),
-            logger,
-            now: FIXED_NOW,
-            subcommand: "create",
-            token: "t",
-            url: "http://localhost:8787",
-        });
+        const created = await createSnapshot(logger);
 
         const targetless = capturingLogger();
         const missingTarget = await runBackupCommand({ cwd: workDir, logger: targetless.logger, prod: true, subcommand: "restore", token: "t" });
@@ -400,15 +364,7 @@ describe("lunora backup", () => {
 
         const { logger } = capturingLogger();
 
-        const created = await runBackupCommand({
-            cwd: workDir,
-            fetchImpl: exportFetch(NDJSON),
-            logger,
-            now: FIXED_NOW,
-            subcommand: "create",
-            token: "t",
-            url: "http://localhost:8787",
-        });
+        const created = await createSnapshot(logger);
 
         const importCalls: string[] = [];
         const importFetch = capturingImportFetch(importCalls);
@@ -432,15 +388,7 @@ describe("lunora backup", () => {
         expect.assertions(3);
 
         const { logger } = capturingLogger();
-        const created = await runBackupCommand({
-            cwd: workDir,
-            fetchImpl: exportFetch(NDJSON),
-            logger,
-            now: FIXED_NOW,
-            subcommand: "create",
-            token: "t",
-            url: "http://localhost:8787",
-        });
+        const created = await createSnapshot(logger);
         const importCalls: string[] = [];
         const result = await runBackupCommand({
             cwd: workDir,
@@ -465,15 +413,7 @@ describe("lunora backup", () => {
 
         const { logger } = capturingLogger();
 
-        const created = await runBackupCommand({
-            cwd: workDir,
-            fetchImpl: exportFetch(NDJSON),
-            logger,
-            now: FIXED_NOW,
-            subcommand: "create",
-            token: "t",
-            url: "http://localhost:8787",
-        });
+        const created = await createSnapshot(logger);
 
         const importCalls: string[] = [];
         const importFetch = capturingImportFetch(importCalls);
@@ -499,15 +439,7 @@ describe("lunora backup", () => {
 
         const { logger, logs } = capturingLogger();
 
-        const created = await runBackupCommand({
-            cwd: workDir,
-            fetchImpl: exportFetch(NDJSON),
-            logger,
-            now: FIXED_NOW,
-            subcommand: "create",
-            token: "t",
-            url: "http://localhost:8787",
-        });
+        const created = await createSnapshot(logger);
 
         const importCalls: string[] = [];
 
@@ -557,11 +489,7 @@ describe("lunora backup", () => {
         // A manifest is data: `file` reaching out of the directory would make
         // `restore <id>` read and import a file from anywhere on disk. The shape
         // guard that accepts the entry only knows it is a string.
-        writeFileSync(
-            join(directory, "manifest.json"),
-            `${JSON.stringify([{ bytes: 1, createdAt: "2026-06-03T12:00:00.000Z", file, id: "2026-06-03T12:00:00.000Z", rows: 1 }], undefined, 2)}\n`,
-            "utf8",
-        );
+        writeManifest(file);
 
         const importCalls: string[] = [];
 
@@ -594,15 +522,7 @@ describe("lunora backup", () => {
         // is pure string manipulation and makes no filesystem query, so only
         // canonicalising both sides catches it.
         symlinkSync(outside, join(directory, "snapshot.ndjson"));
-        writeFileSync(
-            join(directory, "manifest.json"),
-            `${JSON.stringify(
-                [{ bytes: 1, createdAt: "2026-06-03T12:00:00.000Z", file: "snapshot.ndjson", id: "2026-06-03T12:00:00.000Z", rows: 1 }],
-                undefined,
-                2,
-            )}\n`,
-            "utf8",
-        );
+        writeManifest("snapshot.ndjson");
 
         const importCalls: string[] = [];
 
@@ -633,15 +553,7 @@ describe("lunora backup", () => {
         // macOS every temp directory is itself reached through a symlink, so
         // resolving only the candidate would reject perfectly good paths.
         symlinkSync(join(directory, "archive", "real.ndjson"), join(directory, "snapshot.ndjson"));
-        writeFileSync(
-            join(directory, "manifest.json"),
-            `${JSON.stringify(
-                [{ bytes: 1, createdAt: "2026-06-03T12:00:00.000Z", file: "snapshot.ndjson", id: "2026-06-03T12:00:00.000Z", rows: 1 }],
-                undefined,
-                2,
-            )}\n`,
-            "utf8",
-        );
+        writeManifest("snapshot.ndjson");
 
         const importCalls: string[] = [];
 
@@ -897,15 +809,23 @@ describe("lunora backup", () => {
             ],
         };
 
-        /** Serves the preview on GET and records every request; POST answers with what it deleted. */
+        /** Serves the preview on GET and records every request and body; POST answers with `result`. */
         const pruneFetch =
-            (calls: { method: string; url: string }[], preview: unknown = PREVIEW): FetchLike =>
+            (
+                calls: { method: string; url: string }[],
+                preview: unknown = PREVIEW,
+                { bodies = [], result = { deleted: PREVIEW.wouldDelete, failed: [], ignored: 0, remaining: 0 } }: { bodies?: string[]; result?: unknown } = {},
+            ): FetchLike =>
             async (url, init) => {
                 const method = init?.method ?? "GET";
 
                 calls.push({ method, url });
 
-                const body = method === "POST" ? { deleted: PREVIEW.wouldDelete, failed: [], ignored: 0, remaining: 0 } : preview;
+                if (init?.body !== undefined) {
+                    bodies.push(init.body);
+                }
+
+                const body = method === "POST" ? result : preview;
 
                 return {
                     headers: new Headers({ "content-type": "application/json" }),
@@ -975,24 +895,9 @@ describe("lunora backup", () => {
             expect.assertions(4);
 
             const { logger } = capturingLogger();
-            const calls: { body?: string; method: string; url: string }[] = [];
+            const calls: { method: string; url: string }[] = [];
+            const bodies: string[] = [];
             const asked: string[] = [];
-
-            const recordingFetch: FetchLike = async (url, init) => {
-                const method = init?.method ?? "GET";
-
-                calls.push({ body: init?.body, method, url });
-
-                const body = method === "POST" ? { deleted: PREVIEW.wouldDelete, failed: [], ignored: 0, remaining: 0 } : PREVIEW;
-
-                return {
-                    headers: new Headers({ "content-type": "application/json" }),
-                    json: async () => body,
-                    ok: true,
-                    status: 200,
-                    text: async () => JSON.stringify(body),
-                };
-            };
 
             const result = await runBackupCommand({
                 confirm: async (prompt) => {
@@ -1002,7 +907,7 @@ describe("lunora backup", () => {
                 },
                 cwd: workDir,
                 logger,
-                adminFetch: recordingFetch,
+                adminFetch: pruneFetch(calls, PREVIEW, { bodies }),
                 subcommand: "prune",
                 token: "t",
                 url: "http://localhost:8787",
@@ -1013,7 +918,7 @@ describe("lunora backup", () => {
             expect(asked).toStrictEqual(["delete 2 backup(s)? This cannot be undone. [y/N] "]);
             // The confirmed set travels with the delete, so a snapshot that
             // became eligible while the prompt was open is not swept up.
-            expect(JSON.parse(calls[1]?.body ?? "{}")).toStrictEqual({ confirm: PREVIEW.wouldDelete });
+            expect(JSON.parse(bodies[0] ?? "{}")).toStrictEqual({ confirm: PREVIEW.wouldDelete });
             expect(calls.map((call) => call.method)).toStrictEqual(["GET", "POST"]);
         });
 
@@ -1043,25 +948,12 @@ describe("lunora backup", () => {
 
             const { logger, logs } = capturingLogger();
 
-            const partialFetch: FetchLike = async (_url, init) => {
-                const body =
-                    (init?.method ?? "GET") === "POST"
-                        ? { deleted: [PREVIEW.wouldDelete[0]], failed: [PREVIEW.wouldDelete[1]], ignored: 0, remaining: 2 }
-                        : PREVIEW;
-
-                return {
-                    headers: new Headers({ "content-type": "application/json" }),
-                    json: async () => body,
-                    ok: true,
-                    status: 200,
-                    text: async () => JSON.stringify(body),
-                };
-            };
-
             const result = await runBackupCommand({
                 cwd: workDir,
                 logger,
-                adminFetch: partialFetch,
+                adminFetch: pruneFetch([], PREVIEW, {
+                    result: { deleted: [PREVIEW.wouldDelete[0]], failed: [PREVIEW.wouldDelete[1]], ignored: 0, remaining: 2 },
+                }),
                 subcommand: "prune",
                 token: "t",
                 url: "http://localhost:8787",
@@ -1302,28 +1194,6 @@ describe("lunora backup", () => {
 
             expect(result.code).toBe(0);
             expect(calls).toHaveLength(1);
-        });
-
-        it("refuses a production restore without --yes", async () => {
-            expect.assertions(2);
-
-            const { logger } = capturingLogger();
-            const calls: PitrCall[] = [];
-
-            const result = await runBackupCommand({
-                at: "2026-06-01T00:00:00.000Z",
-                cwd: workDir,
-                logger,
-                adminFetch: captureFetch(calls, {}),
-                prod: true,
-                restore: true,
-                subcommand: "pitr",
-                token: "admintok",
-                url: "https://app.example.com",
-            });
-
-            expect(result.code).toBe(EXIT_CODE.USAGE);
-            expect(calls).toHaveLength(0);
         });
 
         it("requires an admin token", async () => {

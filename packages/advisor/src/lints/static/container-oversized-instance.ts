@@ -1,3 +1,4 @@
+import type { AdvisorContainer } from "../../containers";
 import emit from "../../finding";
 import type { Lint } from "../../types";
 import { declarationSiteFields } from "../helpers";
@@ -10,12 +11,10 @@ const VCPU_THRESHOLD = 2;
 const MEMORY_MIB_THRESHOLD = 4096;
 
 /** Whether a declared `instanceType` counts as "large" by our heuristic. */
-const isOversized = (instanceType: NonNullable<AdvisorContainerInstanceType>): boolean =>
+const isOversized = (instanceType: NonNullable<AdvisorContainer["instanceType"]>): boolean =>
     typeof instanceType === "string"
         ? LARGE_NAMED.has(instanceType)
         : (instanceType.vcpu ?? 0) > VCPU_THRESHOLD || (instanceType.memoryMib ?? 0) > MEMORY_MIB_THRESHOLD;
-
-type AdvisorContainerInstanceType = string | { diskMb?: number; memoryMib?: number; vcpu?: number };
 
 /**
  * Flags a container declared on a large instance type. The big `standard-3` /

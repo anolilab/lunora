@@ -4,7 +4,7 @@ import { basename } from "node:path";
 import type { DiscoveryCache } from "@lunora/config";
 import { lunoraLine } from "@lunora/config";
 import type { WranglerConfig } from "@lunora/config/cloudflare";
-import { assertWranglerSatisfiesSchema, findWranglerFile, mergeWranglerEnvironment, readWranglerJsonc } from "@lunora/config/cloudflare";
+import { assertWranglerSatisfiesSchema, findWranglerFile, isLocalImagePath, mergeWranglerEnvironment, readWranglerJsonc } from "@lunora/config/cloudflare";
 import type { Plugin, ResolvedConfig } from "vite";
 import { loadEnv } from "vite";
 
@@ -12,17 +12,6 @@ import { oncePerBuildSync } from "./build-session";
 import cloudflareConfigPath from "./cloudflare-config-path";
 import type { ResolvedLunoraPluginOptions } from "./types";
 
-/** Mirrors the config-layer heuristic: a container image that is a local path. */
-const isLocalImagePath = (image: string): boolean => image.startsWith("./") || image.startsWith("../") || image.startsWith("/") || image.includes("Dockerfile");
-
-/**
- * Warn (never throw) when the project declares Dockerfile-built containers but
- * no Docker-compatible engine answers. The Cloudflare plugin builds and runs
- * containers during `vite dev`, so without Docker the dev server would die
- * later with an opaque engine error — surface the actionable hint up front.
- * Containers may also be deliberately disabled (`dev.enable_containers`), so
- * this must stay advisory.
- */
 const probeDocker = (): boolean => {
     try {
         // eslint-disable-next-line sonarjs/no-os-command-from-path -- `docker` must resolve from PATH (Docker Desktop/Colima install locations vary); args are fixed and no shell is involved
@@ -32,6 +21,14 @@ const probeDocker = (): boolean => {
     }
 };
 
+/**
+ * Warn (never throw) when the project declares Dockerfile-built containers but
+ * no Docker-compatible engine answers. The Cloudflare plugin builds and runs
+ * containers during `vite dev`, so without Docker the dev server would die
+ * later with an opaque engine error — surface the actionable hint up front.
+ * Containers may also be deliberately disabled (`dev.enable_containers`), so
+ * this must stay advisory.
+ */
 const warnWhenDockerMissing = (wranglerPath: string, environment: string | undefined, dockerAvailable: () => boolean = probeDocker): void => {
     const { parsed } = readWranglerJsonc<WranglerConfig>(wranglerPath);
     // The worker runs `env.<name>`'s containers, which are not inherited from the top level; an environment the
@@ -63,13 +60,8 @@ const warnWhenDockerMissing = (wranglerPath: string, environment: string | undef
  * validation logic to `@lunora/config` so the rules stay in lockstep with
  * the CLI (`lunora deploy`).
  *
- * Provisioning runs BEFORE this, in `bindingsProvisionPlugin`'s `config` hook,
- * which is the order `lunora dev` uses (infer → reconcile, no validation pass):
- * the bindings this check requires are the ones Lunora writes itself, so
- * validating first killed the dev server the first time a project declared a
- * `.global()` table or a container. That plugin is registered unconditionally and
- * ahead of this one — the write is not optional the way the check is, and it must
- * land in `config` to reach the worker at all (see its docblock).
+ * Provisioning must run BEFORE this, in `bindingsProvisionPlugin`'s `config` hook (registered
+ * unconditionally and ahead of this one): Lunora writes the bindings this check requires.
  *
  * Skipped under `vite preview`, which resolves with `command: "serve"` and so
  * runs `apply: "serve"` plugins: previewing a built app must not probe Docker.

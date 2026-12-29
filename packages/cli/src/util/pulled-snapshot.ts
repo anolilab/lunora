@@ -12,11 +12,13 @@
  * Each source has its own file, written to a temp name and renamed into place: two pulls from different sources
  * never rewrite each other's entry, and a write that fails or is interrupted leaves the previous record whole.
  */
-import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 
 import { DEV_STATE_DIR } from "@lunora/config/cli";
 import { join } from "@visulima/path";
+
+import { writeAtomic } from "./mcp-config-file";
 
 const PULLED_SNAPSHOT_DIR: string = join(DEV_STATE_DIR, "pulled-snapshots");
 
@@ -93,23 +95,10 @@ const unrepairedTables = (cwd: string, source: string, tables: ReadonlyArray<str
 
 /** Record a pull, replacing an earlier entry for the same source worker and leaving every other source's file alone. */
 const writePulledSnapshot = (cwd: string, snapshot: PulledSnapshot): void => {
-    const directory = join(cwd, PULLED_SNAPSHOT_DIR);
-    const path = snapshotPath(cwd, snapshot.source);
-    // Not `.json`, so a reader never takes a half-written temp for a record.
-    const temporary = `${path}.${String(process.pid)}-${randomBytes(6).toString("hex")}.tmp`;
+    const { incomplete, ...complete } = snapshot;
 
-    mkdirSync(directory, { recursive: true });
-
-    try {
-        const { incomplete, ...complete } = snapshot;
-
-        writeFileSync(temporary, `${JSON.stringify(incomplete?.length ? snapshot : complete, undefined, 4)}\n`, { encoding: "utf8", flag: "wx" });
-        renameSync(temporary, path);
-    } catch (error: unknown) {
-        rmSync(temporary, { force: true });
-
-        throw error;
-    }
+    // The temp name ends in `.tmp`, so a reader never takes a half-written file for a record.
+    writeAtomic(snapshotPath(cwd, snapshot.source), `${JSON.stringify(incomplete?.length ? snapshot : complete, undefined, 4)}\n`);
 };
 
 /** `lunora reset` wipes the rows the record describes, so the record goes with them. */

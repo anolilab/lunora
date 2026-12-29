@@ -113,7 +113,6 @@ export type {
     MaskProcedureIR,
     MigrationIR,
     MutatorIR,
-    ProjectIR,
     QueryReadIR,
     QueueIR,
     RlsMetadataIR,

@@ -299,13 +299,10 @@ describe("schemaDiagram (viewer integration)", () => {
         expect(canvas.className).not.toContain("h-[560px]");
     });
 
-    it("renders the diagram node with a typed column when switched to graph view", async () => {
+    it("renders the diagram node with a typed column in graph view", async () => {
         expect.assertions(1);
 
         render(renderViewer(createClient()));
-
-        // Graph is the default view, so no switch is needed — and the node
-        // appearing below is itself the signal that the tables loaded.
 
         // The unified diagram renders the `messages` node, with its `author` FK column probed via describeTables.
         const column = await screen.findByTestId("sd-col-messages-author");
@@ -332,9 +329,6 @@ describe("schemaDiagram (viewer integration)", () => {
         expect.assertions(1);
 
         render(renderViewer(createClientWithColumnError()));
-
-        // Graph is the default view, so no switch is needed — and the node
-        // appearing below is itself the signal that the tables loaded.
 
         // describeTables rejects for the shard → shardColumnsError[shard] is true → hint renders.
         const hint = await screen.findByTestId("sd-node-messages-error");
@@ -365,7 +359,6 @@ describe("exportDiagramAsJson (JSON serialiser)", () => {
 
             // Verify that a Blob was created and a download link was triggered.
             expect(createObjectURL).toHaveBeenCalledTimes(1);
-            // Verify the download link was attached: document.body should have a child added.
             expect(createObjectURL.mock.calls[0]?.[0]).toBeInstanceOf(globalThis.Blob);
 
             // Revocation is deferred to a macrotask so the browser's async fetch

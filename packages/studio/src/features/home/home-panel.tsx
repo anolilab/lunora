@@ -4,6 +4,7 @@ import type { ReactElement, ReactNode } from "react";
 import { Badge } from "../../components/ui/badge";
 import { Card, CardContent } from "../../components/ui/card";
 import { EmptyState } from "../../components/ui/empty-state";
+import { ChevronRight } from "../../components/ui/icon";
 import { useAdminQuery } from "../../hooks/use-admin-query";
 import type { TFunction } from "../../i18n/i18n-context";
 import { useT } from "../../i18n/i18n-context";
@@ -27,19 +28,10 @@ interface HomePanelProps {
     readonly initialShardKey?: string;
 }
 
-/**
- * The cache line under the Database-size card. Three distinct states, none of
- * them blank: the reactive query cache is not enabled for this app, it is
- * enabled but has served nothing yet, or it has a real hit rate. A blank footer
- * conflated the first two — an app with no cache looked exactly like one whose
- * cache was doing nothing.
- */
+/** The cache line under the Database-size card. */
 const cacheFooterText = (t: TFunction, cache: CacheStats | null | undefined): string => {
-    // `null` is the shard saying "no reactive cache configured"; `undefined` is a
-    // metrics payload that carries no `cache` key at all — an older shard, or any
-    // response shaped before the field existed. Both mean "nothing to report", and
-    // this value is untrusted JSON off the admin wire, so the absent case has to be
-    // handled here rather than assumed away by the declared type.
+    // `null`: no reactive cache configured. `undefined`: a payload from an older shard with no `cache`
+    // key; this is untrusted wire JSON, whatever the declared type says.
     if (cache === null || cache === undefined) {
         return t("cache not enabled");
     }
@@ -169,22 +161,6 @@ const StatCard = ({
     );
 };
 
-/** A small right-chevron used in the card footers' "View →" affordances. */
-const ChevronRight = (): ReactElement => (
-    <svg
-        aria-hidden="true"
-        className="size-3.5"
-        fill="none"
-        stroke="currentColor"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={1.8}
-        viewBox="0 0 24 24"
-    >
-        <path d="m9 6 6 6-6 6" />
-    </svg>
-);
-
 /** One "get connected" card: a method label up top, the command/import in the tinted footer band. */
 const ConnectCard = ({ command, label }: { readonly command: string; readonly label: string }): ReactElement => (
     <Card className="justify-between gap-0 py-0">
@@ -228,7 +204,7 @@ const AdvisorCard = ({ count, onView, testId, title }: AdvisorCardProps): ReactE
                 type="button"
             >
                 {t("View")}
-                <ChevronRight />
+                <ChevronRight className="size-3.5" strokeWidth={1.8} />
             </button>
         </Card>
     );

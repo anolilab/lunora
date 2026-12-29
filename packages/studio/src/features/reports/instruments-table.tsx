@@ -125,7 +125,7 @@ const TraceExemplar = ({ name, onOpenTrace, traceId }: TraceExemplarProps): Reac
  * Renders nothing until a series exists, so the Metrics page stays uncluttered
  * for an app that records no custom metrics.
  */
-export const InstrumentsTable = ({ onOpenTrace, shardKey }: InstrumentsTableProps): ReactElement | null => {
+const InstrumentsTable = ({ onOpenTrace, shardKey }: InstrumentsTableProps): ReactElement | null => {
     const t = useT();
 
     const { data, error, errorSource } = useAdminQuery<MetricSeriesResult>(ADMIN_FUNCTIONS.getMetricSeries, {}, { live: true, shardKey });
@@ -253,4 +253,4 @@ export const InstrumentsTable = ({ onOpenTrace, shardKey }: InstrumentsTableProp
     );
 };
 
-export type { InstrumentsTableProps };
+export default InstrumentsTable;

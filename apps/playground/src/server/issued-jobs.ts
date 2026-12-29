@@ -58,5 +58,3 @@ export const wasJobIssued = async (database: D1DatabaseLike, jobId: string): Pro
 
     return row !== null;
 };
-
-export { ISSUED_JOBS_TABLE };

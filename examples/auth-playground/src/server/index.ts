@@ -22,7 +22,6 @@ interface Env {
 }
 
 let worker: ReturnType<typeof createWorker> | undefined;
-let authInstance: ReturnType<typeof buildAuth> | undefined;
 let authReady: Promise<ReturnType<typeof buildAuth>> | undefined;
 
 /**
@@ -40,9 +39,8 @@ let authReady: Promise<ReturnType<typeof buildAuth>> | undefined;
  * + `wrangler d1 execute` at deploy time.
  *
  * Init and migration are memoized as a SINGLE promise, and every request awaits
- * it. Assigning `authInstance` before awaiting `ensureMigrated` would let a
- * second concurrent cold-start request see a non-null instance and serve
- * `/api/auth/*` against tables that do not exist yet.
+ * it, so a concurrent cold-start request never serves `/api/auth/*` against
+ * tables that do not exist yet.
  */
 export default {
     async fetch(request: Request, env: Env, ctx: ExecutionContextLike): Promise<Response> {
@@ -52,10 +50,6 @@ export default {
 
                 // Create tables via the raw-D1 Kysely migrator (the runtime adapter issues no DDL).
                 await ensureMigrated(buildMigrationAuth({ AUTH_SECRET: env.AUTH_SECRET, DB: env.DB }));
-
-                // Published only once the tables exist, so `resolveIdentity` below can
-                // never observe a half-initialized instance.
-                authInstance = instance;
 
                 return instance;
             } catch (error) {
@@ -82,13 +76,7 @@ export default {
             // studio's always-current API-reference tab.
             openApiSpec,
             resolveIdentity: async (identityRequest) => {
-                // Set by the memoized init above, which every request awaits
-                // before reaching here.
-                if (!authInstance) {
-                    return null;
-                }
-
-                const session = await authInstance.api.getSession({ headers: identityRequest.headers });
+                const session = await readyAuth.api.getSession({ headers: identityRequest.headers });
 
                 return session?.user.id ? { userId: session.user.id } : null;
             },

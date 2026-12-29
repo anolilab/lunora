@@ -5,24 +5,11 @@ import { describe, expect, it } from "vitest";
 
 import { LunoraProvider } from "../src/lunora-provider";
 import useInfiniteQuery from "../src/use-infinite-query";
-import { createMockClient } from "./mock-client";
+import { createMockClient, createPaginator } from "./mock-client";
 
 const makeRef = (ref: string): FunctionReference => {
     return { __lunoraRef: ref };
 };
-
-/** Keyset-style backend over a fixed list, cursor = next offset as a string. */
-const makePaginator =
-    (items: string[]) =>
-    (_ref: string, args: unknown): { continueCursor: null | string; isDone: boolean; page: string[] } => {
-        const { paginationOpts } = args as { paginationOpts: { cursor: null | string; numItems: number } };
-        const offset = paginationOpts.cursor ? Number(paginationOpts.cursor) : 0;
-        const end = offset + paginationOpts.numItems;
-        const page = items.slice(offset, end);
-        const isDone = end >= items.length;
-
-        return { continueCursor: isDone ? null : String(end), isDone, page };
-    };
 
 const wrapper =
     (client: ReturnType<typeof createMockClient>["asClient"]) =>
@@ -32,7 +19,7 @@ describe("useInfiniteQuery", () => {
     it("loads the first page into pages[0]", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient(makePaginator(["a", "b", "c", "d", "e"]));
+        const mock = createMockClient(createPaginator(["a", "b", "c", "d", "e"]));
         const { result } = renderHook(() => useInfiniteQuery(makeRef("items:list"), {}, { initialNumItems: 2 }), {
             wrapper: wrapper(mock.asClient),
         });
@@ -54,7 +41,7 @@ describe("useInfiniteQuery", () => {
     it("fetchNextPage appends a discrete second page", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient(makePaginator(["a", "b", "c", "d", "e"]));
+        const mock = createMockClient(createPaginator(["a", "b", "c", "d", "e"]));
         const { result } = renderHook(() => useInfiniteQuery(makeRef("items:list"), {}, { initialNumItems: 2 }), {
             wrapper: wrapper(mock.asClient),
         });
@@ -81,7 +68,7 @@ describe("useInfiniteQuery", () => {
     it("hasNextPage flips false once the tail reports isDone", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient(makePaginator(["a", "b"]));
+        const mock = createMockClient(createPaginator(["a", "b"]));
         const { result } = renderHook(() => useInfiniteQuery(makeRef("items:list"), {}, { initialNumItems: 2 }), {
             wrapper: wrapper(mock.asClient),
         });
@@ -98,7 +85,7 @@ describe("useInfiniteQuery", () => {
     it("fetchNextPage is a no-op when there is no next page", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient(makePaginator(["a", "b"]));
+        const mock = createMockClient(createPaginator(["a", "b"]));
         const { result } = renderHook(() => useInfiniteQuery(makeRef("items:list"), {}, { initialNumItems: 2 }), {
             wrapper: wrapper(mock.asClient),
         });
@@ -120,7 +107,7 @@ describe("useInfiniteQuery", () => {
     it('"skip" yields empty pages and is not loading', () => {
         expect.assertions(6);
 
-        const mock = createMockClient(makePaginator(["a", "b"]));
+        const mock = createMockClient(createPaginator(["a", "b"]));
         const { result } = renderHook(() => useInfiniteQuery(makeRef("items:list"), "skip", { initialNumItems: 2 }), {
             wrapper: wrapper(mock.asClient),
         });
@@ -136,7 +123,7 @@ describe("useInfiniteQuery", () => {
     it("a delta to page 0 updates pages[0] in place while page 1 stays", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient(makePaginator(["a", "b", "c", "d", "e"]));
+        const mock = createMockClient(createPaginator(["a", "b", "c", "d", "e"]));
         const { result } = renderHook(() => useInfiniteQuery(makeRef("items:list"), {}, { initialNumItems: 2 }), {
             wrapper: wrapper(mock.asClient),
         });
@@ -176,7 +163,7 @@ describe("useInfiniteQuery", () => {
     it("changing base args resets to the first page", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient(makePaginator(["a", "b", "c", "d", "e"]));
+        const mock = createMockClient(createPaginator(["a", "b", "c", "d", "e"]));
         const { rerender, result } = renderHook(({ kind }: { kind: string }) => useInfiniteQuery(makeRef("items:list"), { kind }, { initialNumItems: 2 }), {
             initialProps: { kind: "first" },
             wrapper: wrapper(mock.asClient),

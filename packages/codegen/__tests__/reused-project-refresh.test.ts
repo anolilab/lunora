@@ -37,21 +37,21 @@ const actualFs = await vi.importActual<typeof import("node:fs")>("node:fs");
 const here = dirname(fileURLToPath(import.meta.url));
 const fixtureRoot = join(here, "fixtures", "simple");
 
+const writeTsconfig = (directory: string): void => {
+    writeFileSync(
+        join(directory, "tsconfig.json"),
+        JSON.stringify({ compilerOptions: { module: "esnext", moduleResolution: "bundler", strict: true, target: "es2022" } }),
+        "utf8",
+    );
+};
+
 let workdir: string;
 let lunoraDirectory: string;
 let validatorsPath: string;
 
 /**
- * `packages/vite/src/codegen-plugin.ts` reuses one ts-morph `Project` across
- * dev-loop codegen runs (`createCodegenProject` once, `refreshCodegenProject`
- * per save) to avoid a ~900ms full reparse on every keystroke. Before this
- * spec, `refreshCodegenProject` only resynced files INSIDE `lunoraDirectory`
- * — so a validator/type shared from outside it (a project's `src/`, pulled in
- * through the root tsconfig) stayed pinned at the version first parsed.
- * `resolveValidatorAlias` (parse-validator.ts) follows `getAliasedSymbol()`
- * across module boundaries, so that stale copy was genuinely read as the
- * current definition — `vite dev` and a fresh `lunora codegen` run would
- * silently emit different output from the same on-disk source.
+ * The Vite dev loop reuses one ts-morph `Project` across runs, so `refreshCodegenProject` must also resync files
+ * outside `lunoraDirectory`, or `vite dev` and a fresh `lunora codegen` emit different output from the same source.
  */
 describe("reused Project — files outside lunora/", () => {
     beforeEach(() => {
@@ -60,13 +60,8 @@ describe("reused Project — files outside lunora/", () => {
 
         cpSync(join(fixtureRoot, "lunora"), lunoraDirectory, { recursive: true });
 
-        // Every shipped template puts its tsconfig at the project root (see plan
-        // 318 §1) — `findTsconfig` walks up from `lunoraDirectory` and finds this.
-        writeFileSync(
-            join(workdir, "tsconfig.json"),
-            JSON.stringify({ compilerOptions: { module: "esnext", moduleResolution: "bundler", strict: true, target: "es2022" } }),
-            "utf8",
-        );
+        // Every shipped template puts its tsconfig at the project root — `findTsconfig` walks up from `lunoraDirectory` and finds this.
+        writeTsconfig(workdir);
 
         mkdirSync(join(workdir, "src"), { recursive: true });
         validatorsPath = join(workdir, "src", "validators.ts");
@@ -107,8 +102,7 @@ export const listItems = query({
 
         // Add a field to the validator on disk — NOT inside lunoraDirectory — then
         // refresh the SAME shared Project (what the plugin does on every save) and
-        // re-run. Fails on pre-WS2 code: `age` never reaches the emitted output
-        // because the reused Project never resyncs `src/validators.ts`.
+        // re-run.
         writeFileSync(
             validatorsPath,
             `import { v } from "@lunora/values";\n\nexport const itemValidator = v.object({ title: v.string(), age: v.number() });\n`,
@@ -157,11 +151,7 @@ describe("reused Project — fresh vs reused output", () => {
         lunoraDirectory = join(workdir, "lunora");
 
         cpSync(join(fixtureRoot, "lunora"), lunoraDirectory, { recursive: true });
-        writeFileSync(
-            join(workdir, "tsconfig.json"),
-            JSON.stringify({ compilerOptions: { module: "esnext", moduleResolution: "bundler", strict: true, target: "es2022" } }),
-            "utf8",
-        );
+        writeTsconfig(workdir);
     });
 
     afterEach(() => {
@@ -229,11 +219,7 @@ describe("reused Project — per-pass caches see edits", () => {
         const serverPackage = join(workdir, "node_modules", "@lunora", "server");
 
         cpSync(join(fixtureRoot, "lunora"), lunoraDirectory, { recursive: true });
-        writeFileSync(
-            join(workdir, "tsconfig.json"),
-            JSON.stringify({ compilerOptions: { module: "esnext", moduleResolution: "bundler", strict: true, target: "es2022" } }),
-            "utf8",
-        );
+        writeTsconfig(workdir);
         mkdirSync(serverPackage, { recursive: true });
         writeFileSync(join(serverPackage, "package.json"), JSON.stringify({ name: "@lunora/server", type: "module", types: "./index.d.ts" }), "utf8");
         writeFileSync(join(serverPackage, "index.d.ts"), SERVER_TYPES, "utf8");
@@ -328,11 +314,7 @@ describe("reused Project — tsconfig source stamps", () => {
         sharedPath = join(workdir, "src", "shared.ts");
 
         cpSync(join(fixtureRoot, "lunora"), lunoraDirectory, { recursive: true });
-        writeFileSync(
-            join(workdir, "tsconfig.json"),
-            JSON.stringify({ compilerOptions: { module: "esnext", moduleResolution: "bundler", strict: true, target: "es2022" } }),
-            "utf8",
-        );
+        writeTsconfig(workdir);
         mkdirSync(join(workdir, "src"), { recursive: true });
         writeFileSync(sharedPath, moduleText, "utf8");
     });
@@ -477,11 +459,7 @@ describe("reused Project — module resolution across refreshes", () => {
         lunoraDirectory = join(workdir, "lunora");
 
         cpSync(join(fixtureRoot, "lunora"), lunoraDirectory, { recursive: true });
-        writeFileSync(
-            join(workdir, "tsconfig.json"),
-            JSON.stringify({ compilerOptions: { module: "esnext", moduleResolution: "bundler", strict: true, target: "es2022" } }),
-            "utf8",
-        );
+        writeTsconfig(workdir);
         writeFileSync(join(lunoraDirectory, "usesHelper.ts"), 'import "../src/helper";\n\nexport const used = 1;\n', "utf8");
     });
 

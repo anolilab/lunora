@@ -52,27 +52,18 @@ describe("codegen.lazyFunctions in lunora.config", () => {
     });
 
     it("says an unreadable lazyFunctions once per config version, not on every run", () => {
-        expect.assertions(2);
-
-        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-
-        writeConfig("{ codegen: { lazyFunctions: process.env.LAZY === '1' } }");
-        readProjectLazyFunctions(join(projectRoot, "lunora"));
-        readProjectLazyFunctions(join(projectRoot, "lunora"));
-
-        expect(warn).toHaveBeenCalledTimes(1);
-        expect(warn.mock.calls[0]?.[0]).toContain("not a boolean literal");
-    });
-
-    it("treats an unreadable value as off and says so", () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
         writeConfig("{ codegen: { lazyFunctions: process.env.LAZY === '1' } }");
 
         expect(readProjectLazyFunctions(join(projectRoot, "lunora"))).toBe(false);
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining("`codegen.lazyFunctions`"));
+
+        readProjectLazyFunctions(join(projectRoot, "lunora"));
+
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0]?.[0]).toContain("not a boolean literal");
     });
 
     it("emits the lazy registry from the config when the caller passes no flag, and a false flag does not veto it", () => {

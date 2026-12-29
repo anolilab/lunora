@@ -102,4 +102,4 @@ const useSqlDiagnostics = (draft: string, schema: SqlSchema, shardKey: string): 
     return useMemo(() => (serverIsCurrent ? [...clientDiagnostics, ...server.diagnostics] : clientDiagnostics), [clientDiagnostics, server, serverIsCurrent]);
 };
 
-export { SERVER_LINT_DELAY, useSqlDiagnostics };
+export default useSqlDiagnostics;

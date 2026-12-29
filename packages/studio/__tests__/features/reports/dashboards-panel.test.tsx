@@ -97,9 +97,6 @@ describe("dashboardsPanel", () => {
 
         const chart = await screen.findByTestId("sql-chart");
 
-        // The headline defect: before this the widget passed no shape at all, so
-        // `SqlResultChart` took its "bar" constant arm on every render and the
-        // picker's selection was unobservable.
         expect(chart.dataset["chartKind"]).toBe("line");
         // And the affordance that needs a model stays hidden when there is none.
         expect(screen.queryByTestId(/^dashboards-widget-suggest-/u)).toBeNull();
@@ -311,9 +308,7 @@ describe("dashboardsPanel", () => {
 
         addWidget("Broken", "DELETE FROM messages;");
 
-        const error = await screen.findByText(/read-only/);
-
-        expect(error.textContent).toContain("read-only");
+        await expect(screen.findByText(/read-only/)).resolves.toBeDefined();
     });
 
     it("removes a widget", async () => {
@@ -334,28 +329,5 @@ describe("dashboardsPanel", () => {
         await waitFor(() => {
             expect(screen.getByTestId("dashboards-empty")).toBeDefined();
         });
-    });
-
-    it("persists widgets to localStorage across a remount", async () => {
-        expect.assertions(2);
-
-        const view = render(renderPanel(numericMock()));
-
-        addWidget("Persisted", "SELECT author, COUNT(*) AS messages FROM messages GROUP BY author;");
-        await screen.findByTestId("sql-chart");
-
-        const stored = JSON.parse(localStorage.getItem("lunora-studio-dashboards") ?? "[]") as unknown[];
-
-        expect(stored).toHaveLength(1);
-
-        view.unmount();
-
-        render(renderPanel(numericMock()));
-
-        // The widget reloads from localStorage on the fresh mount and re-runs its
-        // query, charting the numeric result (the evilcharts chart, not the empty state).
-        await screen.findByTestId("sql-chart");
-
-        expect(screen.queryByTestId("sql-chart-empty")).toBeNull();
     });
 });

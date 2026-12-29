@@ -1903,6 +1903,74 @@ Re-exported from `@lunora/runtime` — signature tracked at its source.
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
 
+### `AgentApprovalGrant` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentApprovalGrantsReference` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentApprovalReference` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentApprovalTarget` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentChatMessage` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentDeclineSecretReference` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentLiveEvent` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentMessagesReference` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentProgressEvent` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentRevokeApprovalGrantReference` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentSupplySecretReference` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentThreadRecord` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentThreadReference` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentThreadStatus` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentTokenDelta` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentTokenStreamReference` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AgentToolEvent` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `ArgsOf` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -2136,6 +2204,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `LiveStreamSubscribeOptions` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `LiveTopicConnection` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -2519,6 +2591,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `connectionOf` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `createAsyncStoragePersistence` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -2575,6 +2651,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `deriveToolEvents` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `getErrorCode` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -2616,6 +2696,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `maxSeq` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `mergeOptimistic` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -2786,6 +2870,14 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `applyLoadMore` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `buildPageArgs` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `buildPageKey` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 

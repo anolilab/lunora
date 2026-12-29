@@ -9,13 +9,6 @@ interface SnippetInput {
     readonly kind: FunctionKind;
 }
 
-/** The client method each function kind is invoked through. */
-const CLIENT_METHOD: Record<FunctionKind, string> = {
-    action: "action",
-    mutation: "mutation",
-    query: "query",
-};
-
 /**
  * Split a `file:function` descriptor path into its two halves. A path with no
  * colon is treated as a bare function in an empty file so the builders still
@@ -32,12 +25,11 @@ const splitPath = (path: string): { file: string; fn: string } => {
 };
 
 /** Browser-SDK usage for a function: a single awaited call through the typed `client`. */
-const buildClientSnippet = ({ file, fn, kind }: SnippetInput): string => `await client.${CLIENT_METHOD[kind]}(api.${file}.${fn}, { /* args */ });`;
+const buildClientSnippet = ({ file, fn, kind }: SnippetInput): string => `await client.${kind}(api.${file}.${fn}, { /* args */ });`;
 
 /**
  * React-hook usage for a function. Queries read with `useQuery`; mutations bind
- * a callable with `useMutation`. Actions have no hook, so they fall back to the
- * client snippet.
+ * a callable with `useMutation`, actions with `useAction`.
  */
 const buildReactSnippet = (input: SnippetInput): string => {
     const reference = `api.${input.file}.${input.fn}`;

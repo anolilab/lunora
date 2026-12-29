@@ -6,6 +6,12 @@ import { createInMemoryPersistence } from "../src/persistence";
 import type { PersistenceAdapter } from "../src/types";
 import { createQueueingClient, fnRef, settle } from "./lib/harness";
 
+/** One macrotask: long enough for the queue's append promise chain to settle. */
+const settleTick = async (): Promise<void> =>
+    new Promise((resolve) => {
+        setTimeout(resolve, 0);
+    });
+
 describe("offline queue durability", () => {
     afterEach(() => {
         vi.unstubAllGlobals();
@@ -142,16 +148,12 @@ describe("offline queue append retries", () => {
         const drained = queue.drain();
 
         fail();
-        await new Promise((resolve) => {
-            setTimeout(resolve, 0);
-        });
+        await settleTick();
 
         // The replay hit a transient failure and returned the write.
         queue.requeue(drained);
         queue.flushUnpersisted();
-        await new Promise((resolve) => {
-            setTimeout(resolve, 0);
-        });
+        await settleTick();
 
         expect(queue.size).toBe(1);
         await expect(inner.load()).resolves.toHaveLength(1);
@@ -166,13 +168,9 @@ describe("offline queue append retries", () => {
         queue.enqueue(entry("a"));
         queue.restampIdentity("a", "b");
         fail();
-        await new Promise((resolve) => {
-            setTimeout(resolve, 0);
-        });
+        await settleTick();
         queue.flushUnpersisted();
-        await new Promise((resolve) => {
-            setTimeout(resolve, 0);
-        });
+        await settleTick();
 
         await expect(inner.load()).resolves.toMatchObject([{ identity: "b" }]);
     });
@@ -185,14 +183,10 @@ describe("offline queue append retries", () => {
 
         queue.enqueue(entry("a"));
         fail();
-        await new Promise((resolve) => {
-            setTimeout(resolve, 0);
-        });
+        await settleTick();
         queue.clear();
         queue.flushUnpersisted();
-        await new Promise((resolve) => {
-            setTimeout(resolve, 0);
-        });
+        await settleTick();
 
         await expect(inner.load()).resolves.toStrictEqual([]);
     });
@@ -208,14 +202,10 @@ describe("offline queue append retries", () => {
         const [drained] = queue.drain();
 
         fail();
-        await new Promise((resolve) => {
-            setTimeout(resolve, 0);
-        });
+        await settleTick();
         queue.discard(drained?.id ?? "");
         queue.flushUnpersisted();
-        await new Promise((resolve) => {
-            setTimeout(resolve, 0);
-        });
+        await settleTick();
 
         await expect(inner.load()).resolves.toStrictEqual([]);
     });
@@ -247,9 +237,7 @@ describe("offline queue append retries", () => {
         const queue = new OfflineQueue({}, { persistence: store });
 
         queue.enqueue(entry("a"));
-        await new Promise((resolve) => {
-            setTimeout(resolve, 0);
-        });
+        await settleTick();
 
         // `visibilitychange` then `pagehide`, while the first retry is still running.
         queue.flushUnpersisted();
@@ -258,9 +246,7 @@ describe("offline queue append retries", () => {
         expect(appended).toHaveLength(1);
 
         release();
-        await new Promise((resolve) => {
-            setTimeout(resolve, 0);
-        });
+        await settleTick();
 
         expect(appended).toHaveLength(1);
         await expect(inner.load()).resolves.toHaveLength(1);
@@ -284,11 +270,6 @@ describe("offline queue append retries", () => {
             },
         };
         const queue = new OfflineQueue({}, { persistence: store });
-        const settleTick = async (): Promise<void> =>
-            new Promise((resolve) => {
-                setTimeout(resolve, 0);
-            });
-
         queue.enqueue(entry("a"));
         await settleTick();
         queue.flushUnpersisted();

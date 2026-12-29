@@ -167,14 +167,6 @@ describe("architecture diagram interactions", () => {
         expect(navigateSpy).toHaveBeenCalledWith({ search: { table: "messages" }, to: "/data" });
     });
 
-    it("offers PNG, SVG and JSON export", async () => {
-        expect.assertions(1);
-
-        render(renderPanel(createMockClient({}), MANIFEST));
-
-        await expect(screen.findByTestId("architecture-export-trigger")).resolves.toBeDefined();
-    });
-
     it("shows an error when an image export fails", async () => {
         expect.assertions(1);
 
@@ -331,7 +323,7 @@ describe("png export bound", () => {
     });
 
     it("refuses a second export while the timed-out rasterisation is still running", async () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         vi.useFakeTimers();
         toBlobSpy.mockReturnValueOnce(hangingToBlob());
@@ -342,6 +334,11 @@ describe("png export bound", () => {
         await vi.advanceTimersByTimeAsync(PNG_EXPORT_TIMEOUT_MS);
 
         await expect(firstOutcome).resolves.toStrictEqual(expect.objectContaining({ message: "PNG export timed out" }));
+
+        await expect(exportDiagramAsPng(globalThis.document.createElement("div"), [])).rejects.toThrow("A PNG export is still running");
+
+        // An upstream html-to-image hang never settles, so the lock has to outlive the timeout.
+        await vi.advanceTimersByTimeAsync(PNG_EXPORT_TIMEOUT_MS * 10);
 
         await expect(exportDiagramAsPng(globalThis.document.createElement("div"), [])).rejects.toThrow("A PNG export is still running");
         expect(toBlobSpy).toHaveBeenCalledTimes(1);
@@ -380,25 +377,5 @@ describe("png export bound", () => {
         await exportDiagramAsPng(globalThis.document.createElement("div"), []);
 
         expect(createObjectURL).toHaveBeenCalledTimes(1);
-    });
-
-    it("keeps refusing while an upstream html-to-image hang never settles the rasterisation", async () => {
-        expect.assertions(3);
-
-        vi.useFakeTimers();
-        toBlobSpy.mockReturnValueOnce(hangingToBlob());
-
-        const first = exportDiagramAsPng(globalThis.document.createElement("div"), []);
-        const firstOutcome = first.catch((error: unknown) => error);
-
-        await vi.advanceTimersByTimeAsync(PNG_EXPORT_TIMEOUT_MS);
-
-        await expect(firstOutcome).resolves.toStrictEqual(expect.objectContaining({ message: "PNG export timed out" }));
-
-        await expect(exportDiagramAsPng(globalThis.document.createElement("div"), [])).rejects.toThrow("A PNG export is still running");
-
-        await vi.advanceTimersByTimeAsync(PNG_EXPORT_TIMEOUT_MS * 10);
-
-        await expect(exportDiagramAsPng(globalThis.document.createElement("div"), [])).rejects.toThrow("A PNG export is still running");
     });
 });

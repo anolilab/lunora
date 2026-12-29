@@ -15,7 +15,7 @@ import type { RowOp, ServerPokeEndMessage, ServerPokePartMessage, ServerPokeStar
 const pokeBufferKey = (shardKey: string | undefined, pokeId: string): string => `${connectionKey(shardKey)}\u0000${pokeId}`;
 
 /** Apply a shape's buffered row-ops to its keyed view in order: a delete removes the key, an upsert sets it (a value-less upsert is skipped — membership-only signal). */
-export const applyRowOpsToView = (rows: Map<string, Record<string, unknown>>, ops: RowOp[]): void => {
+const applyRowOpsToView = (rows: Map<string, Record<string, unknown>>, ops: RowOp[]): void => {
     for (const op of ops) {
         if (op.op === "delete") {
             rows.delete(op.key);

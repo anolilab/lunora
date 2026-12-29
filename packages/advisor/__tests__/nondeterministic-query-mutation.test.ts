@@ -3,7 +3,7 @@ import { v } from "@lunora/values";
 import { describe, expect, it } from "vitest";
 
 import type { AdvisorNondeterministicCall } from "../src";
-import { fromServerSchema } from "../src";
+import { fromServerSchema, runAdvisor } from "../src";
 import nondeterministicQueryMutation from "../src/lints/static/nondeterministic-query-mutation";
 
 const schema = () =>
@@ -100,21 +100,6 @@ describe("nondeterministic_query_mutation", () => {
         });
     });
 
-    it("does NOT flag Date.now() in an action (the feeder omits action handlers)", () => {
-        expect.assertions(1);
-
-        // The feeder records calls only inside query/mutation handlers, so an
-        // action's Date.now never reaches the lint — modelled here by empty evidence.
-        expect(run([])).toHaveLength(0);
-    });
-
-    it("passes for a clean query with no non-deterministic calls", () => {
-        expect.assertions(1);
-
-        // A clean query contributes no entries to the evidence array.
-        expect(run([])).toHaveLength(0);
-    });
-
     it("flags Math.random / crypto.randomUUID / fetch in query and mutation handlers", () => {
         expect.assertions(4);
 
@@ -142,7 +127,7 @@ describe("nondeterministic_query_mutation", () => {
             { callee: "Math.random", exportName: "makeId", file: "ids", kind: "mutation", line: 7 },
             { callee: "Math.random", exportName: "makeId", file: "ids", kind: "mutation", line: 7 },
         ];
-        const findings = run(calls);
+        const findings = runAdvisor({ nondeterministicCalls: calls, schema: schema() }, { lints: [nondeterministicQueryMutation] });
 
         expect(findings).toHaveLength(2);
         // First occurrence has no suffix; second gets `:2`.

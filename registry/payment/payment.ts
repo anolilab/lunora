@@ -75,28 +75,14 @@ import type { CloudflareBindings } from "#lunora/_generated/server.js";
 const env = workerEnv as CloudflareBindings;
 
 /**
- * Public origin of this deployment, used to build the checkout return URLs and
- * the billing-portal return URL. Read from env rather than the request: a Lunora
- * context carries no `Request` (a mutation can be replayed, a query re-run from
- * a live subscription), so there is nothing to derive an origin from at handler
- * time.
+ * Public origin of this deployment, for the checkout and billing-portal return URLs. Read from env because a
+ * Lunora context carries no `Request` to derive it from (a mutation can be replayed, a query re-run).
  *
- * `APP_BASE_URL` is declared BOTH as a wrangler `vars` entry (by this item's
- * manifest) and in `.dev.vars`. That is a RUNTIME split, not a typing one:
- * `.dev.vars` is read locally and never deployed, so a var declared only there
- * is absent from the deployed Worker; the `vars` entry is what carries it to
- * production, and `.dev.vars` wins over it under `wrangler dev`. Neither affects
- * the type — `env` above is the `cloudflare:workers` export narrowed to the
- * generated `CloudflareBindings`. Unnarrowed it is `Cloudflare.Env`, which only
- * `wrangler types` populates, so that narrowing is what makes this read compile
- * at all, and what it yields is `unknown` — hence the check below.
- *
- * The manifest ships the `vars` entry EMPTY. `vars` is deployed configuration,
- * so a committed `http://localhost:…` placeholder is read only in production —
- * where it is wrong — and the throw below could never fire: `checkout` would
- * succeed and hand Stripe a `success_url` on the customer's own machine. Empty
- * keeps the failure loud and local to the deploy, not to a paying customer's
- * browser.
+ * `APP_BASE_URL` is BOTH a wrangler `vars` entry and a `.dev.vars` line: `.dev.vars` is never deployed, so
+ * only the `vars` entry reaches production, and `.dev.vars` wins under `wrangler dev`. The manifest ships the
+ * `vars` entry EMPTY on purpose: a committed `http://localhost:…` placeholder would be read only in
+ * production, and `checkout` would hand Stripe a `success_url` on the customer's own machine instead of
+ * throwing below.
  */
 const appOrigin = (): string => {
     const value = env["APP_BASE_URL"];
@@ -124,6 +110,19 @@ const appOrigin = (): string => {
 const PURCHASABLE_PRICE_IDS: ReadonlySet<string> = new Set<string>([]);
 
 /**
+ * The caller's id, or `UNAUTHORIZED`. Coded, not a bare `Error`: an uncoded throw
+ * is redacted to a generic 500, so the caller sees a server fault instead of
+ * "sign in first".
+ */
+const requireUserId = (userId: string | null, functionName: string, hint = ""): string => {
+    if (!userId) {
+        throw new LunoraError("UNAUTHORIZED", `@lunora/payment: ${functionName} requires an authenticated user${hint}`);
+    }
+
+    return userId;
+};
+
+/**
  * Start a checkout session and hand the client the redirect URL.
  *
  * The authenticated user (from `ctx.auth.userId`) is the payment reference,
@@ -131,13 +130,7 @@ const PURCHASABLE_PRICE_IDS: ReadonlySet<string> = new Set<string>([]);
  * a `priceId` listed in {@link PURCHASABLE_PRICE_IDS}.
  */
 export const checkout = action.input({ priceId: v.string().max(512) }).action(async ({ args: { priceId }, ctx }): Promise<{ url: string }> => {
-    const referenceId = ctx.auth.userId;
-
-    if (!referenceId) {
-        // Coded, not a bare `Error`: an uncoded throw is redacted to a generic
-        // 500, so the caller sees a server fault instead of "sign in first".
-        throw new LunoraError("UNAUTHORIZED", "@lunora/payment: checkout requires an authenticated user — pass `resolveIdentity` to `createWorker`");
-    }
+    const referenceId = requireUserId(ctx.auth.userId, "checkout", " — pass `resolveIdentity` to `createWorker`");
 
     if (!PURCHASABLE_PRICE_IDS.has(priceId)) {
         throw new LunoraError(
@@ -165,11 +158,7 @@ export const checkout = action.input({ priceId: v.string().max(512) }).action(as
  * supports it, forwards a meter event — best-effort.
  */
 export const track = action.action(async ({ ctx }): Promise<{ recorded: boolean }> => {
-    const referenceId = ctx.auth.userId;
-
-    if (!referenceId) {
-        throw new LunoraError("UNAUTHORIZED", "@lunora/payment: track requires an authenticated user");
-    }
+    const referenceId = requireUserId(ctx.auth.userId, "track");
 
     const result = await ctx.payments.track({ featureId: "api_calls", referenceId });
 
@@ -181,11 +170,7 @@ export const track = action.action(async ({ ctx }): Promise<{ recorded: boolean 
  * for the current billing period. Returns the allowance balance when available.
  */
 export const check = action.action(async ({ ctx }): Promise<{ allowed: boolean; balance?: number }> => {
-    const referenceId = ctx.auth.userId;
-
-    if (!referenceId) {
-        throw new LunoraError("UNAUTHORIZED", "@lunora/payment: check requires an authenticated user");
-    }
+    const referenceId = requireUserId(ctx.auth.userId, "check");
 
     const result = await ctx.payments.check({ featureId: "api_calls", referenceId });
 
@@ -198,11 +183,7 @@ export const check = action.action(async ({ ctx }): Promise<{ allowed: boolean; 
  * managing their subscription/billing details.
  */
 export const portal = action.action(async ({ ctx }): Promise<{ url: string }> => {
-    const referenceId = ctx.auth.userId;
-
-    if (!referenceId) {
-        throw new LunoraError("UNAUTHORIZED", "@lunora/payment: portal requires an authenticated user");
-    }
+    const referenceId = requireUserId(ctx.auth.userId, "portal");
 
     return ctx.payments.createPortalSession(referenceId, `${appOrigin()}/account`);
 });
@@ -283,11 +264,7 @@ const subscriptionPolicies = definePolicies([
  * with the customer base, on a path every signed-in page subscribes to.
  */
 export const mySubscriptions = query.use(rls(subscriptionPolicies)).query(async ({ ctx }): Promise<SubscriptionRow[]> => {
-    const referenceId = ctx.auth.userId;
-
-    if (!referenceId) {
-        throw new LunoraError("UNAUTHORIZED", "@lunora/payment: mySubscriptions requires an authenticated user");
-    }
+    const referenceId = requireUserId(ctx.auth.userId, "mySubscriptions");
 
     const rows = await ctx.db
         .query("payment_subscriptions")
@@ -323,8 +300,8 @@ export const mySubscriptions = query.use(rls(subscriptionPolicies)).query(async 
  *
  * An allowlist of those, not the whole `request.headers`: nothing downstream needs
  * a hostile POST's `cookie` / `authorization`, and the entity headers
- * (`content-encoding`, `content-length`) would describe a body that the `text()`
- * below has already decoded.
+ * (`content-encoding`, `content-length`) would describe the original bytes, not
+ * the string body the route already read.
  */
 export const processWebhook = internalAction
     .input({ body: v.string(), headers: v.record(v.string(), v.string()) })

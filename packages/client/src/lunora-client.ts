@@ -11,6 +11,7 @@ import { onSessionChanged, sessionSourceDeclared } from "../../../shared/session
 import { CLAIMS_FINGERPRINT_PATH, IDENTITY_CHANGED_CLOSE_REASON, IDENTITY_STALE_CLOSE_CODE, SOCKET_REAUTH_PATH } from "../../../shared/socket-reauth";
 import { randomId } from "../../../shared/uuid";
 import { encodeBearerProtocol, LUNORA_WS_PROTOCOL } from "../../../shared/ws-bearer-protocol";
+import { deriveWebSocketUrl } from "../../../shared/ws-url";
 import type { AdminHost } from "./admin/host";
 import { decodeRecordArgs } from "./admin/scheduler";
 import createInMemoryBookmarkStorage from "./bookmark";
@@ -27,15 +28,17 @@ import {
     DEFAULT_PRELOAD_KEEP_WARM_MS,
     DEFAULT_RPC_TIMEOUT_MS,
     IDLE_SHARD_CLOSE_MS,
+    LIVE_CONTROL_TIMEOUT_MS,
     MAX_AMBIGUOUS_SEND_ATTEMPTS,
     MAX_PENDING_STREAMS,
+    MAX_TIMER_DELAY_MS,
     MAX_WATERMARK_IDENTITIES,
     QUERY_CACHE_DEBOUNCE_MS,
     RESUBSCRIBE_ACK_TIMEOUT_MS,
     RESUBSCRIBE_CONCURRENCY,
     SOCKET_STABLE_MS,
 } from "./client-tuning";
-import { deriveWsUrl, joinUrl, parseSocketUrl, serializeSocketUrl, withQuery } from "./client-urls";
+import { joinUrl, parseSocketUrl, serializeSocketUrl, withQuery } from "./client-urls";
 import type { ConnectionStatus, ManagedSocketState, ShardConnection, WSState } from "./connection-state";
 import {
     AGGREGATE_STATUS_ORDER,
@@ -59,7 +62,7 @@ import type { ManagedSocketOptions } from "./managed-socket";
 import { openManagedSocket, stopHeartbeat } from "./managed-socket";
 import onNetworkWake from "./network-wake";
 import type { QueuedMutation } from "./offline-queue";
-import { nextId, OfflineQueue } from "./offline-queue";
+import { OfflineQueue } from "./offline-queue";
 import type { OptimisticLayerHandle } from "./optimistic-layers";
 import {
     acknowledgementMark,
@@ -79,18 +82,14 @@ import { queryCacheKey, resolveQueryCacheAdapter } from "./query-cache";
 import { attachProvenance, cachedProvenance, LOADING, provenanceOf } from "./query-provenance";
 import { createReconnect } from "./reconnect";
 import { assertEncryptionSupported } from "./record-cipher";
-import type { RpcEnvelopeBody } from "./replay";
 import {
     defaultReplayRetryDelayMs,
     indexReplaySlots,
     isTransientReplayFailure,
-    isUndecodableResult,
     MAX_BATCH_BODY_BYTES,
     replayRetryDelayMs,
     replaySlotVerdict,
-    undecodableResultError,
     unparseableResponseError,
-    unreadableSlotError,
     utf8ByteLength,
 } from "./replay";
 import { abortReason, raceAbort, withinRpcDeadline } from "./rpc-deadline";
@@ -177,14 +176,17 @@ import type {
     WsTokenProvider,
 } from "./types";
 import { onSameSocket, WarmQueries, warmQueryCap, warmWindow } from "./warm-queries";
-import type { ErrorFrame } from "./wire-errors";
+import type { ErrorFrame, RpcEnvelopeBody } from "./wire-errors";
 import {
     buildStreamError,
     buildSubscriptionError,
     errorEnvelopeOf,
+    isUndecodableResult,
     parseErrorFrame,
     reconstructError,
     reconstructErrorWithRetryAfter,
+    undecodableResultError,
+    unreadableSlotError,
     withResponseHeaders,
 } from "./wire-errors";
 
@@ -557,9 +559,6 @@ const isHeldInBatch = (message: ServerMessage): boolean =>
 /** Room sends held before the socket opens; past this a `send` is refused rather than queued without bound. */
 const ROOM_PENDING_LIMIT = 100;
 
-/** Longest a live-grant control POST may take, headers and body. Past it the POST is aborted so the chain behind it moves on. */
-const LIVE_CONTROL_TIMEOUT_MS = 10_000;
-
 /** Retries of a failed claims request while frames wait on it, and the first delay; each doubles the last. */
 const OWN_CLAIMS_MAX_RETRIES = 5;
 const OWN_CLAIMS_RETRY_BASE_MS = 500;
@@ -823,11 +822,7 @@ const slotRefusal = (error: Extract<BatchSlot, { ok: false }>["error"]): NonNull
  * counter that the shard cannot match.
  */
 const refuseUnnamedToken = (token: unknown, subject: unknown): void => {
-    if (typeof subject !== "string" && subject !== undefined && subject !== null) {
-        throw new TypeError("LunoraClient: setAuthToken needs the subject, the user id, or null when signed out");
-    }
-
-    if (subject === undefined) {
+    if (typeof subject !== "string" && subject !== null) {
         throw new TypeError("LunoraClient: setAuthToken needs the subject, the user id, or null when signed out");
     }
 
@@ -835,9 +830,6 @@ const refuseUnnamedToken = (token: unknown, subject: unknown): void => {
         throw new TypeError("LunoraClient: a token needs its subject, the user id it belongs to; pass null as the token when signed out");
     }
 };
-
-/** The longest delay `setTimeout` holds: a larger one overflows and fires at once, so such an option is read as off. */
-const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 /** The durable read cache, sealed when `encryption` is set; an unsupported runtime is refused before the cache is touched. */
 const openQueryCache = (
@@ -1213,8 +1205,6 @@ class LunoraClient {
     // eslint-disable-next-line unicorn/no-null -- public auth-token contract sentinel
     private authToken: string | null = null;
 
-    /** Hash of the current bearer, keyed on the token so a new token misses once. `setAuthToken` drops it on every change, so a replaced or signed-out bearer is not retained. */
-
     /**
      * Optional STABLE identity subject (a user id), the basis of the offline-queue
      * identity stamp when supplied. Keeps a same-user token *refresh* from looking
@@ -1319,7 +1309,7 @@ class LunoraClient {
      * stamped with — see `writeIdentityStamp`. Random per instance, so a
      * write persisted by an earlier page can never claim this page's binding.
      */
-    private provisionalStamp = `${PROVISIONAL_STAMP_PREFIX}${nextId()}`;
+    private provisionalStamp = `${PROVISIONAL_STAMP_PREFIX}${randomId()}`;
 
     /**
      * Provisional stamps retired by a session change before anything was bound
@@ -1477,8 +1467,6 @@ class LunoraClient {
      */
     private readonly streams = new Map<string, StreamRecord>();
 
-    /** Live shape subscriptions (partial replication), keyed by their wire id. */
-
     /* eslint-disable jsdoc/check-indentation -- intentional numbered list */
 
     /**
@@ -1570,6 +1558,7 @@ class LunoraClient {
     /** Pending rate-limit retry flushes, keyed by {@link connectionKey}, so `close()` can cancel them. */
     private readonly replayRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
+    /** Live shape subscriptions (partial replication), keyed by their wire id. */
     private readonly shapeSubscriptions = new Map<string, ShapeSubscriptionState>();
 
     /** In-flight pokes, keyed by connection and `pokeId`. The key rule is in shape-state.ts. */
@@ -1579,7 +1568,7 @@ class LunoraClient {
 
     public constructor(options: LunoraClientOptions) {
         this.url = options.url;
-        this.wsUrl = options.wsUrl ?? joinUrl(deriveWsUrl(options.url), WS_PATH);
+        this.wsUrl = options.wsUrl ?? joinUrl(deriveWebSocketUrl(options.url), WS_PATH);
         this.wsToken = options.wsToken;
         this.wsTicket = options.wsTicket;
         const authBase = options.authBasePath ?? DEFAULT_AUTH_BASE_PATH;
@@ -1640,8 +1629,6 @@ class LunoraClient {
         if (options.crossTabSync) {
             this.tabCoordinator = this.createTabCoordinator();
             this.tabCoordinator.start();
-        } else {
-            this.tabCoordinator = undefined;
         }
 
         // `whenReady()` resolved immediately when no durable cache needs loading
@@ -1675,7 +1662,9 @@ class LunoraClient {
         // A db app persists a stable id alongside the outbox and passes it in; the
         // standalone client gets an ephemeral per-session id, fine because it only
         // matters when a durable outbox (which supplies its own) is wired.
-        this.clientId = options.clientId ?? `client-${nextId()}`;
+        // It must be globally unique: the server scopes a mutator's replay watermark by `(verifiedIdentity, clientId)`,
+        // so anonymous clients that collide would share one.
+        this.clientId = options.clientId ?? `client-${randomId()}`;
 
         if (this.persistence) {
             // Deferred to a microtask so the constructor itself stays
@@ -1793,7 +1782,7 @@ class LunoraClient {
         // subject, or a write would look same-user when the account may have changed.
         this.bearerSubject = typeof subject === "string" ? subject : undefined;
 
-        this.applySubject(subject);
+        this.authSubject = subject;
 
         const newIdentity = this.identityFingerprint();
 
@@ -3530,14 +3519,8 @@ class LunoraClient {
     public async action<F extends FunctionReference>(function_: F, args: ArgsOf<F>, options: ActionCallOptions = {}): Promise<ReturnOf<F>> {
         this.assertOpen();
 
-        // Both flags, because an action is the one entry point that does both
-        // jobs: it reads through `ctx.runQuery` and writes through
-        // `ctx.runMutation`. `query()` attaches and `mutation()` captures; this
-        // passed neither, so an action writing through a `.global()` / D1 table
-        // left `this.bookmark` untouched and the very next `query()` attached a
-        // pre-action bookmark — answerable by a replica that predates the write.
-        // The worker forwards an inbound `x-d1-bookmark` and returns one on this
-        // route, so nothing upstream was compensating.
+        // An action both reads (`ctx.runQuery`) and writes (`ctx.runMutation`), so it attaches and captures the
+        // bookmark. Without the capture the next `query()` could be answered by a replica that predates the write.
         return (await this.rpc(function_.__lunoraRef, args as Record<string, unknown>, options.shardKey, {
             attachBookmark: true,
             captureBookmark: true,
@@ -3676,7 +3659,7 @@ class LunoraClient {
         }
 
         // The admin socket lives on the shard's own origin, as it always has: a custom `wsUrl` (a proxy, a query) does not move it.
-        const channel = this.openSupplementarySocket(joinUrl(deriveWsUrl(this.url), withQuery(SCHEDULED_WS_PATH, { instance })), {
+        const channel = this.openSupplementarySocket(joinUrl(deriveWebSocketUrl(this.url), withQuery(SCHEDULED_WS_PATH, { instance })), {
             onMessage: (event: MessageEvent) => {
                 // `lastFrameAt` is stamped by `openManagedSocket` itself (its
                 // `message` listener) for every caller — nothing to do here
@@ -3686,13 +3669,7 @@ class LunoraClient {
                 try {
                     message = JSON.parse(typeof event.data === "string" ? event.data : "") as { records?: ScheduleRecord[]; type?: string };
                 } catch {
-                    // A non-JSON frame, and the ONLY thing this catch ever
-                    // meant. It used to wrap the decode and the consumer
-                    // callback as well, so a `decodeWire` throw on a
-                    // malformed tag — or anything `onJobs` itself raised —
-                    // was discarded under a comment about JSON, and the
-                    // operator's live job list silently stopped updating
-                    // with no error reported anywhere.
+                    // A non-JSON frame only: decode and `onJobs` errors must propagate.
                     return;
                 }
 
@@ -4036,18 +4013,7 @@ class LunoraClient {
     ): Unsubscribe {
         this.assertOpen();
 
-        // Inert on a follower, for the same reason as
-        // `acquireConnectionContext`: `@lunora/db`'s shape-backed
-        // `createCollection` calls this from its sync path, so a throw takes out
-        // the collection rather than degrading it. The leader broadcasts nothing
-        // for shapes, so a follower's handle can only ever be inert.
-        //
-        // But inert must not mean SILENT. `onRows` is a subscriber's only route
-        // out of "loading" (`@lunora/db` reaches `writer.markReady()` from
-        // `onRows` and `onError`, nowhere else), so a handle that fires neither
-        // hangs a shape-backed collection in a permanent spinner with no rows
-        // and no error. Report the reason instead — asynchronously, so a caller
-        // that registers state off the return value has finished doing so.
+        // The report is async, so a caller that registers state off the return value has finished doing so.
         if (this.followsAnotherTab()) {
             const { onError } = options;
 
@@ -4193,18 +4159,9 @@ class LunoraClient {
         const sentImmediately = conn?.wsState === "open" && sendOn(conn, message);
 
         if (!sentImmediately && conn === undefined) {
-            // No connection at all, so there is nothing to send on AND nothing to
-            // queue against. `ensureSocket` returns before creating one whenever
-            // this tab is not the cross-tab leader — which includes the window
-            // every `crossTabSync` client spends as a follower before it
-            // self-promotes — and cross-tab relays only subscription frames, so a
-            // follower has no stream path.
-            //
-            // Both branches below used to be guarded on `conn`, so this case fell
-            // off the end: the stream was recorded and its iterable returned
-            // having sent nothing and queued nothing, and the consumer's
-            // `for await` hung forever with no error and no completion. Failing
-            // it names the limitation instead.
+            // No socket to send or queue on: `ensureSocket` creates none while this tab is not the cross-tab leader
+            // (which every `crossTabSync` client is until it self-promotes), and cross-tab relays only subscription
+            // frames. So fail the stream instead of leaving its consumer waiting.
             this.forgetStream(id);
             handle.fail(
                 new LunoraError(
@@ -4216,8 +4173,6 @@ class LunoraClient {
             return iterable;
         }
 
-        // `conn` is provably present here — the branch above returned for its
-        // absence, which is the case that used to fall through both guards.
         if (!sentImmediately) {
             // Defer the send to the open handler — the existing pending logic
             // is for unsubscribes, so stash the stream-start frame separately.
@@ -4547,15 +4502,7 @@ class LunoraClient {
         this.shapeSubscriptions.clear();
         this.pokeAssembler.clear();
 
-        // The three registries the comment above always claimed to cover but
-        // never did. Each `SubscriptionState` holds three callback sets
-        // (`callbacks`, `errorCallbacks`, `checkpointCallbacks` — React state
-        // setters and `@lunora/db` collection closures); `clientQueryStore`
-        // holds a subscriber set per client-query ref; `hydratedQueryCache`
-        // holds the whole restored read cache. All three survived `close()`
-        // for as long as the client object stayed reachable — which, for a
-        // client held in a module-level singleton or a React context, is the
-        // lifetime of the page.
+        // These registries hold closures and values that would otherwise live as long as this closed client.
         this.warmQueries.drain();
         this.subscriptions.clear();
         this.clientQueryStore.clear();
@@ -4705,12 +4652,9 @@ class LunoraClient {
      * `subscription-data` / `-error` / `-settled` / `connection-status` to
      * followers, and a follower has no frame with which to tell the leader what
      * it needs (see `cross-tab.ts`'s `WsFollowerMessage`, which is exactly
-     * heartbeat / claim-leadership / yield-leadership). `subscribeShape` /
-     * `whisper*` / `setConnectionContext` / `acquireConnectionContext` — none of
-     * which the leader broadcasts at all — therefore never worked on a follower
-     * under any circumstances: each returned a handle that looked live, fired no
-     * callback, raised no error, and reported `connectionStatus() ===
-     * "connected"` (mirrored from the leader).
+     * heartbeat / claim-leadership / yield-leadership). The leader broadcasts
+     * nothing for `subscribeShape` / `whisper*` / `setConnectionContext` /
+     * `acquireConnectionContext`, so they cannot work on a follower.
      *
      * `subscribe` is deliberately NOT in that set. A follower's `subscribe`
      * registers the key the leader's broadcast is matched against, so it is the
@@ -5088,26 +5032,13 @@ class LunoraClient {
     }
 
     /**
-     * Build (but do not start) this client's `TabCoordinator`. Extracted out of
-     * the constructor so `setAuthToken` can rebuild it on an identity change —
-     * the default channel name embeds the identity fingerprint (see below), so
-     * a new identity needs a new coordinator on a new channel. The callback
-     * bodies are the drift-sensitive region (a hand-merged identity guard on
-     * the shard message listener sits ahead of an extracted `lastFrameAt`
-     * stamp elsewhere in this file) — moved verbatim, not reflowed.
+     * Build (but do not start) this client's `TabCoordinator`. `setAuthToken` rebuilds it on an identity change,
+     * because the default channel name embeds the identity fingerprint.
      */
     private createTabCoordinator(): TabCoordinator {
-        // Scope the channel to this deployment + identity so two same-origin
-        // tabs signed in as different users (or two different Lunora apps on
-        // one origin) never share a leader or a query result — see the durable
-        // read-cache identity gate this mirrors (`identityFingerprint()`'s
-        // docblock, and the `entry.identity === this.identityFingerprint()`
-        // check at the cache-peek/hydration-seed sites). `anon` is a stable,
-        // non-secret label for "no identity yet" (signed-out or not-yet-resolved) —
-        // distinct from the fingerprint's own `null` sentinel, which can't appear
-        // in a channel-name string. The fingerprint itself is already a
-        // non-reversible stamp (see its docblock), so this introduces no new
-        // exposure class; `this.url` is not a secret to same-origin script either.
+        // Scoped to deployment + identity, so tabs of different users (or apps on one origin) never share a leader or a
+        // query result, matching the read-cache identity gate (`entry.identity === this.identityFingerprint()`). `anon`
+        // is a stable, non-secret label for "no identity yet", as the fingerprint's `null` can't appear in a name.
         const channelName = `lunora-bridge::${this.url}::${this.identityFingerprint() ?? "anon"}`;
 
         // The leader and follower hooks run against this host. It exposes operations on the
@@ -5308,7 +5239,7 @@ class LunoraClient {
         // its `id`). Lets the server dedup a replayed-but-already-committed write.
         // A durable outbox replay passes the original key back via `mutationId` so
         // its retry stays server-idempotent instead of minting a fresh key.
-        const mutationId = options.mutationId ?? nextId();
+        const mutationId = options.mutationId ?? randomId();
 
         // Taken before any await or send: a write that only reaches the queue after its direct send fails
         // must still replay ahead of the ones issued while that send was in flight.
@@ -5485,18 +5416,11 @@ class LunoraClient {
             const networkDown = httpFirst && shouldQueueOffline && wireFailure;
             const socketOpenNow = this.ownSocketOpen(options.shardKey);
 
-            //
-            // The same holds for any failure that leaves the write's fate unknown — a
-            // `fetch` that rejected after the request left, a request that timed out, an
-            // edge page with no verdict in it. The server may well have committed, so
-            // rolling back and rethrowing would show the user a write that is in fact
-            // there (and invite a double submit). Retry it from the queue under the
-            // same `mutationId`, which the server dedups. A coded server verdict is not
-            // ambiguous and still rejects; a durable replay (it carries a baseline) is
-            // already owned by a queue and reports to it.
-            //
-            // Not for an outbox app: its sink would accept the write and resolve `undefined`
-            // where this used to reject, and it owns its own retry policy.
+            // A failure that leaves the write's fate unknown (a `fetch` that rejected after the request left, a timeout,
+            // an edge page with no verdict) may have committed, so rolling back and rethrowing would invite a double
+            // submit. Retry from the queue under the same `mutationId`, which the server dedups. A coded server verdict
+            // still rejects, and a durable replay (it carries a baseline) reports to the queue that owns it. Not for an
+            // outbox app: its sink would accept the write and resolve `undefined`, and it owns its own retry policy.
             if (
                 // Not queued: an online-only write (refused, never retried from the queue), a send without a `fetch`
                 // (nothing was sent and nothing ever will be: tell the caller now rather than retry to the cap), an
@@ -5666,7 +5590,7 @@ class LunoraClient {
                 // counter: a stable `clientId` comes back after every reload and
                 // in every tab, and the counter restarts at 1 each time, so a new
                 // write would be answered from an old one's cached result.
-                idempotencyKey: callerMutationId ?? `${this.clientId}:${nextId()}`,
+                idempotencyKey: callerMutationId ?? `${this.clientId}:${randomId()}`,
                 identity: issuingIdentity,
                 mutationId: outboxMutationId,
                 ...(this.persistenceVersion === undefined ? {} : { version: this.persistenceVersion }),
@@ -6065,12 +5989,9 @@ class LunoraClient {
      * subscriber detaches, so the NEXT `subscribe()` of the same key can seed
      * from it again.
      *
-     * Without this the hydrated cache was one-shot per key: {@link takeHydratedCache}
-     * consumes the entry, the final unsubscribe drops the state that held its
-     * value, and nothing re-seeds. Navigating away from a route and back while
-     * offline therefore rendered `undefined` for the rest of the offline
-     * session even though the durable store still held the rows. React hid it
-     * behind TanStack's `gcTime`; every other adapter showed it immediately.
+     * Without this the hydrated cache is one-shot per key: {@link takeHydratedCache}
+     * consumes the entry and the final unsubscribe drops the value, so returning to
+     * a route while offline would render `undefined`.
      *
      * Only a seed still listed in {@link cacheSeededQueries} moves — a server
      * frame calls {@link dropCacheSeed}, which clears both maps, so an entry
@@ -6646,16 +6567,8 @@ class LunoraClient {
     /**
      * Apply an optimistic update to the subscription that matches the mutation's
      * `(functionRef, args, shardKey)` triple, returning the rollback callbacks to
-     * invoke if the mutation later fails.
-     *
-     * The registry is already indexed by exactly this triple via
-     * `SubscriptionRegistry.key`, so at most one subscription can match. A direct
-     * O(1) keyed lookup replaces the former O(N) linear scan over all subscriptions.
-     *
-     * `shardKey` normalization: both `undefined` and `""` map to the empty string
-     * inside `SubscriptionRegistry.key` (via `?? ""`), so a mutation fired without
-     * a shardKey correctly matches a subscription registered without one regardless
-     * of whether the caller passed `undefined` or omitted the field.
+     * invoke if the mutation later fails. The registry is keyed by that triple, so
+     * at most one subscription matches.
      */
     private applyOptimisticUpdates(
         functionRef: string,
@@ -6670,9 +6583,6 @@ class LunoraClient {
             return { confirms, rollbacks };
         }
 
-        // Build the same composite key the registry used when the subscription was
-        // registered so we can retrieve the matching state in O(1) instead of
-        // scanning all subscriptions.
         const matchKey = SubscriptionRegistry.key(functionRef, argsRecord, mutationShardKey);
         const state = this.subscriptions.get(matchKey);
 
@@ -6796,15 +6706,8 @@ class LunoraClient {
 
     /**
      * The `(wsState, hasSocket, wasEverConnected, polling)` state `mutation()`'s
-     * offline-queue gate reads. On the leader/single-tab path this is exactly
-     * the real `ShardConnection`'s state (byte-identical to the pre-cross-tab
-     * behavior). A follower has no `ShardConnection` of its own (see
-     * `ensureSocket`), so it derives the same triple from the mirrored
-     * `leader.status`/`leader.wasEverConnected` instead: `"connected"` maps to
-     * `"open"` (queue-eligible once `wasEverConnected`), `"connecting"` stays
-     * `"connecting"` (the mid-reconnect queue branch), anything else is
-     * `"idle"`. `hasSocket` is always `false` for a follower — it never has
-     * one.
+     * offline-queue gate reads. A follower has no `ShardConnection` of its own,
+     * so its state is derived from the leader's mirrored status.
      *
      * `polling` is `true` while the HTTP polling fallback is reaching the origin
      * (the leader's mirrored `"polling"` on a follower). Writes then go straight
@@ -7186,15 +7089,6 @@ class LunoraClient {
     }
 
     /**
-     * Build the outbound RPC headers: JSON content type, optional bearer auth,
-     * the optional mutation-replay idempotency key, and the D1 read-your-writes
-     * bookmark when the caller opted into `attachBookmark`. The mutation id
-     * rides both the direct send and any offline-queue replay of the same write,
-     * so a mutation the server already committed returns its cached result
-     * instead of running twice.
-     */
-
-    /**
      * Runs `send` at once, unless a probe for the default's name is out. A named mutation may be the default while the name is
      * unknown, so the first one asks for the name itself: it is the probe, and it is sent at once. Every other mutation waits
      * behind the probe while it is out, so their order holds.
@@ -7354,6 +7248,14 @@ class LunoraClient {
         return { clientOrder: { base: position.base, incarnation: position.incarnation, seq: position.seq }, settle: position.settle };
     }
 
+    /**
+     * Build the outbound RPC headers: JSON content type, optional bearer auth,
+     * the optional mutation-replay idempotency key, and the D1 read-your-writes
+     * bookmark when the caller opted into `attachBookmark`. The mutation id
+     * rides both the direct send and any offline-queue replay of the same write,
+     * so a mutation the server already committed returns its cached result
+     * instead of running twice.
+     */
     private rpcRequestHeaders(
         flags: {
             attachBookmark?: boolean;
@@ -7527,10 +7429,7 @@ class LunoraClient {
             throw unparseableResponseError(response.status, response.statusText, response.headers);
         }
 
-        // Valid JSON that is not an object (`null`, `[]`, a bare string) carries
-        // no envelope and no result either — reading `.lastMutationId` off a
-        // `null` below raised a raw `TypeError` past every handler written for
-        // this client's errors. Classified by status like an unparseable body.
+        // JSON that is not an object (`null`, `[]`, a bare string) has no envelope and no result: classify by status.
         const parsed: unknown = body;
 
         if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
@@ -7631,10 +7530,7 @@ class LunoraClient {
             throw new LunoraError("INTERNAL", `LunoraClient: response was not JSON (status ${response.status.toString()}${statusText})`);
         }
 
-        // Untrusted server payload: the BODY was narrowed here and the `error`
-        // SLOT inside it was not, so a proxy's `{"error": null}` page threw a
-        // `TypeError` — and `{"error": "bad gateway"}` an `Error` with no
-        // `code` — past every handler an admin caller wrote.
+        // Untrusted payload: a proxy's `{"error": null}` or `{"error": "bad gateway"}` is not an error envelope.
         const envelope = errorEnvelopeOf(body);
 
         if (envelope !== undefined) {
@@ -8022,9 +7918,8 @@ class LunoraClient {
                 // the first frame that follows, so resetting here turns a lapsed
                 // token into a fixed-interval reconnect storm at the INITIAL
                 // delay that never backs off: open, `connect`, `TOKEN_EXPIRED`,
-                // close 4001, repeat. The reset now happens in
-                // `handleServerMessage` when a non-`error` frame proves the
-                // socket is live (see there).
+                // close 4001, repeat. `handleServerMessage` resets on a non-`error`
+                // frame, which proves the socket is live.
                 //
                 // Announce the connection (and its app context) before anything else on
                 // this socket: the server refuses any frame that precedes `connect` on a
@@ -8110,13 +8005,7 @@ class LunoraClient {
         const conn = this.getConnection(shardKey);
 
         if (conn) {
-            // Drop a start frame still waiting on the socket. Without this the
-            // cancelled stream was sent anyway on the next open: the server opened
-            // an iterator nobody consumes, its chunks arrived for an id no longer
-            // in `this.streams` (a silent no-op), and no `unsubscribe` ever
-            // followed because the consumer had already gone. `handleDisconnect`
-            // knows to filter `pendingStreams` by id; that knowledge just never
-            // reached the cancel path.
+            // Drop a start frame still waiting on the socket.
             conn.pendingStreams = conn.pendingStreams?.filter((pending) => (pending as { id?: string }).id !== id);
 
             // A cancel that can't be sent is dropped, durable or not. The server
@@ -8492,12 +8381,8 @@ class LunoraClient {
             return;
         }
 
-        // A parsed frame that is not an `error` is the first hard proof that this
-        // socket is both open AND accepted — the point where the reconnect
-        // backoff may safely restart. An `error` frame is excluded on purpose:
-        // the server's `TOKEN_EXPIRED` rejection arrives as one, immediately
-        // before it closes with 4001, so counting it would restore the reconnect
-        // storm this moved the reset out of `onOpen` to fix.
+        // A parsed non-`error` frame is the first proof that this socket is open AND accepted, so the reconnect backoff
+        // may restart. `error` is excluded: `TOKEN_EXPIRED` arrives as one right before the server closes with 4001.
         const conn = this.getConnection(shardKey);
 
         if (message.type !== "error") {
@@ -8573,12 +8458,8 @@ class LunoraClient {
                     if (typeof generation === "number") {
                         stream.generation = generation;
                     }
-                    // `seq` rides only a DURABLE run, so the server's answer —
-                    // not the caller's `durable` flag — decides whether this
-                    // stream can resume. Trusting the caller meant a `durable:
-                    // true` against an ephemeral procedure re-sent its start
-                    // frame on a bounce and replayed the whole transcript into
-                    // the same consumer.
+                    // `seq` rides only a DURABLE run, so the server's answer, not the caller's `durable` flag, decides
+                    // whether this stream can resume. Resuming an ephemeral run replays the whole transcript.
                     stream.durable = true;
                 }
 
@@ -8763,18 +8644,9 @@ class LunoraClient {
 
         const subscriptionError = buildSubscriptionError(frame);
 
-        // Snapshot the identity and key BEFORE fanning. `fanSubscriptionError`
-        // runs subscriber `onError` callbacks synchronously, and one of them
-        // may call `setAuthToken` — signing out and back in is a natural
-        // reaction to an auth-shaped rejection. Reading the fingerprint
-        // afterwards stamps this frame with the identity that replaced the one
-        // the error was raised under, and the `identity` field is exactly what
-        // followers trust to decide the frame is theirs: tabs on the NEW
-        // identity would accept a rejection belonging to the OLD session.
-        //
-        // Stamping the captured identity is the whole fix — followers still on
-        // that identity accept it (correct) and everyone else drops it
-        // (correct), so there is no need to also suppress the broadcast.
+        // Snapshot the identity and key BEFORE fanning: an `onError` callback runs synchronously and may call
+        // `setAuthToken`. Followers trust the `identity` field, so reading it afterwards would hand a rejection
+        // of the OLD session to tabs on the new identity.
         const identity = this.identityFingerprint();
         const key = SubscriptionRegistry.keyOf(state);
         // The claims the refusal was decided under, so a follower holding others does not take it as its own answer.
@@ -8805,13 +8677,7 @@ class LunoraClient {
         this.scheduleSubscriptionRetry(state, rateLimited ? undefined : retryAfterMs);
         failSubscription(state, subscriptionError);
 
-        // Fan it to follower tabs too. `broadcastSubscriptionError` existed
-        // with no caller, so the follower error handler wired to it
-        // was unreachable: a `subscribe(..., { onError })` on a follower
-        // never fired for a server-side rejection (an RLS denial, a failed
-        // admin gate) and the query just sat empty. Guarded on leadership
-        // like its `data` and `settled` siblings — only the leader holds the
-        // socket that produced this frame.
+        // Fan it to follower tabs too. Leader-only: only the leader holds the socket that produced this frame.
         if (this.tabCoordinator?.isLeader()) {
             this.tabCoordinator.broadcastSubscriptionError(key, subscriptionError, identity, claims);
         }
@@ -9263,12 +9129,9 @@ class LunoraClient {
         settleOwedValue(state, owed);
         refoldSubscription(state, payload);
 
-        // When cross-tab sync is active and we're the WS leader, broadcast
-        // the new value to follower tabs so they stay in sync without their
-        // own WS connections. Deliberately does NOT carry `lastMutationId` —
-        // a follower gets the watermark only via the `settled` broadcast,
-        // which is clientId-scoped (plan 266 S3); relaying a `data` frame's
-        // watermark here would reintroduce the same cross-client leak S3 fixed.
+        // Relay the new value to follower tabs, which have no WS connection of their own. It deliberately does NOT
+        // carry `lastMutationId`: followers get the watermark only via the clientId-scoped `settled` broadcast, and
+        // relaying it here would leak one client's watermark to another.
         this.relayToFollowers(state, payload);
 
         this.settleAwaitedAnswer(state, true);
@@ -10075,21 +9938,9 @@ class LunoraClient {
     }
 
     /**
-     * CLIENT-04: `type: "complete"` today is sent ONLY by `@lunora/do`'s
-     * `handleStream` (see `shard-do.ts`), gated to the `stream` envelope type
-     * and minting only `stream_*` ids — the `subscribe` path never sends it, so
-     * a live SUBSCRIPTION provably never receives `complete` from the current
-     * server. But `ServerCompleteMessage` is a generic `id`-keyed frame and
-     * `ShardDO` is user-subclassable, so this stays defensive rather than
-     * assuming a `sub_*` id can never reach here: unlike the historical
-     * `subscriptions.remove(state)`, which dropped the state out of
-     * `subscriptions.all()` — the set the reconnect resubscribe loop walks
-     * (`ensureSocket`'s `open` handler) — and so froze the query forever across
-     * every future reconnect, this fans a cancellation error to any listener
-     * and marks the registration un-acked instead. Non-destructive: the state
-     * stays in the registry, so the very next reconnect resubscribes it. The
-     * two id-spaces don't overlap (`sub_*` vs `stream_*`), so the stream and
-     * subscription lookups below are mutually exclusive.
+     * The current server sends `complete` only for `stream_*` ids, never for a subscription. `ShardDO` is
+     * user-subclassable, so a `sub_*` id is still handled without removing the registration: listeners get an
+     * error and it is marked un-acked, so the next reconnect resubscribes it.
      */
     private handleCompleteMessage(id: string): void {
         const stream = this.streams.get(id);
@@ -10207,8 +10058,6 @@ class LunoraClient {
      * a length-prefixed FNV-1a hash is enough to detect an identity *change*
      * without keeping the credential around in the queue map.
      */
-    // `null` is the distinct "signed out" identity (separate from `undefined`,
-    // which means "not stamped / hydrated"); the two must not be conflated.
     private identityFingerprint(): string | null {
         // The subject `setAuthToken` was given is the identity, so a same-user token refresh keeps the same fingerprint and
         // doesn't discard queued writes. `null` is the signed-out identity, and `undefined` (nothing set yet) reads the same.
@@ -10382,7 +10231,7 @@ class LunoraClient {
         }
 
         this.retiredProvisionalStamps.add(this.provisionalStamp);
-        this.provisionalStamp = `${PROVISIONAL_STAMP_PREFIX}${nextId()}`;
+        this.provisionalStamp = `${PROVISIONAL_STAMP_PREFIX}${randomId()}`;
         this.provisionalStampQuestion = this.identityQuestions;
     }
 
@@ -10792,13 +10641,6 @@ class LunoraClient {
     }
 
     /**
-     * The subject half of {@link setAuthToken}: the subject the token belongs to.
-     */
-    private applySubject(subject: string | null): void {
-        this.authSubject = subject;
-    }
-
-    /**
      * A cookie session the server has answered "nobody" for — see
      * {@link adoptCookieSubject}. Distinct from a subject not known YET
      * (`undefined`).
@@ -11129,14 +10971,8 @@ class LunoraClient {
             refoldSubscription(state, undefined);
         }
 
-        // Shapes are the same rows by another protocol, and were left untouched
-        // here: their `rows` map kept the previous user's membership (which
-        // every shape callback goes on exposing) and their `serverCursor` /
-        // `serverEpoch` kept that user's checkpoint, so the reconnect resumed
-        // from it under the NEW identity — asking the server for the diff since
-        // a cursor this view was never at, and splicing it onto rows that are
-        // not this user's. Cleared, so the resubscribe below is a cold one and
-        // the server re-seeds the membership the new identity can actually see.
+        // Shapes are the same rows by another protocol. Left in place, the resubscribe would resume from the previous
+        // user's cursor and splice a diff onto their rows; cleared, it is cold and the server re-seeds for this identity.
         for (const shapeState of this.shapeSubscriptions.values()) {
             shapeState.rows.clear();
             shapeState.serverCursor = undefined;
@@ -11676,9 +11512,7 @@ class LunoraClient {
             return;
         }
 
-        // A lone write rides the proven single-call path; two or more coalesce
-        // into `/_lunora/rpc-batch` round trips (plan 088 follow-on) — the
-        // flaky-reconnect win (N queued writes → a handful of RTTs, not N).
+        // A lone write uses the single-call path; two or more coalesce into `/_lunora/rpc-batch` round trips.
         if (encodable.length === 1) {
             await this.replaySequential(encodable, shardKey, authToken);
             this.scheduleRateLimitedRetry(shardKey);
@@ -11892,10 +11726,7 @@ class LunoraClient {
      * because the identity isn't known yet.
      *
      * The three-way verdict is {@link replayIdentityVerdict}'s, not a second
-     * hand-rolled comparison — `@lunora/db`'s durable outbox holds on `"unknown"`
-     * through the same call, and this path (the default for the standalone
-     * client) used to drop there instead, purging the queuing user's own write
-     * on every reload that opened its socket before the session resolved.
+     * hand-rolled comparison.
      *
      * `"send"` replays it and consumes the live stamp. `"hold"` leaves it queued
      * and persisted, stamp intact, for a later flush once an identity is
@@ -12401,7 +12232,7 @@ class LunoraClient {
 
     /**
      * Coalesce already-identity-gated writes for a single shard into ONE
-     * `/_lunora/rpc-batch` round trip (plan 088 follow-on). The worker forwards
+     * `/_lunora/rpc-batch` round trip. The worker forwards
      * them to the shard DO, which replays each through its single-call dispatch, so
      * per-entry `mutationId` idempotency and in-order application are inherited from
      * the proven path. Per-slot demux mirrors {@link replaySequential}'s
@@ -12535,13 +12366,9 @@ class LunoraClient {
             return this.settleWholeBatchError(items, unparseableResponseError(response.status, response.statusText, response.headers), shardKey, authToken);
         }
 
-        // Whole-batch rejection with no per-slot results: one outcome covering
-        // every entry in the chunk — a coded `{ error }` the server sent, or the
-        // status of a non-2xx that carried no READABLE envelope. This is the
-        // sharpest edge of §4.2's rule: `settleWholeBatchError` below settles a
-        // codeless failure terminally, so a proxy's `{"error": "bad gateway"}`
-        // read as an envelope destroyed every durable write in the chunk, where
-        // the same reply classified by its 502 re-queues them.
+        // Whole-batch rejection with no per-slot results. `settleWholeBatchError` settles a codeless failure
+        // terminally, so a non-2xx without a readable envelope (a proxy's `{"error": "bad gateway"}`) must be
+        // classified by HTTP status, or a 502 destroys every durable write in the chunk.
         if (!Array.isArray(payload.results)) {
             const whole = errorEnvelopeOf(payload);
             const error =

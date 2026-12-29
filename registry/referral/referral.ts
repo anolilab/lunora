@@ -19,6 +19,7 @@
  */
 import { LunoraError } from "@lunora/errors";
 import { createDbStore, rateLimit, RateLimiter } from "@lunora/ratelimit";
+import type { PaginationResult } from "@lunora/server";
 import { definePolicies, definePolicy, rls } from "@lunora/server";
 
 import type { Id, MutationCtx, QueryCtx } from "#lunora/_generated/server.js";
@@ -354,20 +355,16 @@ export const listMine = query
         async ({
             args: { paginationOpts },
             ctx,
-        }): Promise<{
-            continueCursor: string | null;
-            isDone: boolean;
-            page: {
+        }): Promise<
+            PaginationResult<{
                 completedAt: number | null;
                 createdAt: number;
                 id: string;
                 label?: string;
                 status: "completed" | "pending" | "set_aside";
                 steps: { doneAt: number | null; name: string }[];
-            }[];
-            splitCursor?: string | null;
-            splitRequired?: boolean;
-        }> => {
+            }>
+        > => {
             const referrerId = await requireReferrer(ctx);
 
             requirePageSize(paginationOpts.numItems);
@@ -689,13 +686,9 @@ export const listCommissions = query
         async ({
             args: { currency, paginationOpts },
             ctx,
-        }): Promise<{
-            continueCursor: string | null;
-            isDone: boolean;
-            page: { amountMinor: number; at: number; attributionId: string; balanceMinor: number; id: string; kind: "earned" | "reversed" }[];
-            splitCursor?: string | null;
-            splitRequired?: boolean;
-        }> => {
+        }): Promise<
+            PaginationResult<{ amountMinor: number; at: number; attributionId: string; balanceMinor: number; id: string; kind: "earned" | "reversed" }>
+        > => {
             const referrerId = await requireReferrer(ctx);
 
             requirePageSize(paginationOpts.numItems);

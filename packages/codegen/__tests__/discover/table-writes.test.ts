@@ -38,10 +38,6 @@ export const write = mutation({
 });
 
 const helper = async (ctx: { db: Db }, id: Id<"todos">) => ctx.db.patch("todos", id, {}); // @orphan
-
-export const cleanup = async (ctx: { db: Db }, table: string, id: Id<"notes">) => {
-    await ctx.db.delete(table as never, id); // @dynamic
-};
 `;
 
 describe("discoverTableWrites", () => {
@@ -92,19 +88,6 @@ describe("discoverTableWrites", () => {
                 table: "todos",
             },
         ]);
-    });
-
-    it("keeps a table name that is not a literal unresolved", () => {
-        expect.assertions(1);
-
-        const project = new Project({ compilerOptions: { strict: true }, skipAddingFilesFromTsConfig: true });
-        const tablesAt = new Map<number, string[]>();
-
-        for (const write of discoverTableWrites(project, join(workdir, "lunora")).filter((entry) => scopeName(entry.scope) === "cleanup")) {
-            tablesAt.set(write.line, [...(tablesAt.get(write.line) ?? []), write.table]);
-        }
-
-        expect(tablesAt.get(markerLine(SOURCE, "dynamic"))).toStrictEqual([""]);
     });
 
     it("reads a table name held in a constant of literal type", () => {

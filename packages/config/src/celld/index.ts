@@ -3,13 +3,10 @@
  * tooling outside a project checkout: the Wrangler config a stored release runs
  * with (plan 458 W3). `lunora-hostd` uses it on a customer's box.
  */
-export type { CelldReleaseAssetsConfig, CelldReleaseBindings, CelldReleaseManifest, CelldReleaseOptions, CelldReleaseRefusal } from "./release-config";
+export type { CelldReleaseBindings, CelldReleaseRefusal } from "../celld-names";
 export {
-    CELLD_RELEASE_ASSETS_DIRECTORY,
     CELLD_RELEASE_BINDING_TYPES,
     CELLD_RELEASE_BINDINGS,
-    CELLD_RELEASE_MAIN,
-    celldConfigFromRelease,
     CelldReleaseConfigError,
     isReleaseAlias,
     isReservedReleaseAlias,
@@ -18,4 +15,6 @@ export {
     RELEASE_ALIAS_PATTERN,
     releaseResourceName,
     RESERVED_RELEASE_ALIASES,
-} from "./release-config";
+} from "../celld-names";
+export type { CelldReleaseAssetsConfig, CelldReleaseManifest, CelldReleaseOptions } from "./release-config";
+export { CELLD_RELEASE_ASSETS_DIRECTORY, CELLD_RELEASE_MAIN, celldConfigFromRelease } from "./release-config";

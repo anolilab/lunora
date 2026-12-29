@@ -39,7 +39,7 @@ describe("syncClientPanel", () => {
     });
 
     it("renders the connection status and both empty states when there are no shards or subscriptions", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         render(renderPanel(createMockClient(), () => snapshot({ connectionStatus: "connected" })));
 
@@ -47,7 +47,6 @@ describe("syncClientPanel", () => {
 
         expect(screen.getByText("No shard connection has been opened yet.")).toBeDefined();
         expect(screen.getByText("This client holds no live queries or shapes.")).toBeDefined();
-        expect(screen.getByText("connected")).toBeDefined();
     });
 
     it("renders a row per shard and per subscription with the watermark and ack state", async () => {

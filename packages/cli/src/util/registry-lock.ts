@@ -25,6 +25,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { LunoraError } from "@lunora/errors";
 import { join } from "@visulima/path";
 
+import { isPlainObject } from "../../../../shared/is-plain-object";
 import { isInstallDestination, VALID_ITEM_NAME } from "../commands/registry/manifest";
 import { assertNoSymlinkInside, writeFileInside } from "./no-follow-write";
 
@@ -74,8 +75,6 @@ const invalid = (reason: string): never => {
     throw new LunoraError("BAD_REQUEST", `lunora/${LOCK_FILE} ${reason}. Fix it, or restore it from version control.`);
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-
 const stringList = (value: unknown, field: string): string[] =>
     Array.isArray(value) && value.every((entry) => typeof entry === "string") ? value : invalid(`has a "${field}" that is not a list of strings`);
 
@@ -84,12 +83,12 @@ const destination = (path: string): string => (isInstallDestination(path) ? path
 const itemName = (name: string): string => (VALID_ITEM_NAME.test(name) ? name : invalid(`names an invalid item "${name}"`));
 
 const parseBinding = (value: unknown): LockBinding =>
-    isRecord(value)
+    isPlainObject(value)
         ? { names: stringList(value.names, "bindings[].names"), path: stringList(value.path, "bindings[].path") }
         : invalid("has a binding that is not an object");
 
 const parseLockManifest = (value: unknown): LockManifest => {
-    if (!isRecord(value) || !Array.isArray(value.bindings)) {
+    if (!isPlainObject(value) || !Array.isArray(value.bindings)) {
         return invalid("has a malformed item record");
     }
 
@@ -105,7 +104,7 @@ const parseLockManifest = (value: unknown): LockManifest => {
 };
 
 const parseItem = (value: unknown): LockItem => {
-    if (!isRecord(value) || !isRecord(value.files)) {
+    if (!isPlainObject(value) || !isPlainObject(value.files)) {
         return invalid("has an item without a files map");
     }
 
@@ -137,7 +136,7 @@ const readLock = (projectRoot: string): RegistryLock => {
         return invalid("is not valid JSON");
     }
 
-    if (!isRecord(parsed) || !isRecord(parsed.items)) {
+    if (!isPlainObject(parsed) || !isPlainObject(parsed.items)) {
         return invalid('has no "items" object');
     }
 

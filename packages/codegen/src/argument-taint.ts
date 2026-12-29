@@ -1,5 +1,7 @@
 import type {
     ArrowFunction,
+    AsExpression,
+    AwaitExpression,
     BindingElement,
     CallExpression,
     ElementAccessExpression,
@@ -8,15 +10,27 @@ import type {
     Identifier,
     MethodDeclaration,
     Node as TsNode,
+    NonNullExpression,
     ObjectLiteralElementLike,
     ObjectLiteralExpression,
     ParameterDeclaration,
+    ParenthesizedExpression,
     PropertyAccessExpression,
+    SatisfiesExpression,
+    TypeAssertion,
     VariableDeclaration,
 } from "ts-morph";
 import { Node, SyntaxKind, VariableDeclarationKind } from "ts-morph";
 
-import { bindingKeyName, descendantsOfKind, findObjectProperty, isConstDeclaration, propertyKeyName, unwrapExpression } from "./discover/ast";
+import {
+    bindingKeyName,
+    descendantsOfKind,
+    findObjectProperty,
+    isConstDeclaration,
+    outermostValueWrapper,
+    propertyKeyName,
+    unwrapExpression,
+} from "./discover/ast";
 import { declarationOf, isReassignedBinding, referencedSymbolOf } from "./discover/attribution";
 import { contextTrustPathOf, isHandlerArgsParameter, referencesContext } from "./discover/context-root";
 import { staticPropertyName } from "./discover/property-name";
@@ -129,10 +143,7 @@ const isPositionalArgsReference = (identifier: Identifier): boolean => {
  * A handler that destructures its parameter — `({ args: { url }, ctx }) => …
  * url` — binds `url` to a field OF `args`, so `url` is a value reference to
  * `args` just as `args.url` is. Renaming (`{ args: { url: target } }`),
- * nesting, and rest elements all resolve through the same chain walk. Without
- * this the destructured spelling (the one every registry item, example and doc
- * snippet is written in) carried no taint at all, so three ERROR/WARN sink
- * lints could not fire on the code this repo itself ships.
+ * nesting, and rest elements all resolve through the same chain walk.
  */
 const isValueReference = (identifier: Identifier, name: string): boolean => {
     const parent = identifier.getParent();
@@ -336,7 +347,7 @@ const EQUALITY_OPERATORS: ReadonlySet<SyntaxKind> = new Set([
  * Whether `node` is a value no caller can choose: a literal, `undefined`, or a module-level `const` holding one.
  */
 const isFixedValue = (node: TsNode): boolean => {
-    const value = unwrapExpression(node) ?? node;
+    const value = unwrapExpression(node);
 
     if (
         Node.isStringLiteral(value) ||
@@ -357,24 +368,17 @@ const isFixedValue = (node: TsNode): boolean => {
     return initializer !== undefined && !Node.isIdentifier(unwrapExpression(initializer)) && isFixedValue(initializer);
 };
 
-/** The outermost parentheses, `!` or type assertion around `node`, none of which change the value it passes on. */
-const valueWrapperOf = (node: TsNode): TsNode => {
-    let current = node;
-
-    for (let parent = current.getParent(); ; parent = current.getParent()) {
-        if (!(
-            Node.isParenthesizedExpression(parent) ||
-            Node.isNonNullExpression(parent) ||
-            Node.isAsExpression(parent) ||
-            Node.isSatisfiesExpression(parent) ||
-            Node.isTypeAssertion(parent)
-        )) {
-            return current;
-        }
-
-        current = parent;
-    }
-};
+/** Whether `node` is parentheses, `!` or a type assertion, none of which changes the value it passes on, or `await` when `includeAwait`. */
+const isValueWrapper = (
+    node: TsNode | undefined,
+    includeAwait = false,
+): node is AsExpression | AwaitExpression | NonNullExpression | ParenthesizedExpression | SatisfiesExpression | TypeAssertion =>
+    Node.isParenthesizedExpression(node) ||
+    Node.isNonNullExpression(node) ||
+    Node.isAsExpression(node) ||
+    Node.isSatisfiesExpression(node) ||
+    Node.isTypeAssertion(node) ||
+    (includeAwait && Node.isAwaitExpression(node));
 
 /** A function whose body can hold an identity guard: the handler itself, or a helper it calls. */
 type FunctionNode = ArrowFunction | FunctionDeclaration | FunctionExpression | MethodDeclaration;
@@ -431,7 +435,7 @@ const isRootedIdentifier = (identifier: Identifier, callback: FunctionNode | und
  * (`args.victim`) can become the chain's value.
  */
 const isRequiredOperand = (node: TsNode, callback: FunctionNode | undefined): boolean => {
-    const value = unwrapExpression(node) ?? node;
+    const value = unwrapExpression(node);
 
     // `!args.skip` is a boolean the caller picks, so `ctx.auth.userId && !args.skip` still yields a null identity for an
     // anonymous caller; a negation is a condition only when what it negates is one.
@@ -481,10 +485,10 @@ const callbackOf = (node: TsNode): FunctionNode | undefined => {
         return undefined;
     }
 
-    const holder = valueWrapperOf(enclosing).getParent();
+    const holder = outermostValueWrapper(enclosing).getParent();
 
     if (Node.isCallExpression(holder)) {
-        return holder.getArguments().includes(valueWrapperOf(enclosing)) ? enclosing : undefined;
+        return holder.getArguments().includes(outermostValueWrapper(enclosing)) ? enclosing : undefined;
     }
 
     // A predicate factored into a `const` (`const predicate = (m) => …; q.filter(predicate)`) is one hop away, as long
@@ -494,7 +498,7 @@ const callbackOf = (node: TsNode): FunctionNode | undefined => {
 
     return uses.length > 0 &&
         uses.every((use) => {
-            const wrapped = valueWrapperOf(use);
+            const wrapped = outermostValueWrapper(use);
             const call = wrapped.getParent();
 
             return Node.isCallExpression(call) && call.getArguments().includes(wrapped);
@@ -509,7 +513,7 @@ const callbackOf = (node: TsNode): FunctionNode | undefined => {
  * (a column value in `where`, a call argument, an assignment, a template) its value flows on.
  */
 const isPredicatePosition = (node: TsNode): boolean => {
-    const value = valueWrapperOf(node);
+    const value = outermostValueWrapper(node);
     const parent = value.getParent();
 
     if (Node.isArrowFunction(parent)) {
@@ -554,9 +558,9 @@ const isPredicateChain = (and: TsNode): boolean => {
     let top = and;
 
     for (
-        let parent = valueWrapperOf(top).getParent();
+        let parent = outermostValueWrapper(top).getParent();
         Node.isBinaryExpression(parent) && parent.getOperatorToken().getKind() === SyntaxKind.AmpersandAmpersandToken;
-        parent = valueWrapperOf(top).getParent()
+        parent = outermostValueWrapper(top).getParent()
     ) {
         top = parent;
     }
@@ -610,14 +614,14 @@ const isSoleReturn = (statement: TsNode): boolean => {
 
 /** Whether `comparison` is the predicate a callback returns as a whole, alone or in a `&&` chain. */
 const isReturnedPredicate = (comparison: TsNode): boolean => {
-    let current = valueWrapperOf(comparison);
+    let current = outermostValueWrapper(comparison);
 
     for (
         let parent = current.getParent();
         Node.isBinaryExpression(parent) && parent.getOperatorToken().getKind() === SyntaxKind.AmpersandAmpersandToken;
         parent = current.getParent()
     ) {
-        current = valueWrapperOf(parent);
+        current = outermostValueWrapper(parent);
     }
 
     const parent = current.getParent();
@@ -638,7 +642,7 @@ const strippedValue = (node: TsNode): TsNode => {
     for (;;) {
         const next = Node.isNonNullExpression(current) || Node.isAwaitExpression(current) ? current.getExpression() : unwrapExpression(current);
 
-        if (next === undefined || next === current) {
+        if (next === current) {
             return current;
         }
 
@@ -683,11 +687,7 @@ const isWriteTarget = (node: TsNode): boolean => {
     // string) = …`, `id! = …`); a value position in an object literal climbs too, which is harmless: it only ends in a
     // write when that literal is itself an assignment target.
     while (
-        Node.isParenthesizedExpression(parent) ||
-        Node.isAsExpression(parent) ||
-        Node.isSatisfiesExpression(parent) ||
-        Node.isNonNullExpression(parent) ||
-        Node.isTypeAssertion(parent) ||
+        isValueWrapper(parent) ||
         Node.isArrayLiteralExpression(parent) ||
         Node.isObjectLiteralExpression(parent) ||
         Node.isSpreadElement(parent) ||
@@ -732,7 +732,7 @@ const holds = (path: RowPath, other: RowPath): boolean => path.length < other.le
  */
 const accessChainFrom = (use: Identifier): { node: TsNode; path: (string | undefined)[] } => {
     const path: (string | undefined)[] = [];
-    let node: TsNode = valueWrapperOf(use);
+    let node: TsNode = outermostValueWrapper(use);
 
     for (let parent = node.getParent(); ; parent = node.getParent()) {
         if (Node.isPropertyAccessExpression(parent) && parent.getExpression() === node) {
@@ -745,7 +745,7 @@ const accessChainFrom = (use: Identifier): { node: TsNode; path: (string | undef
             return { node, path };
         }
 
-        node = valueWrapperOf(parent);
+        node = outermostValueWrapper(parent);
     }
 };
 
@@ -896,7 +896,7 @@ interface MatchScope {
 
 /** Whether `use`, past its wrappers, is passed straight to a row read as an argument. */
 const isReadArgument = (use: TsNode, isRead: ReadCallTest): boolean => {
-    const wrapped = valueWrapperOf(use);
+    const wrapped = outermostValueWrapper(use);
     const call = wrapped.getParent();
 
     return Node.isCallExpression(call) && call.getArguments().includes(wrapped) && isRead(call);
@@ -908,7 +908,7 @@ const isReadArgument = (use: TsNode, isRead: ReadCallTest): boolean => {
  * anywhere else (`with: { members: query }`), the local is no query of the row the read returns.
  */
 const isReadQueryArgument = (query: TsNode, isRead: ReadCallTest = isDatabaseReadCall): boolean => {
-    const wrapped = valueWrapperOf(query);
+    const wrapped = outermostValueWrapper(query);
     const holder = wrapped.getParent();
 
     if (Node.isVariableDeclaration(holder) && isConstDeclaration(holder)) {
@@ -928,7 +928,7 @@ const isReadQueryArgument = (query: TsNode, isRead: ReadCallTest = isDatabaseRea
  * `with` / `include` or any other nested query constrains related rows, not the row the read returns.
  */
 const isTopLevelWhere = (object: TsNode, isRead: ReadCallTest = isDatabaseReadCall): boolean => {
-    const wrapped = valueWrapperOf(object);
+    const wrapped = outermostValueWrapper(object);
     const holder = wrapped.getParent();
 
     if (Node.isPropertyAssignment(holder)) {
@@ -936,7 +936,7 @@ const isTopLevelWhere = (object: TsNode, isRead: ReadCallTest = isDatabaseReadCa
     }
 
     if (Node.isArrayLiteralExpression(holder)) {
-        const branches = valueWrapperOf(holder).getParent();
+        const branches = outermostValueWrapper(holder).getParent();
 
         return Node.isPropertyAssignment(branches) && staticPropertyName(branches.getNameNode()) === "AND" && isTopLevelWhere(branches.getParent(), isRead);
     }
@@ -965,7 +965,7 @@ const isTopLevelWhereMember = (property: TsNode, isRead: ReadCallTest = isDataba
     const key = staticPropertyName(property.getNameNode());
 
     if (key === "eq" || key === "in") {
-        const column = valueWrapperOf(object).getParent();
+        const column = outermostValueWrapper(object).getParent();
 
         return Node.isPropertyAssignment(column) && isTopLevelWhere(column.getParent(), isRead);
     }
@@ -982,7 +982,7 @@ const isCallerOnlyInList = (list: TsNode, scope: MatchScope): boolean => {
         return false;
     }
 
-    const holder = valueWrapperOf(list).getParent();
+    const holder = outermostValueWrapper(list).getParent();
     const name = Node.isVariableDeclaration(holder) ? holder.getNameNode() : undefined;
     const isLocal = Node.isIdentifier(name) && trustedInitializerOf(name) !== undefined;
     const placements = isLocal ? usesOfLocal(name) : [list];
@@ -990,7 +990,7 @@ const isCallerOnlyInList = (list: TsNode, scope: MatchScope): boolean => {
     return (
         placements.length > 0 &&
         placements.every((placement) => {
-            const property = valueWrapperOf(placement).getParent();
+            const property = outermostValueWrapper(placement).getParent();
 
             return (
                 Node.isPropertyAssignment(property) &&
@@ -1065,7 +1065,7 @@ const isGuardPredicate = (callback: TsNode, predicate: TsNode | undefined): bool
  * a check that does not depend on the row at all.
  */
 const isFilteredRowField = (node: TsNode, comparison: TsNode, predicate: TsNode | undefined): boolean => {
-    const field = unwrapExpression(node) ?? node;
+    const field = unwrapExpression(node);
     const isAccess = Node.isPropertyAccessExpression(field) || Node.isElementAccessExpression(field);
     const root = isAccess ? memberAccessRootIdentifier(field) : field;
     const declaration = Node.isIdentifier(root) ? declarationOf(root) : undefined;
@@ -1166,13 +1166,7 @@ const constrainsMatch = (node: TsNode, scope: MatchScope): boolean => {
     let current = outermostChainOf(node);
 
     for (let parent = current.getParent(); parent !== undefined; parent = current.getParent()) {
-        const isWrapper =
-            Node.isParenthesizedExpression(parent) ||
-            Node.isNonNullExpression(parent) ||
-            Node.isAsExpression(parent) ||
-            Node.isSatisfiesExpression(parent) ||
-            Node.isTypeAssertion(parent) ||
-            Node.isAwaitExpression(parent);
+        const isWrapper = isValueWrapper(parent, true);
         const operator = Node.isBinaryExpression(parent) ? parent.getOperatorToken().getKind() : undefined;
         const isFixedFallback =
             Node.isBinaryExpression(parent) &&
@@ -1195,7 +1189,7 @@ const constrainsMatch = (node: TsNode, scope: MatchScope): boolean => {
  * own argument, with no `NOT` or `OR` above it. Any other use (a spread, a negation, a call) fails closed.
  */
 const isWholeFilterUse = (use: TsNode): boolean => {
-    const wrapped = valueWrapperOf(use);
+    const wrapped = outermostValueWrapper(use);
     const parent = wrapped.getParent();
 
     if (Node.isPropertyAssignment(parent) || Node.isShorthandPropertyAssignment(parent)) {
@@ -1208,7 +1202,7 @@ const isWholeFilterUse = (use: TsNode): boolean => {
     }
 
     if (Node.isArrayLiteralExpression(parent)) {
-        const branches = valueWrapperOf(parent).getParent();
+        const branches = outermostValueWrapper(parent).getParent();
 
         return (
             Node.isPropertyAssignment(branches) &&
@@ -1335,14 +1329,7 @@ const rowFieldReadOf = (source: TsNode): { field: string | undefined; read: TsNo
     let current = source;
 
     for (let parent = current.getParent(); ; parent = current.getParent()) {
-        if (
-            Node.isAwaitExpression(parent) ||
-            Node.isParenthesizedExpression(parent) ||
-            Node.isNonNullExpression(parent) ||
-            Node.isAsExpression(parent) ||
-            Node.isSatisfiesExpression(parent) ||
-            Node.isTypeAssertion(parent)
-        ) {
+        if (isValueWrapper(parent, true)) {
             current = parent;
             continue;
         }
@@ -1373,9 +1360,9 @@ const propertyValueOf = (property: TsNode | undefined): TsNode | undefined => {
 
 /** Whether `node`, past any value-preserving wrapper, is passed straight to a `ctx.db` row read as an argument. */
 const isDatabaseReadArgument = (node: TsNode): boolean => {
-    const call = valueWrapperOf(node).getParent();
+    const call = outermostValueWrapper(node).getParent();
 
-    return Node.isCallExpression(call) && isDatabaseReadCall(call) && call.getArguments().includes(valueWrapperOf(node));
+    return Node.isCallExpression(call) && isDatabaseReadCall(call) && call.getArguments().includes(outermostValueWrapper(node));
 };
 
 /**
@@ -1389,7 +1376,7 @@ const isOnlyQueried = (identifier: Identifier): boolean =>
             return true;
         }
 
-        const wrapped = valueWrapperOf(use);
+        const wrapped = outermostValueWrapper(use);
         const property = wrapped.getParent();
         const holder = property?.getParent();
         const isWhere =
@@ -1414,7 +1401,7 @@ const objectLiteralOf = (node: TsNode | undefined): ObjectLiteralExpression | un
 
 /** Whether a predicate `value` equates its column to the caller: the caller id itself, or `{ eq: callerId }`. */
 const equatesToCaller = (value: TsNode): boolean => {
-    const operand = unwrapExpression(value) ?? value;
+    const operand = unwrapExpression(value);
 
     if (!Node.isObjectLiteralExpression(operand)) {
         return isCallerId(value);
@@ -2248,10 +2235,10 @@ const precedingGuardsOf = (statements: ReadonlyArray<TsNode>, index: number, row
 
 /** `node` with any `await`, parentheses and type assertions removed. */
 const unawaited = (node: TsNode): TsNode => {
-    let current = unwrapExpression(node) ?? node;
+    let current = unwrapExpression(node);
 
     while (Node.isAwaitExpression(current)) {
-        current = unwrapExpression(current.getExpression()) ?? current.getExpression();
+        current = unwrapExpression(current.getExpression());
     }
 
     return current;
@@ -2361,7 +2348,7 @@ const destructuredFieldOf = (element: TsNode | undefined): string | undefined =>
  */
 const isReadOnlyLocal = (identifier: Identifier): boolean =>
     usesOfLocal(identifier).every((use) => {
-        const wrapped = valueWrapperOf(use);
+        const wrapped = outermostValueWrapper(use);
         const parent = wrapped.getParent();
 
         // Destructuring and a spread copy the row's fields without writing into it. A `return` hands out the row itself,
@@ -2373,7 +2360,7 @@ const isReadOnlyLocal = (identifier: Identifier): boolean =>
         return (
             (Node.isPropertyAccessExpression(parent) || Node.isElementAccessExpression(parent)) &&
             parent.getExpression() === wrapped &&
-            !isWriteTarget(valueWrapperOf(outermostChainOf(parent)))
+            !isWriteTarget(outermostValueWrapper(outermostChainOf(parent)))
         );
     });
 
@@ -2505,7 +2492,7 @@ const isIntactIdentityPart = (part: TsNode, followLocal = true): boolean => {
     const path = contextTrustPathOf(value);
 
     if (path !== undefined) {
-        return path.length === 2 && path[0] === "auth" && path[1] === CALLER_ID_MEMBER;
+        return isCallerIdPath(path);
     }
 
     if (Node.isPropertyAccessExpression(value) || Node.isElementAccessExpression(value)) {
@@ -2606,9 +2593,6 @@ export const singleHopDeclaration = (node: TsNode): VariableDeclaration | undefi
 
 /** The initializer of {@link singleHopDeclaration}: for a destructured binding, the whole object it was taken from. */
 export const singleHopInitializer = (node: TsNode): TsNode | undefined => singleHopDeclaration(node)?.getInitializer();
-
-/** {@link trustedInitializerOf} for feeders outside this file: the initializer of a binding that cannot have been repointed. */
-export const unrepointedInitializerOf = trustedInitializerOf;
 
 /**
  * True when `expression` is derived from the handler's `args` — directly (`args.x`,
@@ -2933,4 +2917,4 @@ export const isGuardedByIdentityCheck = (sinkCall: CallExpression, key: TsNode):
     });
 };
 
-export { appFunctionOf };
+export { appFunctionOf, trustedInitializerOf };

@@ -12,7 +12,6 @@ const operation = (overrides: Partial<ApiOperation>): ApiOperation => {
         operationId: "todos_get",
         parameters: [],
         responses: [],
-        summary: "Get a todo",
         tags: [],
         title: "Get a todo",
         ...overrides,

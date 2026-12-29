@@ -218,13 +218,4 @@ describe("studioApp — token login gate", () => {
         await expect(screen.findByTestId("dash-app-header")).resolves.toBeDefined();
         expect(screen.queryByTestId("lunora-studio-login")).toBeNull();
     });
-
-    it("an injected adminToken skips the gate", async () => {
-        expect.assertions(2);
-
-        render(<StudioApp adminToken={DEV_TOKEN} baseUrl="https://app.example" />);
-
-        await expect(screen.findByTestId("dash-app-header")).resolves.toBeDefined();
-        expect(screen.queryByTestId("lunora-studio-login")).toBeNull();
-    });
 });

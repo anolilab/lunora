@@ -23,7 +23,7 @@ interface FakeScheduledJob extends ScheduledJob {
 /**
  * A single scheduled-job failure that exhausted its retry budget, captured
  * during an `advance()` / `runPending()` sweep. Mirrors `SchedulerDO`'s
- * dead-letter park (`recordRetry()`, `packages/scheduler/src/scheduler-do.ts:875-909`):
+ * dead-letter park (`recordRetry()`):
  * a job that fails while it still has retries left is silently re-enqueued
  * with backoff and is NOT recorded here. Only once a job's `attempts` exceeds
  * `@lunora/scheduler`'s `MAX_RETRY_ATTEMPTS` does it land here — being a test
@@ -195,24 +195,11 @@ const createFakeScheduler = (
         // without its key check, so the fake applies the SchedulerDO's own grammar here.
         assertDedupKey(dedupKey);
 
-        // Stand in for the same round trip production makes, so a test double
-        // neither accepts what production rejects nor rejects what it accepts.
-        //
-        // `createScheduler.runAt` / `createWorkpool.enqueue` now `encodeWire` the
-        // args BEFORE `callDO`'s `JSON.stringify`, so a `bigint` or a `Date`
-        // survives scheduling and comes back a `bigint` or a `Date`. A bare
-        // `JSON.stringify(args)` here therefore threw on exactly the arguments
-        // production handles, failing valid tests; and it let a `Date` through
-        // as a live object the real path would have handed back as a `Date` only
-        // by way of the codec. What still throws is what the codec still cannot
-        // carry — a cycle, a function — which is the check worth keeping.
+        // The same round trip production makes (`encodeWire`, then `callDO`'s `JSON.stringify`), so a
+        // `bigint` or `Date` survives and a cycle or function is refused.
         const encoded = encodeWire(args);
 
-        // The job body must still survive the JSON hop production makes
-        // (`callDO` → `JSON.stringify`), so keep the check rather than trusting
-        // the encode: it is what rejects a body the codec produced but JSON
-        // cannot carry. (`encodeWire` above already refuses a cycle itself, at
-        // its nesting bound.) `structuredClone` would accept both and lose it.
+        // Not redundant: rejects a body the codec produced but JSON cannot carry. `structuredClone` would not.
         JSON.stringify(encoded);
 
         const wireArgs = decodeWire(encoded) as Record<string, unknown>;
@@ -242,12 +229,8 @@ const createFakeScheduler = (
         return id;
     };
 
-    // A schedule target is a function-path string, a generated `internal.<file>.<fn>`
-    // / `api.<file>.<fn>` reference (which carries its `<file>:<fn>` id in
-    // `__lunoraRef`, exactly as `@lunora/scheduler` reads it), or a generated
-    // workflow/agent ref (`workflows.<name>` / `agents.<name>`); reduce it to the
-    // string key the fake registry dispatches on. A string passes through
-    // unchanged, so existing function-scheduling tests are untouched.
+    // Targets: a path string, a generated function reference (`__lunoraRef` is its `<file>:<fn>`
+    // id, as `@lunora/scheduler` reads it), or a generated workflow/agent ref.
     const targetPath = (target: Parameters<Scheduler["runAfter"]>[1]): string => {
         if (typeof target === "string") {
             return target;
@@ -263,7 +246,6 @@ const createFakeScheduler = (
     const scheduler: Scheduler = {
         cancel: (id: string) => {
             const job = pending.get(id);
-            const existed = job !== undefined;
 
             if (job !== undefined) {
                 finished.set(id, { ...job, completedAt: nowMs, state: "canceled" });
@@ -271,7 +253,7 @@ const createFakeScheduler = (
 
             pending.delete(id);
 
-            return Promise.resolve({ cancelled: existed });
+            return Promise.resolve({ cancelled: job !== undefined });
         },
 
         get: (id: string) => {
@@ -319,17 +301,13 @@ const createFakeScheduler = (
     };
 
     /**
-     * Dispatch a single job. Returns a promise that resolves when the job
-     * completes (or is silently dropped for an unknown/invalid function path).
+     * Dispatch a single job. Throws `FUNCTION_NOT_FOUND` when its path is not a
+     * registered mutation or action.
      */
     const dispatchJob = async (job: FakeScheduledJob): Promise<void> => {
         pending.delete(job.id);
 
-        // `functionPath` is absent when the job targets a durable workflow/agent
-        // (exactly one of `functionPath` / `workflow` is set). This fake dispatches
-        // registered functions only, so a workflow-targeted job has nothing to look
-        // up — treat it as unknown and warn, rather than indexing the registry with
-        // `undefined`.
+        // `functionPath` is absent on a workflow/agent job, which this fake cannot run.
         const entry = job.functionPath === undefined ? undefined : functionRegistry.get(job.functionPath);
 
         // A path the app does not export is a job FAILURE in production: the DO
@@ -377,7 +355,7 @@ const createFakeScheduler = (
      * Per-job failures are isolated — a throwing job never aborts the sweep,
      * matching production. Unlike production's HTTP round-trip, the fake
      * scheduler runs the retry decision synchronously right here, mirroring
-     * `SchedulerDO.recordRetry()` (`packages/scheduler/src/scheduler-do.ts:875-909`):
+     * `SchedulerDO.recordRetry()`:
      * a failure whose `attempts` is still within `MAX_RETRY_ATTEMPTS` is
      * silently re-enqueued with exponential backoff — `RETRY_BASE_DELAY_MS *
      * 2 ** (attempts - 1)` on the virtual clock — and is NOT added to

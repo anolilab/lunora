@@ -4,14 +4,13 @@
  * export.
  */
 import { existsSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import canonicalPath from "../canonical-path";
 import type { DiscoveryCache } from "../discovery-cache";
 import isWithinDirectory from "../is-within-directory";
 import type { LocalWorkerEnv } from "../local-worker-env";
 import { activeWranglerEnvironment, resolveLocalWorkerEnv } from "../local-worker-env";
-import join from "../path";
 import type { SchemaInfo } from "../schema-info";
 import { discoverSchemaInfo } from "../schema-info";
 import {
@@ -86,6 +85,9 @@ interface WranglerProjectValidationResult {
     report: WranglerValidationReport;
     wranglerPath: string | undefined;
 }
+
+/** Whether a `containers[].image` is a local path (a Dockerfile) rather than a registry reference. */
+const isLocalImagePath = (image: string): boolean => image.startsWith("./") || image.startsWith("../") || image.startsWith("/") || image.includes("Dockerfile");
 
 /**
  * The entries of a config array that TypeScript believes is an array but JSONC
@@ -169,10 +171,8 @@ const collectContainerImageErrors = (
 
     for (const entry of iterableEntries(containers)) {
         const image = entry?.image;
-        const isLocalPath =
-            typeof image === "string" && (image.startsWith("./") || image.startsWith("../") || image.startsWith("/") || image.includes("Dockerfile"));
 
-        if (isLocalPath && !existsSync(image.startsWith("/") ? image : join(configDirectory, image))) {
+        if (typeof image === "string" && isLocalImagePath(image) && !existsSync(image.startsWith("/") ? image : join(configDirectory, image))) {
             errors.push(
                 `containers image "${image}" does not exist (resolved relative to ${wranglerPath}); create the Dockerfile or point image at a registry reference`,
             );
@@ -651,7 +651,7 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
     // (wrangler resolves it relative to the config file; registry references are
     // left to wrangler). And every declared Durable Object / Workflow class must
     // be exported by the worker entry, or wrangler refuses to bundle — an error
-    // rather than a warning because `collectValueExports` reports nothing unless
+    // rather than a warning because `readModuleExports` reports nothing unless
     // it is certain, so what reaches here is a fact, and a warning meant `verify`
     // exited 0 on a tree `lunora build` rejects.
     // `undefined` means the entry cannot be decided (no resolvable file, or one
@@ -703,4 +703,4 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
 };
 
 export type { WranglerProjectValidationOptions, WranglerProjectValidationResult };
-export { UNEXPORTED_CLASS_MARKER, validateWranglerProject };
+export { isLocalImagePath, UNEXPORTED_CLASS_MARKER, validateWranglerProject };

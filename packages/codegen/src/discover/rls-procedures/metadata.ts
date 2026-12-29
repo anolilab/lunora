@@ -2,7 +2,7 @@ import type { CallExpression, Node as TsNode, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
 import type { RlsMetadataIR, RlsPolicyIR, RlsRoleIR } from "../../ir";
-import { findObjectProperty, listLunoraSourceFiles, lunoraRelativePath, stringPropertyOf } from "../ast";
+import { flatMapLunoraSources, propertyInitializer, stringPropertyOf } from "../ast";
 import exportedProcedureChains from "../functions/exported-procedure-chains";
 import { rlsCallsInChain } from "./internal/chain";
 import policyObjectLiterals from "./internal/policies";
@@ -45,17 +45,7 @@ const extractPolicies = (rlsCall: CallExpression, file: string, procedure: strin
  * the permission. Non-literal entries are skipped (unreadable statically).
  */
 const extractRolePermissions = (roleObject: TsNode): string[] => {
-    if (!Node.isObjectLiteralExpression(roleObject)) {
-        return [];
-    }
-
-    const property = findObjectProperty(roleObject, "permissions");
-
-    if (!property || !Node.isPropertyAssignment(property)) {
-        return [];
-    }
-
-    const initializer = property.getInitializer();
+    const initializer = propertyInitializer(roleObject, "permissions");
 
     if (!initializer || !Node.isArrayLiteralExpression(initializer)) {
         return [];
@@ -126,19 +116,7 @@ const roleFromElement = (element: TsNode): RlsRoleIR | undefined => {
 };
 
 const extractRoles = (rlsCall: CallExpression): RlsRoleIR[] => {
-    const optionsArgument = rlsCall.getArguments()[1];
-
-    if (!optionsArgument || !Node.isObjectLiteralExpression(optionsArgument)) {
-        return [];
-    }
-
-    const rolesProperty = findObjectProperty(optionsArgument, "roles");
-
-    if (!rolesProperty || !Node.isPropertyAssignment(rolesProperty)) {
-        return [];
-    }
-
-    const initializer = rolesProperty.getInitializer();
+    const initializer = propertyInitializer(rlsCall.getArguments()[1], "roles");
 
     if (!initializer || !Node.isArrayLiteralExpression(initializer)) {
         return [];
@@ -189,19 +167,16 @@ const discoverRlsMetadata = (project: Project, lunoraDirectory: string): RlsMeta
     const policies: RlsPolicyIR[] = [];
     const rolesByName = new Map<string, RlsRoleIR>();
 
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-        const relativePath = lunoraRelativePath(lunoraDirectory, filePath);
+    const chains = flatMapLunoraSources(project, lunoraDirectory, (sourceFile, relativePath) =>
+        exportedProcedureChains(sourceFile).map(({ name, receiver }) => rlsMetadataFromChain(receiver, relativePath, name)),
+    );
 
-        for (const { name, receiver } of exportedProcedureChains(sourceFile)) {
-            const metadata = rlsMetadataFromChain(receiver, relativePath, name);
+    for (const metadata of chains) {
+        policies.push(...metadata.policies);
 
-            policies.push(...metadata.policies);
-
-            for (const role of metadata.roles) {
-                if (!rolesByName.has(role.name)) {
-                    rolesByName.set(role.name, role);
-                }
+        for (const role of metadata.roles) {
+            if (!rolesByName.has(role.name)) {
+                rolesByName.set(role.name, role);
             }
         }
     }

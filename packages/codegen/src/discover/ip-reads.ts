@@ -2,6 +2,7 @@ import type { CallExpression, Node as TsNode, ParameterDeclaration, ts } from "t
 import { Node, SyntaxKind } from "ts-morph";
 
 import { appFunctionOf } from "../argument-taint";
+import { isFunctionLike } from "./ast";
 import { declarationOf } from "./attribution";
 import { isContextIdentifier } from "./context-root";
 
@@ -175,9 +176,6 @@ const isDeclaredName = (identifier: TsNode): boolean => {
 
     return initializer !== identifier;
 };
-
-const isFunctionLike = (node: TsNode): boolean =>
-    Node.isArrowFunction(node) || Node.isFunctionExpression(node) || Node.isFunctionDeclaration(node) || Node.isMethodDeclaration(node);
 
 /**
  * Whether `node` is a rest element in a parameter of a function nested inside another function under `root`, such as

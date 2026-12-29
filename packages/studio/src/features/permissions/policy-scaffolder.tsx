@@ -6,7 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../..
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { useT } from "../../i18n/i18n-context";
-import { fireAndForget } from "../../lib/internal";
+import { errorMessage, fireAndForget } from "../../lib/internal";
 import type { PolicyScaffoldRequest, PolicyScaffoldResult } from "../../lib/policy-scaffold";
 import { applyPolicyScaffold } from "../../lib/policy-scaffold";
 
@@ -30,7 +30,7 @@ interface ScaffolderForm {
 const EMPTY_FORM: ScaffolderForm = { exportName: "", filePath: "", policyName: "", policies: "", tableName: "" };
 
 /**
- * Local-dev access-rule scaffolder (plan 025 Item 3). Two additive actions over
+ * Local-dev access-rule scaffolder. Two additive actions over
  * the dev host's local policy-scaffold endpoint — never the worker admin RPC.
  * "New policy file" writes a deny-by-default policies stub (definePolicy /
  * definePermission / defineRole, each `when` a `() => false` skeleton the
@@ -82,7 +82,7 @@ const PolicyScaffolder = (): ReactElement => {
                 reset();
             }
         } catch (error) {
-            setResult({ kind: "error", message: error instanceof Error ? error.message : String(error) });
+            setResult({ kind: "error", message: errorMessage(error) });
         }
 
         setBusy(false);

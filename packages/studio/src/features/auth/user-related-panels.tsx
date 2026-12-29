@@ -1,4 +1,5 @@
 import type { AuthCapabilities, AuthSession } from "@lunora/client";
+import type { LunoraAdminClient } from "@lunora/client/admin";
 import type { ReactElement, ReactNode } from "react";
 import { useEffect, useState } from "react";
 
@@ -57,17 +58,17 @@ const SecurityTable = ({
     );
 };
 
-/**
- * The user's live sessions, with a per-row revoke. Revoke goes through the
- * shared `runAction` so the list (and the rest of the drawer) refetch on success.
- */
-export const UserSessionsPanel = ({ busy, runAction, userId, version }: RelatedPanelProps): ReactElement => {
+/** Load one user's related rows, reloading when `version` is bumped. `load` must be a stable (module-level) function. */
+const useUserRows = <Row,>(
+    load: (client: LunoraAdminClient, userId: string) => Promise<Row[]>,
+    userId: string,
+    version: number,
+): { error: null | string; rows: null | Row[] } => {
     const client = useStudioClient();
-    const t = useT();
 
     // Results are tagged with the user they were loaded for, so a response from a
     // previously selected user can never render under the current one.
-    const [result, setResult] = useState<null | { error: null | string; rows: AuthSession[] | null; userId: string }>(null);
+    const [result, setResult] = useState<null | { error: null | string; rows: null | Row[]; userId: string }>(null);
 
     useEffect(() => {
         // A superseded request (another user, a newer version) must not write its result over the current one.
@@ -79,10 +80,10 @@ export const UserSessionsPanel = ({ busy, runAction, userId, version }: RelatedP
                 setResult((previous) => (previous !== null && previous.error !== null ? null : previous));
 
                 try {
-                    const page = await client.listAuthSessions({ limit: 50, userId });
+                    const rows = await load(client, userId);
 
                     if (request.live) {
-                        setResult({ error: null, rows: page.rows, userId });
+                        setResult({ error: null, rows, userId });
                     }
                 } catch (error_) {
                     if (request.live) {
@@ -95,11 +96,30 @@ export const UserSessionsPanel = ({ busy, runAction, userId, version }: RelatedP
         return () => {
             request.live = false;
         };
-    }, [client, userId, version]);
+    }, [client, load, userId, version]);
 
     const current = result?.userId === userId ? result : null;
-    const sessions = current?.rows ?? null;
-    const error = current?.error ?? null;
+
+    return { error: current?.error ?? null, rows: current?.rows ?? null };
+};
+
+const loadSessions = async (client: LunoraAdminClient, userId: string): Promise<AuthSession[]> => {
+    const page = await client.listAuthSessions({ limit: 50, userId });
+
+    return page.rows;
+};
+
+const loadAccounts = (client: LunoraAdminClient, userId: string): Promise<Record<string, unknown>[]> => client.listAuthAccounts({ userId });
+
+/**
+ * The user's live sessions, with a per-row revoke. Revoke goes through the
+ * shared `runAction` so the list (and the rest of the drawer) refetch on success.
+ */
+export const UserSessionsPanel = ({ busy, runAction, userId, version }: RelatedPanelProps): ReactElement => {
+    const client = useStudioClient();
+    const t = useT();
+
+    const { error, rows: sessions } = useUserRows(loadSessions, userId, version);
 
     const onRevoke = (sessionId: string): void => {
         runAction(() => client.revokeAuthSession({ sessionId }));
@@ -122,43 +142,29 @@ export const UserSessionsPanel = ({ busy, runAction, userId, version }: RelatedP
             )}
 
             {sessions !== null && sessions.length > 0 && (
-                <Card className="overflow-hidden py-0">
-                    <CardContent className="px-0">
-                        <Table data-testid="ud-sessions-table">
-                            <TableHeader>
-                                <TableRow>
-                                    <TableHead>{t("expires")}</TableHead>
-                                    <TableHead>{t("ip")}</TableHead>
-                                    <TableHead>{t("user agent")}</TableHead>
-                                    <TableHead aria-label={t("Actions")} />
-                                </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                                {sessions.map((session) => (
-                                    <TableRow data-testid={`ud-session-${session.id}`} key={session.id}>
-                                        <TableCell className="text-muted-foreground tabular-nums">{formatTimestamp(session.expiresAt)}</TableCell>
-                                        <TableCell>{session.ipAddress ?? ""}</TableCell>
-                                        <TableCell className="max-w-40 truncate">{session.userAgent ?? ""}</TableCell>
-                                        <TableCell>
-                                            <Button
-                                                data-testid={`ud-revoke-${session.id}`}
-                                                disabled={busy}
-                                                onClick={() => {
-                                                    onRevoke(session.id);
-                                                }}
-                                                size="xs"
-                                                type="button"
-                                                variant="ghost"
-                                            >
-                                                {t("Revoke")}
-                                            </Button>
-                                        </TableCell>
-                                    </TableRow>
-                                ))}
-                            </TableBody>
-                        </Table>
-                    </CardContent>
-                </Card>
+                <SecurityTable columns={[t("expires"), t("ip"), t("user agent")]} testId="ud-sessions-table">
+                    {sessions.map((session) => (
+                        <TableRow data-testid={`ud-session-${session.id}`} key={session.id}>
+                            <TableCell className="text-muted-foreground tabular-nums">{formatTimestamp(session.expiresAt)}</TableCell>
+                            <TableCell>{session.ipAddress ?? ""}</TableCell>
+                            <TableCell className="max-w-40 truncate">{session.userAgent ?? ""}</TableCell>
+                            <TableCell>
+                                <Button
+                                    data-testid={`ud-revoke-${session.id}`}
+                                    disabled={busy}
+                                    onClick={() => {
+                                        onRevoke(session.id);
+                                    }}
+                                    size="xs"
+                                    type="button"
+                                    variant="ghost"
+                                >
+                                    {t("Revoke")}
+                                </Button>
+                            </TableCell>
+                        </TableRow>
+                    ))}
+                </SecurityTable>
             )}
         </div>
     );
@@ -169,41 +175,7 @@ export const UserAccountsPanel = ({ busy, runAction, userId, version }: RelatedP
     const client = useStudioClient();
     const t = useT();
 
-    // Results are tagged with the user they were loaded for, so a response from a
-    // previously selected user can never render under the current one.
-    const [result, setResult] = useState<null | { error: null | string; rows: Record<string, unknown>[] | null; userId: string }>(null);
-
-    useEffect(() => {
-        // A superseded request (another user, a newer version) must not write its result over the current one.
-        const request = { live: true };
-
-        fireAndForget(
-            (async (): Promise<void> => {
-                // A retry starts without the last error; loaded rows stay until the new ones are here.
-                setResult((previous) => (previous !== null && previous.error !== null ? null : previous));
-
-                try {
-                    const rows = await client.listAuthAccounts({ userId });
-
-                    if (request.live) {
-                        setResult({ error: null, rows, userId });
-                    }
-                } catch (error_) {
-                    if (request.live) {
-                        setResult({ error: errorMessage(error_), rows: null, userId });
-                    }
-                }
-            })(),
-        );
-
-        return () => {
-            request.live = false;
-        };
-    }, [client, userId, version]);
-
-    const current = result?.userId === userId ? result : null;
-    const accounts = current?.rows ?? null;
-    const error = current?.error ?? null;
+    const { error, rows: accounts } = useUserRows(loadAccounts, userId, version);
 
     const onUnlink = (accountId: string): void => {
         runAction(() => client.unlinkAuthAccount({ accountId, userId }));
@@ -222,47 +194,32 @@ export const UserAccountsPanel = ({ busy, runAction, userId, version }: RelatedP
             {accounts !== null && accounts.length === 0 && <p className="text-sm text-muted-foreground">{t("No linked accounts.")}</p>}
 
             {accounts !== null && accounts.length > 0 && (
-                <Card className="overflow-hidden py-0">
-                    <CardContent className="px-0">
-                        <Table data-testid="ud-accounts-table">
-                            <TableHeader>
-                                <TableRow>
-                                    <TableHead>{t("provider")}</TableHead>
-                                    <TableHead>{t("created")}</TableHead>
-                                    <TableHead aria-label={t("Actions")} />
-                                </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                                {accounts.map((account) => {
-                                    const id = formatCell(account["id"]);
+                <SecurityTable columns={[t("provider"), t("created")]} testId="ud-accounts-table">
+                    {accounts.map((account) => {
+                        const id = formatCell(account["id"]);
 
-                                    return (
-                                        <TableRow data-testid={`ud-account-${id}`} key={id}>
-                                            <TableCell>{formatCell(account["providerId"])}</TableCell>
-                                            <TableCell className="text-muted-foreground tabular-nums">
-                                                {formatTimestamp(account["createdAt"] as number)}
-                                            </TableCell>
-                                            <TableCell>
-                                                <Button
-                                                    data-testid={`ud-unlink-${id}`}
-                                                    disabled={busy}
-                                                    onClick={() => {
-                                                        onUnlink(id);
-                                                    }}
-                                                    size="xs"
-                                                    type="button"
-                                                    variant="ghost"
-                                                >
-                                                    {t("Unlink")}
-                                                </Button>
-                                            </TableCell>
-                                        </TableRow>
-                                    );
-                                })}
-                            </TableBody>
-                        </Table>
-                    </CardContent>
-                </Card>
+                        return (
+                            <TableRow data-testid={`ud-account-${id}`} key={id}>
+                                <TableCell>{formatCell(account["providerId"])}</TableCell>
+                                <TableCell className="text-muted-foreground tabular-nums">{formatTimestamp(account["createdAt"] as number)}</TableCell>
+                                <TableCell>
+                                    <Button
+                                        data-testid={`ud-unlink-${id}`}
+                                        disabled={busy}
+                                        onClick={() => {
+                                            onUnlink(id);
+                                        }}
+                                        size="xs"
+                                        type="button"
+                                        variant="ghost"
+                                    >
+                                        {t("Unlink")}
+                                    </Button>
+                                </TableCell>
+                            </TableRow>
+                        );
+                    })}
+                </SecurityTable>
             )}
         </div>
     );

@@ -9,12 +9,6 @@
  * Lunora Cloud bring-your-own pages. Nothing re-ran the generators in CI and compared, so a
  * committed output could drift from what the generator produces and no gate noticed.
  *
- * It had. `apps/docs/src/data/packages.ts` listed 51 packages against the
- * generator's 52 — `@lunora/platform-node` was missing entirely — and the drift
- * was masked because `apps/docs`'s `build` runs the generator as its first step,
- * so every local build silently rewrote the file (unformatted, since the
- * generator did not run Prettier) and every developer learned to ignore it.
- *
  * Rather than `git diff --exit-code` over the whole tree — which is right in CI
  * but fails locally on any unrelated edit you happen to have — this snapshots the
  * working tree's dirty set BEFORE running the generators and compares it AFTER.
@@ -78,12 +72,8 @@ if (tracked.length > 0) {
 
 /** The generators that own a committed file, in the order postinstall/build run them. */
 const GENERATORS = [
-    // NOT `--skip-ci`. That flag is for the root `postinstall`, and
-    // `generate-labeler-config.js` honours it by writing NOTHING when `CI` is
-    // set — which GitHub Actions always sets. Passing it here ran 15 of the 16
-    // generators in CI, satisfied the before/after comparison vacuously, and
-    // still printed "All 16 generators reproduce their committed output": add a
-    // package, let `labeler-config.yml` go stale, and only a local run noticed.
+    // NOT `--skip-ci`: with `CI` set, that flag makes `generate-labeler-config.js` write nothing,
+    // so the before/after comparison would pass vacuously.
     ["node", ["scripts/generate-labeler-config.js"]],
     ["node", ["scripts/generate-package-og-images.js"]],
     ["node", ["apps/docs/scripts/generate-packages.js"]],
@@ -96,32 +86,18 @@ const GENERATORS = [
     ["node", ["apps/docs/scripts/generate-target-capabilities.js"]],
 ];
 
-/** A generator as you would re-run it by hand, `cd`-prefixed when it runs inside a workspace. */
-const describe = (command, args, cwd) => `${cwd === undefined ? "" : `cd ${cwd} && `}${command} ${args.join(" ")}`;
+/** A generator as you would re-run it by hand. */
+const describe = (command, args) => `${command} ${args.join(" ")}`;
 
 /**
  * `path -> status + content digest` for every file git considers dirty (modified,
  * added, untracked, …).
  *
- * The digest, not just the status code: a file already modified before the sweep
- * still reports the same two-character code after a generator rewrites it, so keying
- * on the code alone reported NO drift for exactly the outputs most likely to have
- * some — the ones you are mid-edit on. CI's tree is clean, so this only ever went
- * wrong locally, which is worse rather than better: local is where this check is
- * meant to be runnable mid-change.
+ * The digest, not just the status code: a file already dirty keeps the same code after a generator
+ * rewrites it. A digest rather than the bytes, because some outputs run to megabytes.
  *
- * Digest rather than the bytes: some generated files run to megabytes and the two
- * snapshots are held simultaneously.
- *
- * `-z` rather than the default text format, for two reasons that both end in a
- * silently empty digest. A RENAME prints as `XY <old> -> <new>`, so the whole
- * arrow expression was taken as the path, nothing could be read at it, and both
- * snapshots stored the same empty digest — a renamed generated file that a
- * generator then rewrote reported NO drift, which is exactly the file most
- * likely to have some. And a path with a space or a non-ASCII byte is C-quoted
- * in the text format, which `readFileSync` cannot open either. `-z` NUL-separates
- * the records, never quotes, and puts a rename's new path first with the old one
- * as its own trailing field.
+ * `-z` because the text format prints a rename as `<old> -> <new>` and C-quotes paths with spaces or
+ * non-ASCII bytes; neither can be opened, so both snapshots would hold the same empty digest.
  */
 const dirtySet = () => {
     const raw = execFileSync("git", ["status", "--porcelain=v1", "-z"], { cwd: rootDir, encoding: "utf8" });
@@ -165,11 +141,11 @@ const dirtySet = () => {
 
 const before = dirtySet();
 
-for (const [command, args, cwd] of GENERATORS) {
+for (const [command, args] of GENERATORS) {
     try {
-        execFileSync(command, args, { cwd: cwd === undefined ? rootDir : join(rootDir, cwd), stdio: "pipe" });
+        execFileSync(command, args, { cwd: rootDir, stdio: "pipe" });
     } catch (error) {
-        console.error(`❌ Generator failed: ${describe(command, args, cwd)}`);
+        console.error(`❌ Generator failed: ${describe(command, args)}`);
         console.error(String(error.stderr ?? error.message));
 
         process.exit(1);
@@ -190,8 +166,8 @@ if (changed.length > 0) {
     console.error("");
     console.error("   Re-run the generators and commit the result:");
 
-    for (const [command, args, cwd] of GENERATORS) {
-        console.error(`     ${describe(command, args, cwd)}`);
+    for (const [command, args] of GENERATORS) {
+        console.error(`     ${describe(command, args)}`);
     }
 
     process.exit(1);

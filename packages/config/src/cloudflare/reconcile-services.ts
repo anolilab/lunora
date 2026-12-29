@@ -10,12 +10,12 @@
  * binding is reported, not overwritten.
  */
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 import type { ServiceBindingIR } from "@lunora/codegen";
 
 import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { applyModify } from "../jsonc-edit";
-import join from "../path";
 import type { Manifest } from "./lunora-manifest";
 import { canonical, recordManifestKey } from "./lunora-manifest";
 import { readWranglerJsonc } from "./wrangler-path";

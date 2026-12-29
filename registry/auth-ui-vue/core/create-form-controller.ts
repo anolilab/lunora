@@ -37,7 +37,7 @@ const statusAfterEdit = (status: FlowStatus): FlowStatus => (status === "submitt
 
 /** What a successful `submit` returns to drive the success state + navigation. */
 interface FormSubmitResult {
-    /** Navigate here (via `nav.replace`) on success. */
+    /** Navigate here (via `nav.replace`) on success. Navigation is immediate, so a `successMessage` set beside it never paints. */
     redirectTo?: string;
     /** Success line to display. */
     successMessage?: string;
@@ -195,7 +195,6 @@ const createFormController = <TField extends string>(context: ControllerContext,
 
             store.set({
                 ...state(),
-                fields: { ...state().fields },
                 ...(options.resendCooldown ? { resendAvailableAt: unchanged ? Date.now() + RESEND_COOLDOWN_MS : undefined } : {}),
                 status: "success",
                 successMessage: result.successMessage,

@@ -15,6 +15,16 @@ export const cli = join(appDirectory, "node_modules", "lunorash", "dist", "bin.m
 export const wrangler = join(appDirectory, "node_modules", ".bin", "wrangler");
 export const quietEnv = measureEnv();
 
+export const mib = (bytes) => `${(bytes / 1024 / 1024).toFixed(2)} MiB`;
+
+/** Writes `header`, a dash rule and `rows` as space-padded columns. */
+export const printTable = (header, rows) => {
+    const widths = header.map((title, index) => Math.max(title.length, ...rows.map((row) => row[index].length)));
+    const line = (cells) => cells.map((cell, index) => cell.padEnd(widths[index])).join("  ");
+
+    process.stdout.write(`${[header, widths.map((width) => "-".repeat(width)), ...rows].map((cells) => line(cells)).join("\n")}\n`);
+};
+
 /** `list` rotated by `run`, so no candidate always runs first and position effects average out. */
 export const rotated = (list, run) => list.map((_, index) => list[(index + run) % list.length]);
 

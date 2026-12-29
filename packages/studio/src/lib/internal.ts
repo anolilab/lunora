@@ -209,6 +209,9 @@ export const jsonRowReplacer = (_key: string, value: unknown): unknown => {
     return value;
 };
 
+/** Column names that read as an epoch-ms timestamp (`_creationTime`, `createdAt`, `startTime`). */
+export const TIMESTAMP_RE = /(?:_creationtime|(?:^|[a-z])(?:time|at))$/iu;
+
 /**
  * The filter value a facet click sends for `value`. A `v.bigint()` facet value
  * arrives as a real `bigint`, which no query key, URL or saved view can hold
@@ -338,18 +341,7 @@ export const copyToClipboard = (text: string): boolean => {
     return true;
 };
 
-/*
- * Quote a SQL identifier (table/column) with double quotes, doubling any embedded
- * quote — handles names like `query-result` that aren't bare identifiers.
- *
- * Re-exported from `shared/quote-identifier.ts` rather than defined here. That
- * file is the canonical quoter for `@lunora/d1`, `@lunora/do` and
- * `@lunora/shard-engine`, and it says why in its own doc comment: identifier
- * quoting is the sole defense against identifier injection wherever a name is
- * spliced into raw SQL, so it must have exactly ONE definition rather than
- * byte-identical copies that can drift. The studio had such a copy; the local
- * name is kept because the index-DDL composer and the SQL exporter call it.
- */
+// The canonical identifier quoter, aliased for the index-DDL composer and the SQL exporter.
 export { quoteIdentifier as sqlIdentifier } from "../../../../shared/quote-identifier";
 
 /**

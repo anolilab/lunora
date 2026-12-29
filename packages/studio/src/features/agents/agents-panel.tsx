@@ -83,9 +83,7 @@ const readToolNames = (row: Record<string, unknown>): string[] => {
 /** Map a thread lifecycle status to a semantic badge variant. */
 const threadStatusVariant = (status: string | undefined): "destructive" | "info" | "outline" | "success" | "warning" => {
     switch (status) {
-        case "awaiting_input": {
-            return "warning";
-        }
+        case "awaiting_input":
         case "cancelled": {
             return "warning";
         }

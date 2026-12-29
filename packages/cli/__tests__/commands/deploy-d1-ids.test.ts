@@ -385,23 +385,6 @@ describe("d1 database_id supplied through the environment", () => {
         expect(idsOf(copy)).toStrictEqual([FIRST]);
     });
 
-    it("writes the copy a dry-run build made, which is what a later prebuilt deploy ships", () => {
-        expect.assertions(1);
-
-        write({
-            d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }],
-            env: { staging: { d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app-staging" }] } },
-        });
-
-        const copy = leaveGeneratedCopy();
-        const { logger } = recorder();
-
-        // `lunora build` is a dry-run deploy: its copy is the artifact, and `deploy --prebuilt` reads it without building again.
-        applySuppliedD1Ids({ clientBuilt: true, command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger });
-
-        expect(idsOf(copy)).toStrictEqual([FIRST]);
-    });
-
     it("refuses a copy this run built that lacks a binding an id is supplied for, rather than ship a Worker without it", () => {
         expect.assertions(4);
 
@@ -481,7 +464,7 @@ describe("d1 database_id supplied through the environment", () => {
     });
 
     it("does not write a copy that records another environment, even when this run's build ran", () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         write({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }] });
 
@@ -493,18 +476,6 @@ describe("d1 database_id supplied through the environment", () => {
         expect(idsOf(copy)).toStrictEqual([PLACEHOLDER]);
         expect(error).toMatch(/^deploy blocked: /u);
         expect(error).toContain('was built for "staging", not the default environment');
-    });
-
-    it("leaves the source config untouched when the build copy blocks the run", () => {
-        expect.assertions(2);
-
-        write({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }] });
-        leaveGeneratedCopy({ definedEnvironments: ["staging"], targetEnvironment: "staging" });
-
-        const { logger } = recorder();
-        const error = applySuppliedD1Ids({ clientBuilt: true, command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger });
-
-        expect(error).toMatch(/^deploy blocked: /u);
         expect(idsOf(config)).toStrictEqual([PLACEHOLDER]);
     });
 

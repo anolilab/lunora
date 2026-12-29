@@ -68,14 +68,13 @@ export const rename = mutation
 export const move = mutation
     .use(rateLimit(limiter, "write", byCaller))
     .input({ id: v.id("tasks"), status: v.union(v.literal("todo"), v.literal("in-progress"), v.literal("done"), v.literal("archived")), index: v.number() })
-    .mutation(async ({ args: { id, index, status: column }, ctx }): Promise<void> => {
+    .mutation(async ({ args: { id, index, status: target }, ctx }): Promise<void> => {
         const card = await ctx.db.get("tasks", id);
 
         if (!card) {
             return;
         }
 
-        const target = column;
         const cards = await ctx.db
             .query("tasks")
             .withIndex("by_status_and_order", (q) => q.eq("status", target))

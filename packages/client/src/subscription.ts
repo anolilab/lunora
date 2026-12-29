@@ -259,7 +259,7 @@ export interface SubscriptionState {
      * The `__cdc_log` high-watermark (`cursor`) the `lastValue` reflects,
      * captured from the last `data`/`delta`/`resume` frame. Persisted to the
      * durable read cache and replayed as `sinceSeq` on reconnect so the server
-     * can resume instead of re-snapshotting (Pillar 1b/2). Absent until the
+     * can resume instead of re-snapshotting. Absent until the
      * first cursor-stamped frame arrives.
      */
     serverCursor?: number;
@@ -486,9 +486,5 @@ export const replaySubscriptionRefusal = (state: SubscriptionState, errorCallbac
         return;
     }
 
-    try {
-        errorCallback(state.refusal);
-    } catch {
-        /* user callback threw — ignore */
-    }
+    fanSubscriptionError([errorCallback], state.refusal);
 };

@@ -75,7 +75,7 @@ export const memoryTree = (files, links = {}) => {
 };
 
 /** The 1-based line of an offset. */
-export const lineAt = (text, offset) => {
+const lineAt = (text, offset) => {
     let line = 1;
 
     for (let index = text.indexOf("\n"); index !== -1 && index < offset; index = text.indexOf("\n", index + 1)) {

@@ -1,37 +1,16 @@
 /**
- * Describe, as portable data, everything a built Worker needs provisioned.
+ * Describe, as portable data, everything a built Worker needs provisioned, for a
+ * project that runs its own infrastructure-as-code and only wants the bundle plus
+ * the bindings it expects (`wranglerToAlchemy` instead translates the config into
+ * a program to run).
  *
- * # Why this exists
+ * The manifest is read from `wrangler.jsonc`, not re-inferred: `lunora build` has
+ * already reconciled it, so the config on disk is the resolved answer and any
+ * other source would be a third truth to keep in step.
  *
- * `lunora deploy` is the batteries-included path: it infers what the app needs,
- * reconciles `wrangler.jsonc`, provisions, and publishes. A project that already
- * runs its own infrastructure-as-code does not want that half — it wants the
- * bundle, plus a statement of the resources the bundle expects to be bound to,
- * so its own program can create them.
- *
- * Without such a statement the requirements get restated by hand in the IaC
- * program, and the two drift silently: a binding added on one side is simply
- * missing on the other, and the failure lands at runtime as an undefined `env.X`.
- *
- * `wranglerToAlchemy` solves the adjacent problem (translate the config into a
- * program to run). This solves the complementary one: hand back the
- * requirements so an existing program can consume them, in whatever tool.
- *
- * # Why it reads `wrangler.jsonc` rather than re-inferring
- *
- * By the time `lunora build` has produced a bundle, the pre-deploy pipeline has
- * already run `inferLunoraBindings` and `reconcileWranglerBindings`, so the
- * config on disk IS the resolved answer. Deriving the manifest from anything
- * else would create a third source of truth to keep in step.
- *
- * # Why every binding is listed, including the ones Lunora cannot provision
- *
- * A KV namespace id, a Hyperdrive id, a Vectorize index — Lunora warns about
- * these and never writes them, because it cannot mint them. Those are precisely
- * the ones an external deployer CAN create, so omitting them would leave out the
- * half the consumer most needs. Anything unrecognised is reported in
- * {@link BindingManifest.unknown} rather than dropped, so a binding type added to
- * wrangler before it is added here degrades to a name instead of vanishing.
+ * Every binding is listed, including the ones Lunora cannot provision (KV,
+ * Hyperdrive, Vectorize ids): those are what an external deployer can create.
+ * Anything unrecognised goes to {@link BindingManifest.unknown}, never dropped.
  */
 import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import type { WranglerConfigShape } from "./wrangler-to-alchemy";
@@ -262,21 +241,23 @@ const readString = (entry: Record<string, unknown>, keys: ReadonlyArray<string> 
 };
 
 /**
- * The binding name an entry declares under `keys`, or none. A name that is
- * present but not a string is a mistake in the config, not a missing name, so it
- * is recorded under `field.key` and answered as `wrongType` — the caller skips
- * the entry without also reporting it as unnamed.
+ * The binding name an entry declares under `keys`, or `undefined` when the caller must skip the entry.
+ * A name that is present but not a string is a mistake in the config, so it is recorded in `malformed`
+ * under `field.key`. An entry with no name has nothing a Worker can read off `env`: emitting
+ * `{"binding": ""}` would hand an IaC program a resource it cannot wire, so it is reported in
+ * `unnamed` under `unnamedAs` instead — surfaced, never invented.
  */
 const bindingNameOf = (
     entry: Record<string, unknown>,
     keys: ReadonlyArray<string> | string | undefined,
     field: string,
-    malformed: Set<string>,
-): { name?: string; wrongType: boolean } => {
+    { malformed, unnamed }: { malformed: Set<string>; unnamed: string[] },
+    unnamedAs: string = field,
+): string | undefined => {
     const name = readString(entry, keys);
 
     if (name !== undefined) {
-        return { name, wrongType: false };
+        return name;
     }
 
     const wrongType = (typeof keys === "string" ? [keys] : (keys ?? [])).find((key) => {
@@ -285,11 +266,13 @@ const bindingNameOf = (
         return value !== undefined && value !== null && typeof value !== "string";
     });
 
-    if (wrongType !== undefined) {
+    if (wrongType === undefined) {
+        unnamed.push(unnamedAs);
+    } else {
         malformed.add(`${field}.${wrongType}`);
     }
 
-    return { wrongType: wrongType !== undefined };
+    return undefined;
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -372,18 +355,9 @@ const collectArrayBindings = (config: Record<string, unknown>, unnamed: string[]
 
     for (const section of ARRAY_SECTIONS) {
         for (const raw of entriesOf(config[section.field], section.field, malformed)) {
-            const { name: binding, wrongType } = bindingNameOf(raw, section.bindingKey, section.field, malformed);
+            const binding = bindingNameOf(raw, section.bindingKey, section.field, { malformed, unnamed });
 
-            if (wrongType) {
-                continue;
-            }
-
-            // A section entry with no binding name has nothing a Worker can read
-            // off `env`. Emitting `{"binding": ""}` would hand an IaC program a
-            // resource it cannot wire, so it is reported instead — the same
-            // "surface it, never invent it" rule the `unknown` list follows.
             if (binding === undefined) {
-                unnamed.push(section.field);
                 continue;
             }
 
@@ -411,14 +385,9 @@ const collectDurableObjectBindings = (config: Record<string, unknown>, unnamed: 
     const out: BindingRequirement[] = [];
 
     for (const entry of entriesOf(durableObjects["bindings"], "durable_objects.bindings", malformed)) {
-        const { name: binding, wrongType } = bindingNameOf(entry, "name", "durable_objects.bindings", malformed);
-
-        if (wrongType) {
-            continue;
-        }
+        const binding = bindingNameOf(entry, "name", "durable_objects.bindings", { malformed, unnamed }, "durable_objects");
 
         if (binding === undefined) {
-            unnamed.push("durable_objects");
             continue;
         }
 
@@ -444,14 +413,9 @@ const collectQueueBindings = (config: Record<string, unknown>, unnamed: string[]
     const out: BindingRequirement[] = [];
 
     for (const entry of entriesOf(queues["producers"], "queues.producers", malformed)) {
-        const { name: binding, wrongType } = bindingNameOf(entry, "binding", "queues.producers", malformed);
-
-        if (wrongType) {
-            continue;
-        }
+        const binding = bindingNameOf(entry, "binding", "queues.producers", { malformed, unnamed });
 
         if (binding === undefined) {
-            unnamed.push("queues.producers");
             continue;
         }
 
@@ -461,14 +425,9 @@ const collectQueueBindings = (config: Record<string, unknown>, unnamed: string[]
     // A consumer has no `env` binding — it is a subscription. `binding` carries
     // the queue name so the entry still has a stable identity to sort and diff on.
     for (const entry of entriesOf(queues["consumers"], "queues.consumers", malformed)) {
-        const { name: queue, wrongType: queueWrongType } = bindingNameOf(entry, "queue", "queues.consumers", malformed);
-
-        if (queueWrongType) {
-            continue;
-        }
+        const queue = bindingNameOf(entry, "queue", "queues.consumers", { malformed, unnamed });
 
         if (queue === undefined) {
-            unnamed.push("queues.consumers");
             continue;
         }
 

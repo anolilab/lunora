@@ -12,11 +12,6 @@ import { ensureDevWorkerEnv } from "../src/dev-worker-env";
 /** The marker line, with or without the quotes the writer puts around the value. */
 const MARKER = /^WORKER_ENV="?development"?$/mu;
 
-/**
- * The marker has to land in the file wrangler actually loads. With a wrangler environment active
- * (`CLOUDFLARE_ENV`), `.dev.vars.<env>` is read INSTEAD of `.dev.vars`, so a marker in `.dev.vars` alone never reaches
- * the worker, and an app that declares a jurisdiction would throw on its first pin.
- */
 /** `mkfifo` by absolute path, so nothing is looked up through PATH. */
 const MKFIFO = "/usr/bin/mkfifo";
 
@@ -312,7 +307,6 @@ describe("ensureDevWorkerEnv", () => {
             }).not.toThrow();
             expect(read(".dev.vars")).toMatch(MARKER);
 
-            rmSync(join(root, ".dev.vars"));
             writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=abc\n");
             ensureDevWorkerEnv(root, info, { configPath: join(root, "missing.jsonc") });
 

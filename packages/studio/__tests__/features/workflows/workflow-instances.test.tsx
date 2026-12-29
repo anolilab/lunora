@@ -68,13 +68,16 @@ describe("workflowInstanceHistory", () => {
         expect(screen.getByTestId("workflow-step-0").textContent).toContain("charge");
     });
 
-    it("shows the not-configured state when the proxy reports WORKFLOWS_NOT_CONFIGURED", async () => {
+    it("shows the not-configured state when the worker reports configured: false", async () => {
         expect.assertions(1);
 
-        const loadInstances = vi.fn<(args: { name: string; status?: WorkflowInstanceStatus }) => Promise<WorkflowInstanceSummary[]>>(async () => {
-            throw Object.assign(new Error("unconfigured"), { code: "WORKFLOWS_NOT_CONFIGURED" });
+        const mock = createMockClient();
+        Object.assign(mock.asClient, {
+            listWorkflowInstances: async () => {
+                return { configured: false, instances: [] };
+            },
         });
-        render(withProvider(createMockClient(), <WorkflowInstanceHistory loadInstances={loadInstances} workflowName="orders" />));
+        render(withProvider(mock, <WorkflowInstanceHistory workflowName="orders" />));
 
         await screen.findByTestId("workflow-instances-unconfigured");
 

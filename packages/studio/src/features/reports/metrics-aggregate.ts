@@ -52,9 +52,7 @@ export const aggregateMetrics = (results: ReadonlyArray<ShardMetricsResult>): Ag
         totalErrors += metrics.errors;
         totalDatabaseSize += metrics.databaseSize ?? 0;
 
-        // Truthy, not `!== null`: a shard that sends no `cache` key at all reads
-        // as `undefined`, and `undefined !== null` took the present branch and
-        // threw — killing the whole rollup over one bad shard, mid-render.
+        // Truthy check: `cache` may be absent on older shards, not only null.
         if (metrics.cache) {
             cacheHits += metrics.cache.hits;
             cacheTotal += metrics.cache.hits + metrics.cache.misses;
@@ -78,19 +76,7 @@ export const aggregateMetrics = (results: ReadonlyArray<ShardMetricsResult>): Ag
  * recently-visited shards — de-duplicated, order-stable (root first). It's a
  * best-effort "shards we know about", not every shard that exists.
  */
-export const shardsToAggregate = (current: string, recents: ReadonlyArray<string>): string[] => {
-    const seen = new Set<string>();
-    const out: string[] = [];
-
-    for (const shard of ["", current.trim(), ...recents]) {
-        if (!seen.has(shard)) {
-            seen.add(shard);
-            out.push(shard);
-        }
-    }
-
-    return out;
-};
+export const shardsToAggregate = (current: string, recents: ReadonlyArray<string>): string[] => [...new Set(["", current.trim(), ...recents])];
 
 /**
  * Compute the P90 and P95 handler duration from the current per-function

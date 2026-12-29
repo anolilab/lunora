@@ -25,8 +25,8 @@ interface SqlLibrary {
     readonly history: ReadonlyArray<HistoryEntry>;
     /** The Private list, so selecting a query can scroll it into view. */
     readonly listRef: RefObject<HTMLUListElement | null>;
-    readonly loadFromHistory: (event: React.MouseEvent<HTMLButtonElement>) => void;
-    readonly loadTemplate: (event: React.MouseEvent<HTMLButtonElement>) => void;
+    /** Load a sidebar entry's `data-sql` (a template or a past run) as a fresh, unsaved draft. */
+    readonly loadFromDataset: (event: React.MouseEvent<HTMLButtonElement>) => void;
     readonly newQuery: () => void;
     readonly onSearchChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
     readonly queries: ReadonlyArray<SavedQuery>;
@@ -65,11 +65,8 @@ const useSqlLibrary = ({
     const t = useT();
 
     const [queries, setQueries] = usePersistedList<SavedQuery>(STORAGE_KEY);
-    // Saved queries are deliberate — an operator named and kept them — so they stay
-    // in `localStorage`. The run history is not: it is every statement that
-    // happened to succeed, literals and all, and before this it outlived the
-    // browser on every origin the studio was ever opened from. It now defaults to
-    // the tab's lifetime, and only moves to disk if the operator asks it to.
+    // Saved queries are deliberate, so they live in `localStorage`. History holds
+    // statement literals, so it defaults to the tab's lifetime.
     const [rememberHistory, setRemember] = usePersistedValue<boolean>(REMEMBER_KEY, false);
     const [history, setHistory] = usePersistedList<HistoryEntry>(HISTORY_KEY, rememberHistory ? "local" : "session");
 
@@ -126,12 +123,7 @@ const useSqlLibrary = ({
         unlinkQuery(id);
     };
 
-    const loadTemplate = (event: React.MouseEvent<HTMLButtonElement>): void => {
-        loadIntoActiveTab(event.currentTarget.dataset.sql ?? "", null);
-    };
-
-    // Load a past run back into the editor as a fresh draft (not a saved query).
-    const loadFromHistory = (event: React.MouseEvent<HTMLButtonElement>): void => {
+    const loadFromDataset = (event: React.MouseEvent<HTMLButtonElement>): void => {
         loadIntoActiveTab(event.currentTarget.dataset.sql ?? "", null);
     };
 
@@ -192,8 +184,7 @@ const useSqlLibrary = ({
         deleteQuery,
         history,
         listRef,
-        loadFromHistory,
-        loadTemplate,
+        loadFromDataset,
         newQuery,
         onSearchChange,
         queries,

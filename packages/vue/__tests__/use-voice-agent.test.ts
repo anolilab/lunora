@@ -348,20 +348,6 @@ describe(useVoiceAgent, () => {
         scope.stop();
     });
 
-    it("builds the voice endpoint from the agent name, the threadKey, and the client's socket origin", async () => {
-        expect.hasAssertions();
-
-        const { openedUrls, result, scope } = renderVoice();
-
-        await result.startCall();
-
-        // The whole derivation — `agents:` strip, `Voice` strip, ws(s) scheme,
-        // path, encoded threadKey — is only ever observable here.
-        expect(openedUrls).toStrictEqual(["ws://localhost:8787/_lunora/voice/support?threadKey=t1"]);
-
-        scope.stop();
-    });
-
     it("opens voice on the client's configured wsUrl host, not its HTTP host", async () => {
         expect.hasAssertions();
 

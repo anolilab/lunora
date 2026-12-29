@@ -7,7 +7,7 @@ import { Readable } from "node:stream";
 import { runCodegen } from "@lunora/codegen";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createStudioMiddleware, isNonLoopbackHost, requestPathname, STUDIO_PATH, studioMountPath } from "../../src/studio-host/middleware";
+import { createStudioMiddleware, isNonLoopbackHost, requestPathname, studioMountPath } from "../../src/studio-host/middleware";
 
 /**
  * The prebuilt `@lunora/studio` bundle, stood in so the asset routes are tested
@@ -113,7 +113,7 @@ describe(createStudioMiddleware, () => {
     });
 
     it("passes everything outside the mount through to the host", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const middleware = createStudioMiddleware({ isNonLoopbackBind: false, projectRoot: projectRoot() });
         const next = vi.fn<() => void>();
@@ -124,7 +124,6 @@ describe(createStudioMiddleware, () => {
 
         // `/__lunoraish` shares the prefix but is not under the mount.
         expect(next).toHaveBeenCalledTimes(2);
-        expect(STUDIO_PATH).toBe("/__lunora");
     });
 
     it("answers a deep link under the mount with the studio document", async () => {

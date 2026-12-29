@@ -49,6 +49,17 @@ const WRANGLER_WITHOUT_D1 = `{
 }
 `;
 
+const SCHEDULER_BINDINGS = '[{ "name": "SHARD", "class_name": "ShardDO" }, { "name": "SCHEDULER", "class_name": "SchedulerDO" }]';
+
+const WRANGLER_WITH_SCHEDULER = WRANGLER_WITHOUT_D1.replace('[{ "name": "SHARD", "class_name": "ShardDO" }]', SCHEDULER_BINDINGS).replace(
+    '["ShardDO"]',
+    '["ShardDO", "SchedulerDO"]',
+);
+
+/** The `console.warn` messages about a missing `LUNORA_ORIGIN_URL`. */
+const originWarnings = (warn: { mock: { calls: unknown[][] } }): string[] =>
+    warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes("LUNORA_ORIGIN_URL"));
+
 const VALID_WRANGLER = `{
     "name": "lunora-app",
     "main": "src/index.ts",
@@ -175,20 +186,7 @@ describe("wrangler-validator-plugin", () => {
             expect.assertions(2);
 
             writeSchema(SCHEMA_WITH_GLOBAL);
-            writeFileSync(
-                join(workdir, "wrangler.jsonc"),
-                `{
-    "name": "x",
-    "compatibility_date": "2026-04-07",
-    "compatibility_flags": ["web_socket_auto_reply_to_close"],
-    "durable_objects": {
-        "bindings": [{ "name": "SHARD", "class_name": "ShardDO" }]
-    },
-    "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ShardDO"] }]
-}
-`,
-                "utf8",
-            );
+            writeFileSync(join(workdir, "wrangler.jsonc"), WRANGLER_WITHOUT_D1, "utf8");
 
             const plugin = wranglerValidatorPlugin(makeOptions(workdir));
 
@@ -226,20 +224,7 @@ describe("wrangler-validator-plugin", () => {
             expect.assertions(1);
 
             writeSchema(SCHEMA_NO_GLOBAL);
-            writeFileSync(
-                join(workdir, "wrangler.jsonc"),
-                `{
-    "name": "x",
-    "compatibility_date": "2026-04-07",
-    "compatibility_flags": ["web_socket_auto_reply_to_close"],
-    "durable_objects": {
-        "bindings": [{ "name": "SHARD", "class_name": "ShardDO" }]
-    },
-    "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ShardDO"] }]
-}
-`,
-                "utf8",
-            );
+            writeFileSync(join(workdir, "wrangler.jsonc"), WRANGLER_WITHOUT_D1, "utf8");
 
             const plugin = wranglerValidatorPlugin(makeOptions(workdir));
 
@@ -325,38 +310,29 @@ describe("wrangler-validator-plugin", () => {
             expect.assertions(4);
 
             writeSchema(SCHEMA_NO_GLOBAL);
-            writeFileSync(
-                join(workdir, "wrangler.jsonc"),
-                WRANGLER_WITHOUT_D1.replace(
-                    '[{ "name": "SHARD", "class_name": "ShardDO" }]',
-                    '[{ "name": "SHARD", "class_name": "ShardDO" }, { "name": "SCHEDULER", "class_name": "SchedulerDO" }]',
-                ).replace('["ShardDO"]', '["ShardDO", "SchedulerDO"]'),
-                "utf8",
-            );
+            writeFileSync(join(workdir, "wrangler.jsonc"), WRANGLER_WITH_SCHEDULER, "utf8");
             mkdirSync(join(workdir, "config"));
             writeFileSync(join(workdir, "config", "wrangler.jsonc"), readFileSync(join(workdir, "wrangler.jsonc"), "utf8"), "utf8");
             writeFileSync(join(workdir, "config", ".dev.vars"), `LUNORA_ORIGIN_URL=${JSON.stringify("http://localhost:5173")}\n`, "utf8");
 
             const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-            const originWarnings = (): string[] =>
-                warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes("LUNORA_ORIGIN_URL"));
 
             try {
                 await runHooks(wranglerValidatorPlugin(makeOptions(workdir)));
 
                 // Beside the default config there is no `.dev.vars`, so the var is unset.
-                expect(originWarnings()).toHaveLength(1);
+                expect(originWarnings(warn)).toHaveLength(1);
 
                 warn.mockClear();
                 await runHooks(wranglerValidatorPlugin({ ...makeOptions(workdir), cloudflare: { configPath: "config/wrangler.jsonc" } }));
 
-                expect(originWarnings()).toStrictEqual([]);
+                expect(originWarnings(warn)).toStrictEqual([]);
 
                 // With `cloudflare: false`, `wranglerConfigPath` names the config the project's own plugin runs.
                 warn.mockClear();
                 await runHooks(wranglerValidatorPlugin({ ...makeOptions(workdir), cloudflare: false, wranglerConfigPath: "config/wrangler.jsonc" }));
 
-                expect(originWarnings()).toStrictEqual([]);
+                expect(originWarnings(warn)).toStrictEqual([]);
 
                 // An empty `configPath` means the project's own config, as the Cloudflare plugin reads it, not the
                 // project root as a file (which would read the folder above it).
@@ -364,7 +340,7 @@ describe("wrangler-validator-plugin", () => {
                 writeFileSync(join(workdir, ".dev.vars"), `LUNORA_ORIGIN_URL=${JSON.stringify("http://localhost:5173")}\n`, "utf8");
                 await runHooks(wranglerValidatorPlugin({ ...makeOptions(workdir), cloudflare: { configPath: "" } }));
 
-                expect(originWarnings()).toStrictEqual([]);
+                expect(originWarnings(warn)).toStrictEqual([]);
             } finally {
                 warn.mockRestore();
             }
@@ -379,15 +355,9 @@ describe("wrangler-validator-plugin", () => {
             vi.stubEnv("CLOUDFLARE_ENV", undefined);
             writeSchema(SCHEMA_NO_GLOBAL);
 
-            const bindings = '[{ "name": "SHARD", "class_name": "ShardDO" }, { "name": "SCHEDULER", "class_name": "SchedulerDO" }]';
-            const base = WRANGLER_WITHOUT_D1.replace('[{ "name": "SHARD", "class_name": "ShardDO" }]', bindings).replace(
-                '["ShardDO"]',
-                '["ShardDO", "SchedulerDO"]',
-            );
-
             writeFileSync(
                 join(workdir, "wrangler.jsonc"),
-                base.replace(/^\s*\{/u, `{ "env": { "staging": { "durable_objects": { "bindings": ${bindings} } } },`),
+                WRANGLER_WITH_SCHEDULER.replace(/^\s*\{/u, `{ "env": { "staging": { "durable_objects": { "bindings": ${SCHEDULER_BINDINGS} } } },`),
                 "utf8",
             );
             // eslint-disable-next-line no-secrets/no-secrets -- an env-file fixture line, not a secret
@@ -395,19 +365,17 @@ describe("wrangler-validator-plugin", () => {
             writeFileSync(join(workdir, ".dev.vars.staging"), `LUNORA_ORIGIN_URL=${JSON.stringify("http://localhost:5173")}\n`, "utf8");
 
             const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-            const originWarnings = (): string[] =>
-                warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes("LUNORA_ORIGIN_URL"));
 
             try {
                 await runHooks(wranglerValidatorPlugin(makeOptions(workdir)));
 
                 // Without the mode nothing selects staging, and the top level has no origin.
-                expect(originWarnings()).toHaveLength(1);
+                expect(originWarnings(warn)).toHaveLength(1);
 
                 warn.mockClear();
                 await runHooks(wranglerValidatorPlugin(makeOptions(workdir)), false, "staging");
 
-                expect(originWarnings()).toStrictEqual([]);
+                expect(originWarnings(warn)).toStrictEqual([]);
             } finally {
                 warn.mockRestore();
                 vi.unstubAllEnvs();
@@ -461,30 +429,21 @@ describe("wrangler-validator-plugin", () => {
             expect.assertions(2);
 
             writeSchema(SCHEMA_NO_GLOBAL);
-            writeFileSync(
-                join(workdir, "wrangler.jsonc"),
-                WRANGLER_WITHOUT_D1.replace(
-                    '[{ "name": "SHARD", "class_name": "ShardDO" }]',
-                    '[{ "name": "SHARD", "class_name": "ShardDO" }, { "name": "SCHEDULER", "class_name": "SchedulerDO" }]',
-                ).replace('["ShardDO"]', '["ShardDO", "SchedulerDO"]'),
-                "utf8",
-            );
+            writeFileSync(join(workdir, "wrangler.jsonc"), WRANGLER_WITH_SCHEDULER, "utf8");
             writeFileSync(join(workdir, ".env"), `LUNORA_ORIGIN_URL=${JSON.stringify("http://localhost:5173")}\n`, "utf8");
 
             const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-            const originWarnings = (): string[] =>
-                warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes("LUNORA_ORIGIN_URL"));
 
             try {
                 // Wrangler loads `.env` when no `.dev.vars` applies; celld boots with the config's vars and `.dev.vars` only.
                 await runHooks(wranglerValidatorPlugin(makeOptions(workdir), undefined, () => false));
 
-                expect(originWarnings()).toStrictEqual([]);
+                expect(originWarnings(warn)).toStrictEqual([]);
 
                 warn.mockClear();
                 await runHooks(wranglerValidatorPlugin(makeOptions(workdir), undefined, () => true));
 
-                expect(originWarnings()).toHaveLength(1);
+                expect(originWarnings(warn)).toHaveLength(1);
             } finally {
                 warn.mockRestore();
             }

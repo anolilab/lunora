@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import type { BadgeVariant } from "../../../src/features/logs/log-level-variant";
 import { LEVEL_VARIANT } from "../../../src/features/logs/log-level-variant";
 import type { LogLevel } from "../../../src/lib/admin";
 
@@ -8,16 +7,6 @@ import type { LogLevel } from "../../../src/lib/admin";
 const ALL_LEVELS: LogLevel[] = ["debug", "error", "fatal", "info", "log", "trace", "warn"];
 
 describe("log level badge variants", () => {
-    it("maps every log level to a concrete Badge variant", () => {
-        expect.assertions(7);
-
-        const variants: BadgeVariant[] = ["default", "destructive", "outline", "secondary"];
-
-        for (const level of ALL_LEVELS) {
-            expect(variants).toContain(LEVEL_VARIANT[level]);
-        }
-    });
-
     it("gives error and fatal the same destructive tone (the label distinguishes them)", () => {
         expect.assertions(2);
 

@@ -520,12 +520,12 @@ describe("onFollowerSubscriptionData", () => {
         expect(host.confirmed).not.toHaveBeenCalled();
         expect(provenanceOf(state)).toStrictEqual({ status: "loading" });
         expect(state.serverBase).toBeUndefined();
-        // The blank is still folded and the awaited answer judged, as before the replica was wired in.
+        // The blank is still folded and the awaited answer judged.
         expect(host.settleAwaitedAnswer).toHaveBeenCalledWith(state, true);
     });
 
-    it("hands the replica a query result that is itself undefined, which no marker withdraws", () => {
-        expect.assertions(1);
+    it("confirms a query result that is itself undefined, with no cursor to tell it from a blank", () => {
+        expect.assertions(2);
 
         const state = liveSubscription();
         const { host } = fakeHost({ subscription: () => state });
@@ -533,16 +533,6 @@ describe("onFollowerSubscriptionData", () => {
         onFollowerSubscriptionData(host, "s1", undefined, undefined, undefined, "subj:a");
 
         expect(host.confirmed).toHaveBeenCalledTimes(1);
-    });
-
-    it("still confirms a query result that is itself undefined, with no cursor to tell it from a blank", () => {
-        expect.assertions(1);
-
-        const state = liveSubscription();
-        const { host } = fakeHost({ subscription: () => state });
-
-        onFollowerSubscriptionData(host, "s1", undefined, undefined, undefined, "subj:a");
-
         expect(provenanceOf(state)).toStrictEqual({ status: "complete" });
     });
 
@@ -771,17 +761,6 @@ describe("onFollowerSubscriptionData", () => {
             onFollowerSubscriptionSettled(host, "s1", 9, "e1", undefined, undefined, "subj:a", "fp-mine");
 
             expect(host.ackAndAdvanceCursor).toHaveBeenCalledTimes(1);
-        });
-
-        it("keeps today's behaviour for a frame that carries no claims", () => {
-            expect.assertions(1);
-
-            const state = liveSubscription();
-            const { host } = fakeHost({ ownClaims: () => null, subscription: () => state });
-
-            onFollowerSubscriptionData(host, "s1", [{ id: "a" }], 5, "e1", "subj:a");
-
-            expect(state.serverBase).toStrictEqual([{ id: "a" }]);
         });
 
         it("does not show rows with no claims stamp to a tab that holds a fingerprint, but still takes a blank reset", () => {

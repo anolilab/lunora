@@ -137,16 +137,6 @@ describe("generated data tables typecheck at project scale (#823)", () => {
         expect(typecheck(pickDeclarations(shard, ["LUNORA_ADVISORY_RULES", "LUNORA_ADVISORY_ROWS", "LUNORA_ADVISORIES"]))).toStrictEqual([]);
     }, 120_000);
 
-    it("round-trips the data exactly through the emitted string literal", () => {
-        expect.assertions(1);
-
-        // Quotes, backslashes, U+2028 and `</script>` all survive the double encoding.
-        const advisories = findings(RULES);
-        const shard = emitShard({ advisories, schema: { tables: [], vectorIndexes: [] } });
-
-        expect(emittedAdvisories(shard)).toStrictEqual(advisories);
-    });
-
     it("keeps the advisor procedure list out of the worker", () => {
         expect.assertions(1);
 
@@ -164,6 +154,7 @@ describe("generated data tables typecheck at project scale (#823)", () => {
         const shard = emitShard({ advisories, schema: { tables: [], vectorIndexes: [] } });
 
         expect(shard.split("Fix rule 0.").length - 1).toBe(1);
+        // Quotes, backslashes, U+2028 and `</script>` all survive the double encoding.
         expect(emittedAdvisories(shard)).toStrictEqual(advisories);
     });
 

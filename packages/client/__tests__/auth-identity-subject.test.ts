@@ -6,25 +6,14 @@ import { QUERY_CACHE_DEBOUNCE_MS } from "../src/client-tuning";
 import { LunoraClient } from "../src/lunora-client";
 import { createInMemoryPersistence } from "../src/persistence";
 import { createInMemoryQueryCache, queryCacheKey } from "../src/query-cache";
-import type { FunctionReference, PersistenceAdapter } from "../src/types";
+import type { PersistenceAdapter } from "../src/types";
+import { fnRef, jsonResponse } from "./lib/harness";
 
 /**
- * The identity SUBJECT, end to end through the code adapters actually run.
- *
- * `setAuthToken`'s sticky-`subject` contract is what keeps a routine JWT refresh
- * from reading as a user switch. No shipped adapter ever passed one — every one
- * calls `setAuthToken(token, token)` — so the whole re-stamp path was unreachable in
- * production and a refresh discarded the user's own queued writes and read
- * cache. The subject is now established by `getCurrentUser()`, the one call
- * every adapter's identity store already makes, so these drive that store (the
- * framework-neutral one every adapter mirrors) rather than calling
- * `setAuthToken(token, subject)` by hand — the shape that made the old unit
- * tests pass over an inert feature.
+ * The identity SUBJECT, established by `getCurrentUser()`. These drive the identity store every
+ * adapter mirrors rather than calling `setAuthToken(token, subject)` by hand, which no shipped
+ * adapter does.
  */
-
-const fnRef = (ref: string): FunctionReference => {
-    return { __lunoraRef: ref };
-};
 
 /** Spy on the session probe the identity store runs, so a test can wait for its answer. */
 const watchSessionProbe = (client: LunoraClient): MockInstance<LunoraClient["getCurrentUser"]> => vi.spyOn(client, "getCurrentUser");
@@ -54,8 +43,6 @@ const appended = async (append: MockInstance<PersistenceAdapter["append"]>): Pro
 
     await latest.value;
 };
-
-const jsonResponse = (body: unknown): Response => Response.json(body, { headers: { "content-type": "application/json" }, status: 200 });
 
 interface MockSocket {
     open: () => void;

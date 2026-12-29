@@ -14,7 +14,7 @@ import { internalMutation, internalQuery, mutation, query } from "./_generated/s
 import { byCaller, limiter } from "./limits";
 import { privacyConfig, privacyFor } from "./privacy";
 import type { StoredFile } from "./privacy-files";
-import { localPorts } from "./privacy-ports";
+import { fileRowOf, localPorts } from "./privacy-ports";
 import { identityOf } from "./subject";
 
 /**
@@ -134,10 +134,7 @@ export const readExportFile = async (ctx: Pick<QueryCtx, "db">, key: string): Pr
         return null;
     }
 
-    const row = await ctx.db
-        .query("exportFiles")
-        .withIndex("byRequestAndName", (q) => q.eq("requestId", requestId).eq("name", rest.join("/")))
-        .first();
+    const row = await fileRowOf(ctx, requestId, rest.join("/"));
 
     return row === null ? null : { body: row.body, encoding: row.encoding, name: row.name };
 };

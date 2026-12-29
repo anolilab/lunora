@@ -1,28 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { LunoraClient } from "../src/lunora-client";
 import { createInMemoryPersistence } from "../src/persistence";
-import { createSocketHarness, fnRef, jsonResponse, settle } from "./lib/harness";
+import { createQueueingClient, fnRef, jsonResponse, settle } from "./lib/harness";
 
 // What a handler that always throws reaches the client as: the shard's `{ error }` envelope, coded with the thrown
 // error's own code (or `RPC_FAILED` for a bare throw). Never a transient code, so it is a verdict on the write.
 const handlerFailure = (): Response => jsonResponse({ error: { code: "RPC_FAILED", message: "internal error" } }, { status: 500 });
-
-const createClient = (fetchImpl: typeof fetch) => {
-    const { sockets, WebSocket } = createSocketHarness();
-    const client = new LunoraClient({
-        fetch: fetchImpl,
-        heartbeatIntervalMs: 0,
-        offlineQueue: { queueBeforeFirstConnect: true },
-        persistence: createInMemoryPersistence(),
-        url: "http://app.test",
-        WebSocket,
-    });
-
-    client.subscribe(fnRef("todos.list"), {}, () => undefined);
-
-    return { client, sockets };
-};
 
 describe("replay of a write the shard keeps failing", () => {
     afterEach(() => {
@@ -35,7 +18,7 @@ describe("replay of a write the shard keeps failing", () => {
         vi.useFakeTimers();
 
         const fetchImpl = vi.fn<typeof fetch>(async () => handlerFailure());
-        const { client, sockets } = createClient(fetchImpl);
+        const { client, sockets } = createQueueingClient(createInMemoryPersistence(), undefined, fetchImpl);
         const write = client.mutation(fnRef("todos.set"), { text: "poison" });
         const outcome = write.then(
             () => "resolved",
@@ -74,7 +57,7 @@ describe("replay of a write the shard keeps failing", () => {
 
             return calls[0]?.args.text === "poison" ? handlerFailure() : jsonResponse({ result: { ok: true } });
         });
-        const { client, sockets } = createClient(fetchImpl);
+        const { client, sockets } = createQueueingClient(createInMemoryPersistence(), undefined, fetchImpl);
         const poison = client.mutation(fnRef("todos.set"), { text: "poison" }).then(
             () => "resolved",
             (error: unknown) => (error as { code?: string }).code,
@@ -103,7 +86,7 @@ describe("replay of a write the shard keeps failing", () => {
 
             return calls <= 5 ? new Response("<html>bad gateway</html>", { status: 502 }) : jsonResponse({ result: { ok: true } });
         });
-        const { client, sockets } = createClient(fetchImpl);
+        const { client, sockets } = createQueueingClient(createInMemoryPersistence(), undefined, fetchImpl);
         const write = client.mutation(fnRef("todos.set"), { text: "slow-link" });
 
         await settle();
@@ -136,7 +119,7 @@ describe("replay of a write the shard keeps failing", () => {
 
             return body.calls ? jsonResponse({ results: [{ body: unavailable, id: 0 }] }) : jsonResponse(unavailable, { status: 503 });
         });
-        const { client, sockets } = createClient(fetchImpl);
+        const { client, sockets } = createQueueingClient(createInMemoryPersistence(), undefined, fetchImpl);
         const write = client.mutation(fnRef("todos.set"), { text: "kept" });
 
         await settle();

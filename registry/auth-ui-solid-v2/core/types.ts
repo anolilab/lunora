@@ -121,13 +121,6 @@ interface AuthTeam {
     organizationId?: string;
 }
 
-/** The device-authorization record a user approves or denies by code. */
-interface AuthDeviceRequest {
-    clientId?: string;
-    scope?: string;
-    userCode?: string;
-}
-
 /** A consent the user has already granted to an application. */
 interface OAuthConsent {
     clientId?: string;
@@ -365,7 +358,6 @@ export type {
     AuthAccount,
     AuthAdminUser,
     AuthClient,
-    AuthDeviceRequest,
     AuthDeviceSession,
     AuthFetchError,
     AuthFullOrganization,

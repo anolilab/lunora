@@ -8,19 +8,10 @@
  * loader.
  */
 
-// Preload a query into a serializable snapshot (re-exported from the client
-// root, the canonical home of `preloadQuery`).
-export { preloadedQueryResult, preloadQuery } from "../index";
-// Shared types every adapter needs for SSR data loading.
 export type { ArgsOf, FunctionReference, Preloaded, ReturnOf } from "../index";
-
-// Resolve `{ user, session } | null` from the inbound request + a better-auth
-// instance (structurally typed, no hard `@lunora/auth` dependency).
+export { preloadedQueryResult, preloadQuery } from "../index";
 export type { AuthLike, HeadersSource, ServerSession } from "./get-server-session";
 export { getServerSession, requireServerSession } from "./get-server-session";
-// Dehydrate helpers: embed a `Preloaded` token in HTML and read it back.
 export { deserializePreloaded, serializePreloaded } from "./serialize-preloaded";
-
-// Request-scoped HTTP RPC client, safe in any SSR loader (no WS).
 export type { ServerClientOptions } from "./server-client";
 export { createServerClient } from "./server-client";

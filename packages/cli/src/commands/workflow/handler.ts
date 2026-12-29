@@ -2,7 +2,6 @@ import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
-import type { OutputFormat } from "../../util/output-format";
 import type { FetchLike, RunCommandResult } from "../run/handler";
 import { runRpcCommand } from "../run/handler";
 import type { WorkflowOptions } from "./index";
@@ -17,7 +16,6 @@ interface WorkflowCommandOptions {
     cwd?: string;
     exportName?: string;
     fetchImpl?: FetchLike;
-    format?: OutputFormat;
     /** `create`: the instance id; `send-event`: the target instance id. */
     id?: string;
     logger: Logger;
@@ -67,7 +65,7 @@ const unwrapAdminResult = (outcome: RunCommandResult): RunCommandResult => {
  */
 const runWorkflowCommand = async (options: WorkflowCommandOptions): Promise<RunCommandResult> => {
     const { logger } = options;
-    const shared = { cwd: options.cwd, fetchImpl: options.fetchImpl, format: options.format, logger, token: options.token, url: options.url };
+    const shared = { cwd: options.cwd, fetchImpl: options.fetchImpl, logger, token: options.token, url: options.url };
 
     if (options.subcommand === "create") {
         const params = parseJsonFlag(options.params);
@@ -113,12 +111,11 @@ const runWorkflowCommand = async (options: WorkflowCommandOptions): Promise<RunC
 };
 
 /** `lunora workflow` handler (lazy-loaded via the command's `loader`). */
-const execute: CommandHandler<WorkflowOptions> = defineHandler<WorkflowOptions, unknown>(async ({ argument, cwd, format, logger, options }) => {
+const execute: CommandHandler<WorkflowOptions> = defineHandler<WorkflowOptions, unknown>(async ({ argument, cwd, logger, options }) => {
     const subcommand = argument[0];
     const result = await runWorkflowCommand({
         cwd,
         exportName: argument[1],
-        format,
         // `send-event` takes the instance id positionally; `create` takes it as `--id`.
         id: subcommand === "send-event" ? argument[2] : options.id,
         logger,
