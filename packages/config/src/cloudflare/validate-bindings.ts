@@ -99,6 +99,12 @@ const validateDurableObjectScheduledEntry = (entry: WranglerContainerEntry, labe
         }
     }
 
+    if (entry.constraints !== undefined) {
+        errors.push(
+            `${label} sets "constraints", which the durable_object scheduling policy does not take — placement follows the Durable Object namespace's jurisdiction; remove the constraints block`,
+        );
+    }
+
     for (const [name, image] of Object.entries(entry.images ?? {})) {
         const sources = [image?.dockerfile, image?.image].filter((source) => typeof source === "string" && source.length > 0);
 

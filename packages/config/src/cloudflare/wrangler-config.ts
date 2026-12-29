@@ -107,6 +107,8 @@ const resolveObservabilitySampling = (block: WranglerObservability | undefined):
 /** A wrangler `containers[]` entry (parsed from untrusted JSONC). */
 interface WranglerContainerEntry {
     class_name?: string;
+    /** Application-level placement constraints of the default policy; not accepted under `durable_object`. */
+    constraints?: unknown;
     image?: string;
     /** Named images under the `durable_object` scheduling policy. */
     images?: Record<string, { build_context?: string; build_vars?: Record<string, string>; dockerfile?: string; image?: string } | null | undefined>;

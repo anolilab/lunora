@@ -3712,6 +3712,7 @@ interface WranglerConfigShape {
 ```ts
 interface WranglerContainerEntry {
     class_name?: string;
+    constraints?: unknown;
     image?: string;
     images?: Record<string, {
         build_context?: string;
