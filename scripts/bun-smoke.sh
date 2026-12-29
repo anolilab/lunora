@@ -2,8 +2,9 @@
 #
 # What a user who has Bun and no Node does with Lunora, end to end, against this
 # tree: scaffold, `bun install`, codegen, typecheck, doctor, a credential-free
-# deploy dry run, the refusal `lunora dev` owes a Cloudflare app without Node, `lunora dev` on the Node target, and a self-hosted server on
-# Bun that a client talks to over HTTP and WebSocket.
+# deploy dry run, the refusal `lunora dev` owes a Cloudflare app without Node,
+# `lunora dev` on the Node target, and a self-hosted server on Bun that a client
+# talks to over HTTP and WebSocket.
 #
 # Node and pnpm pack the workspace; from there on PATH holds Bun and the system
 # tools only, and the script refuses to go on if a `node` is still reachable, so
@@ -43,6 +44,8 @@ ln -s "$BUN" "$SCRATCH/bin/bun"
 ln -s bun "$SCRATCH/bin/bunx"
 export PATH="$SCRATCH/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export CI=true DO_NOT_TRACK=1
+# `pnpm run` describes itself in npm_* variables, and `lunora init` would scaffold for pnpm because of them.
+unset "${!npm_@}"
 
 # A home of its own, so nothing here can find or use the Cloudflare login of whoever runs it. The package cache stays shared.
 export BUN_INSTALL_CACHE_DIR="${BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache}"
