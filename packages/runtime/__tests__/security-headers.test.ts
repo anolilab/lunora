@@ -158,6 +158,33 @@ describe("decorateResponse", () => {
         expect(out.headers.get("content-security-policy")).toContain("default-src 'none'");
     });
 
+    it("sets them on a response with a body, and on a copy of one that is immutable, bodiless or already read", async () => {
+        expect.assertions(7);
+
+        const built = Response.json({ ok: true });
+
+        expect(decorateResponse(built, httpsRequest(), resolved)).toBe(built);
+
+        const fetched = await fetch("data:text/plain,hello");
+        const copy = decorateResponse(fetched, httpsRequest(), resolved);
+
+        expect(copy).not.toBe(fetched);
+        expect(copy.headers.get("x-content-type-options")).toBe("nosniff");
+        await expect(copy.text()).resolves.toBe("hello");
+
+        const constant = new Response(null, { status: 204 });
+
+        expect(decorateResponse(constant, httpsRequest(), resolved)).not.toBe(constant);
+        expect([...constant.headers]).toStrictEqual([]);
+
+        const read = new Response("once");
+
+        await read.text();
+
+        // Refused here, where the worker can still answer 500, and not by the server once it has sent the head.
+        expect(() => decorateResponse(read, httpsRequest(), resolved)).toThrow(TypeError);
+    });
+
     it("takes crossOriginOpenerPolicy, or omits the header for false", () => {
         expect.hasAssertions();
 

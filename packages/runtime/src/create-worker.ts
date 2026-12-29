@@ -131,7 +131,7 @@ import { buildRestRoutes } from "./rest-routes";
 import { buildScheduledAdminRoutes } from "./scheduled-admin-routes";
 import { runScheduledBackup } from "./scheduled-backup";
 import type { SecurityOptions } from "./security-headers";
-import { decorateOwnResponse, decorateResponse, enforceOrigin, enforceWebSocketOrigin, handleCorsPreflight, resolveSecurity } from "./security-headers";
+import { decorateResponse, enforceOrigin, enforceWebSocketOrigin, handleCorsPreflight, resolveSecurity } from "./security-headers";
 import type { AssetsFetcherLike } from "./spa-assets";
 import { serveSpaAsset, serveSpaShell } from "./spa-assets";
 import type { SqlMigrationApplier } from "./sql-migration-admin-routes";
@@ -2695,33 +2695,15 @@ const withoutCallToken = (request: Request, body: "consume" | "copy" = "consume"
     return stripped;
 };
 
-/** Every header that names one dispatch: the replay key, and a write's place in its client's stream. */
-const REPLAY_HEADERS = new Set<string>([
-    "x-lunora-base-seq",
-    "x-lunora-client-id",
-    "x-lunora-client-seq",
-    "x-lunora-client-watermark",
-    "x-lunora-mutation-id",
-    ...CLIENT_ORDER_HEADERS,
-]);
-
 /**
- * `headers` without the caller's replay state, for a request that composes its own dispatches (an `httpRouter` route, an
- * SSR `serverQuery`). The shard stores a result under the replay key alone, so a key shared by two calls answers the
- * second from the first without running it.
+ * `"drop"` for a request that composes its own dispatches (an `httpRouter` route, an SSR `serverQuery`). The shard stores
+ * a result under the replay key alone, so a key shared by two calls answers the second from the first without running it.
  */
-const withoutReplayState = (headers: Record<string, string>): Record<string, string> =>
-    Object.fromEntries(Object.entries(headers).filter(([name]) => !REPLAY_HEADERS.has(name)));
+type ReplayPolicy = "drop" | "forward";
 
-/**
- * The caller's own credential and replay headers, forwarded to the shard for an ordinary request. A service call
- * (a verified call token) forwards none of them.
- */
-const clientHeadersOf = (request: Request): Record<string, string> => {
+/** The caller's own replay state: which of its mutations this is, and what the client had seen when it sent it. */
+const replayHeadersOf = (request: Request): Record<string, string> => {
     const headers: Record<string, string> = {};
-    const authorization = request.headers.get("authorization");
-    const cookie = request.headers.get("cookie");
-    const bookmark = request.headers.get("x-d1-bookmark");
     // Client-supplied mutation-replay idempotency key. Safe to forward verbatim:
     // the DO namespaces the dedup record by the server-minted identity, so a
     // forged id can only ever collide with the same caller's own mutations.
@@ -2744,18 +2726,6 @@ const clientHeadersOf = (request: Request): Record<string, string> => {
     // write, so the worst a forged value buys is losing your own edit (or, at the
     // other extreme, the behaviour every table already has without the flag).
     const baseSeq = request.headers.get("x-lunora-base-seq");
-
-    if (authorization) {
-        headers["authorization"] = authorization;
-    }
-
-    if (cookie) {
-        headers["cookie"] = cookie;
-    }
-
-    if (bookmark) {
-        headers["x-d1-bookmark"] = bookmark;
-    }
 
     if (mutationId) {
         headers["x-lunora-mutation-id"] = mutationId;
@@ -2782,6 +2752,31 @@ const clientHeadersOf = (request: Request): Record<string, string> => {
     return headers;
 };
 
+/**
+ * The caller's own credential and, unless `replay` is `"drop"`, replay headers, forwarded to the shard for an ordinary
+ * request. A service call (a verified call token) forwards none of them.
+ */
+const clientHeadersOf = (request: Request, replay: ReplayPolicy): Record<string, string> => {
+    const headers: Record<string, string> = {};
+    const authorization = request.headers.get("authorization");
+    const cookie = request.headers.get("cookie");
+    const bookmark = request.headers.get("x-d1-bookmark");
+
+    if (authorization) {
+        headers["authorization"] = authorization;
+    }
+
+    if (cookie) {
+        headers["cookie"] = cookie;
+    }
+
+    if (bookmark) {
+        headers["x-d1-bookmark"] = bookmark;
+    }
+
+    return replay === "drop" ? headers : Object.assign(headers, replayHeadersOf(request));
+};
+
 const resolveForwardContext = async (
     request: Request,
     env: unknown,
@@ -2799,9 +2794,10 @@ const resolveForwardContext = async (
     // Set when a service-call token verified. The request is then the calling app's, not an end user's: nothing the
     // caller sent as a credential or as replay state is forwarded, and the identity resolver is never consulted.
     serviceCall?: { replayKey?: string; verified: VerifiedCall },
+    replay: ReplayPolicy = "forward",
 ): Promise<ForwardContext> => {
     // A service call forwards none of the caller's credentials or replay state: only the verified token speaks for it.
-    const headers: Record<string, string> = { "content-type": "application/json", ...(serviceCall === undefined ? clientHeadersOf(request) : {}) };
+    const headers: Record<string, string> = { "content-type": "application/json", ...(serviceCall === undefined ? clientHeadersOf(request, replay) : {}) };
 
     // Forward the caller's IP, but only where one can be believed: ON Cloudflare
     // the edge sets `CF-Connecting-IP` itself, overwriting any client-supplied
@@ -3226,6 +3222,8 @@ interface InboundCall {
     executionContext?: ExecutionContextLike;
     /** The envelope text {@link forwardsVerbatim} cleared for the shard. */
     forwardBody?: string;
+    /** What happens to the caller's replay state; forwarded when absent. */
+    replay?: ReplayPolicy;
     url?: URL;
 }
 
@@ -3949,6 +3947,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             call.executionContext,
             call.url?.origin,
             verified === undefined ? undefined : { ...(call.callToken === "dispatch" ? { replayKey: verified.replayKey } : {}), verified },
+            call.replay,
         );
 
         if (options.functions !== undefined) {
@@ -5617,16 +5616,15 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         };
     };
 
-    const buildHttpActionContext = async (request: Request, env: unknown, context: ExecutionContextLike): Promise<HttpActionContext> => {
+    const buildHttpActionContext = async (request: Request, env: unknown, context: ExecutionContextLike, url: URL): Promise<HttpActionContext> => {
         // A lapsed credential reads as anonymous here rather than being refused:
         // this context is built for EVERY `httpRouter` request — SSR pages, the
         // sign-in page, webhooks — before any route matched, so a refusal would
         // lock a user with a stale cookie out of the very page that refreshes it.
         // A route that needs a caller answers its own 401 off `auth.userId`.
-        const resolved = withoutLapsedCredential(await forwardContext(request, env, publicResolveIdentity, { callToken: "route" }));
-        const { caller, claims, identity, userId } = resolved;
         // A route makes any number of `ctx.run*` calls, so none of them may carry the caller's replay key.
-        const headers = withoutReplayState(resolved.headers);
+        const resolved = withoutLapsedCredential(await forwardContext(request, env, publicResolveIdentity, { callToken: "route", replay: "drop", url }));
+        const { caller, claims, headers, identity, userId } = resolved;
 
         const shardCaller = { caller: caller ?? undefined, identity };
 
@@ -5793,7 +5791,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             // where an action does, so this needs no shard hop. Absent (rather
             // than a throwing stub) when the app declared no `.storage()`, which
             // is what makes the optional `storage` on `HttpActionCtx` honest.
-            ...(options.storage === undefined ? {} : { storage: asBucketStorage(options.storage(env, new URL(request.url).origin)) }),
+            ...(options.storage === undefined ? {} : { storage: asBucketStorage(options.storage(env, url.origin)) }),
         };
     };
 
@@ -5859,6 +5857,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         request: Request,
         env: unknown,
         context: ExecutionContextLike,
+        url: URL,
         shellFirst: boolean,
     ): Promise<{ response: Response | undefined; unrouted: boolean }> => {
         if (!options.httpRouter) {
@@ -5873,7 +5872,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // Build the action context up front and inject it on a private env
         // binding; the router's middleware lifts it into the handler's context.
         // hono then matches/dispatches and returns its own response (incl. 404).
-        const httpContext = await buildHttpActionContext(request, env, context);
+        const httpContext = await buildHttpActionContext(request, env, context, url);
         // The token is a credential: a route handler that logs or forwards its request must not be handed it. A verified
         // request is app-only, so it also carries none of the user credentials the context ignored.
         const routedRequest = httpContext.caller === null ? request : withoutCallToken(request, "consume", "drop");
@@ -6336,9 +6335,6 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         return forwardToShard(shardDO, shardKey, shardRpcRequest(shardDO, outgoingHeaders, body, signal));
     };
 
-    /** Responses {@link dispatchSingleShard} built, which `fetch` decorates without copying them once more. */
-    const stampedResponses = new WeakSet<Response>();
-
     /**
      * Dispatch a single-shard RPC envelope to its owning shard and return the
      * shard's `Response` (with the `x-d1-bookmark` propagated). Extracted from
@@ -6446,8 +6442,6 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             stamped.headers.set("x-lunora-default-shard", defaultShardHeader);
             // The unredacted error is for the sinks above, never the client.
             stamped.headers.delete(ERROR_DETAIL_HEADER);
-
-            stampedResponses.add(stamped);
 
             return stamped;
         } catch (error) {
@@ -7019,6 +7013,8 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             const { headers: forwardedHeaders, identity } = await forwardCallerContext(request, env, publicResolveIdentity, {
                 callToken: "ignore",
                 executionContext: callOptions.context,
+                // An SSR loader calls this once per query with the same page request.
+                replay: "drop",
             });
 
             // Run the IDENTICAL per-shard authorization gate, on the shard the
@@ -7032,9 +7028,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             // past the gzip threshold is exported asynchronously, so without it an
             // error span can be dropped when the isolate tears down.
             const serverSinkContext = buildSinkContext(env, request, callOptions.waitUntil);
-            // An SSR loader calls this once per query with the same page request.
-            const headers = withoutReplayState(forwardedHeaders);
-            const dispatch = (): Promise<Response> => dispatchSingleShard(request, functionPath, args, shardKey, headers, serverSinkContext);
+            const dispatch = (): Promise<Response> => dispatchSingleShard(request, functionPath, args, shardKey, forwardedHeaders, serverSinkContext);
 
             // A `.x402` procedure is paywalled here exactly as on `/_lunora/rpc` and REST.
             const x402Tag = resolveX402Charge(envelope, options);
@@ -7684,7 +7678,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // A single-page app's shell is read first for a page load, so the router may skip the app's middleware only
         // for a path the binding answers with the shell, never for a real file the middleware guards.
         const shell = options.spaAssets === undefined || !options.httpRouter ? undefined : await serveSpaShell(options.spaAssets, request);
-        const { response: httpRouteResponse, unrouted } = await dispatchHttpRoute(request, env, context, shell !== undefined);
+        const { response: httpRouteResponse, unrouted } = await dispatchHttpRoute(request, env, context, url, shell !== undefined);
 
         if (httpRouteResponse && httpRouteResponse.status !== 404) {
             await shell?.body?.cancel();
@@ -7732,10 +7726,6 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
 
             try {
                 const response = await handle(request, env, context);
-
-                if (stampedResponses.has(response)) {
-                    return decorateOwnResponse(response, request, resolvedSecurity);
-                }
 
                 return decorateResponse(servedAssets.has(response) ? asStaticAsset(response) : response, request, resolvedSecurity);
             } catch (error: unknown) {
