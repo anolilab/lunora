@@ -1,3 +1,8 @@
+## @lunora/testing [1.0.0-alpha.363](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.362...@lunora/testing@1.0.0-alpha.363) (2026-12-29)
+
+- perf(server)!: let every ctx.db inherit its tables (#2381)
+- feat(platform-node): self-host and build Lunora apps on Bun (#2374)
+
 ## @lunora/testing [1.0.0-alpha.362](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.361...@lunora/testing@1.0.0-alpha.362) (2026-12-29)
 
 - fix: correct regressions from the clean-up release (#2367)

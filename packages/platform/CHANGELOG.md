@@ -1,3 +1,7 @@
+## @lunora/platform [1.0.0-alpha.106](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.105...@lunora/platform@1.0.0-alpha.106) (2026-12-29)
+
+- feat(platform-node): self-host and build Lunora apps on Bun (#2374)
+
 ## @lunora/platform [1.0.0-alpha.105](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.104...@lunora/platform@1.0.0-alpha.105) (2026-12-29)
 
 - perf(platform-node): call a shard without building a request (#2378)

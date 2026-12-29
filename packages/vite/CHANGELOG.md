@@ -1,3 +1,7 @@
+## @lunora/vite [1.0.0-alpha.449](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.448...@lunora/vite@1.0.0-alpha.449) (2026-12-29)
+
+- perf(server)!: let every ctx.db inherit its tables (#2381)
+
 ## @lunora/vite [1.0.0-alpha.448](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.447...@lunora/vite@1.0.0-alpha.448) (2026-12-29)
 
 - fix!: correct misreported failures and remove unused and duplicate code (#2361)

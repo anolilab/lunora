@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.520](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.519...@lunora/config@1.0.0-alpha.520) (2026-12-29)
+
+- feat(platform-node): self-host and build Lunora apps on Bun (#2374)
+
 ## @lunora/config [1.0.0-alpha.519](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.518...@lunora/config@1.0.0-alpha.519) (2026-12-29)
 
 - fix(config): recognise test files without a slow regular expression (#2371)

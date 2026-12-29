@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.343](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.342...@lunora/server@1.0.0-alpha.343) (2026-12-29)
+
+- perf(server)!: let every ctx.db inherit its tables (#2381)
+
 ## @lunora/server [1.0.0-alpha.342](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.341...@lunora/server@1.0.0-alpha.342) (2026-12-29)
 
 - fix!: correct misreported failures and remove unused and duplicate code (#2361)
