@@ -37,8 +37,10 @@ const KIND_VARIANT: Record<FunctionKind, "default" | "outline" | "secondary"> = 
 
 /** Render a handler duration with ms precision under a second, switching to seconds above it. */
 const formatMs = (ms: number): string => {
-    if (ms < 1000) {
-        return `${ms < 10 ? ms.toFixed(1) : Math.round(ms).toString()}ms`;
+    const shown = ms < 10 ? ms.toFixed(1) : Math.round(ms).toString();
+
+    if (Number(shown) < 1000) {
+        return `${shown}ms`;
     }
 
     return `${(ms / 1000).toFixed(2)}s`;

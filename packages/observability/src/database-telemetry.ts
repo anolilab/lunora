@@ -249,6 +249,8 @@ interface DatabaseTelemetryDeps {
 /** How one observed call ended — what a span builder needs beyond its own operation. */
 interface CallOutcome {
     durationMs: number;
+    failed: boolean;
+    /** Meaningful only when `failed`: a call may reject with `undefined`. */
     failure: unknown;
     result: unknown;
     startTs: number;
@@ -295,14 +297,14 @@ const clientSpanBase = (
     SpanEvent,
     "durationMs" | "error" | "functionPath" | "kind" | "ok" | "parentSpanId" | "rayId" | "shardKey" | "spanId" | "startTs" | "traceId" | "userId"
 > => {
-    const { durationMs, failure, startTs } = outcome;
+    const { durationMs, failed, failure, startTs } = outcome;
 
     return {
         durationMs,
-        ...(failure === undefined ? {} : { error: { message: failureMessage(failure, deps, policy), type: toErrorType(failure) } }),
+        ...(failed ? { error: { message: failureMessage(failure, deps, policy), type: toErrorType(failure) } } : {}),
         functionPath: deps.functionPath,
         kind: "client",
-        ok: failure === undefined,
+        ok: !failed,
         parentSpanId: deps.anchor.rootSpanId,
         ...(deps.anchor.rayId === undefined ? {} : { rayId: deps.anchor.rayId }),
         shardKey: deps.shardKey,
@@ -331,6 +333,7 @@ const observeCall = async (
     buildSpan: (outcome: CallOutcome) => SpanEvent,
 ): Promise<unknown> => {
     const startTs = Date.now();
+    let failed = false;
     let failure: unknown;
     let result: unknown;
     // Held until the span is recorded: the call can settle after the dispatch has.
@@ -341,6 +344,7 @@ const observeCall = async (
 
         return result;
     } catch (error) {
+        failed = true;
         failure = error;
 
         // Re-thrown untouched: this is instrumentation, never flow control.
@@ -353,7 +357,7 @@ const observeCall = async (
         tally.durationMs += durationMs;
         tally.perOperation[operation] = (tally.perOperation[operation] ?? 0) + 1;
 
-        if (failure !== undefined) {
+        if (failed) {
             tally.errors += 1;
         }
 
@@ -365,7 +369,7 @@ const observeCall = async (
                 } else {
                     tally.spansEmitted += 1;
 
-                    deps.record(buildSpan({ durationMs, failure, result, startTs }));
+                    deps.record(buildSpan({ durationMs, failed, failure, result, startTs }));
                 }
             }
         } catch {

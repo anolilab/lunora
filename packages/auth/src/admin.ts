@@ -1564,15 +1564,13 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
                     where: [{ field: "id", value: memberId }],
                 });
 
+                if (!current) {
+                    throw new LunoraAuthAdminError("member not found", "MEMBER_NOT_FOUND");
+                }
+
                 let member: Record<string, unknown> | null;
 
-                if (
-                    current &&
-                    typeof current.organizationId === "string" &&
-                    typeof current.role === "string" &&
-                    isOwnerRole(current.role) &&
-                    !isOwnerRole(nextRole)
-                ) {
+                if (typeof current.organizationId === "string" && typeof current.role === "string" && isOwnerRole(current.role) && !isOwnerRole(nextRole)) {
                     const demotion = await demoteOwner(context_, { id: memberId, organizationId: current.organizationId, role: current.role }, nextRole);
 
                     member = demotion.row;
@@ -1589,7 +1587,7 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
                 // updated row from the inputs rather than treat it as not-found. The
                 // organization comes from the row read above: the audit entry has no
                 // other source for it.
-                return normalizeRow(member ?? { id: memberId, organizationId: current?.organizationId, role: nextRole }) as AuthMember;
+                return normalizeRow(member ?? { id: memberId, organizationId: current.organizationId, role: nextRole }) as AuthMember;
             }),
 
         updateOrganization: ({ logo, metadata, name, organizationId, slug }) =>

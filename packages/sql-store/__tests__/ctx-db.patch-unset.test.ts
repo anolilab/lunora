@@ -105,7 +105,7 @@ describe("createSqlCtxDb — null on an optional column", () => {
 
 describe(prepareGlobalImportRow, () => {
     it("drops an imported null where it means absent, and keeps it where the column accepts it", () => {
-        expect.assertions(1);
+        expect.assertions(3);
 
         const prepared = prepareGlobalImportRow(
             schemaWith(() => {}),
@@ -114,5 +114,7 @@ describe(prepareGlobalImportRow, () => {
         );
 
         expect(prepared).toMatchObject({ decoded: { maybe: null, name: "a" }, kind: "ready" });
+        expect(prepared.kind).toBe("ready");
+        expect(Object.hasOwn((prepared as { decoded: object }).decoded, "note")).toBe(false);
     });
 });

@@ -455,7 +455,7 @@ export class EventLogDO {
      */
     static #validateAppendRequest(body: AppendRequest): string | undefined {
         if (!Array.isArray(body.events) || body.events.length === 0) {
-            return "events[] with a non-empty string `type` required";
+            return "events[] must be a non-empty array";
         }
 
         // Required, not optional: a signature proves who sent a frame, not that it is new, so a

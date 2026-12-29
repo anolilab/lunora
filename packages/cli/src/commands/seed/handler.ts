@@ -110,9 +110,9 @@ const insertSeedRows = async (ndjson: string, generated: number, tables: number,
     const scratchDirectory = await mkdtemp(join(tmpdir(), "lunora-seed-"));
     const temporaryFile = join(scratchDirectory, "rows.ndjson");
 
-    await writeFile(temporaryFile, ndjson, "utf8");
-
     try {
+        await writeFile(temporaryFile, ndjson, "utf8");
+
         const result = await runImportCommand({
             batchSize: options.batchSize,
             cwd,

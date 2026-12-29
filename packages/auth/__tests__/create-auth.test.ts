@@ -387,6 +387,13 @@ describe("createAuth — port-agnostic local baseURL", () => {
         // eslint-disable-next-line sonarjs/no-clear-text-protocols -- asserting the exact loopback dev origin better-auth derives; there is no https equivalent to assert here
         expect(context.trustedOrigins).toContain("http://localhost:*");
     });
+
+    it("rewrites an IPv6 loopback origin like localhost", () => {
+        expect.assertions(1);
+
+        // eslint-disable-next-line sonarjs/no-clear-text-protocols -- loopback dev origin; there is no https equivalent
+        expect(typeof resolveAuthOptions({ baseURL: "http://[::1]:5173", secret }).baseURL).toBe("object");
+    });
 });
 
 describe("createAuth database guard", () => {

@@ -333,4 +333,38 @@ describe("adminTokensCard", () => {
         expect(row.textContent).toContain("Revoked");
         expect(screen.getByTestId("set-admin-token-revoke-ci")).toBeDefined();
     });
+
+    it("does not show a failed create from the previous client on the new client's card", async () => {
+        expect.assertions(1);
+
+        const first = createMockClient({});
+        const second = createMockClient({});
+        const pending: { fail?: (error: Error) => void } = {};
+
+        first.createAdminToken.mockImplementationOnce(
+            async () =>
+                new Promise<CreatedAdminToken>((_resolve, reject) => {
+                    pending.fail = reject;
+                }),
+        );
+
+        const { rerender } = render(
+            <LunoraProvider client={first.asClient}>
+                <AdminTokensCard />
+            </LunoraProvider>,
+        );
+
+        fireEvent.change(screen.getByTestId("set-admin-token-name"), { target: { value: "ci" } });
+        fireEvent.click(screen.getByTestId("set-admin-token-create"));
+        rerender(
+            <LunoraProvider client={second.asClient}>
+                <AdminTokensCard />
+            </LunoraProvider>,
+        );
+        await act(async () => {
+            pending.fail?.(new Error("old client exploded"));
+        });
+
+        expect(screen.queryByText(/old client exploded/u)).toBeNull();
+    });
 });

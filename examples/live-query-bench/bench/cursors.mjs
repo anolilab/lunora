@@ -75,9 +75,9 @@ const outcomeOf = (record) => {
 /**
  * Where a visitor's pointer is at sample `seq`. A pure function of the two, so the observer can check every frame it
  * receives against the sample it claims to hold.
- * @param {string} visitor the visitor's name
+ * @param {number} visitor the visitor's number
  * @param {number} seq the sample number
- * @returns {{ x: number, y: number }} the pointer position at that sample
+ * @returns {{ x: number, y: number, down: boolean }} the pointer position at that sample
  */
 const positionOf = (visitor, seq) => {
     const t = seq / hz;

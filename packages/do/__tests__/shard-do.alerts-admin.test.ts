@@ -259,6 +259,29 @@ describe("alert admin RPCs", () => {
         expect(shard.changed).toContain(ISSUE_STATE_TABLE);
     });
 
+    it("still answers setAlertState when the audit write fails after the state was written", async () => {
+        expect.assertions(2);
+
+        const { hash, shard } = await notifiedShard();
+
+        vi.spyOn(shard as unknown as { recordAudit: () => void }, "recordAudit").mockImplementation(() => {
+            throw new Error("sqlite is full");
+        });
+
+        const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+        try {
+            const response = await shard.fetch(
+                adminRequest(ADMIN_FUNCTIONS.setAlertState, { rule: "new-errors", status: "resolved", subject: hash }, ADMIN_TOKEN),
+            );
+
+            expect(response.status).toBe(200);
+            expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("setAlertState audit write failed"), expect.any(Error));
+        } finally {
+            consoleError.mockRestore();
+        }
+    });
+
     it("creates no alert table for a shard that declares no rules", async () => {
         expect.assertions(2);
 

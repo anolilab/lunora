@@ -28,8 +28,8 @@ const NO_TABLES: ReadonlyArray<string> = [];
 
 /** Stub `fetch` with a single JSON response. */
 const stubFetch = (status: number, body: unknown): ReturnType<typeof vi.fn> => {
-    const mock = vi.fn<() => Promise<{ json: () => Promise<unknown>; ok: boolean; status: number }>>(async () => {
-        return { json: async () => body, ok: status >= 200 && status < 300, status };
+    const mock = vi.fn<() => Promise<{ ok: boolean; status: number; text: () => Promise<string> }>>(async () => {
+        return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(body) };
     });
 
     vi.stubGlobal("fetch", mock);

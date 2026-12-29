@@ -33,8 +33,9 @@ const onCreate = async (): Promise<void> => {
         return;
     }
 
-    await actions.create(name.value);
-    name.value = "";
+    if (await actions.create(name.value)) {
+        name.value = "";
+    }
 };
 
 // Takes the optional id straight from the row: the template can't narrow,

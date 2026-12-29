@@ -21,8 +21,8 @@ import type { AuthPasskey, Controller } from "./types";
 const CANCELLED_CODES = new Set(["ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED", "ERROR_CEREMONY_ABORTED"]);
 
 interface PasskeysActions {
-    /** Start the WebAuthn registration ceremony. Resolves quietly if the user cancels. */
-    add: (name?: string) => Promise<void>;
+    /** Start the WebAuthn registration ceremony. Resolves `false` without an error if the user cancels. */
+    add: (name?: string) => Promise<boolean>;
     refetch: () => Promise<void>;
     remove: (id: string) => Promise<void>;
     rename: (id: string, name: string) => Promise<void>;
@@ -41,8 +41,10 @@ const createPasskeysController = (context: ControllerContext, options: { autoLoa
 
     return {
         actions: {
-            add: (name?: string) =>
-                resource.mutate(async () => {
+            add: async (name?: string) => {
+                let registered = false;
+
+                const ok = await resource.mutateOk(async () => {
                     const trimmed = name?.trim();
                     const response = await context.authClient.passkey.addPasskey(trimmed === undefined || trimmed === "" ? undefined : { name: trimmed });
 
@@ -53,7 +55,11 @@ const createPasskeysController = (context: ControllerContext, options: { autoLoa
                     }
 
                     assertOk(response);
-                }),
+                    registered = true;
+                });
+
+                return ok && registered;
+            },
             refetch: resource.refetch,
             remove: (id: string) => resource.mutate(async () => assertOk(await context.authClient.passkey.deletePasskey({ id }))),
             rename: (id: string, name: string) =>

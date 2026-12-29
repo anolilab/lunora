@@ -259,8 +259,8 @@ describe(otlpRandomHex, () => {
 
         // Head sampling derives its verdict from the span id, so a skewed id
         // would skew which traces are kept. Chi-squared over 255 degrees of
-        // freedom: the 99.9th percentile is ~345, so a uniform stream clears
-        // this threshold essentially always and a biased one would not.
+        // freedom: 400 is far past the 99.99999th percentile (~ 1e-7 false
+        // failures per run) yet a skewed stream lands in the thousands.
         // A typed array is zero-filled by construction, so no fill/from dance.
         const counts = new Uint32Array(256);
         let drawn = 0;
@@ -280,6 +280,6 @@ describe(otlpRandomHex, () => {
         const expected = drawn / 256;
         const chiSquared = counts.reduce((accumulator, count) => accumulator + ((count - expected) * (count - expected)) / expected, 0);
 
-        expect(chiSquared).toBeLessThan(345);
+        expect(chiSquared).toBeLessThan(400);
     });
 });

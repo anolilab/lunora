@@ -387,7 +387,7 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
     `,
 })
 class AuthDividerComponent {
-    readonly label = input("or");
+    readonly label = input(injectAuthUI().localization.or);
 }
 ```
 
@@ -1819,13 +1819,14 @@ class MembersCardComponent {
     protected readonly roleOptions = ROLE_OPTIONS;
     protected readonly email = signal("");
     protected readonly role = signal<string>("member");
-    protected invite(): void {
+    protected async invite(): Promise<void> {
         const email = this.email().trim();
         if (email === "") {
             return;
         }
-        void this.actions.invite(email, this.role());
-        this.email.set("");
+        if (await this.actions.invite(email, this.role())) {
+            this.email.set("");
+        }
     }
 }
 ```
@@ -1993,7 +1994,7 @@ class OneTapComponent {
     `,
 })
 class OrganizationLogoCardComponent implements OnInit {
-    protected readonly pickerId = nextId("lunora-auth-picker-");
+    protected readonly pickerId = nextId("lunora-auth-logo-picker-");
     readonly organizationId = input<string>();
     private readonly context = injectAuthUIContext();
     private readonly injector = inject(Injector);
@@ -2284,9 +2285,11 @@ class PasskeysCardComponent {
     protected readonly actions = this.bridge.actions;
     protected passkeyLabel = passkeyLabel;
     protected add(): void {
-        void this.actions.add(this.name()).then(() => {
-            this.name.set("");
-            return true;
+        void this.actions.add(this.name()).then((ok) => {
+            if (ok) {
+                this.name.set("");
+            }
+            return ok;
         });
     }
     protected remove(id: string): void {
@@ -3163,9 +3166,11 @@ class TeamsCardComponent {
         if (name === "") {
             return;
         }
-        void this.actions.create(name).then(() => {
-            this.name.set("");
-            return true;
+        void this.actions.create(name).then((ok) => {
+            if (ok) {
+                this.name.set("");
+            }
+            return ok;
         });
     }
     protected remove(teamId: string): void {
@@ -5606,6 +5611,7 @@ interface Localization {
     newPasswordLabel: string;
     noAccount: string;
     noOrganizations: string;
+    or: string;
     organizationCreateDisallowed: string;
     organizationLimitReached: string;
     organizationLogo: string;
@@ -5749,7 +5755,7 @@ type MagicLinkField = "email";
 ```ts
 interface MembersActions {
     cancelInvitation: (invitationId: string) => Promise<void>;
-    invite: (email: string, role: string) => Promise<void>;
+    invite: (email: string, role: string) => Promise<boolean>;
     refetch: () => Promise<void>;
     removeMember: (memberIdOrEmail: string) => Promise<void>;
     updateRole: (memberId: string, role: string) => Promise<void>;
@@ -5862,7 +5868,7 @@ const PREFILLABLE: Set<string>;
 
 ```ts
 interface PasskeysActions {
-    add: (name?: string) => Promise<void>;
+    add: (name?: string) => Promise<boolean>;
     refetch: () => Promise<void>;
     remove: (id: string) => Promise<void>;
     rename: (id: string, name: string) => Promise<void>;
@@ -6182,7 +6188,7 @@ const TOAST_DURATION_MS: 6000;
 
 ```ts
 interface TeamsActions {
-    create: (name: string) => Promise<void>;
+    create: (name: string) => Promise<boolean>;
     refetch: () => Promise<void>;
     remove: (teamId: string) => Promise<void>;
     rename: (teamId: string, name: string) => Promise<void>;

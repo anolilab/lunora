@@ -109,7 +109,9 @@ const AdminTokensCard = (): ReactElement => {
                         await reload();
                     }
                 } catch (error_) {
-                    setError(errorMessage(error_));
+                    if (latestClient.current === owner) {
+                        setError(errorMessage(error_));
+                    }
                 }
 
                 // After the try rather than in a `finally`: the catch never rethrows, and the compiler cannot optimize a `finally`.

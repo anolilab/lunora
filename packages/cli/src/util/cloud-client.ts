@@ -12,7 +12,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 // The platform's own path module for the asset walk: `@visulima/path` reads `\` as a separator, so it
 // cannot name a POSIX file whose name holds one (`logo\dark.svg`).
-import { isAbsolute, join as joinNative, relative } from "node:path";
+import { isAbsolute, join as joinNative, relative, sep } from "node:path";
 
 import type { BindingRequirement } from "@lunora/config/cloudflare";
 import { matcher } from "@visulima/fs";
@@ -517,7 +517,7 @@ const assetFilesOf = (root: string): { file: string; path: string }[] => {
             const real = realpathSync(full);
             const inside = relative(realRoot, real);
 
-            if (inside.startsWith("..") || isAbsolute(inside)) {
+            if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
                 throw new Error(`asset "/${path}" is a symlink that leads outside the assets directory`);
             }
 

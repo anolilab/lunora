@@ -19,7 +19,7 @@ interface MembersState {
 
 interface MembersActions {
     cancelInvitation: (invitationId: string) => Promise<void>;
-    invite: (email: string, role: string) => Promise<void>;
+    invite: (email: string, role: string) => Promise<boolean>;
     refetch: () => Promise<void>;
     removeMember: (memberIdOrEmail: string) => Promise<void>;
     updateRole: (memberId: string, role: string) => Promise<void>;
@@ -43,9 +43,11 @@ const createMembersController = (context: ControllerContext, options: { autoLoad
         }
     };
 
-    const mutate = async (run: () => Promise<unknown>): Promise<void> => {
+    // Reports success because `mutate` swallows errors into state, and a caller
+    // clearing its input needs to know whether the attempt actually went through.
+    const mutateOk = async (run: () => Promise<unknown>): Promise<boolean> => {
         if (store.get().busy) {
-            return;
+            return false;
         }
 
         store.update({ busy: true, error: undefined });
@@ -54,10 +56,18 @@ const createMembersController = (context: ControllerContext, options: { autoLoad
             await run();
             store.update({ busy: false });
             await refetch();
+
+            return true;
         } catch (error) {
             context.onError?.(error);
             store.update({ busy: false, error: mapAuthError(error, context.localization, context.localization.genericError) });
+
+            return false;
         }
+    };
+
+    const mutate = async (run: () => Promise<unknown>): Promise<void> => {
+        await mutateOk(run);
     };
 
     if (options.autoLoad !== false) {
@@ -67,7 +77,7 @@ const createMembersController = (context: ControllerContext, options: { autoLoad
     return {
         actions: {
             cancelInvitation: (invitationId: string) => mutate(async () => assertOk(await context.authClient.organization.cancelInvitation({ invitationId }))),
-            invite: (email: string, role: string) => mutate(async () => assertOk(await context.authClient.organization.inviteMember({ email, role }))),
+            invite: (email: string, role: string) => mutateOk(async () => assertOk(await context.authClient.organization.inviteMember({ email, role }))),
             refetch,
             removeMember: (memberIdOrEmail: string) => mutate(async () => assertOk(await context.authClient.organization.removeMember({ memberIdOrEmail }))),
             updateRole: (memberId: string, role: string) =>

@@ -38,9 +38,18 @@ const sameEnv = (a: Readonly<Record<string, string>> | undefined, b: Readonly<Re
     return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && a[key] === b[key]);
 };
 
+/** Compared by value: a custom size is an object whose key order is the caller's. */
+const sameInstanceType = (a: StartOverride["instanceType"], b: StartOverride["instanceType"]): boolean => {
+    if (typeof a === "object" && typeof b === "object") {
+        return a.vcpu === b.vcpu && a.memoryMib === b.memoryMib && a.diskMb === b.diskMb;
+    }
+
+    return a === b;
+};
+
 /** Whether a container started with `running` is what a start asking for `next` would boot. */
 const sameStart = (running: StartOverride, next: StartOverride): boolean =>
-    sameEnv(running.envVars, next.envVars) && running.image === next.image && JSON.stringify(running.instanceType) === JSON.stringify(next.instanceType);
+    sameEnv(running.envVars, next.envVars) && running.image === next.image && sameInstanceType(running.instanceType, next.instanceType);
 
 /** Map an image name to the digest-pinned reference `ctx.container.start()` takes. */
 const resolveImageReference = (images: Readonly<Record<string, string>>, name: string, label: string): string => {

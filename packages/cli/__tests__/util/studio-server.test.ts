@@ -263,6 +263,19 @@ describe("startStudioServer", () => {
         );
     });
 
+    it("brackets an IPv6 literal host in the handle url", async () => {
+        expect.assertions(1);
+
+        const port = await getFreePort();
+        const studio = await startStudioServer({ cwd: "/tmp", host: "::1", port, workerOrigin: "http://localhost:8787" });
+
+        try {
+            expect(studio.url).toBe(`http://[::1]:${String(port)}`);
+        } finally {
+            await studio.close();
+        }
+    });
+
     it("serves the read-only shell on a non-loopback bind with a LAN Host header", async () => {
         expect.assertions(4);
 

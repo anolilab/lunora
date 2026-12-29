@@ -145,7 +145,7 @@ describe("avatarCard", () => {
 
         // Without somewhere to put the bytes there is no upload to offer, and
         // <ProfileCard>'s URL field is the honest fallback.
-        expect(screen.queryByRole("button", { name: "Upload photo" })).toBeNull();
+        expect(screen.queryByLabelText("Upload photo")).toBeNull();
     });
 
     it("uploads a picked file and stores the returned URL", async () => {

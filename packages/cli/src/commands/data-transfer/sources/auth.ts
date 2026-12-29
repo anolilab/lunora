@@ -18,13 +18,11 @@ import { parse } from "csv-parse/sync";
 
 import type { Logger } from "../../../util/logger";
 import type { ImportSourceMapping } from "./mapping";
+import { parseTimestampMs } from "./reshape";
 import { castPostgresCsv } from "./supabase";
 
 /** An all-digits value is already epoch milliseconds, not a date string. */
 const EPOCH_DIGITS_RE = /^\d+$/;
-
-/** Postgres writes `+00`, which is not a valid ISO-8601 offset until it gains its minutes. */
-const BARE_HOUR_OFFSET_RE = /[+-]\d{2}$/;
 
 /** One better-auth row pair for an imported identity. */
 interface AuthRows {
@@ -70,10 +68,7 @@ const toEpochMs = (value: null | number | string | undefined): number | undefine
         return numeric;
     }
 
-    const iso = value.includes("T") ? value : value.replace(" ", "T");
-    const parsed = Date.parse(BARE_HOUR_OFFSET_RE.test(iso) ? `${iso}:00` : iso);
-
-    return Number.isNaN(parsed) ? undefined : parsed;
+    return parseTimestampMs(value);
 };
 
 /**

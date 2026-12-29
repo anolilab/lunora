@@ -242,6 +242,14 @@ describe(collectAssets, () => {
         }
     });
 
+    it("uploads a regular file whose name merely starts with two dots", () => {
+        expect.assertions(1);
+
+        write("..well-known", "x");
+
+        expect(collectAssets(directory, {}).files.map((file) => file.path)).toStrictEqual(["/..well-known"]);
+    });
+
     it.skipIf(process.platform === "win32")("uploads a POSIX file whose name holds a backslash under that name", () => {
         expect.assertions(1);
 

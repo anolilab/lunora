@@ -188,7 +188,7 @@ const isExplicitHttpBaseUrl = (baseURL: BetterAuthOptions["baseURL"]): boolean =
  * Hostnames that can only ever address the developer's own machine, so a
  * `baseURL` on one of them is a local dev origin rather than a deployment.
  */
-const LOCAL_DEV_HOSTNAMES = new Set(["127.0.0.1", "localhost"]);
+const LOCAL_DEV_HOSTNAMES = new Set(["127.0.0.1", "[::1]", "localhost"]);
 
 /**
  * better-auth's dynamic `baseURL` form, narrowed to the shape we build. Declared

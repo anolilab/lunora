@@ -89,7 +89,7 @@ describe("discoverImageDeliveryUrlAccesses", () => {
         expect(discoverImageDeliveryUrlAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
     });
 
-    it("ignores a shorthand { key } property", () => {
+    it("records a shorthand { key } property", () => {
         expect.assertions(1);
 
         write(
@@ -97,6 +97,6 @@ describe("discoverImageDeliveryUrlAccesses", () => {
             `export const url = query(async ({ ctx, args }) => { const key = args.url; return buildImageDeliveryUrl({ baseUrl: ctx.config.cdn, key }); });`,
         );
 
-        expect(discoverImageDeliveryUrlAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
+        expect(discoverImageDeliveryUrlAccesses(project, join(workdir, "lunora"))).toHaveLength(1);
     });
 });

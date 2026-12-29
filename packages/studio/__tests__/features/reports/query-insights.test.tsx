@@ -94,4 +94,12 @@ describe("queryInsights", () => {
 
         expect(screen.getByTestId("qi-sort")).toBeDefined();
     });
+
+    it("shows an em dash for a zero duration, like the metrics overview", () => {
+        expect.assertions(1);
+
+        render(<QueryInsights queryStats={[makeStat({ avgDurationMs: 0, normalizedSql: "SELECT 1", totalDurationMs: 0 })]} />);
+
+        expect(document.body.textContent).not.toContain("0μs");
+    });
 });

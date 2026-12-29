@@ -277,10 +277,12 @@ const TeamsCard = (): ReactElement | null => {
                 noValidate
                 onSubmit={onSubmit(() => {
                     if (name.trim() !== "") {
-                        void actions.create(name).then(() => {
-                            setName("");
+                        void actions.create(name).then((ok) => {
+                            if (ok) {
+                                setName("");
+                            }
 
-                            return true;
+                            return ok;
                         });
                     }
                 })}

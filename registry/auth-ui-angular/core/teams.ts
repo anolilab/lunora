@@ -13,7 +13,7 @@ import { assertOk } from "./map-error";
 import type { AuthTeam, Controller } from "./types";
 
 interface TeamsActions {
-    create: (name: string) => Promise<void>;
+    create: (name: string) => Promise<boolean>;
     refetch: () => Promise<void>;
     remove: (teamId: string) => Promise<void>;
     rename: (teamId: string, name: string) => Promise<void>;
@@ -41,7 +41,7 @@ const createTeamsController = (context: ControllerContext, options: TeamsOptions
     return {
         actions: {
             create: (name: string) =>
-                resource.mutate(async () =>
+                resource.mutateOk(async () =>
                     assertOk(await context.authClient.organization.createTeam({ name: name.trim(), organizationId: options.organizationId })),
                 ),
             refetch: resource.refetch,

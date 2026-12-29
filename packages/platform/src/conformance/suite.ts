@@ -449,7 +449,9 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
                     const handle = host.socket.accept(rawSocket(host), attachment);
 
                     host.simulateRecycle();
-                    const restored = host.restoreSocket(host.socket.idFor(handle), attachment);
+                    // The argument is a fallback for ids a host never tracked, so a decoy
+                    // keeps a host that does not persist attachments from passing.
+                    const restored = host.restoreSocket(host.socket.idFor(handle), { decoy: true });
 
                     expect(restored.deserializeAttachment()).toEqual(attachment);
                 });
@@ -535,16 +537,15 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
             it("accepts the portable budget of nine caller tags", async () => {
                 expect.assertions(9);
 
-                const host = await createHost();
-                const tags = Array.from({ length: 9 }, (_unused, index) => `tag-${String(index)}`);
-                const socket = host.socket.accept(rawSocket(host), {}, tags);
-                const idOf = (s: SocketHandle): string => host.socket.idFor(s);
+                await withHost(async (host) => {
+                    const tags = Array.from({ length: 9 }, (_unused, index) => `tag-${String(index)}`);
+                    const socket = host.socket.accept(rawSocket(host), {}, tags);
+                    const idOf = (s: SocketHandle): string => host.socket.idFor(s);
 
-                for (const tag of tags) {
-                    expect(host.socket.getSockets(tag).map(idOf)).toStrictEqual([idOf(socket)]);
-                }
-
-                host.cleanup?.();
+                    for (const tag of tags) {
+                        expect(host.socket.getSockets(tag).map(idOf)).toStrictEqual([idOf(socket)]);
+                    }
+                });
             });
 
             // The ceiling pair to the nine-tag floor above: every host refuses an

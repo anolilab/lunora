@@ -548,7 +548,8 @@ class MaterializerRuntime {
     }
 
     /**
-     * Reset all materializers to their initial state and clear snapshots.
+     * Reset all materializers and watermarks to their initial state. Stored snapshots are kept, so a
+     * later `initialize()` or snapshot recovery restores from them.
      */
     public reset(): void {
         for (const [i, materializer] of this.#materializers.entries()) {

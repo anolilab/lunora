@@ -21,11 +21,10 @@
  * internal procedure) sees an unwrapped `ctx.db` and returns raw values. Masking
  * runs on the read/return path only — the stored row is never touched.
  *
- * Masking rewrites the *top-level* rows of the table being read. Rows pulled in
- * as a relation via `with` are hydrated below the `ctx.db` facade and are NOT
- * masked — `posts.findMany({ with: { author: true } })` returns each `author`
- * in the clear even if `users` is masked (the same boundary RLS has). Mask a
- * relation at its own read site if it can surface PII.
+ * Rows pulled in as a relation via `with` are masked per hop by the target
+ * table's own policy, at every depth (`posts.findMany({ with: { author: true } })`
+ * masks `author` by `users`' mask). A hop that crosses to another shard is
+ * refused rather than served unmasked.
  *
  * `aggregate()` / `groupBy()` over a masked column throw a `LunoraError` with
  * code `MASK_UNSUPPORTED` (422): a group key *is* the raw value and an aggregate

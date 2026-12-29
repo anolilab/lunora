@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../..
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { useT } from "../../i18n/i18n-context";
 import type { EnrichedQueryStat } from "./metrics-aggregate";
+import { formatLatency } from "./metrics-format";
 
 /** Sort field options for the leaderboard. */
 type SortField = "avgTime" | "execCount" | "rowsRead" | "totalTime";
@@ -27,19 +28,6 @@ const performanceLevel = (avgMs: number): PerformanceLevel => {
     }
 
     return "good";
-};
-
-/** Format a millisecond duration as `μs`, `ms`, or `s`. */
-const formatLatency = (ms: number): string => {
-    if (ms < 1) {
-        return `${(ms * 1000).toFixed(0)}μs`;
-    }
-
-    if (ms < 1000) {
-        return `${ms.toFixed(1)}ms`;
-    }
-
-    return `${(ms / 1000).toFixed(2)}s`;
 };
 
 /** Format a large integer with K / M / B suffixes. */

@@ -59,8 +59,10 @@
                 event.preventDefault();
 
                 if (name.trim() !== "") {
-                    void actions.create(name).then(() => {
-                        name = "";
+                    void actions.create(name).then((ok) => {
+                        if (ok) {
+                            name = "";
+                        }
                     });
                 }
             }}

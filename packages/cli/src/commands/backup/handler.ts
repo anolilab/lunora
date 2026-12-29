@@ -207,7 +207,7 @@ const runBackupCreate = async (options: BackupCommandOptions, destination: Backu
         });
 
         if (result.code !== 0) {
-            return { code: result.code };
+            return { code: result.code, ...(result.error === undefined ? {} : { error: result.error }) };
         }
 
         const file = destination.locate(id);
@@ -399,7 +399,7 @@ interface PitrRequest {
     token: string;
 }
 
-/** Validate the guards and resolve the token / URL / fetch for a `pitr` call. Logs and returns `undefined` on any failure. */
+/** Validate the guards and resolve the token / URL / fetch for a `pitr` call. Logs and returns a `Refusal` on any failure. */
 const resolvePitrRequest = async (options: BackupCommandOptions): Promise<PitrRequest | Refusal> => {
     if (options.prod && options.url === undefined) {
         options.logger.error("--prod needs --url or a project linked to production with `lunora link` (refusing to target the implicit localhost worker)");
@@ -500,7 +500,7 @@ const runBackupPitr = async (options: BackupCommandOptions): Promise<BackupComma
  *
  * The two are never mixed in one invocation: a merged listing would leave an
  * operator unable to say which copy of a snapshot they are about to restore.
- * `undefined` means the target could not be resolved and the reason is logged.
+ * A `Refusal` means the target could not be resolved and the reason is logged.
  */
 const resolveDestination = async (options: BackupCommandOptions, cwd: string): Promise<BackupDestination | Refusal> => {
     if (options.bucket === undefined) {
@@ -555,7 +555,7 @@ const resolveDestination = async (options: BackupCommandOptions, cwd: string): P
 
 /**
  * Resolve the admin bearer + base URL for the two worker-answered backup verbs
- * (`retention`, `prune`). Logs and returns `undefined` on any failure.
+ * (`retention`, `prune`). Logs and returns a `Refusal` on any failure.
  */
 const resolveBackupAdminRequest = async (options: BackupCommandOptions): Promise<{ baseUrl: string; fetchImpl: FetchLike; token: string } | Refusal> => {
     // `--bucket` / `--prefix` / `--dir` choose a destination for the snapshot

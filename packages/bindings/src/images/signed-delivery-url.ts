@@ -273,6 +273,13 @@ export const buildSignedImageUrl = async (options: SignedImageUrlOptions): Promi
     // could both satisfy. See `shared/hmac-url.ts#assertCanonicalSafe`.
     assertCanonicalSafe(normalizedKey);
 
+    // Clients resolve `.`/`..` segments before the request, so a key holding
+    // one signs a URL whose verified key can never match; an empty key mints
+    // the bare origin.
+    if (normalizedKey === "" || normalizedKey.split("/").some((segment) => segment === "." || segment === "..")) {
+        throw new TypeError("@lunora/bindings/images: key must be non-empty and must not contain `.` or `..` path segments");
+    }
+
     const sig = await signCanonical(options.secret, canonicalize(host, normalizedKey, exp, transform));
 
     const base = trimTrailingSlashes(options.baseUrl);

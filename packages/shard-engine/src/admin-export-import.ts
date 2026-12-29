@@ -257,6 +257,18 @@ const validateImportRow = (schema: SchemaLike, table: string, record: Record<str
         return `table "${table}" is a global (.global()) table and is not importable through the shard import path`;
     }
 
+    // A present system field the writer cannot use is dropped and regenerated, silently giving the row a new identity.
+    const id = record["_id"];
+    const creationTime = record["_creationTime"];
+
+    if (id !== undefined && (typeof id !== "string" || id === "")) {
+        return 'field "_id": must be a non-empty string';
+    }
+
+    if (creationTime !== undefined && (typeof creationTime !== "number" || !Number.isFinite(creationTime))) {
+        return 'field "_creationTime": must be a finite number';
+    }
+
     // Strip framework-managed fields before validating against the user shape.
     // Both are reapplied verbatim on insert so the round-trip is byte-identical.
     const payload = Object.fromEntries(Object.entries(record).filter(([key]) => !FRAMEWORK_FIELDS.has(key)));
@@ -736,6 +748,8 @@ const parseImportShardArgs = (args: Record<string, unknown>): ImportShardAdminAr
 
     for (const entry of rawRows) {
         if (!entry || typeof entry !== "object") {
+            // Kept as an empty envelope so it fails validation at its own line and later rows keep theirs.
+            rows.push({ doc: {}, table: "" });
             continue;
         }
 

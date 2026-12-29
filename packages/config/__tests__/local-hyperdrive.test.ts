@@ -422,6 +422,21 @@ describe("local hyperdrive", () => {
             expect(existsSync(join(root, ".wrangler", "state", "lunora-pglite", "DB.lock"))).toBe(true);
         });
 
+        it("warns without a pid when the lock's holder cannot be read", async () => {
+            expect.assertions(2);
+
+            writeWrangler([{ binding: "DB", id: "a" }]);
+            mkdirSync(join(root, ".wrangler", "state", "lunora-pglite", "DB.lock"), { recursive: true });
+
+            const warnings: string[] = [];
+            const { runtime } = fakeRuntime();
+
+            await startLocalHyperdrive({ env: {}, load: async () => runtime, onWarning: (line) => warnings.push(line), projectRoot: root });
+
+            expect(warnings.join(" ")).toContain("another process has its embedded Postgres open");
+            expect(warnings.join(" ")).not.toContain("pid");
+        });
+
         it("leaves no temporary lock file behind, whether the lock was taken or already held", async () => {
             expect.assertions(2);
 

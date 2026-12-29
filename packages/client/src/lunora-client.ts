@@ -4671,7 +4671,7 @@ class LunoraClient {
     /** Guard shared by every public entry point: a closed client accepts no further calls. */
     private assertOpen(): void {
         if (this.closed) {
-            throw new LunoraError("INTERNAL", "LunoraClient is closed");
+            throw new LunoraError("CLIENT_CLOSED", "LunoraClient is closed");
         }
     }
 

@@ -45,7 +45,7 @@ const BYTEA_HEX_RE = /^\\x([\dA-Fa-f]*)$/;
 /** A base-10 integer, optionally signed — what `int8` looks like on the wire. */
 const INT8_RE = /^[+-]?\d+$/;
 
-const BARE_HOUR_OFFSET_RE = /[+-]\d{2}$/;
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 /** A trailing `Z` or a `±hh:mm` offset — i.e. the instant is already pinned. */
 const HAS_ZONE_RE = /(?:Z|[+-]\d{2}:\d{2})$/i;
 const LEADING_PLUS_RE = /^\+/;
@@ -114,29 +114,53 @@ const fail = (column: string, kind: ReshapeKind, raw: string, why: string): neve
     throw new LunoraError("INTERNAL", `column \`${column}\`: cannot reshape ${JSON.stringify(raw)} as \`${kind}\` — ${why}`);
 };
 
+/** A trailing `±hh` after a time part; a date-only value's `-dd` day must not count. */
+const hasBareHourOffset = (iso: string): boolean => {
+    const sign = Math.max(iso.lastIndexOf("+"), iso.lastIndexOf("-"));
+
+    return sign > iso.indexOf("T") && iso.includes("T") && iso.length - sign === 3;
+};
+
+/**
+ * Rewrite a Postgres timestamp as ISO-8601 pinned to UTC when it carries no zone.
+ *
+ * An offset-less date-TIME is local time per the ES spec, while an offset-less
+ * date-only form is UTC. That split means a `timestamp without time zone`
+ * column imports to a different instant on a CET laptop than on a UTC CI box.
+ * Pinning to UTC makes the result depend on the dump alone.
+ */
+const toZonedIso = (raw: string): string => {
+    // Postgres writes `2024-01-02 03:04:05.678+00`; `Date` wants the `T`, and a
+    // bare `+00` offset is not ISO-8601 either.
+    let iso = raw.includes("T") ? raw : raw.replace(" ", "T");
+
+    if (DATE_ONLY_RE.test(raw)) {
+        iso = `${raw}T00:00:00`;
+    }
+    const withOffset = hasBareHourOffset(iso) ? `${iso}:00` : iso;
+
+    return HAS_ZONE_RE.test(withOffset) ? withOffset : `${withOffset}Z`;
+};
+
+/** `undefined` when `Date` cannot represent the value. */
+const parseTimestampMs = (raw: string): number | undefined => {
+    const parsed = Date.parse(toZonedIso(raw));
+
+    return Number.isNaN(parsed) ? undefined : parsed;
+};
+
 /**
  * Parse a timestamp the way Postgres writes it, rejecting anything `Date` cannot
  * represent rather than emitting `NaN`.
  */
 const toEpochMs = (column: string, kind: ReshapeKind, raw: string): number => {
-    // Postgres writes `2024-01-02 03:04:05.678+00`; `Date` wants the `T`, and a
-    // bare `+00` offset is not ISO-8601 either.
-    const iso = raw.includes("T") ? raw : raw.replace(" ", "T");
-    const withOffset = BARE_HOUR_OFFSET_RE.test(iso) ? `${iso}:00` : iso;
+    const parsed = parseTimestampMs(raw);
 
-    // An offset-less date-TIME is local time per the ES spec, while an
-    // offset-less date-only form is UTC. That split means a `timestamp without
-    // time zone` column imports to a different instant on a CET laptop than on a
-    // UTC CI box — the same dump, silently different data. Pinning to UTC makes
-    // the result depend on the dump alone.
-    const withZone = HAS_ZONE_RE.test(withOffset) ? withOffset : `${withOffset}Z`;
-    const parsed = Date.parse(withZone);
-
-    if (Number.isNaN(parsed)) {
+    if (parsed === undefined) {
         fail(column, kind, raw, "not a date Postgres or ISO-8601 syntax can express");
     }
 
-    return parsed;
+    return parsed as number;
 };
 
 /**
@@ -291,10 +315,7 @@ const applyReshape = (column: string, kind: ReshapeKind, raw: string | null): un
             // column rather than passing through as text.
             toEpochMs(column, kind, raw);
 
-            const normalized = raw.includes("T") ? raw : raw.replace(" ", "T");
-            const zoned = BARE_HOUR_OFFSET_RE.test(normalized) ? `${normalized}:00` : normalized;
-
-            return HAS_ZONE_RE.test(zoned) ? zoned : `${zoned}Z`;
+            return toZonedIso(raw);
         }
 
         case "timestamp-ms": {
@@ -308,4 +329,4 @@ const applyReshape = (column: string, kind: ReshapeKind, raw: string | null): un
 };
 
 export type { ReshapeKind };
-export { applyReshape, isReshapeKind, RESHAPE_KINDS };
+export { applyReshape, isReshapeKind, parseTimestampMs, RESHAPE_KINDS };

@@ -54,7 +54,7 @@ const formatCount = (count: number | undefined): string => (count === undefined 
 
 /** Format a millisecond duration compactly (`24ms`, `1.2s`). */
 const formatMs = (ms: number): string => {
-    if (ms < 1000) {
+    if (Math.round(ms) < 1000) {
         return `${String(Math.round(ms))}ms`;
     }
 

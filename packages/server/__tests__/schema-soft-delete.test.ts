@@ -21,6 +21,15 @@ describe("defineTable().softDelete()", () => {
         expect((table.shape as Record<string, { kind: string }>)["deletedAt"]?.kind).toBe("optional");
     });
 
+    it("leaves the marker unset when the field collides with timestamps()", () => {
+        expect.assertions(2);
+
+        const table = defineTable({ title: v.string() }).timestamps();
+
+        expect(() => table.softDelete({ field: "updatedAt" })).toThrow("both use");
+        expect(table.softDeleteMode).toBeUndefined();
+    });
+
     it("honors a custom marker field name", () => {
         expect.assertions(2);
 

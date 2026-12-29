@@ -156,6 +156,21 @@ describe("applyAdditiveEdit", () => {
         );
     });
 
+    it("rejects a computed property name in an object validator", () => {
+        expect.assertions(1);
+
+        expect(
+            reasonOf(
+                applyAdditiveEdit(SCHEMA, {
+                    column: "x",
+                    kind: "addOptionalColumn",
+                    table: "todos",
+                    validator: "v.object({ [globalThis.__p = 1]: v.string() })",
+                }),
+            ),
+        ).toBe("invalid-validator");
+    });
+
     it("accepts nested v.* validators (array / object / union)", () => {
         expect.assertions(1);
 

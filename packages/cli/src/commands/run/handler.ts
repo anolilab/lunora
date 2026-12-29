@@ -1,7 +1,7 @@
 import { LunoraError } from "@lunora/errors";
 
 import { displaySafeJson } from "../../../../../shared/display-safe";
-import { describeAdminTokenSource, resolveAdminBearer } from "../../util/admin-token";
+import { describeAdminTokenSource, resolveAdminCredential } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl, resolveDefaultAdminUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
@@ -311,10 +311,11 @@ const runRpcCommand = async (options: RunCommandOptions): Promise<RunCommandResu
         return { body: undefined, code: EXIT_CODE.USAGE, error: "could not parse --args / --claims as JSON", requestUrl };
     }
 
-    const { source, token } = needsBearer ? resolveAdminBearer({ cwd, token: options.token, url: baseUrl }) : {};
+    const { source, token } = needsBearer ? await resolveAdminCredential({ cwd, token: options.token, url: baseUrl }) : {};
 
     if (needsBearer && token === undefined) {
-        const message = "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only)";
+        const message =
+            "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only); behind Cloudflare Access, `lunora access login <url> --client-id <id>`";
 
         logger.error(message);
 

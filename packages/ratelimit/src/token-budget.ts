@@ -78,8 +78,8 @@ const tokenBudget = <Names extends string>(limiter: RateLimiter<Names>, name: Na
     return {
         check: async (key) => limiter.check(name, { key }),
         record: async (key, tokens) => {
-            // Nothing spent, nothing to charge — and the limiter rejects a zero count.
-            if (!Number.isFinite(tokens) || tokens <= 0) {
+            // Nothing spent, nothing to charge — and the limiter rejects a zero count. +Infinity is an unbounded charge and falls through to the clamp.
+            if (Number.isNaN(tokens) || tokens <= 0) {
                 return limiter.check(name, { key });
             }
 

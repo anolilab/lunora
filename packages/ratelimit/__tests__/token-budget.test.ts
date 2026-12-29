@@ -37,6 +37,21 @@ describe("tokenBudget", () => {
         await expect(shared.getValue("tokens", { key: "user-b" })).resolves.toMatchObject({ value: 1000 });
     });
 
+    it("charges an infinite count the whole bucket and ignores NaN", async () => {
+        expect.assertions(2);
+
+        const shared = limiter();
+        const budget = tokenBudget(shared, "tokens");
+
+        await budget.record("user-n", Number.NaN);
+
+        await expect(shared.getValue("tokens", { key: "user-n" })).resolves.toMatchObject({ value: 1000 });
+
+        await budget.record("user-i", Number.POSITIVE_INFINITY);
+
+        await expect(budget.check("user-i")).resolves.toMatchObject({ ok: false });
+    });
+
     it("charges an oversized call the whole bucket instead of throwing", async () => {
         expect.assertions(2);
 

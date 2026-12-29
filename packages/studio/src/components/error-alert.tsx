@@ -77,13 +77,13 @@ const ErrorAlert = ({ className, error, shardKey, testId }: ErrorAlertProps): Re
             {hint === undefined ? null : <p className="mt-1 whitespace-pre-wrap text-xs opacity-90">{flattenHint(hint)}</p>}
             {documentationUrl === undefined ? null : (
                 <a
-                    aria-label="View documentation for this error"
+                    aria-label={t("View documentation for this error")}
                     className="mt-1 inline-block text-xs underline"
                     href={documentationUrl}
                     rel="noreferrer"
                     target="_blank"
                 >
-                    View error docs
+                    {t("View error docs")}
                 </a>
             )}
             {operationConsole === undefined ? null : (

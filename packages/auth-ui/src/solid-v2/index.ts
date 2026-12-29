@@ -4,13 +4,13 @@ export * from "../core";
 
 /*
  * Solid port barrel. In a consumer project this is copied to
- * `lunora/auth-ui/solid/index.ts` alongside `lunora/auth-ui/core/*`, so the
+ * `lunora/auth-ui/solid-v2/index.ts` alongside `lunora/auth-ui/core/*`, so the
  * relative `../core` imports resolve unchanged — no import rewriting on copy.
  *
  * Usage after `lunora add auth-ui`:
  *
  * ```tsx
- * import { AuthUIProvider, SignInCard } from "./lunora/auth-ui/solid";
+ * import { AuthUIProvider, SignInCard } from "./lunora/auth-ui/solid-v2";
  * import { authClient } from "./lunora/auth-ui/client";
  * import "./lunora/auth-ui/styles.css";
  * ```

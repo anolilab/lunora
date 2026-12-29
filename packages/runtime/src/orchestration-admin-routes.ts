@@ -299,7 +299,7 @@ const buildOrchestrationAdminRoutes = (deps: OrchestrationAdminRouteDeps): Recor
         }
 
         if (!isAdmin(request)) {
-            throw new LunoraError("Admin auth required", { code: "FORBIDDEN", status: 403 });
+            throw new LunoraError("Admin auth required", { code: "ADMIN_FORBIDDEN", status: 403 });
         }
     };
 

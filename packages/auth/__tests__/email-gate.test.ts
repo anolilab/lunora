@@ -253,6 +253,32 @@ describe("email-gate", () => {
             expect(existingBefore).toHaveBeenCalledTimes(1);
         });
 
+        it("gates an address an existing user.create.before hook rewrites, through data or mutation", async () => {
+            expect.assertions(4);
+
+            assertEmailAllowed.mockResolvedValueOnce(businessClassification).mockRejectedValueOnce(new LunoraError("EMAIL_DOMAIN_BLOCKED", "blocked"));
+
+            const viaData = vi.fn<UserCreateBefore>(async () => {
+                return { data: { email: "spammer@mailinator.com" } };
+            });
+            const merged = withEmailGate({ databaseHooks: { user: { create: { before: viaData } } } }, {});
+
+            await expect(getBefore(merged.databaseHooks!)(fakeUser({ email: "cto@acme-corp.example" }), null)).rejects.toMatchObject({
+                body: { code: "EMAIL_DOMAIN_BLOCKED" },
+            });
+            expect(assertEmailAllowed).toHaveBeenLastCalledWith("spammer@mailinator.com", expect.anything());
+
+            assertEmailAllowed.mockResolvedValueOnce(businessClassification).mockRejectedValueOnce(new LunoraError("EMAIL_DOMAIN_BLOCKED", "blocked"));
+
+            const viaMutation = vi.fn<UserCreateBefore>(async (user) => {
+                Object.assign(user, { email: "spammer@mailinator.com" });
+            });
+            const mergedMutation = withEmailGate({ databaseHooks: { user: { create: { before: viaMutation } } } }, {});
+
+            await expect(getBefore(mergedMutation.databaseHooks!)(fakeUser({ email: "cto@acme-corp.example" }), null)).rejects.toBeInstanceOf(APIError);
+            expect(assertEmailAllowed).toHaveBeenCalledTimes(4);
+        });
+
         it("never invokes the existing hook when the gate rejects", async () => {
             expect.assertions(2);
 

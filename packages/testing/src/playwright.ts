@@ -353,11 +353,21 @@ const mockLunora = async (page: MockablePage, options: MockLunoraOptions = {}): 
         }
     };
 
+    const resolveAnswer = (functionPath: string, args: Record<string, unknown>): unknown => {
+        const answer = functions[functionPath];
+
+        return typeof answer === "function" ? (answer as (args: Record<string, unknown>) => unknown)(args) : answer;
+    };
+
     /** Answers both the single-call and the coalesced batch RPC path. */
     const rpcHandler = async (route: MockRoute): Promise<void> => {
         const request = route.request();
         const raw = request.postData();
-        let body: { args?: Record<string, unknown>; functionPath?: string } = {};
+        let body: {
+            args?: Record<string, unknown>;
+            calls?: { args?: Record<string, unknown>; functionPath?: string; id?: number; mutationId?: string }[];
+            functionPath?: string;
+        } = {};
 
         if (typeof raw === "string") {
             try {
@@ -374,6 +384,27 @@ const mockLunora = async (page: MockablePage, options: MockLunoraOptions = {}): 
 
                 return;
             }
+        }
+
+        // The coalesced path answers one slot per call, which is the shape the client demuxes; the
+        // single-call envelope has no `results`, so a replayed batch would read as a transport failure.
+        if (Array.isArray(body.calls)) {
+            const lastMutationId = highestWatermark();
+            const results = body.calls.map((call, index) => {
+                // A queued write carries `mutationId`; `failWrites` fails writes only.
+                if (failCode !== false && call.mutationId !== undefined) {
+                    return { body: { error: { code: failCode, message: `mockLunora: writes are failing with ${failCode}` } }, id: call.id ?? index };
+                }
+
+                return {
+                    body: { commitCursor: checkpoint, lastMutationId, result: resolveAnswer(call.functionPath ?? "", call.args ?? {}) },
+                    id: call.id ?? index,
+                };
+            });
+
+            await route.fulfill({ body: JSON.stringify({ results }), contentType: "application/json", status: 200 });
+
+            return;
         }
 
         const functionPath = body.functionPath ?? "";
@@ -408,8 +439,7 @@ const mockLunora = async (page: MockablePage, options: MockLunoraOptions = {}): 
             watermarks.set(clientId, Math.max(watermarks.get(clientId) ?? 0, clientSeq));
         }
 
-        const answer = functions[functionPath];
-        const result = typeof answer === "function" ? (answer as (args: Record<string, unknown>) => unknown)(body.args ?? {}) : answer;
+        const result = resolveAnswer(functionPath, body.args ?? {});
 
         await route.fulfill({
             body: JSON.stringify({
@@ -438,7 +468,7 @@ const mockLunora = async (page: MockablePage, options: MockLunoraOptions = {}): 
         ws.onMessage((raw) => {
             let message: {
                 id?: string;
-                query?: { functionPath?: string };
+                query?: { args?: Record<string, unknown>; functionPath?: string };
                 shape?: { name?: string };
                 type?: string;
             };
@@ -487,8 +517,7 @@ const mockLunora = async (page: MockablePage, options: MockLunoraOptions = {}): 
                     liveQueries.set(id, { functionPath: message.query?.functionPath ?? "", id, send });
                     send(JSON.stringify({ id, type: "ack" }));
 
-                    const answer = functions[message.query?.functionPath ?? ""];
-                    const data = typeof answer === "function" ? (answer as (args: Record<string, unknown>) => unknown)({}) : (answer ?? []);
+                    const data = resolveAnswer(message.query?.functionPath ?? "", message.query?.args ?? {}) ?? [];
 
                     send(JSON.stringify({ cursor: checkpoint, data, id, type: "data" }));
 

@@ -1,6 +1,6 @@
 import { getSubjectOutputSchema, postSubjectOutputSchema, statusOutputSchema } from "@c15t/schema";
 import { recommendedPolicyRules } from "@c15t/schema/types";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ConsentRecord } from "../src/consent";
 import { createConsentApi } from "../src/consent";
@@ -132,6 +132,10 @@ describe("post /c15t/subjects against the captured client requests", () => {
 });
 
 describe("post /c15t/subjects validation", () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
     it("names the field when a required one is missing, and stores nothing", async () => {
         const { api, records } = setup();
         const withoutPreferences = Object.fromEntries(Object.entries(required(bannerExchanges[0]).body).filter(([key]) => key !== "preferences"));
@@ -176,6 +180,8 @@ describe("post /c15t/subjects validation", () => {
     });
 
     it("keeps the client address, user agent and language when the pack's proof config asks for them", async () => {
+        vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" });
+
         const { api, records } = setup();
 
         await api(
@@ -187,6 +193,21 @@ describe("post /c15t/subjects validation", () => {
         );
 
         expect([...records.values()]).toMatchObject([{ ipAddress: "203.0.113.7", language: "en", userAgent: "test-agent" }]);
+    });
+
+    it("does not store a cf-connecting-ip header off the Cloudflare edge, where a caller can write it", async () => {
+        const { api, records } = setup();
+
+        await api(
+            new Request("https://docs.example/c15t/subjects", {
+                body: JSON.stringify(required(bannerExchanges[0]).body),
+                headers: { "cf-connecting-ip": "203.0.113.9", "content-type": "application/json", "user-agent": "test-agent" },
+                method: "POST",
+            }),
+        );
+
+        expect([...records.values()]).toMatchObject([{ userAgent: "test-agent" }]);
+        expect([...records.values()][0]?.ipAddress).toBeUndefined();
     });
 
     it("drops the client address, user agent and language when the pack's proof config does not keep them", async () => {

@@ -12,7 +12,7 @@ import type { InputEvent } from "./seq";
  * - `"ignore"` — skip silently (no warning, no error).
  * - `"fail"` — throw an error, halting the apply / replay cycle.
  * - A **callback** — invoked with the entry; return truthy to mark it as
- * handled (no warning), falsy to fall through to the configured fallback.
+ * handled, falsy to skip the event silently (no warning; there is no fallback).
  * @experimental
  */
 export type UnknownEventHandling = "warn" | "ignore" | "fail" | ((entry: EventLogEntry) => boolean);

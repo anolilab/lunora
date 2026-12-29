@@ -28,8 +28,11 @@
             return;
         }
 
-        void actions.invite(email.trim(), role);
-        email = "";
+        void actions.invite(email.trim(), role).then((ok) => {
+            if (ok) {
+                email = "";
+            }
+        });
     };
 </script>
 

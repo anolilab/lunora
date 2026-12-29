@@ -24,8 +24,9 @@ const { actions, state } = useController((context_) => createPasskeysController(
 const name = ref("");
 
 const onAdd = async (): Promise<void> => {
-    await actions.add(name.value);
-    name.value = "";
+    if (await actions.add(name.value)) {
+        name.value = "";
+    }
 };
 
 // Takes the optional id straight from the row: the template can't narrow,

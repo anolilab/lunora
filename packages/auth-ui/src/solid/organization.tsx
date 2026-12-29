@@ -159,13 +159,14 @@ const MembersCard = (): JSX.Element => {
     const emailId = createUniqueId();
     const roleId = createUniqueId();
 
-    const invite = (): void => {
+    const invite = async (): Promise<void> => {
         if (email().trim() === "") {
             return;
         }
 
-        void actions.invite(email().trim(), role());
-        setEmail("");
+        if (await actions.invite(email().trim(), role())) {
+            setEmail("");
+        }
     };
 
     return (

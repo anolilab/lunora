@@ -67,4 +67,18 @@ describe("lunoraClient auth admin calls on a closed client", () => {
         await expect(method.call(client)).rejects.toThrow("LunoraClient is closed");
         expect(fetchMock).not.toHaveBeenCalled();
     });
+
+    it("rejects with CLIENT_CLOSED, not INTERNAL, so teardown is not mistaken for a server fault", async () => {
+        expect.assertions(1);
+
+        const client = new LunoraAdminClient({
+            fetch: vi.fn<typeof fetch>(),
+            url: "https://app.example",
+            WebSocket: vi.fn<() => void>() as unknown as typeof WebSocket,
+        });
+
+        client.close();
+
+        await expect(client.listAuthSessions()).rejects.toMatchObject({ code: "CLIENT_CLOSED" });
+    });
 });

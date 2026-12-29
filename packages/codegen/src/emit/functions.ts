@@ -416,8 +416,8 @@ const renderFunctionRegistry = (
     ];
     const lazyManifests = lazyFunctions ? manifests.filter(({ definition }) => !eagerPaths.has(definition.filePath)) : [];
 
-    for (const { definition } of manifests) {
-        if (lazyFunctions && definition.x402 && definition.x402.price === undefined) {
+    for (const { definition } of lazyManifests) {
+        if (definition.x402 && definition.x402.price === undefined) {
             throw new LunoraError(
                 "INTERNAL",
                 `@lunora/codegen: lazy function registry needs a literal \`.x402({ price })\` value in ${definition.filePath}:${definition.exportName}`,

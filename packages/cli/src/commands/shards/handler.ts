@@ -52,6 +52,13 @@ interface ShardsCommandResult {
     result?: ShardRegistryPruneResult;
 }
 
+const isPruneResult = (value: unknown): value is ShardRegistryPruneResult =>
+    typeof value === "object" &&
+    value !== null &&
+    Array.isArray((value as ShardRegistryPruneResult).failed) &&
+    Array.isArray((value as ShardRegistryPruneResult).kept) &&
+    Array.isArray((value as ShardRegistryPruneResult).released);
+
 const shardsFailure = (logger: Logger, error: string, code: number): ShardsCommandResult => {
     logger.error(error);
 
@@ -144,6 +151,10 @@ const runShardsCommand = async (options: ShardsCommandOptions): Promise<ShardsCo
         result = JSON.parse(text) as ShardRegistryPruneResult;
     } catch {
         return shardsFailure(logger, `shards prune failed: worker returned non-JSON: ${displaySafe(text)}`, 1);
+    }
+
+    if (!isPruneResult(result)) {
+        return shardsFailure(logger, `shards prune failed: worker returned an unexpected body: ${displaySafe(text)}`, 1);
     }
 
     if (options.format !== "json") {

@@ -67,7 +67,7 @@ export class EventEmitter<EventMap extends Record<string, unknown>> {
      * Emit an event. All registered handlers (typed + wildcard) are invoked
      * synchronously. Exceptions from handlers are caught and silently
      * swallowed — they **must not** break the emitter loop.
-     * @returns `true` if at least one handler was called.
+     * @returns `true` if at least one handler ran to completion; a handler that threw does not count.
      */
     public emit<K extends keyof EventMap>(event: K, payload: EventMap[K]): boolean {
         let called = false;

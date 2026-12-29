@@ -12,6 +12,7 @@ import type { Stats } from "node:fs";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 
+import { compareCodeUnits } from "../../../../../shared/compare-code-units";
 import { resolveCliVersion } from "../../util/cli-manifest";
 import { writeFileInside } from "../../util/no-follow-write";
 
@@ -61,7 +62,7 @@ interface PruneResult {
     refused: { path: string; reason: string }[];
 }
 
-const byPath = (a: string, b: string): number => a.localeCompare(b);
+const byPath = (a: string, b: string): number => compareCodeUnits(a, b);
 
 const isStringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every((entry) => typeof entry === "string");
 

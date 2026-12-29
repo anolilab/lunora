@@ -31,8 +31,10 @@ const platformCommand = (): { args: ReadonlyArray<string>; command: string } => 
 // Characters that cmd.exe re-parses even inside an argv slot (libuv only
 // double-quotes args containing space/tab/quote, so these leak through to
 // `cmd /c start`). Percent-encoding each keeps the value a valid URL while
-// stripping its shell meaning; the single pass can't double-encode `%`.
-const escapeForCmd = (url: string): string => url.replaceAll(/[!"%&()<>^|]/gu, (char) => `%${(char.codePointAt(0) ?? 0).toString(16).toUpperCase()}`);
+// stripping its shell meaning. A `%` that already starts a valid escape is left
+// alone: encoding it again would turn `%2F` into the literal text `%252F`.
+const escapeForCmd = (url: string): string =>
+    url.replaceAll(/%(?![\da-f]{2})|[!"&()<>^|]/giu, (char) => `%${(char.codePointAt(0) ?? 0).toString(16).toUpperCase()}`);
 
 const platformOpener = (url: string): Promise<void> =>
     new Promise<void>((resolve, reject) => {
@@ -81,4 +83,4 @@ const openUrl = async (url: string, options: OpenUrlOptions = {}): Promise<void>
 };
 
 export type { OpenUrlOptions };
-export { openUrl };
+export { escapeForCmd, openUrl };

@@ -167,6 +167,9 @@ const joinWhisper = async (shard: LiveShard, socket: FakeSocket, topic: string):
     await shard.webSocketMessage(socket as unknown as WebSocket, JSON.stringify({ topic, type: "whisper_subscribe" }));
 };
 
+/** How many 4000-byte publishes fit in the 256 KiB a live reader may queue; the next one is refused. */
+const MAX_QUEUED_FRAMES = 64;
+
 describe("shardDO live streams", () => {
     it("refuses a control body that is not JSON", async () => {
         expect.assertions(2);
@@ -736,7 +739,7 @@ describe("shardDO live streams", () => {
     });
 
     it("drops a live reader that stops draining once its queued bytes pass the bound", async () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const shard = makeShard([]);
         // The response is never read, so every frame queues on the stream.
@@ -758,6 +761,8 @@ describe("shardDO live streams", () => {
 
         expect(delivered[0]).toBe(1);
         expect(delivered.at(-1)).toBe(0);
+        // The publish that overflowed the queue was refused, so it is not counted as delivered.
+        expect(delivered.filter((count) => count === 1)).toHaveLength(MAX_QUEUED_FRAMES);
     });
 
     it("refuses a control call naming a topic or subscription id over the length bound", async () => {
@@ -810,7 +815,7 @@ describe("shardDO live streams", () => {
     });
 
     it("ignores a topics query string on connect: no subscription is granted before a subscribe", async () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         const shard = makeShard([]);
         const response = await shard.fetch(new Request("https://x/_lunora/live/connect?topics=alerts", { method: "GET" }));
@@ -821,6 +826,7 @@ describe("shardDO live streams", () => {
         const alerts = await publish(shard, { data: "hello", stream: "s", topic: "alerts" });
 
         expect(alerts.status).toBe(200);
+        await expect(alerts.json()).resolves.toEqual({ delivered: 0 });
     });
 
     it("refuses a control call from a caller other than the connection's owner", async () => {

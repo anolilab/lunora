@@ -660,7 +660,7 @@ describe("lunora backup", () => {
     });
 
     it("leaves no partial snapshot behind when the export fails", async () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         const { logger } = capturingLogger();
         const failingExport: StreamingFetchLike = async () => {
@@ -678,6 +678,7 @@ describe("lunora backup", () => {
         });
 
         expect(result.code).toBe(1);
+        expect(result.error).toBeDefined();
 
         // A half-written `.ndjson` with no manifest entry is invisible to
         // `list`, so it would sit in the operator's directory forever.

@@ -1575,6 +1575,10 @@ const parseApplyCdcArgs = (args: Record<string, unknown>): RunShardApplyCdcArgs 
     }
 
     const changes = raw.map((entry, index): CdcChange => {
+        if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+            throw new LunoraError("BAD_REQUEST", `applyCdc: changes[${String(index)}] must be an object`);
+        }
+
         const record = entry as Record<string, unknown>;
         const { op } = record;
         const table = typeof record["table"] === "string" ? record["table"] : "";
@@ -1742,6 +1746,8 @@ const tablesFromDeps = (deps: Set<string>): Set<string> => {
     return tables;
 };
 
+const WHOLE_INTEGER = /^\d+$/u;
+
 /**
  * Parse a positive-integer env override (e.g. `LUNORA_REQUEST_LOG_RETENTION`); `undefined` when unset/invalid so the caller keeps its default.
  * @returns the parsed positive integer, or `undefined` when unset or invalid
@@ -1751,9 +1757,16 @@ const parsePositiveInt = (raw: string | undefined): number | undefined => {
         return undefined;
     }
 
-    const value = Number.parseInt(raw, 10);
+    // `parseInt` reads "1.5" as 1 and "1500ms" as 1500; a malformed override keeps the default instead.
+    const trimmed = raw.trim();
 
-    return Number.isFinite(value) && value > 0 ? value : undefined;
+    if (!WHOLE_INTEGER.test(trimmed)) {
+        return undefined;
+    }
+
+    const value = Number.parseInt(trimmed, 10);
+
+    return Number.isSafeInteger(value) && value > 0 ? value : undefined;
 };
 
 /**

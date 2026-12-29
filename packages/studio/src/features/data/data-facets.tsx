@@ -63,7 +63,8 @@ const FacetSection = ({
                     className="flex items-center justify-between gap-2 rounded px-1 py-0.5 text-left text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
                     data-index={index}
                     data-testid={`db-facet-value-${column}`}
-                    key={formatValue(entry.value)}
+                    // `1` and `"1"` render alike, and JSON refuses the real bigint of a `v.bigint()` column.
+                    key={`${typeof entry.value}:${formatValue(entry.value)}`}
                     onClick={onValueClick}
                     type="button"
                 >

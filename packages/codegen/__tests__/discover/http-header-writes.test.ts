@@ -66,6 +66,14 @@ describe("discoverHttpHeaderWrites", () => {
         expect(found[0]).toMatchObject({ scope: { kind: "export", name: "go" }, headerName: "location", via: "headers-set" });
     });
 
+    it("names an identifier-keyed header", () => {
+        expect.assertions(1);
+
+        write("ident.ts", `export const go = httpAction((ctx, request) => new Response(null, { headers: { location: request.url } }));`);
+
+        expect(discover()[0]).toMatchObject({ headerName: "location", via: "response-init" });
+    });
+
     it("records a request-body field reflected into a Response.json header", () => {
         expect.assertions(2);
 

@@ -273,7 +273,7 @@ class SkeletonComponent {
     `,
 })
 class AuthDividerComponent {
-    readonly label = input("or");
+    readonly label = input(injectAuthUI().localization.or);
 }
 
 /** Internal link using the provider's `link` hook when present, else a plain `<a>`. */

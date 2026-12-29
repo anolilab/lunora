@@ -277,7 +277,7 @@ var buildBindingManifest = (config) => {
 
 // packages/cli/src/util/cloud-client.ts
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join as joinNative, relative } from "node:path";
+import { isAbsolute, join as joinNative, relative, sep } from "node:path";
 
 // node_modules/.pnpm/@visulima+fs@7.0.3_@visulima+yaml@2.0.0_json5@2.2.3_jsonc-parser@3.3.1_smol-toml@1.9.1/node_modules/@visulima/fs/dist/index.js
 import { createRequire as h } from "node:module";
@@ -1644,7 +1644,7 @@ var assetFilesOf = (root) => {
       const path = `${prefix}${entry.name}`;
       const real = realpathSync(full);
       const inside = relative(realRoot, real);
-      if (inside.startsWith("..") || isAbsolute(inside)) {
+      if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
         throw new Error(`asset "/${path}" is a symlink that leads outside the assets directory`);
       }
       if (statSync(real).isDirectory()) {

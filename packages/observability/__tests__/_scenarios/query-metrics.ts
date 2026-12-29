@@ -460,6 +460,37 @@ const runQueryMetricsScenarios = (factory: () => SqlHarness): void => {
             expect(readQueryInsights(sql, 60 * 60_000, at(QUERY_BUCKET_RETENTION + 10)).entries).toStrictEqual([]);
         });
 
+        it("retries a failed bucket prune on the next write in the same window", () => {
+            expect.assertions(2);
+
+            const real = createHarness().sql;
+            let failNextDelete = true;
+            let deletes = 0;
+            const sql = {
+                exec: (query: string, ...parameters: unknown[]) => {
+                    if (query.startsWith("DELETE FROM") && query.includes("_queries_buckets")) {
+                        deletes += 1;
+
+                        if (failNextDelete) {
+                            failNextDelete = false;
+
+                            throw new Error("transient");
+                        }
+                    }
+
+                    return real.exec(query, ...parameters);
+                },
+            } as unknown as SqlExec;
+
+            recordQueryMetric(sql, "SELECT 1", 1, 0, 0, at(0));
+
+            expect(deletes).toBe(1);
+
+            recordQueryMetric(sql, "SELECT 1", 1, 0, 0, at(0) + 1);
+
+            expect(deletes).toBe(2);
+        });
+
         it("never lets a bucket-table failure break the lifetime counters", () => {
             expect.assertions(2);
 

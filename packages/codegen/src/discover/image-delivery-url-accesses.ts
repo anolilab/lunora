@@ -1,8 +1,9 @@
 import type { CallExpression, Project } from "ts-morph";
+import { Node } from "ts-morph";
 
 import { isArgumentDerived, isScopedByContext } from "../argument-taint";
 import type { ImageDeliveryUrlAccessIR } from "../ir";
-import { collectCallRows, propertyInitializer } from "./ast";
+import { collectCallRows, findObjectProperty, memberValueOf } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { calleeName } from "./callee";
 
@@ -21,7 +22,7 @@ const imageDeliveryUrlAccessInCall = (call: CallExpression, relativePath: string
         return undefined;
     }
 
-    const key = propertyInitializer(options, "key");
+    const key = Node.isObjectLiteralExpression(options) ? memberValueOf(findObjectProperty(options, "key")) : undefined;
 
     // Arg-derived (directly or through one local `const` hop) *and* not scoped by
     // a server-trusted `ctx.*` value — a key like `` `${ctx.auth.userId}/…` ``

@@ -603,13 +603,27 @@ describe("lunora init --add", () => {
     });
 
     it("still exits 0 when --add succeeds", async () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         writePackageJson(workdir, { "@sveltejs/kit": "^2.0.0" });
 
+        const registryRoot = mkdtempSync(join(tmpdir(), "lunora-add-registry-"));
+
+        mkdirSync(join(registryRoot, "auth"), { recursive: true });
+        writeFileSync(join(registryRoot, "auth", "note.ts"), "export const note = 1;\n", "utf8");
+        writeFileSync(
+            join(registryRoot, "auth", "registry.json"),
+            JSON.stringify({ files: [{ from: "note.ts", merge: "create-or-skip", to: "lunora/auth/note.ts" }], name: "auth", title: "Auth" }),
+            "utf8",
+        );
+
         const logger = capturingLogger();
-        const result = await runInitCommand({ cwd: workdir, inPlace: true, logger });
+        const result = await runInitCommand({ add: "auth", cwd: workdir, inPlace: true, logger, registryFrom: registryRoot });
+        const applied = existsSync(join(workdir, "lunora", "auth", "note.ts"));
+
+        rmSync(registryRoot, { force: true, recursive: true });
 
         expect(result.code).toBe(0);
+        expect(applied).toBe(true);
     });
 });

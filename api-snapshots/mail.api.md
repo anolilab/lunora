@@ -618,6 +618,12 @@ interface InboundEmailHandlerOptions<TEnv = Record<string, unknown>> {
 }
 ```
 
+### `InboundRetain` (type)
+
+```ts
+type InboundRetain<TEnv = Record<string, unknown>> = (email: InboundEmail, context: InboundDispatchContext<TEnv>, error: unknown) => Promise<void> | void;
+```
+
 ### `InboundVerify` (type)
 
 ```ts
@@ -772,12 +778,6 @@ type FetchLike = (input: string, init?: {
     ok: boolean;
     status: number;
 }>;
-```
-
-### `InboundRetain` (type)
-
-```ts
-type InboundRetain<TEnv = Record<string, unknown>> = (email: InboundEmail, context: InboundDispatchContext<TEnv>, error: unknown) => Promise<void> | void;
 ```
 
 ### `MessageValues` (type)

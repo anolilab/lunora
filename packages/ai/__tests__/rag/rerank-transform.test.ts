@@ -190,6 +190,14 @@ describe("scoreReranker", () => {
         expect(reranked[0]?.score).toBe(42);
     });
 
+    it("rejects a non-finite score instead of dropping the chunk", async () => {
+        expect.assertions(1);
+
+        const rerank = scoreReranker({ score: () => Number.NaN });
+
+        await expect(rerank("q", [{ chunkIndex: 0, id: "a#0", importance: 1, score: 0.9, sourceId: "a", text: "x" }])).rejects.toThrow(/non-finite score/u);
+    });
+
     it("requires a scorer function", () => {
         expect.assertions(1);
 

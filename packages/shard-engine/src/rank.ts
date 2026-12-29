@@ -35,6 +35,8 @@
  * `backfillRankIndexes`.
  */
 
+import { encodeWire } from "@lunora/wire";
+
 import { matchesStaticWhere } from "./aggregate-sql";
 import { compareStrings } from "./aggregate-tally";
 import type { RankIndexDefinitionLike } from "./schema-types";
@@ -82,7 +84,9 @@ const encodePartitionKey = (partitionBy: ReadonlyArray<string>, source: Record<s
         ordered[field] = source[field] ?? null;
     }
 
-    return JSON.stringify(ordered);
+    // Only bigint takes the wire form: JSON refuses it, so no stored key has one. A Date stays its ISO string,
+    // which is how the `__partition__` rows already written file it.
+    return JSON.stringify(ordered, (_key, value: unknown) => (typeof value === "bigint" ? encodeWire(value) : value));
 };
 
 /**

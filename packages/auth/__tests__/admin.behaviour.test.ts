@@ -595,6 +595,14 @@ describe("createAuthAdmin", () => {
         expect(row?.role).toBe("owner");
     });
 
+    it("refuses updateMemberRole for an unknown member id", async () => {
+        expect.assertions(1);
+
+        const { orgAdmin } = createOrgFixture();
+
+        await expect(orgAdmin.updateMemberRole({ memberId: "missing", role: "member" })).rejects.toThrow(/member not found/u);
+    });
+
     it("allows updateMemberRole demoting an owner when another owner remains", async () => {
         expect.assertions(2);
 

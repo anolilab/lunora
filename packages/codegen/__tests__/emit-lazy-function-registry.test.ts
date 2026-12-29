@@ -221,6 +221,12 @@ describe("lazy function registry", () => {
         expect(() => emitFunctions({ functions: [makeFunction("premium", { x402: {} })], lazyFunctions: true })).toThrow(/literal `.x402\(\{ price \}\)`/u);
     });
 
+    it("does not demand a literal price from an eager function that gets no lazy stub", () => {
+        expect.assertions(1);
+
+        expect(() => emitFunctions({ functions: [makeFunction("premium", { typeDerivedArgs: true, x402: {} })], lazyFunctions: true })).not.toThrow();
+    });
+
     it("rejects code-bearing file paths before emitting lazy import specifiers", () => {
         expect.assertions(1);
 

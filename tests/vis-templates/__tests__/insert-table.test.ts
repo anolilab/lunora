@@ -46,6 +46,12 @@ describe("insertTableIntoSchema", () => {
         expect(result).toEqual({ ok: false, reason: "duplicate" });
     });
 
+    test("rejects a duplicate of a quoted table key", () => {
+        const source = `import { defineSchema, defineTable } from "lunora/schema";\n\nexport default defineSchema({\n    "users": defineTable({}),\n});\n`;
+
+        expect(insertTableIntoSchema(source, "users")).toEqual({ ok: false, reason: "duplicate" });
+    });
+
     test("rejects a file without a defineSchema(...) call", () => {
         const source = `export const schema = {};\n`;
         const result = insertTableIntoSchema(source, "messages");

@@ -293,8 +293,9 @@ const TeamsCard = (): JSX.Element => {
                         return;
                     }
 
-                    await actions.create(name());
-                    setName("");
+                    if (await actions.create(name())) {
+                        setName("");
+                    }
                 })}
             >
                 <Field field={{ touched: false, value: name() }} label={t.teamNameLabel} name="team" onBlur={() => undefined} onChange={setName} />

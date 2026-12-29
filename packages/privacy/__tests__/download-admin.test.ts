@@ -244,6 +244,27 @@ describe("admin", () => {
         expect(store.events.filter((event) => event === `${opened.id}:expired`)).toHaveLength(1);
     });
 
+    it("lists an export only in the sweep that expired it", async () => {
+        const memory = memoryRequests();
+        let stale: ReadonlyArray<RequestRecord> | undefined;
+        const racing = {
+            ...memory,
+            listOpen: async () => stale ?? memory.listOpen(),
+        };
+        const { advance, privacy } = setup({ store: racing });
+        const opened = await privacy.requestExport();
+
+        await privacy.runExport(opened.id);
+        stale = await memory.listOpen();
+        advance(8);
+
+        const first = await privacy.admin.sweep();
+        const second = await privacy.admin.sweep();
+
+        expect(first.expired.map((record) => record.id)).toStrictEqual([opened.id]);
+        expect(second.expired).toStrictEqual([]);
+    });
+
     it("leaves a ready export inside its window alone", async () => {
         const { advance, files, privacy, store } = setup();
         const opened = await privacy.requestExport();

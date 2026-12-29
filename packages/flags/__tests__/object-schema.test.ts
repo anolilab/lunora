@@ -106,7 +106,7 @@ describe("object flag schema", () => {
     });
 
     it("does not run the schema on the default for a missing flag, and keeps the provider error code", async () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const validate = vi.fn<(value: unknown) => StandardSchemaV1.Result<Layout> | Promise<StandardSchemaV1.Result<Layout>>>(
             layoutSchema["~standard"].validate,
@@ -115,6 +115,7 @@ describe("object flag schema", () => {
         const details = await flags.details.object("missing", { columns: 2 }, undefined, { schema: make(validate) });
 
         expect(details.value).toStrictEqual({ columns: 2 });
+        expect(details.errorCode).toBe("FLAG_NOT_FOUND");
         expect(validate).not.toHaveBeenCalled();
     });
 

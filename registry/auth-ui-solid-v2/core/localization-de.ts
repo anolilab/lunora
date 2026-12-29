@@ -98,6 +98,7 @@ const DE_LOCALIZATION: Localization = {
     newPasswordLabel: "Neues Passwort",
     noAccount: "Noch kein Konto? Registrieren",
     noOrganizations: "Sie gehören noch keiner Organisation an.",
+    or: "oder",
     organizationCreateDisallowed: "Ihr Konto darf keine Organisationen erstellen.",
     organizationLimitReached: "Sie haben die maximale Anzahl an Organisationen erreicht.",
     organizationLogo: "Logo-URL",
