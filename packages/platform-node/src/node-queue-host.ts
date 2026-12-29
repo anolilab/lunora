@@ -361,9 +361,11 @@ export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueu
          RETURNING *`,
     );
     // Rescheduling only moves the message; the claim is what counts a delivery.
-    const reschedule = database.prepare<[number, string]>("UPDATE _lunora_queue_messages SET visible_at = ? WHERE id = ?");
-    const remove = database.prepare<[string]>("DELETE FROM _lunora_queue_messages WHERE id = ?");
-    const park = database.prepare<[string]>("UPDATE _lunora_queue_messages SET state = 'dead' WHERE id = ?");
+    // Every settlement is fenced on the claimed attempt so a handler that outlived
+    // its visibility timeout cannot delete or rewrite the row another process claimed.
+    const reschedule = database.prepare<[number, string, number]>("UPDATE _lunora_queue_messages SET visible_at = ? WHERE id = ? AND attempts = ? AND state = 'pending'");
+    const remove = database.prepare<[string, number]>("DELETE FROM _lunora_queue_messages WHERE id = ? AND attempts = ?");
+    const park = database.prepare<[string, number]>("UPDATE _lunora_queue_messages SET state = 'dead' WHERE id = ? AND attempts = ? AND state = 'pending'");
     const oldestPending = database.prepare<[string, number], { enqueued_at: number }>(
         "SELECT enqueued_at FROM _lunora_queue_messages WHERE queue = ? AND state = 'pending' AND visible_at <= ? ORDER BY enqueued_at LIMIT 1",
     );
@@ -455,7 +457,7 @@ export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueu
      */
     const settle = (row: MessageRow, queue: CompiledQueue, outcome: "ack" | "retry", retryDelaySeconds: number | undefined, now: number): boolean => {
         if (outcome === "ack") {
-            remove.run(row.id);
+            remove.run(row.id, row.attempts);
 
             return false;
         }
@@ -476,13 +478,16 @@ export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueu
             const deadLetter = queue.definition.deadLetterQueue;
 
             if (deadLetter === undefined) {
-                park.run(row.id);
+                park.run(row.id, row.attempts);
             } else {
                 // Re-enqueued as a real message on the dead-letter queue rather
                 // than flagged in place, so that queue's consumer receives it the
-                // way it receives anything else.
-                enqueue(deadLetter, row.body, row.content_type as QueueContentType, 0, now);
-                remove.run(row.id);
+                // way it receives anything else. Only the claim holder may move it.
+                const moved = remove.run(row.id, row.attempts);
+
+                if (moved.changes > 0) {
+                    enqueue(deadLetter, row.body, row.content_type as QueueContentType, 0, now);
+                }
             }
 
             return false;
@@ -490,7 +495,7 @@ export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueu
 
         const delay = delayMs(retryDelaySeconds ?? queue.definition.retryDelay ?? DEFAULTS.retryDelaySeconds);
 
-        reschedule.run(now + delay, row.id);
+        reschedule.run(now + delay, row.id, row.attempts);
 
         return delay === 0;
     };

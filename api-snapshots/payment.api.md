@@ -24,7 +24,7 @@ interface AdapterRegistry {
 ```ts
 interface ApplyResult {
     readonly applied: boolean;
-    readonly reason?: "duplicate" | "duplicate_subscription" | "illegal_transition" | "invalid_refund_amount" | "ok" | "orphaned" | "stale" | "unhandled" | "unstorable";
+    readonly reason?: "duplicate" | "duplicate_subscription" | "illegal_transition" | "invalid_refund_amount" | "ok" | "orphaned" | "processing" | "stale" | "unhandled" | "unstorable";
 }
 ```
 
@@ -286,6 +286,9 @@ class MemoryPaymentStore implements PaymentStore {
     listUnreportedUsage(provider: ProviderId, limit: number, now: number): Promise<UsageEvent[]>;
     getReferenceRevision(referenceId: string): Promise<number>;
     bumpReferenceRevision(referenceId: string, ifRevision: number): Promise<boolean>;
+    claimWebhookEvent(provider: ProviderId, eventId: string, type: string, now: number, leaseMs?: number): Promise<WebhookClaim>;
+    completeWebhookEvent(provider: ProviderId, eventId: string, token: string): Promise<void>;
+    releaseWebhookEvent(provider: ProviderId, eventId: string, token: string): Promise<void>;
     markEventProcessed(provider: ProviderId, eventId: string, type: string): Promise<boolean>;
     releaseEvent(provider: ProviderId, eventId: string, ifType?: string): Promise<void>;
     getEventClaim(provider: ProviderId, eventId: string): Promise<string | undefined>;
@@ -530,6 +533,9 @@ interface PaymentStore {
     listSubscriptionsByReference: (referenceId: string) => Promise<Subscription[]>;
     listUnreportedUsage: (provider: ProviderId, limit: number, now: number) => Promise<UsageEvent[]>;
     markEventProcessed: (provider: ProviderId, eventId: string, type: string) => Promise<boolean>;
+    claimWebhookEvent?: (provider: ProviderId, eventId: string, type: string, now: number) => Promise<WebhookClaim>;
+    completeWebhookEvent?: (provider: ProviderId, eventId: string, token: string) => Promise<void>;
+    releaseWebhookEvent?: (provider: ProviderId, eventId: string, token: string) => Promise<void>;
     markUsageReported: (provider: ProviderId, idempotencyKey: string) => Promise<void>;
     recordUsage: (event: UsageEvent) => Promise<boolean>;
     releaseEvent: (provider: ProviderId, eventId: string, ifType?: string) => Promise<void>;
@@ -1530,4 +1536,17 @@ type PolarSubscriptionReply = Pick<models.Subscription, "cancel_at_period_end" |
 interface RevisionGuard {
     readonly ifRevision: number | undefined;
 }
+```
+
+### `WebhookClaim` (type)
+
+```ts
+type WebhookClaim = {
+    status: "claimed";
+    token: string;
+} | {
+    status: "completed";
+} | {
+    status: "processing";
+};
 ```

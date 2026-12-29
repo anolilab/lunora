@@ -381,6 +381,16 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
             args BLOB NOT NULL
         )`,
     );
+    // Durable per-tick claim: two processes on one database file both arm timers,
+    // but only the process that inserts this row may dispatch the tick.
+    database.exec(
+        `CREATE TABLE IF NOT EXISTS _lunora_scheduler_cron_ticks (
+            cron_key TEXT NOT NULL,
+            due_at INTEGER NOT NULL,
+            claimed_at INTEGER NOT NULL,
+            PRIMARY KEY (cron_key, due_at)
+        )`,
+    );
 
     const insertJob = database.prepare<[string, string, Buffer, number, Buffer | null]>(
         "INSERT INTO _lunora_scheduler_jobs (id, function_path, args, scheduled_for, retry) VALUES (?, ?, ?, ?, ?)",
@@ -429,6 +439,9 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
     const upsertCron = database.prepare<[string, string, string, Buffer]>(
         `INSERT INTO _lunora_scheduler_crons (key, expression, function_path, args) VALUES (?, ?, ?, ?)
          ON CONFLICT (key) DO UPDATE SET expression = excluded.expression, function_path = excluded.function_path, args = excluded.args`,
+    );
+    const claimCronTick = database.prepare<[string, number, number]>(
+        "INSERT OR IGNORE INTO _lunora_scheduler_cron_ticks (cron_key, due_at, claimed_at) VALUES (?, ?, ?)",
     );
     const selectCrons = database.prepare<[], CronRow>("SELECT * FROM _lunora_scheduler_crons");
     const selectCron = database.prepare<[string], CronRow>("SELECT * FROM _lunora_scheduler_crons WHERE key = ?");
@@ -1018,6 +1031,15 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
             }
 
             const dispatched = current;
+            const claimedTick = claimCronTick.run(row.key, nextAt, Date.now());
+
+            if (claimedTick.changes === 0) {
+                // Another host on this database already owns this tick; keep our
+                // own timer aligned without dispatching it a second time.
+                settleCronTick(dispatched, nextAt, undefined);
+
+                return;
+            }
 
             runningCrons.add(row.key);
 

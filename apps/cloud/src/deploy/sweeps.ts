@@ -292,10 +292,63 @@ const checkpointPorts = async (
     // rather than inserting a duplicate (a run writes one checkpoint per month part).
     let checkpointId = checkpoint?._id;
 
+    let observedReadAtMs = checkpoint?.readAtMs;
+
     return {
-        getCheckpoint: () => Promise.resolve(checkpoint?.readAtMs),
+        getCheckpoint: () => Promise.resolve(observedReadAtMs),
         setCheckpoint: async (ms) => {
-            checkpointId = await upsertRow(database, "usageCheckpoints", checkpointId, { readAtMs: ms }, options);
+            if (observedReadAtMs !== undefined && ms <= observedReadAtMs) {
+                return false;
+            }
+
+            if (checkpointId === undefined) {
+                try {
+                    checkpointId = (await database.insert("usageCheckpoints", {
+                        readAtMs: ms,
+                        scopeKey: options.scopeKey,
+                        target: options.target,
+                        updatedAt: options.now,
+                    })) as string;
+                    observedReadAtMs = ms;
+
+                    return true;
+                } catch (error) {
+                    const { page: raced } = await database.findMany("usageCheckpoints", {
+                        where: { scopeKey: options.scopeKey, target: options.target },
+                    });
+                    const existing = raced[0] as CheckpointRow | undefined;
+
+                    if (existing === undefined) {
+                        throw error;
+                    }
+
+                    checkpointId = existing._id;
+                    observedReadAtMs = existing.readAtMs;
+                    if (ms <= existing.readAtMs) {
+                        return false;
+                    }
+                }
+            }
+
+            const prior = observedReadAtMs;
+            const patchIf = database.patchIf;
+
+            if (patchIf === undefined || checkpointId === undefined) {
+                return false;
+            }
+
+            const { applied } = await patchIf("usageCheckpoints", checkpointId, {
+                patch: { readAtMs: ms, updatedAt: options.now },
+                where: { readAtMs: prior },
+            });
+
+            if (!applied) {
+                return false;
+            }
+
+            observedReadAtMs = ms;
+
+            return true;
         },
     };
 };
@@ -428,20 +481,37 @@ export const usageRollbackPorts = async (
             // against a live account is alert-only (`UNVERIFIED_METERS`). Either
             // way the row is shown and never billed.
             const billable = isBilledReadback(options.target, meter);
+            const usageKey = `readback:${options.target}:${source.scope}:${options.family}:${meter}:${String(window.sinceMs)}:${String(window.untilMs)}:${attribution.deploymentId ?? ""}:${attribution.placementRef ?? ""}`;
+            const { page: existing } = await database.findMany("platformUsage", { limit: 1, where: { organizationId: attribution.organizationId, usageKey } });
 
-            await database.insert("platformUsage", {
-                ...(billable ? {} : { billable: false }),
-                createdAt: options.now,
-                deploymentId: attribution.deploymentId,
-                kind: meter,
-                organizationId: attribution.organizationId,
-                periodStart,
-                ...(attribution.placementRef === undefined ? {} : { placementRef: attribution.placementRef }),
-                quantity,
-                // When the usage happened, which the anomaly sweep scores by.
-                windowEnd: window.untilMs,
-                windowStart: window.sinceMs,
-            });
+            if (existing.length > 0) {
+                return;
+            }
+
+            try {
+                await database.insert("platformUsage", {
+                    ...(billable ? {} : { billable: false }),
+                    createdAt: options.now,
+                    deploymentId: attribution.deploymentId,
+                    kind: meter,
+                    organizationId: attribution.organizationId,
+                    periodStart,
+                    ...(attribution.placementRef === undefined ? {} : { placementRef: attribution.placementRef }),
+                    quantity,
+                    usageKey,
+                    // When the usage happened, which the anomaly sweep scores by.
+                    windowEnd: window.untilMs,
+                    windowStart: window.sinceMs,
+                });
+            } catch (error) {
+                const { page: raced } = await database.findMany("platformUsage", { limit: 1, where: { organizationId: attribution.organizationId, usageKey } });
+
+                if (raced.length > 0) {
+                    return;
+                }
+
+                throw error;
+            }
 
             if (billable) {
                 // The admission fast path's running spend (plan 365 W3). Best-effort

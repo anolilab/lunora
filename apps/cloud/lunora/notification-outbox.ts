@@ -15,12 +15,21 @@ import type { MutationCtx as MutationContext } from "./_generated/server";
 type ChannelRow = Document_<"notificationChannels">;
 
 /** Insert one pending delivery for a channel. */
-export const queueDelivery = (
+export const queueDelivery = async (
     context: MutationContext,
     channel: ChannelRow,
     message: NotificationMessage,
     organizationId: Id<"organizations">,
-): Promise<Id<"notificationDeliveries">> => context.db.insert("notificationDeliveries", pendingDeliveryRow(channel, message, organizationId, context.now));
+): Promise<Id<"notificationDeliveries">> => {
+    const eventKey = `${message.event}:${message.subject}:${message.body}`;
+    const { page: existing } = await context.db.notificationDeliveries.findMany({ where: { channelId: channel._id, eventKey } });
+
+    if (existing.length > 0) {
+        return existing[0]._id;
+    }
+
+    return context.db.insert("notificationDeliveries", pendingDeliveryRow(channel, message, organizationId, context.now, eventKey));
+};
 
 /**
  * Queue `event` for every enabled channel in the org that subscribes to it.

@@ -525,6 +525,26 @@ const DEFAULT_IMPERSONATION_SECONDS = 3600;
 const MAX_IMPERSONATION_SECONDS = DEFAULT_IMPERSONATION_SECONDS * 24;
 /** Hard ceiling on a temporary-ban duration so a huge value can't overflow to an Invalid Date. */
 const MAX_BAN_SECONDS = 100 * 365 * 24 * 60 * 60;
+// Serialize credential writes per user inside one isolate. D1 has no
+// transaction across the account lookup and link, so two concurrent
+// setUserPassword calls could otherwise both insert a credential account.
+const passwordWriteLocks = new Map<string, Promise<unknown>>();
+
+const withPasswordWriteLock = async <T>(userId: string, work: () => Promise<T>): Promise<T> => {
+    const previous = passwordWriteLocks.get(userId) ?? Promise.resolve();
+    const current = previous.catch(() => undefined).then(work);
+
+    passwordWriteLocks.set(userId, current);
+
+    try {
+        return await current;
+    } finally {
+        if (passwordWriteLocks.get(userId) === current) {
+            passwordWriteLocks.delete(userId);
+        }
+    }
+};
+
 /** How long an admin-created org invitation stays valid (48 h), mirroring the plugin default. */
 const INVITATION_TTL_MS = 48 * 60 * 60 * 1000;
 /** How long the sign-up invitation `ensureUser` mints for a missing user stays valid: only long enough for the create that follows it. */
@@ -1218,17 +1238,59 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
         }
 
         await plane.createSignUpInvitation({ email, expiresInSeconds: ENSURE_INVITATION_TTL_SECONDS });
+        const issued = await withContext((context_) =>
+            context_.adapter.findOne<Record<string, unknown>>({ model: INVITATION_MODEL, where: [{ field: "email", value: email }] }),
+        );
+        const issuedAcceptedAt = (issued?.["acceptedAt"] ?? null) as null | string | number | boolean | Date;
+        const issuedTokenHash = issued?.["tokenHash"];
 
         if (prior === null) {
-            return async () => plane.revokeSignUpInvitation({ email });
+            return async () => {
+                await withContext(async (context_) => {
+                    await context_.adapter.delete({
+                        model: INVITATION_MODEL,
+                        where: [
+                            { field: "email", value: email },
+                            { connector: "AND", field: "acceptedAt", value: issuedAcceptedAt },
+                            ...(typeof issuedTokenHash === "string"
+                                ? [{ connector: "AND" as const, field: "tokenHash", value: issuedTokenHash }]
+                                : []),
+                        ],
+                    });
+                });
+            };
         }
 
-        const { acceptedAt, expiresAt, invitedBy, tokenHash } = prior;
+        const {
+            acceptedAt: priorAcceptedAt,
+            expiresAt: priorExpiresAt,
+            invitedBy: priorInvitedBy,
+            tokenHash: priorTokenHash,
+        } = prior as {
+            acceptedAt: Date | null;
+            expiresAt: Date;
+            invitedBy: null | string;
+            tokenHash: string;
+        };
 
         return async () => {
-            await withContext(async (context_) =>
-                context_.adapter.update({ model: INVITATION_MODEL, update: { acceptedAt, expiresAt, invitedBy, tokenHash }, where }),
-            );
+            if (typeof issuedTokenHash !== "string") {
+                return;
+            }
+
+            await withContext(async (context_) => {
+                await context_.adapter.update({
+                    model: INVITATION_MODEL,
+                    update: { acceptedAt: priorAcceptedAt, expiresAt: priorExpiresAt, invitedBy: priorInvitedBy, tokenHash: priorTokenHash },
+                    // Only restore the row our own invitation write produced: a
+                    // concurrent acceptance or re-invite has already moved on.
+                    where: [
+                        { field: "email", value: email },
+                        { connector: "AND", field: "tokenHash", value: issuedTokenHash },
+                        { connector: "AND", field: "acceptedAt", value: issuedAcceptedAt },
+                    ],
+                });
+            });
         };
     };
 
@@ -1829,38 +1891,57 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
                 await context_.internalAdapter.updateUser(userId, { twoFactorEnabled: false });
             }),
 
-        impersonateUser: ({ userId }) =>
-            withContext(async (context_) => {
-                const user = await context_.internalAdapter.findUserById(userId);
+        impersonateUser: (() => {
+            const inflight = new Map<string, Promise<ImpersonationResult>>();
 
-                if (!user) {
-                    throw new LunoraAuthAdminError("user not found", "USER_NOT_FOUND");
+            return ({ userId }: { userId: string }): Promise<ImpersonationResult> => {
+                const running = inflight.get(userId);
+
+                if (running !== undefined) {
+                    return running;
                 }
 
-                const rawSeconds = options.impersonationSeconds;
-                let ttlSeconds = DEFAULT_IMPERSONATION_SECONDS;
+                const execution = withContext(async (context_) => {
+                    const user = await context_.internalAdapter.findUserById(userId);
 
-                if (rawSeconds !== undefined) {
-                    if (!Number.isInteger(rawSeconds) || !Number.isFinite(rawSeconds) || rawSeconds <= 0) {
-                        throw new LunoraAuthAdminError("impersonationSeconds must be a positive finite integer", "INVALID_IMPERSONATION_SECONDS");
+                    if (!user) {
+                        throw new LunoraAuthAdminError("user not found", "USER_NOT_FOUND");
                     }
 
-                    ttlSeconds = Math.min(rawSeconds, MAX_IMPERSONATION_SECONDS);
-                }
-                const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
-                const session = await context_.internalAdapter.createSession(
-                    userId,
-                    true,
-                    { expiresAt, impersonatedBy: options.impersonatedBy ?? userId },
-                    true,
-                );
+                    const rawSeconds = options.impersonationSeconds;
+                    let ttlSeconds = DEFAULT_IMPERSONATION_SECONDS;
 
-                return {
-                    expiresAt: session.expiresAt instanceof Date ? session.expiresAt.getTime() : expiresAt.getTime(),
-                    token: session.token,
-                    user: toUser(user),
-                };
-            }),
+                    if (rawSeconds !== undefined) {
+                        if (!Number.isInteger(rawSeconds) || !Number.isFinite(rawSeconds) || rawSeconds <= 0) {
+                            throw new LunoraAuthAdminError("impersonationSeconds must be a positive finite integer", "INVALID_IMPERSONATION_SECONDS");
+                        }
+
+                        ttlSeconds = Math.min(rawSeconds, MAX_IMPERSONATION_SECONDS);
+                    }
+                    const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
+                    const session = await context_.internalAdapter.createSession(
+                        userId,
+                        true,
+                        { expiresAt, impersonatedBy: options.impersonatedBy ?? userId },
+                        true,
+                    );
+
+                    return {
+                        expiresAt: session.expiresAt instanceof Date ? session.expiresAt.getTime() : expiresAt.getTime(),
+                        token: session.token,
+                        user: toUser(user),
+                    };
+                }).finally(() => {
+                    if (inflight.get(userId) === execution) {
+                        inflight.delete(userId);
+                    }
+                });
+
+                inflight.set(userId, execution);
+
+                return execution;
+            };
+        })(),
 
         listAccounts: ({ userId }) =>
             withContext(async (context_) => {
@@ -2148,6 +2229,7 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
             }),
 
         setUserPassword: ({ newPassword, userId }) =>
+            withPasswordWriteLock(userId, () =>
             withContext(async (context_) => {
                 assertPasswordLength(context_, newPassword);
 
@@ -2186,7 +2268,7 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
                         userId,
                     });
                 }
-            }),
+            })),
 
         unbanUser: ({ userId }) =>
             withContext(async (context_) => {

@@ -110,6 +110,8 @@ import { createRuntime, defineWorkflow as defineVisulimaWorkflow } from "@visuli
  */
 const TERMINATED_DEFINITION_ID = "@lunora/platform-node:terminated";
 
+const sharedCreating = new WeakMap<WorkflowStore, Map<string, Promise<WorkflowInstanceLike>>>();
+
 /** Cloudflare's per-call cap on `Workflow.deleteBatch`, enforced here so a batch that works locally does not fail on deploy. */
 const MAX_DELETE_BATCH = 100;
 
@@ -889,6 +891,14 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
                 return;
             }
 
+            // A tombstone written by another process is durable too: never let a
+            // stale activation's snapshot overwrite it.
+            const durable = await store.load(run.runId);
+
+            if (durable?.definitionId === TERMINATED_DEFINITION_ID) {
+                return;
+            }
+
             await store.save(run);
         },
     };
@@ -917,9 +927,14 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
         const reverse = await store.load(aliasOfKey(id));
 
         if (reverse !== undefined) {
-            await store.delete(reverse.snapshot as string);
+            const callerId = reverse.snapshot as string;
+
+            await store.delete(callerId);
             await store.delete(aliasOfKey(id));
+            await aliasStore.forgetAlias?.(callerId).catch(() => undefined);
         }
+
+        await aliasStore.forgetAlias?.(id).catch(() => undefined);
 
         return true;
     };
@@ -1018,6 +1033,15 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
                 // until expiry. `delete` drops both.
                 await store.delete(id);
 
+                const reverse = await store.load(aliasOfKey(id));
+                if (reverse !== undefined) {
+                    const callerId = reverse.snapshot as string;
+                    await store.delete(callerId);
+                    await store.delete(aliasOfKey(id));
+                    await aliasStore.forgetAlias?.(callerId).catch(() => undefined);
+                }
+                await aliasStore.forgetAlias?.(id).catch(() => undefined);
+
                 // Then a tombstone rather than nothing: a deleted run reads back
                 // as `unknown`, which is also what an invalid instance id returns,
                 // so the caller loses the ability to tell the two apart.
@@ -1039,13 +1063,33 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
         return row?.definitionId === ALIAS_DEFINITION_ID ? (row.snapshot as string) : instanceId;
     };
 
+    interface AliasCapableStore {
+        aliasRunId?: (aliasId: string) => Promise<string | undefined>;
+        claimAlias?: (aliasId: string, token: string, definitionId: string) => Promise<boolean>;
+        forgetAlias?: (aliasId: string) => Promise<void>;
+        releaseAlias?: (aliasId: string, token: string) => Promise<void>;
+        setAliasRun?: (aliasId: string, token: string, runId: string) => Promise<void>;
+    }
+
+    const aliasStore = store as WorkflowStore & AliasCapableStore;
+
     /** Start the run a caller-supplied id names, aliasing the id to the minted one, or find the run it already names. */
     const startNamedRun = async (definitionId: string, createOptions: { id: string; params?: unknown }): Promise<WorkflowInstanceLike> => {
         const existing = await store.load(createOptions.id);
 
         // A retried create with the same id is the same run, not a second one.
         if (existing?.definitionId === ALIAS_DEFINITION_ID) {
-            return instanceFor(existing.snapshot as string);
+            const aliasedRunId = existing.snapshot as string;
+            const aliasedRun = await store.load(aliasedRunId);
+
+            if (aliasedRun?.definitionId !== definitionId) {
+                throw new LunoraError(
+                    "BAD_REQUEST",
+                    `@lunora/platform-node: workflow create({ id: "${createOptions.id}" }) names a run of another workflow definition`,
+                );
+            }
+
+            return instanceFor(aliasedRunId);
         }
 
         // An id that already names a real run is refused rather than aliased
@@ -1060,41 +1104,89 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
             );
         }
 
-        const result = await runtime.trigger(definitionId, createOptions.params);
+        const aliasToken = crypto.randomUUID();
+        let claimedAlias = false;
+
+        if (aliasStore.claimAlias !== undefined) {
+            claimedAlias = await aliasStore.claimAlias(createOptions.id, aliasToken, definitionId);
+
+            if (!claimedAlias) {
+                const deadline = Date.now() + 5_000;
+
+                while (Date.now() < deadline) {
+                    // eslint-disable-next-line no-await-in-loop -- waiting for the winning process to publish its run id
+                    const runId = await aliasStore.aliasRunId?.(createOptions.id);
+
+                    if (runId !== undefined) {
+                        return instanceFor(runId);
+                    }
+
+                    // eslint-disable-next-line no-await-in-loop -- short bounded poll across processes
+                    await new Promise((resolve) => {
+                        setTimeout(resolve, 10);
+                    });
+                }
+
+                throw new LunoraError("CONFLICT", `@lunora/platform-node: workflow create({ id: "${createOptions.id}" }) is already being created`);
+            }
+        }
+
+        let result: Awaited<ReturnType<typeof runtime.trigger>> | undefined;
 
         try {
+            const triggered = await runtime.trigger(definitionId, createOptions.params);
+            result = triggered;
+            await aliasStore.setAliasRun?.(createOptions.id, aliasToken, triggered.runId);
             await store.save({
                 definitionId: ALIAS_DEFINITION_ID,
                 runId: createOptions.id,
-                snapshot: result.runId,
+                snapshot: triggered.runId,
                 status: "failed",
                 updatedAt: Date.now(),
             });
             // The reverse pointer, so deleting the run by either id frees the alias.
             await store.save({
                 definitionId: ALIAS_DEFINITION_ID,
-                runId: aliasOfKey(result.runId),
+                runId: aliasOfKey(triggered.runId),
                 snapshot: createOptions.id,
                 status: "failed",
                 updatedAt: Date.now(),
             });
         } catch (error) {
-            // The run exists but no alias names it, so the caller's retry with this id would start a second run.
-            // Remove the run before reporting the failure, so a failed create leaves nothing behind.
-            await deleteRun(result.runId);
+            if (claimedAlias) {
+                await aliasStore.releaseAlias?.(createOptions.id, aliasToken).catch(() => undefined);
+            }
+
+            if (result !== undefined) {
+                const forward = await store.load(createOptions.id);
+
+                if (forward?.definitionId === ALIAS_DEFINITION_ID && forward.snapshot === result.runId) {
+                    await store.delete(createOptions.id).catch(() => undefined);
+                }
+
+                // The run exists but no alias names it, so the caller's retry with this id would start a second run.
+                // Remove the run before reporting the failure, so a failed create leaves nothing behind.
+                await deleteRun(result.runId);
+            }
 
             throw error;
+        }
+
+        if (result === undefined) {
+            throw new LunoraError("INTERNAL", `@lunora/platform-node: workflow create({ id: "${createOptions.id}" }) did not start a run`);
         }
 
         return instanceFor(result.runId);
     };
 
     /**
-     * Creates still running, by workflow and caller-supplied id. The alias row is
-     * written only after the first activation, so until then the store cannot tell
-     * a second create that the id is taken. In-process only.
+     * Creates still running, shared across hosts wrapping the same store, by
+     * workflow and caller-supplied id. Persistent stores also serialize through
+     * their alias-claim row for cross-process callers.
      */
-    const creating = new Map<string, Promise<WorkflowInstanceLike>>();
+    const creating = sharedCreating.get(store) ?? new Map<string, Promise<WorkflowInstanceLike>>();
+
+    sharedCreating.set(store, creating);
 
     const creatingKey = (definitionId: string, instanceId: string): string => JSON.stringify([definitionId, instanceId]);
 

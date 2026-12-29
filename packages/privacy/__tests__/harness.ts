@@ -44,11 +44,15 @@ export const memoryRequests = (): RequestStore & { events: string[]; rows: Map<s
         },
         listForSubject: async (subjectId) => [...rows.values()].filter((row) => row.subjectId === subjectId),
         listOpen: async () => [...rows.values()].filter((row) => !isTerminal(row.status)),
-        claim: async (id, from, patch) => {
+        claim: async (id, from, patch, guard) => {
             const existing = rows.get(id);
 
             // No await between the check and the write, so two claims cannot interleave here.
             if (existing?.status !== from) {
+                return false;
+            }
+
+            if (guard !== undefined && Object.entries(guard).some(([key, expected]) => existing[key as keyof RequestRecord] !== expected)) {
                 return false;
             }
 

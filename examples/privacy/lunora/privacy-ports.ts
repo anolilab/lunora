@@ -86,11 +86,19 @@ const requestStore = (ctx: LocalContext): RequestStore => {
             return batches.flat().map((row) => fromRequestRow(row));
         },
         // One mutation is one transaction on the shard, so this read and write cannot interleave with another claim.
-        claim: async (id, from, patch) => {
+        claim: async (id, from, patch, guard) => {
             const row = await rowFor(ctx, id);
 
             if (row?.status !== from) {
                 return false;
+            }
+
+            if (guard !== undefined) {
+                const record = fromRequestRow(row);
+
+                if (Object.entries(guard).some(([key, expected]) => record[key as keyof typeof record] !== expected)) {
+                    return false;
+                }
             }
 
             await writerOf(ctx).patch("privacy_requests", row._id, toRequestPatch(patch));

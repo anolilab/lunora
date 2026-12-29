@@ -170,6 +170,8 @@ interface UploadOptions {
     contentType?: string;
     customMetadata?: Record<string, string>;
     maxSize?: number;
+    ifMatch?: string;
+    ifNoneMatch?: boolean;
     sha256?: ArrayBuffer | string;
 }
 ```

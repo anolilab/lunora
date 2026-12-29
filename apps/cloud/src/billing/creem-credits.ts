@@ -81,11 +81,38 @@ export interface CreditPurchase {
  * org's account, creating it seeded with the purchased balance on first
  * purchase. Returns the account id for the caller to persist on the org.
  */
+// One createAccount per customer inside an isolate: Creem has no idempotency
+// key on account creation, so two duplicate purchase webhooks could otherwise
+// seed two credit accounts. The per-customer promise is shared while in flight
+// and cached afterwards for callers that have not persisted the account id yet.
+const accountCreations = new Map<string, Promise<string>>();
+
+const ensureCreditAccount = async (client: CreemCreditsClientLike, purchase: CreditPurchase): Promise<string> => {
+    const existing = accountCreations.get(purchase.customerId);
+
+    if (existing !== undefined) {
+        return existing;
+    }
+
+    const creation = client.customerCredits
+        .createAccount({ customerId: purchase.customerId, initialBalance: String(purchase.credits) })
+        .then((account) => account.id)
+        .catch((error) => {
+            accountCreations.delete(purchase.customerId);
+
+            throw error;
+        });
+
+    accountCreations.set(purchase.customerId, creation);
+
+    return creation;
+};
+
 export const applyCreditPurchase = async (client: CreemCreditsClientLike, purchase: CreditPurchase): Promise<{ accountId: string }> => {
     if (!purchase.accountId) {
-        const account = await client.customerCredits.createAccount({ customerId: purchase.customerId, initialBalance: String(purchase.credits) });
+        const accountId = await ensureCreditAccount(client, purchase);
 
-        return { accountId: account.id };
+        return { accountId };
     }
 
     await client.customerCredits.creditAccount({

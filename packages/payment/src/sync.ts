@@ -167,7 +167,7 @@ const adoptOrphanSubscription = async (store: PaymentStore, action: WebhookActio
 
     const adopted: Subscription = { ...subscription, referenceId: action.referenceId, updatedAt: now };
 
-    return (await storeSubscription(store, singleSubscriptionPerReference, subscription, adopted)) !== "refused";
+    return (await storeSubscription(store, singleSubscriptionPerReference, subscription, adopted, { ifRevision: subscription.revision })) === "written";
 };
 
 /**
@@ -524,7 +524,7 @@ const createSubscription = async (
     targetState: SubscriptionState,
     singleSubscriptionPerReference: boolean,
     now: number,
-): Promise<ApplyResult> => {
+): Promise<ApplyResult | undefined> => {
     // No owner on the event: take the one the checkout's payment session recorded, if it landed first.
     const checkout = action.referenceId?.trim() ? undefined : await store.getPaymentSessionBySubscription(action.provider, subscriptionId);
     const referenceId = ownerOf(action.referenceId, checkout?.referenceId);
@@ -548,8 +548,14 @@ const createSubscription = async (
         updatedAt: now,
     };
 
-    if ((await storeSubscription(store, singleSubscriptionPerReference, undefined, created)) === "refused") {
+    const outcome = await storeSubscription(store, singleSubscriptionPerReference, undefined, created, { ifRevision: undefined });
+
+    if (outcome === "refused") {
         return { applied: false, reason: "duplicate_subscription" };
+    }
+
+    if (outcome === "rejected") {
+        return undefined;
     }
 
     return { applied: true, reason: "ok" };
@@ -563,7 +569,7 @@ const transitionSubscription = async (
     targetState: SubscriptionState,
     singleSubscriptionPerReference: boolean,
     now: number,
-): Promise<ApplyResult> => {
+): Promise<ApplyResult | undefined> => {
     const subscriptionAction = resolveSubscriptionAction(existing.state, targetState, action.type);
 
     const nextState = subscriptionAction ? nextSubscriptionState(existing.state, subscriptionAction) : undefined;
@@ -574,14 +580,24 @@ const transitionSubscription = async (
 
     const next: Subscription = { ...mergeSubscriptionEvent(existing, action, now), state: nextState };
 
-    if ((await storeSubscription(store, singleSubscriptionPerReference, existing, next)) === "refused") {
+    const outcome = await storeSubscription(store, singleSubscriptionPerReference, existing, next, { ifRevision: existing.revision });
+
+    if (outcome === "refused") {
         return { applied: false, reason: "duplicate_subscription" };
+    }
+
+    if (outcome === "rejected") {
+        return undefined;
     }
 
     return { applied: true, reason: "ok" };
 };
 
-const applySubscription = async (store: PaymentStore, action: WebhookAction, singleSubscriptionPerReference: boolean): Promise<ApplyResult> => {
+const applySubscriptionPass = async (
+    store: PaymentStore,
+    action: WebhookAction,
+    singleSubscriptionPerReference: boolean,
+): Promise<ApplyResult | undefined> => {
     if (!action.subscriptionId) {
         return { applied: false, reason: "unhandled" };
     }
@@ -589,17 +605,16 @@ const applySubscription = async (store: PaymentStore, action: WebhookAction, sin
     const existing = await store.getSubscription(action.provider, action.subscriptionId);
     const now = Date.now();
 
-    // Providers redeliver after a 5xx, so an event can land after a newer one already applied — and
-    // `past_due → active` is a legal edge, so a late `active` would re-entitle a customer whose
-    // payment has since failed. Drop anything older than the last event applied to this row.
     if (existing && isStaleSubscriptionEvent(existing, action)) {
         const filled = fillBlankSubscription(existing, action);
-        // Guarded on the revision read above: a newer event that landed since owns the state, and this whole-row write would
-        // put the old one back. A rejected fill is dropped; the next event on the row can still fill it.
         const written =
             filled === existing
-                ? undefined
+                ? "written"
                 : await storeSubscription(store, singleSubscriptionPerReference, existing, { ...filled, updatedAt: now }, { ifRevision: existing.revision });
+
+        if (written === "rejected") {
+            return undefined;
+        }
 
         if (written === "refused") {
             return { applied: false, reason: "duplicate_subscription" };
@@ -608,16 +623,20 @@ const applySubscription = async (store: PaymentStore, action: WebhookAction, sin
         return { applied: false, reason: "stale" };
     }
 
-    // A pure metadata change (price / quantity / cancel-at-period-end) with no state transition.
     if (action.type === "subscription.updated") {
-        // Out-of-order delivery: the row this event patches doesn't exist yet. Surface a distinct
-        // reason so the caller releases the event claim and the provider retries after the create
-        // event lands — dropping it as `unhandled` would burn the event id and lose the update.
         if (!existing) {
             return { applied: false, reason: "orphaned" };
         }
 
-        if ((await storeSubscription(store, singleSubscriptionPerReference, existing, mergeSubscriptionEvent(existing, action, now))) === "refused") {
+        const written = await storeSubscription(store, singleSubscriptionPerReference, existing, mergeSubscriptionEvent(existing, action, now), {
+            ifRevision: existing.revision,
+        });
+
+        if (written === "rejected") {
+            return undefined;
+        }
+
+        if (written === "refused") {
             return { applied: false, reason: "duplicate_subscription" };
         }
 
@@ -635,6 +654,22 @@ const applySubscription = async (store: PaymentStore, action: WebhookAction, sin
     }
 
     return transitionSubscription(store, action, existing, targetState, singleSubscriptionPerReference, now);
+};
+
+const applySubscription = async (store: PaymentStore, action: WebhookAction, singleSubscriptionPerReference: boolean): Promise<ApplyResult> => {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+        // eslint-disable-next-line no-await-in-loop -- each pass re-reads the row the last one lost to
+        const result = await applySubscriptionPass(store, action, singleSubscriptionPerReference);
+
+        if (result !== undefined) {
+            return result;
+        }
+    }
+
+    throw new LunoraPaymentError(
+        "INVALID_TRANSITION",
+        `subscription "${action.subscriptionId ?? ""}" kept changing while a webhook applied; the provider will redeliver it`,
+    );
 };
 
 /** Route a claimed event to the row it changes. A throw here releases the claim, so the provider retries. */
@@ -685,7 +720,27 @@ const applyWebhookAction = async (
         throw new LunoraPaymentError("WEBHOOK_EVENT_ID_MISSING", `webhook event id is missing or blank for provider "${action.provider}"`);
     }
 
-    const fresh = await store.markEventProcessed(action.provider, action.eventId, action.type);
+    let claimToken: string | undefined;
+    let fresh: boolean;
+
+    if (store.claimWebhookEvent !== undefined) {
+        const claim = await store.claimWebhookEvent(action.provider, action.eventId, action.type, Date.now());
+
+        if (claim.status === "completed") {
+            notifyObserver(observer, { eventId: action.eventId, provider: action.provider, type: "webhook.duplicate" });
+
+            return { applied: false, reason: "duplicate" };
+        }
+
+        if (claim.status === "processing") {
+            return { applied: false, reason: "processing" };
+        }
+
+        claimToken = claim.token;
+        fresh = true;
+    } else {
+        fresh = await store.markEventProcessed(action.provider, action.eventId, action.type);
+    }
 
     if (!fresh) {
         notifyObserver(observer, { eventId: action.eventId, provider: action.provider, type: "webhook.duplicate" });
@@ -701,12 +756,11 @@ const applyWebhookAction = async (
         attributed = await attributedAction(store, action, referenceSource);
         result = await applyClaimedAction(store, attributed, observer, singleSubscriptionPerReference);
     } catch (error) {
-        // The claim is taken before apply; a genuine store-write failure would otherwise leave the
-        // event marked-processed so the provider's retry dedupes to a lost effect. Release the claim
-        // so the retry re-processes, then rethrow so the caller returns non-2xx and the provider
-        // retries. The atomic insert-claim still guards concurrent duplicates: only the caller that
-        // won the claim reaches (and rolls back) this path.
-        await store.releaseEvent(action.provider, action.eventId);
+        if (claimToken !== undefined && store.releaseWebhookEvent !== undefined) {
+            await store.releaseWebhookEvent(action.provider, action.eventId, claimToken);
+        } else {
+            await store.releaseEvent(action.provider, action.eventId);
+        }
 
         throw error;
     }
@@ -726,10 +780,18 @@ const applyWebhookAction = async (
         const retryable = await store.markEventProcessed(action.provider, `${ORPHAN_RETRY_MARKER}${action.eventId}`, ORPHAN_RETRY_CLAIM_TYPE);
 
         if (retryable) {
-            await store.releaseEvent(action.provider, action.eventId);
+            if (claimToken !== undefined && store.releaseWebhookEvent !== undefined) {
+                await store.releaseWebhookEvent(action.provider, action.eventId, claimToken);
+            } else {
+                await store.releaseEvent(action.provider, action.eventId);
+            }
         } else {
             result = { applied: false, reason: "unhandled" };
         }
+    }
+
+    if (claimToken !== undefined && store.completeWebhookEvent !== undefined) {
+        await store.completeWebhookEvent(action.provider, action.eventId, claimToken);
     }
 
     notifyObserver(observer, { action: action.type, eventId: action.eventId, provider: action.provider, reason: result.reason, type: "webhook.applied" });

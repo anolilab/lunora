@@ -415,7 +415,11 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
                 if (status === "accepted") {
                     await subscriptionStore.markStatus(subscription.id, "ok");
                 } else if (status === "gone") {
-                    await subscriptionStore.delete(subscription.id);
+                    if (subscriptionStore.deleteIfUnchanged === undefined) {
+                        await subscriptionStore.delete(subscription.id);
+                    } else {
+                        await subscriptionStore.deleteIfUnchanged(subscription.id, subscription.lastSeenAt);
+                    }
                 } else {
                     await subscriptionStore.markStatus(subscription.id, "failed", error);
                 }
@@ -462,13 +466,14 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
         });
 
         // Best-effort, like the per-send write: a failing store never fails the page.
-        const outcomesToApply: SubscriptionOutcomes = { failed: [], gone: [], ok: [] };
+        const outcomesToApply: SubscriptionOutcomes = { failed: [], gone: [], ok: [], seenAt: {} };
 
         for (const { error, status, subscription } of rows) {
             if (status === "accepted") {
                 outcomesToApply.ok.push(subscription.id);
             } else if (status === "gone") {
                 outcomesToApply.gone.push(subscription.id);
+                if (outcomesToApply.seenAt !== undefined) { outcomesToApply.seenAt[subscription.id] = subscription.lastSeenAt; }
             } else {
                 outcomesToApply.failed.push({ error, id: subscription.id });
             }

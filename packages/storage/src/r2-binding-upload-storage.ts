@@ -310,7 +310,7 @@ class R2BindingUploadStorage extends AbstractBaseStorage {
             const { file, upload } = stored.state;
 
             if (file.status !== "completed") {
-                await this.acquireLease(id, stored.state, stored.etag);
+                const token = await this.acquireLease(id, stored.state, stored.etag);
 
                 if (upload.uploadId !== undefined) {
                     await this.bucket
@@ -320,6 +320,10 @@ class R2BindingUploadStorage extends AbstractBaseStorage {
                 }
 
                 await this.deleteSegments(id);
+                // Re-confirm the lease immediately before removing the state: if
+                // it expired and a new writer took over, reject rather than wipe
+                // the new writer's state.
+                await this.changeLeased(id, token, (state) => state);
             }
 
             await this.deleteMeta(id);

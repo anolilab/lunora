@@ -121,14 +121,31 @@ export const createNodeShardState = (shard: NodeShard, onBlockConcurrency?: (wor
         // this has to carry the real key rather than an opaque id.
         id: { name: shard.shardKey },
         storage: {
-            delete: (key) => shard.kv.delete(key),
+            delete: (key) => {
+                if (Array.isArray(key)) {
+                    return Promise.all(key.map((entry) => shard.kv.delete(entry))).then((results) => results.some(Boolean));
+                }
+
+                return shard.kv.delete(key);
+            },
             deleteAlarm: async () => {
                 await shard.shard.alarms.delete();
             },
             get: (key) => shard.kv.get(key),
             getAlarm: async () => shard.shard.alarms.get(),
             list: (options) => shard.kv.list(options),
-            put: (key, value) => shard.kv.put(key, value),
+            put: async (key, value) => {
+                if (typeof key === "string") {
+                    await shard.kv.put(key, value);
+
+                    return;
+                }
+
+                for (const [entryKey, entryValue] of Object.entries(key)) {
+                    // eslint-disable-next-line no-await-in-loop -- preserve entry order for multi-key puts
+                    await shard.kv.put(entryKey, entryValue);
+                }
+            },
             setAlarm: async (scheduledTime) => {
                 await shard.shard.alarms.set(scheduledTime);
             },

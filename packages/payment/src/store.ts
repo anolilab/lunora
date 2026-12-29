@@ -25,6 +25,8 @@ const applyRevisioned = <T extends { readonly revision?: number }>(rows: Map<str
     return true;
 };
 
+export type WebhookClaim = { status: "claimed"; token: string } | { status: "completed" } | { status: "processing" };
+
 export interface PaymentStore {
     /**
      * Moves `referenceId`'s counter from `ifRevision` to the next value, in one atomic step, and says whether it did.
@@ -92,6 +94,12 @@ export interface PaymentStore {
      * this table must keep a row for at least 30 days plus the longest a checkout stays open.
      */
     markEventProcessed: (provider: ProviderId, eventId: string, type: string) => Promise<boolean>;
+    /** Claim a provider webhook event for processing. Optional for backwards-compatible test doubles. */
+    claimWebhookEvent?: (provider: ProviderId, eventId: string, type: string, now: number) => Promise<WebhookClaim>;
+    /** Mark a previously claimed webhook event complete, only while the claim token still matches. */
+    completeWebhookEvent?: (provider: ProviderId, eventId: string, token: string) => Promise<void>;
+    /** Release a webhook claim after a failed apply, only while the claim token still matches. */
+    releaseWebhookEvent?: (provider: ProviderId, eventId: string, token: string) => Promise<void>;
     /** Flag a recorded usage event as forwarded to the provider's metering API. */
     markUsageReported: (provider: ProviderId, idempotencyKey: string) => Promise<void>;
 
@@ -205,6 +213,8 @@ export class MemoryPaymentStore implements PaymentStore {
 
     private readonly processedEvents = new Map<string, string>();
 
+    private readonly webhookClaims = new Map<string, { completedAt?: number; processedAt: number; token?: string; type: string }>();
+
     private readonly referenceRevisions = new Map<string, number>();
 
     private readonly sessions = new Map<string, PaymentSession>();
@@ -260,6 +270,53 @@ export class MemoryPaymentStore implements PaymentStore {
         this.referenceRevisions.set(referenceId, current + 1);
 
         return Promise.resolve(true);
+    }
+
+    public claimWebhookEvent(
+        provider: ProviderId,
+        eventId: string,
+        type: string,
+        now: number,
+        leaseMs: number = 5 * 60 * 1000,
+    ): Promise<WebhookClaim> {
+        const key = recordKey(provider, eventId);
+        const existing = this.webhookClaims.get(key);
+
+        if (existing?.completedAt !== undefined) {
+            return Promise.resolve({ status: "completed" as const });
+        }
+
+        if (existing?.token !== undefined && existing.processedAt + leaseMs > now) {
+            return Promise.resolve({ status: "processing" as const });
+        }
+
+        const token = crypto.randomUUID();
+
+        this.webhookClaims.set(key, { processedAt: now, token, type });
+
+        return Promise.resolve({ status: "claimed" as const, token });
+    }
+
+    public completeWebhookEvent(provider: ProviderId, eventId: string, token: string): Promise<void> {
+        const key = recordKey(provider, eventId);
+        const existing = this.webhookClaims.get(key);
+
+        if (existing?.token === token) {
+            existing.completedAt = Date.now();
+        }
+
+        return Promise.resolve();
+    }
+
+    public releaseWebhookEvent(provider: ProviderId, eventId: string, token: string): Promise<void> {
+        const key = recordKey(provider, eventId);
+        const existing = this.webhookClaims.get(key);
+
+        if (existing?.token === token) {
+            this.webhookClaims.delete(key);
+        }
+
+        return Promise.resolve();
     }
 
     public markEventProcessed(provider: ProviderId, eventId: string, type: string): Promise<boolean> {

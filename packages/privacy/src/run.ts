@@ -244,11 +244,17 @@ const setStatus = async (
         readonly patch?: Partial<Omit<RequestRecord, "id" | "status">>;
         readonly to: RequestStatus;
     },
-): Promise<void> => {
+): Promise<boolean> => {
     const status = transition(change.from, change.to);
+    const patched = await ports.store.claim(requestId, change.from, { ...change.patch, status });
 
-    await ports.store.update(requestId, { ...change.patch, status });
+    if (!patched) {
+        return false;
+    }
+
     await ports.store.addEvent(requestId, ports.now(), status, change.detail);
+
+    return true;
 };
 
 /**
@@ -349,9 +355,9 @@ const failStep = async (
             return status;
         }
 
-        await setStatus(scope.ports, requestId, { detail, from: status, patch: typeof patch === "function" ? patch(request) : patch, to: "failed" });
+        const failed = await setStatus(scope.ports, requestId, { detail, from: status, patch: typeof patch === "function" ? patch(request) : patch, to: "failed" });
 
-        return "failed" as const;
+        return failed ? ("failed" as const) : status;
     });
 
 /** The erasure statuses that block an export of the subject: its data may be partly gone, or the subject was erased (again, for `restored`). */

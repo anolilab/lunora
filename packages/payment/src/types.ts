@@ -592,6 +592,7 @@ export interface ApplyResult {
         | "invalid_refund_amount"
         | "ok"
         | "orphaned"
+        | "processing"
         | "stale"
         | "unhandled"
         | "unstorable";

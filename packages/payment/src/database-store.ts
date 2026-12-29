@@ -358,19 +358,6 @@ const usageEventToRow = (event: UsageEvent): Record<string, unknown> => {
 };
 
 export const createDatabasePaymentStore = (database: PaymentDatabase): PaymentStore => {
-    // Customers carry no revision: they are not reconciled against the provider, so nothing guards them.
-    const upsertPlain = async (table: string, where: Record<string, unknown>, row: Record<string, unknown>): Promise<void> => {
-        const existing = await database.findFirst(table, where);
-
-        if (existing) {
-            await database.patch(table, existing._id, row);
-
-            return;
-        }
-
-        await database.insert(table, row);
-    };
-
     // Every write bumps the row's revision. An unguarded write applies unconditionally; a guarded one
     // applies only while the stored revision still matches the guard. For an existing row that is one
     // conditional patch. For an absent row there is no conditional insert, so the unique index decides:
@@ -581,6 +568,78 @@ export const createDatabasePaymentStore = (database: PaymentDatabase): PaymentSt
             return true;
         },
 
+        claimWebhookEvent: async (provider, eventId, type, now) => {
+            const LEASE_MS = 5 * 60 * 1000;
+            const token = crypto.randomUUID();
+            let existing = await database.findFirst(PAYMENT_TABLES.events, { provider, providerEventId: eventId });
+
+            if (existing === null) {
+                try {
+                    await database.insert(PAYMENT_TABLES.events, {
+                        claimToken: token,
+                        processedAt: now,
+                        provider,
+                        providerEventId: eventId,
+                        type,
+                    });
+
+                    return { status: "claimed" as const, token };
+                } catch (error) {
+                    existing = await database.findFirst(PAYMENT_TABLES.events, { provider, providerEventId: eventId });
+
+                    if (existing === null) {
+                        throw error;
+                    }
+                }
+            }
+
+            if (existing["completedAt"] !== undefined) {
+                return { status: "completed" as const };
+            }
+
+            const processedAt = readNumber(existing, "processedAt");
+
+            if (processedAt + LEASE_MS > now) {
+                return { status: "processing" as const };
+            }
+
+            const applied = await database.patchIf(
+                PAYMENT_TABLES.events,
+                existing._id,
+                // eslint-disable-next-line unicorn/no-null -- SQL bind values match absent nullable columns
+                { claimToken: existing["claimToken"] ?? null, completedAt: null, processedAt },
+                { claimToken: token, processedAt: now },
+            );
+
+            return applied ? { status: "claimed" as const, token } : { status: "processing" as const };
+        },
+
+        completeWebhookEvent: async (provider, eventId, token) => {
+            const existing = await database.findFirst(PAYMENT_TABLES.events, { provider, providerEventId: eventId });
+
+            if (existing === null) {
+                return;
+            }
+
+            await database.patchIf(PAYMENT_TABLES.events, existing._id, { claimToken: token }, { completedAt: Date.now() });
+        },
+
+        releaseWebhookEvent: async (provider, eventId, token) => {
+            const existing = await database.findFirst(PAYMENT_TABLES.events, { provider, providerEventId: eventId });
+
+            if (existing === null) {
+                return;
+            }
+
+            await database.patchIf(
+                PAYMENT_TABLES.events,
+                existing._id,
+                { claimToken: token },
+                // eslint-disable-next-line unicorn/no-null -- clearing the nullable claim column requires NULL
+                { claimToken: null, processedAt: 0 },
+            );
+        },
+
         releaseEvent: async (provider, eventId, ifType) => {
             // Roll back a claim whose apply threw, so the provider's retry re-processes it. The
             // delete races nothing the insert-claim doesn't already serialize: only the caller that
@@ -624,7 +683,15 @@ export const createDatabasePaymentStore = (database: PaymentDatabase): PaymentSt
 
             // The unique `by_idempotency` index is the real race guard in the DO: a concurrent
             // insert of the same key fails its OCC commit, so at most one caller wins.
-            await database.insert(PAYMENT_TABLES.usageEvents, usageEventToRow({ ...event, reportRetryAt: event.reportRetryAt ?? usageFirstDueAt(event) }));
+            try {
+                await database.insert(PAYMENT_TABLES.usageEvents, usageEventToRow({ ...event, reportRetryAt: event.reportRetryAt ?? usageFirstDueAt(event) }));
+            } catch (error) {
+                if ((await database.findFirst(PAYMENT_TABLES.usageEvents, { idempotencyKey: event.idempotencyKey, provider: event.provider })) !== null) {
+                    return false;
+                }
+
+                throw error;
+            }
 
             return true;
         },
@@ -649,7 +716,28 @@ export const createDatabasePaymentStore = (database: PaymentDatabase): PaymentSt
         // memory store writes — so a re-mint (race or provider-side customer replacement) updates the
         // reference's row in place instead of forking a second row the read path can never find.
         upsertCustomer: async (customer) => {
-            await upsertPlain(PAYMENT_TABLES.customers, { provider: customer.provider, referenceId: customer.referenceId }, customerToRow(customer));
+            const row = customerToRow(customer);
+            const existing = await database.findFirst(PAYMENT_TABLES.customers, { provider: customer.provider, referenceId: customer.referenceId });
+
+            if (existing) {
+                await database.patch(PAYMENT_TABLES.customers, existing._id, row);
+
+                return;
+            }
+
+            try {
+                await database.insert(PAYMENT_TABLES.customers, row);
+            } catch (error) {
+                const raced = await database.findFirst(PAYMENT_TABLES.customers, { provider: customer.provider, referenceId: customer.referenceId });
+
+                if (raced) {
+                    await database.patch(PAYMENT_TABLES.customers, raced._id, row);
+
+                    return;
+                }
+
+                throw error;
+            }
         },
 
         upsertPaymentSession: async (session, guard) =>

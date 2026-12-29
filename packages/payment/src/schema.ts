@@ -35,13 +35,9 @@ const customers = defineTable({
     // scan this package, so the write path is declared here rather than read from the call sites.
     .externallyManaged()
     .index("by_provider_customer", ["provider", "providerCustomerId"], { unique: true })
-    // Not unique: one reference may legitimately hold a customer per provider (Stripe AND Polar).
-    // `upsertCustomer` MATCHES on `(provider, referenceId)`, so the steady state is one row per pair
-    // and a re-mint updates in place — but that is a convergence property, not an invariant: the
-    // match is a non-atomic find-then-insert, so two concurrent first-checkouts for one reference can
-    // still both insert. The reader (`getCustomerByReference`) takes the first match, and the next
-    // upsert collapses the pair back onto one row.
-    .index("by_reference", ["referenceId"]);
+    // One reference holds at most one customer per provider (Stripe and Polar each get a row).
+    // Unique makes the concurrent first-checkout insert a race the database arbitrates.
+    .index("by_reference", ["provider", "referenceId"], { unique: true });
 
 const subscriptions = defineTable({
     cancelAtPeriodEnd: v.boolean(),
@@ -137,6 +133,8 @@ const sessions = defineTable({
 
 // Append-only webhook log: inbound idempotency + audit + debugging.
 const events = defineTable({
+    claimToken: v.optional(v.string()),
+    completedAt: v.optional(v.number()),
     processedAt: v.number(),
     provider: v.string(),
     providerEventId: v.string(),

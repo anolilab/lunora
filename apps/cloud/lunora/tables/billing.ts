@@ -48,6 +48,11 @@ export const billingTables = {
         // compacts it only with its own host's rows. Absent on platform-metered rows.
         placementRef: v.optional(placementHost),
         quantity: v.number(),
+        // Deterministic deduplication key for rows with an external identity:
+        // a usage-ingest idempotency key, a readback window/resource key, or a
+        // box report key. Optional because pre-existing rows have none; SQLite
+        // allows multiple NULLs in a unique index.
+        usageKey: v.optional(v.string()),
         // A roll-up in flight on its survivor row (`usage.rollup`): the rows it
         // absorbs and the group total. Written before the first delete, so a tick
         // that stops part-way leaves what the next one needs to finish it.
@@ -68,6 +73,7 @@ export const billingTables = {
         // and one period (`usage.summary`): without it each scanned the
         // organization's whole history.
         .index("by_org_period_kind", ["organizationId", "periodStart", "kind"])
+        .index("by_usage_key", ["organizationId", "usageKey"], { unique: true })
         .index("by_placement_window", ["placementRef", "windowStart"]),
 
     // Metering readback checkpoints (§4), one per (target, scope, family): the
@@ -132,10 +138,12 @@ export const billingTables = {
         .externallyManaged()
         .global()
         .index("by_provider_customer", ["provider", "providerCustomerId"], { unique: true })
-        .index("by_reference", ["referenceId"]),
+        .index("by_reference", ["provider", "referenceId"], { unique: true }),
 
     // Append-only webhook log: inbound idempotency + audit + debugging.
     payment_events: defineTable({
+        claimToken: v.optional(v.string()),
+        completedAt: v.optional(v.number()),
         processedAt: v.number(),
         provider: v.string(),
         providerEventId: v.string(),
@@ -144,6 +152,14 @@ export const billingTables = {
         .externallyManaged()
         .global()
         .index("by_provider_event", ["provider", "providerEventId"], { unique: true }),
+
+    payment_referenceRevisions: defineTable({
+        referenceId: v.string(),
+        revision: v.number(),
+    })
+        .externallyManaged()
+        .global()
+        .index("by_reference", ["referenceId"], { unique: true }),
 
     payment_sessions: defineTable({
         // Minor units as `v.number()` where the package declares `v.bigint()`.
@@ -171,6 +187,7 @@ export const billingTables = {
         providerSessionId: v.string(),
         referenceId: v.string(),
         refundedMinor: v.number(),
+        revision: v.optional(v.number()),
         state: v.string(),
         // The provider subscription this payment started.
         subscriptionId: v.optional(v.string()),
@@ -189,6 +206,7 @@ export const billingTables = {
         currentPeriodStart: v.optional(v.number()),
         // Provider time of the newest webhook applied — an older redelivery is ignored as stale.
         lastEventAt: v.optional(v.number()),
+        priceEventAt: v.optional(v.number()),
         priceId: v.string(),
         // Every price id the subscription bills; absent reads as `[priceId]`.
         priceIds: v.optional(v.array(v.string())),
@@ -196,6 +214,7 @@ export const billingTables = {
         providerSubscriptionId: v.string(),
         quantity: v.number(),
         referenceId: v.string(),
+        revision: v.optional(v.number()),
         state: v.string(),
         updatedAt: v.number(),
     })
@@ -215,6 +234,7 @@ export const billingTables = {
         provider: v.string(),
         quantity: v.number(),
         referenceId: v.string(),
+        reportRetryAt: v.optional(v.number()),
         reportedToProvider: v.boolean(),
     })
         .externallyManaged()

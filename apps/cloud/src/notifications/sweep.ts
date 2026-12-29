@@ -25,6 +25,8 @@ export const MAX_ATTEMPTS = 5;
 /** First retry waits this long; each later one doubles, up to {@link BACKOFF_CAP_MS}. */
 const BACKOFF_BASE_MS = 30_000;
 const BACKOFF_CAP_MS = 60 * 60 * 1000;
+/** How long a sweep owns a claimed delivery before another sweep may reclaim it. */
+const CLAIM_LEASE_MS = 5 * 60 * 1000;
 
 /** Finished rows older than this are deleted. */
 export const RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
@@ -47,6 +49,8 @@ interface ChannelRow {
 interface PendingRow extends NotificationMessage {
     _id: string;
     attempts: number;
+    claimExpiresAt?: number;
+    claimToken?: string;
     channelId: string;
     kind: NotificationKind;
     nextAttemptAt: number;
@@ -117,17 +121,62 @@ const send = async (row: PendingRow, channel: ChannelRow | undefined, options: N
     }
 };
 
+/** Atomically claim one due row for this sweep, or return undefined when another sweep owns it. */
+const claimDelivery = async (database: ControlPlaneDatabase, row: PendingRow, now: number): Promise<string | undefined> => {
+    const token = crypto.randomUUID();
+
+    if (database.patchIf === undefined) {
+        await database.patch("notificationDeliveries", row._id, { claimToken: token, claimExpiresAt: now + CLAIM_LEASE_MS, updatedAt: now });
+
+        return token;
+    }
+
+    const { applied } = await database.patchIf("notificationDeliveries", row._id, {
+        patch: { claimToken: token, claimExpiresAt: now + CLAIM_LEASE_MS, updatedAt: now },
+        where: {
+            // eslint-disable-next-line unicorn/no-null -- SQL NULL is how an unclaimed row is matched
+            claimExpiresAt: row.claimExpiresAt ?? null,
+            // eslint-disable-next-line unicorn/no-null -- same for the token column
+            claimToken: row.claimToken ?? null,
+            nextAttemptAt: row.nextAttemptAt,
+            status: "pending",
+        },
+    });
+
+    return applied ? token : undefined;
+};
+
 /** Deliver one due row and stamp its outcome: delivered, rescheduled, or failed. */
 const deliverOne = async (
     database: ControlPlaneDatabase,
     row: PendingRow,
     channel: ChannelRow | undefined,
     options: NotificationSweepOptions,
+    claimToken: string,
 ): Promise<keyof Omit<NotificationSweepResult, "pruned">> => {
     const outcome = await send(row, channel, options);
+    const release = {
+        // eslint-disable-next-line unicorn/no-null -- clearing the lease writes SQL NULL through the store
+        claimExpiresAt: null,
+        // eslint-disable-next-line unicorn/no-null -- see above
+        claimToken: null,
+    };
+    const settle = async (patch: Record<string, unknown>): Promise<void> => {
+        if (database.patchIf === undefined) {
+            await database.patch("notificationDeliveries", row._id, patch);
+
+            return;
+        }
+
+        await database.patchIf("notificationDeliveries", row._id, {
+            patch,
+            where: { claimToken },
+        });
+    };
 
     if (outcome === null) {
-        await database.patch("notificationDeliveries", row._id, {
+        await settle({
+            ...release,
             attempts: row.attempts + 1,
             deliveredAt: options.now,
             status: "delivered",
@@ -140,7 +189,8 @@ const deliverOne = async (
     const attempts = row.attempts + 1;
 
     if (outcome.retryable && attempts < MAX_ATTEMPTS) {
-        await database.patch("notificationDeliveries", row._id, {
+        await settle({
+            ...release,
             attempts,
             error: outcome.error,
             nextAttemptAt: options.now + retryDelayMs(attempts),
@@ -151,7 +201,7 @@ const deliverOne = async (
         return "retrying";
     }
 
-    await database.patch("notificationDeliveries", row._id, { attempts, error: outcome.error, status: "failed", updatedAt: options.now });
+    await settle({ ...release, attempts, error: outcome.error, status: "failed", updatedAt: options.now });
 
     return "failed";
 };
@@ -189,7 +239,11 @@ export const runNotificationSweep = async (database: ControlPlaneDatabase, optio
         where: { status: "pending" },
     });
 
-    const due = (pendingPage as unknown as PendingRow[]).filter((row) => row.nextAttemptAt <= options.now);
+    const due = (pendingPage as unknown as PendingRow[]).filter(
+        (row) =>
+            row.nextAttemptAt <= options.now &&
+            (row.claimToken === undefined || row.claimExpiresAt === undefined || row.claimExpiresAt <= options.now),
+    );
     const channels = new Map<string, ChannelRow>();
 
     for (const organizationId of new Set(due.map((row) => row.organizationId))) {
@@ -201,7 +255,18 @@ export const runNotificationSweep = async (database: ControlPlaneDatabase, optio
         }
     }
 
-    const outcomes = await Promise.all(due.map((row) => deliverOne(database, row, channels.get(row.channelId), options)));
+    const claimed = await Promise.all(
+        due.map(async (row) => {
+            const token = await claimDelivery(database, row, options.now);
+
+            return token === undefined ? undefined : { row, token };
+        }),
+    );
+    const outcomes = await Promise.all(
+        claimed
+            .filter((entry): entry is { row: PendingRow; token: string } => entry !== undefined)
+            .map(({ row, token }) => deliverOne(database, row, channels.get(row.channelId), options, token)),
+    );
     // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- deliveries and the prune write through the same D1 connection; overlapping them adds contention, not parallelism
     const pruned = await pruneFinished(database, options.now);
 

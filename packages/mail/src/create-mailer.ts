@@ -1,6 +1,6 @@
 import { LunoraError } from "@lunora/errors";
 
-import { randomSessionId } from "../../../shared/random-session-id";
+import { fnv1a64Hex } from "../../../shared/fnv1a";
 import { assertHasContent, assertSafeAddresses, assertSafeHeaderValue, assertValidIdempotencyKey } from "./address";
 import { isCaptureTransport } from "./capture-transport";
 import { createCloudflareTransport } from "./cloudflare-transport";
@@ -281,11 +281,23 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
         // Mint the idempotency key HERE, at enqueue time — never inside the
         // consumer, where Cloudflare Queues' at-least-once redelivery would mint
         // a fresh key on every retry and defeat dedup entirely. A caller-supplied
-        // key wins; otherwise generate one so every queued send still carries a
-        // stable key a consumer can dedupe against. `randomSessionId` is the
-        // shared generator: `randomUUID` where available, Web Crypto bytes
-        // otherwise — a bare `crypto.randomUUID()` throws on runtimes lacking it.
-        const idempotencyKey = plain.idempotencyKey ?? randomSessionId();
+        // key wins; otherwise derive one from the rendered payload so a retried
+        // request carrying the same message gets the same key.
+        const idempotencyKey =
+            plain.idempotencyKey ??
+            `mail_${fnv1a64Hex(
+                JSON.stringify({
+                    bcc: payload.bcc,
+                    cc: payload.cc,
+                    from: payload.from,
+                    headers: payload.headers,
+                    html: payload.html,
+                    replyTo: payload.replyTo,
+                    subject: payload.subject,
+                    text: payload.text,
+                    to: payload.to,
+                }),
+            )}`;
 
         await options.queue.send(toQueuedPayload({ ...payload, idempotencyKey }));
 

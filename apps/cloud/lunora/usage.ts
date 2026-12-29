@@ -99,23 +99,69 @@ const accrueSpend = async (
     row: { kind: string; periodStart: number; quantity: number },
 ): Promise<void> => {
     const organization = (await context.db.get("organizations", organizationId)) as null | SpendAccrual;
-    const next = organization === null ? null : accruedSpend(organization, row, context.now);
 
-    if (next !== null) {
-        await context.db.patch("organizations", organizationId, next);
+    if (organization === null) {
+        return;
     }
+
+    // Express the increment as a relative patch so two writers of this org's
+    // running spend cannot overwrite each other's increment. The hourly cap
+    // sweep still recomputes the exact value from the ledger.
+    const next = accruedSpend(organization, row, context.now);
+
+    if (next === null) {
+        return;
+    }
+
+    if (organization.spendPeriod !== next.spendPeriod) {
+        // First row of a new period: reset the absolute total and period together.
+        await context.db.patch("organizations", organizationId, next);
+
+        return;
+    }
+
+    const delta = next.spendNanoCents - (organization.spendNanoCents ?? 0);
+
+    await context.db.patch("organizations", organizationId, { spendNanoCents: { increment: delta }, spendPeriod: next.spendPeriod });
 };
+
+const defaultUsageKey = (input: {
+    deploymentId?: string;
+    kind: string;
+    organizationId: string;
+    periodStart: number;
+    quantity: number;
+}): string =>
+    `ingest:${input.organizationId}:${input.deploymentId ?? ""}:${input.kind}:${String(input.periodStart)}:${String(input.quantity)}`;
 
 /** Record a metered event. SYSTEM only (internalMutation — cron/metering writer). */
 export const record = internalMutation
     .input({
         deploymentId: v.optional(v.id("deployments")),
+        idempotencyKey: v.optional(boundedString(LIMITS.id)),
         kind,
         organizationId: v.id("organizations"),
         periodStart: v.number(),
         quantity: v.number(),
     })
     .mutation(async ({ ctx: context, args: arguments_ }): Promise<Id<"platformUsage">> => {
+        const usageKey =
+            arguments_.idempotencyKey ??
+            defaultUsageKey({
+                deploymentId: arguments_.deploymentId,
+                kind: arguments_.kind,
+                organizationId: arguments_.organizationId,
+                periodStart: arguments_.periodStart,
+                quantity: arguments_.quantity,
+            });
+        const existing = await context.db.platformUsage.findMany({
+            where: { organizationId: arguments_.organizationId, usageKey },
+        });
+
+        if (existing.page.length > 0) {
+            return existing.page[0]._id;
+        }
+
         const id = await context.db.insert("platformUsage", {
             createdAt: context.now,
             deploymentId: arguments_.deploymentId,
@@ -123,6 +169,7 @@ export const record = internalMutation
             organizationId: arguments_.organizationId,
             periodStart: arguments_.periodStart,
             quantity: arguments_.quantity,
+            usageKey,
         });
 
         await accrueSpend(context, arguments_.organizationId, arguments_);
@@ -141,6 +188,7 @@ export const ingest = mutation
     .input({
         deployKey: boundedString(LIMITS.token),
         deploymentId: v.optional(v.id("deployments")),
+        idempotencyKey: v.optional(boundedString(LIMITS.id)),
         kind,
         organizationId: v.id("organizations"),
         periodStart: v.number(),
@@ -188,18 +236,48 @@ export const ingest = mutation
             }
         }
 
-        const id = await context.db.insert("platformUsage", {
-            createdAt: context.now,
-            deploymentId: arguments_.deploymentId,
-            kind: arguments_.kind,
-            organizationId: key.organizationId,
-            periodStart: arguments_.periodStart,
-            quantity: arguments_.quantity,
+        const usageKey =
+            arguments_.idempotencyKey ??
+            defaultUsageKey({
+                deploymentId: arguments_.deploymentId,
+                kind: arguments_.kind,
+                organizationId: key.organizationId,
+                periodStart: arguments_.periodStart,
+                quantity: arguments_.quantity,
+            });
+        const existing = await context.db.platformUsage.findMany({
+            where: { organizationId: key.organizationId, usageKey },
         });
 
-        await accrueSpend(context, key.organizationId, arguments_);
+        if (existing.page.length > 0) {
+            return existing.page[0]._id;
+        }
 
-        return id;
+        try {
+            const id = await context.db.insert("platformUsage", {
+                createdAt: context.now,
+                deploymentId: arguments_.deploymentId,
+                kind: arguments_.kind,
+                organizationId: key.organizationId,
+                periodStart: arguments_.periodStart,
+                quantity: arguments_.quantity,
+                usageKey,
+            });
+
+            await accrueSpend(context, key.organizationId, arguments_);
+
+            return id;
+        } catch (error) {
+            const raced = await context.db.platformUsage.findMany({
+                where: { organizationId: key.organizationId, usageKey },
+            });
+
+            if (raced.page.length > 0) {
+                return raced.page[0]._id;
+            }
+
+            throw error;
+        }
     });
 
 type PlatformUsageRow = Document_<"platformUsage">;

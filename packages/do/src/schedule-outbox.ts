@@ -1221,11 +1221,14 @@ class ScheduleOutboxRunner {
     ): Promise<void> {
         const { attempt, attempts, envelope, error, forever, id } = failed;
 
-        // A duplicate id means the scheduler already has this job — the first
-        // dispatch landed and only the bookkeeping was lost. Custody ends the
-        // same way an acceptance ends it.
+        // A duplicate id may mean this call's first dispatch landed, or that the
+        // id belongs to another job. The retry loop cannot tell them apart, so
+        // never silently forget the row: surface the refusal as a parked call for
+        // an operator instead of dropping a job the caller was promised.
         if (isLunoraError(error) && error.code === "DUPLICATE_SCHEDULE_ID") {
-            await this.settleScheduleOutboxHandOff(sql, scheduler, id, attempt, this.wasScheduleOutboxDropped(id, attempt), true, trace);
+            if (!this.wasScheduleOutboxDropped(id, attempt)) {
+                this.parkScheduleOutboxEntry(sql, id, attempts, envelope.target, "DUPLICATE_SCHEDULE_ID: the scheduler already has a job with this id", trace);
+            }
 
             return;
         }

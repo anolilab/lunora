@@ -4,6 +4,7 @@
  * column layout is written once, next to the table, instead of in every app.
  */
 import type { RequestStatus, RequestType } from "./lifecycle";
+import { isTerminal } from "./lifecycle";
 import type { RequestRecord } from "./requests";
 
 /** The columns of a `privacy_requests` row. Dates are epoch milliseconds; `requestId` is the package's id. */
@@ -13,6 +14,7 @@ interface RequestRow {
     readonly expiresAt?: number;
     readonly extendedDueAt?: number;
     readonly nothingErased?: boolean;
+    readonly openKey?: null | string;
     readonly reason?: string;
     readonly receivedAt: number;
     readonly requestId: string;
@@ -54,6 +56,7 @@ const toRequestRow = (record: RequestRecord): RequestRow =>
         expiresAt: toMillis(record.expiresAt),
         extendedDueAt: toMillis(record.extendedDueAt),
         nothingErased: record.nothingErased,
+        openKey: isTerminal(record.status) ? undefined : `${record.subjectId}:${record.type}`,
         reason: record.reason,
         receivedAt: record.receivedAt.getTime(),
         requestId: record.id,
@@ -71,6 +74,7 @@ const toRequestPatch = (patch: Partial<Omit<RequestRecord, "id">>): Partial<Omit
         expiresAt: toMillis(patch.expiresAt),
         extendedDueAt: toMillis(patch.extendedDueAt),
         nothingErased: patch.nothingErased,
+        openKey: patch.status === undefined ? undefined : isTerminal(patch.status) ? null : undefined,
         reason: patch.reason,
         receivedAt: toMillis(patch.receivedAt),
         status: patch.status,

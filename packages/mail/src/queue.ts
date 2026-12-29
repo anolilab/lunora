@@ -421,6 +421,29 @@ const markFailed = async (sent: SentMailStore, key: string, delivery: number, se
  * };
  * ```
  */
+/**
+ * Serialize concurrent consumers of one idempotency key inside this isolate. A KV
+ * get/put is not atomic, so two overlapping deliveries of the same message could
+ * otherwise both observe a miss and both send. The lock is keyed per message and
+ * released once the whole check-send-record sequence settles.
+ */
+const mailKeyLocks = new Map<string, Promise<unknown>>();
+
+const withMailKeyLock = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
+    const previous = mailKeyLocks.get(key) ?? Promise.resolve();
+    const current = previous.catch(() => undefined).then(work);
+
+    mailKeyLocks.set(key, current);
+
+    try {
+        return await current;
+    } finally {
+        if (mailKeyLocks.get(key) === current) {
+            mailKeyLocks.delete(key);
+        }
+    }
+};
+
 const consumeQueuedSend = async (
     mailer: PlainSender,
     payload: unknown,
@@ -461,50 +484,52 @@ const consumeQueuedSend = async (
         throw malformed("queue message has no `idempotencyKey` to dedupe on");
     }
 
-    let recorded: string | null | undefined;
+    return withMailKeyLock(key, async () => {
+        let recorded: string | null | undefined;
 
-    try {
-        recorded = await withinStoreDeadline(sent.get(key));
-    } catch (error) {
-        // Nothing has been sent yet, so a redelivery is safe and an ack would drop the mail. A read that never
-        // settles fails the same way, rather than holding the invocation.
-        throw new MailSendError({ cause: error, message: "@lunora/mail: could not read the sent-mail store", retryable: true });
-    }
-
-    // Only a recorded id counts as a hit: an adapter over Durable Object storage resolves `undefined`
-    // for a missing key, and treating that as sent would ack every message unsent.
-    if (typeof recorded === "string") {
-        return { deduplicated: true, id: recorded };
-    }
-
-    // Without `attempts` every delivery is the first, and only the failed-send check below guards the window.
-    const delivery = attempts ?? 1;
-
-    await refuseLateRepeat(sent, key, delivery, enqueuedAt);
-
-    // Marked before the provider is asked, so a later redelivery can tell a send that may have landed from one that
-    // never went out (a store read that failed, say). Unmarked, nothing is sent: a redelivery is safe.
-    try {
-        await withinStoreDeadline(sent.put(sendingMark(key, delivery), "sending", { expirationTtl: attemptMarkTtl(sentTtlSeconds) }));
-    } catch (error) {
-        throw new MailSendError({ cause: error, message: "@lunora/mail: could not mark the send in the sent-mail store", retryable: true });
-    }
-
-    let id: string;
-
-    try {
-        ({ id } = await sendInsideDedupeWindow(mailer, sendOptions, enqueuedAt));
-    } catch (error) {
-        if (isRetryableMailError(error) && !isOutcomeUnknownMailError(error)) {
-            await markFailed(sent, key, delivery, sentTtlSeconds);
+        try {
+            recorded = await withinStoreDeadline(sent.get(key));
+        } catch (error) {
+            // Nothing has been sent yet, so a redelivery is safe and an ack would drop the mail. A read that never
+            // settles fails the same way, rather than holding the invocation.
+            throw new MailSendError({ cause: error, message: "@lunora/mail: could not read the sent-mail store", retryable: true });
         }
 
-        throw error;
-    }
+        // Only a recorded id counts as a hit: an adapter over Durable Object storage resolves `undefined`
+        // for a missing key, and treating that as sent would ack every message unsent.
+        if (typeof recorded === "string") {
+            return { deduplicated: true, id: recorded };
+        }
 
-    await recordSent(sent, key, id, sentTtlSeconds);
+        // Without `attempts` every delivery is the first, and only the failed-send check below guards the window.
+        const delivery = attempts ?? 1;
 
-    return { deduplicated: false, id };
+        await refuseLateRepeat(sent, key, delivery, enqueuedAt);
+
+        // Marked before the provider is asked, so a later redelivery can tell a send that may have landed from one that
+        // never went out (a store read that failed, say). Unmarked, nothing is sent: a redelivery is safe.
+        try {
+            await withinStoreDeadline(sent.put(sendingMark(key, delivery), "sending", { expirationTtl: attemptMarkTtl(sentTtlSeconds) }));
+        } catch (error) {
+            throw new MailSendError({ cause: error, message: "@lunora/mail: could not mark the send in the sent-mail store", retryable: true });
+        }
+
+        let id: string;
+
+        try {
+            ({ id } = await sendInsideDedupeWindow(mailer, sendOptions, enqueuedAt));
+        } catch (error) {
+            if (isRetryableMailError(error) && !isOutcomeUnknownMailError(error)) {
+                await markFailed(sent, key, delivery, sentTtlSeconds);
+            }
+
+            throw error;
+        }
+
+        await recordSent(sent, key, id, sentTtlSeconds);
+
+        return { deduplicated: false, id };
+    });
 };
 
 export { consumeQueuedSend, toQueuedPayload };

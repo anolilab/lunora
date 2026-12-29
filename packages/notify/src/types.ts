@@ -26,6 +26,8 @@ export interface SubscriptionOutcomes {
     failed: { error?: string; id: string }[];
     gone: string[];
     ok: string[];
+    /** Last-seen stamps the page observed, so a concurrent re-registration is not pruned as gone. */
+    seenAt?: Record<string, number>;
 }
 
 /**
@@ -194,6 +196,9 @@ export interface SubscriptionStore {
     list: (filter?: SubscriptionFilter) => Promise<StoredSubscription[]>;
     /** Record the latest delivery outcome for a subscription (best-effort). */
     markStatus: (id: string, status: SubscriptionStatus, error?: string) => Promise<void>;
+
+    /** Delete only while the stored row still has `lastSeenAt`; false when a re-registration superseded it. */
+    deleteIfUnchanged?: (id: string, lastSeenAt: number) => Promise<boolean>;
 
     /**
      * Insert or update a subscription (upsert by id), refusing to move an

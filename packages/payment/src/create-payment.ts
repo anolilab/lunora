@@ -1284,6 +1284,10 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
                 return jsonResponse({ applied: result.applied, reason: result.reason }, 500);
             }
 
+            if (result.reason === "processing") {
+                return jsonResponse({ applied: false, reason: result.reason }, 503);
+            }
+
             // Every other outcome acknowledges: once verified, a no-op is still a 200 and the provider
             // stops retrying. A subscription event names the reference it concerns, so the app can
             // refresh what it derives from that reference's plan. A duplicate or stale one does

@@ -85,6 +85,15 @@ export interface UploadOptions {
     maxSize?: number;
 
     /**
+     * Optional compare-and-swap preconditions for a keyed upload. `ifNoneMatch`
+     * refuses when an object already exists (create-only); `ifMatch` requires the
+     * current ETag to match. Without either, a keyed upload is an ordinary
+     * replace, matching object-store semantics.
+     */
+    ifMatch?: string;
+    ifNoneMatch?: boolean;
+
+    /**
      * SHA-256 of the body (hex or a 32-byte buffer), recorded with the object.
      *
      * R2 only reports a checksum it was given: without this, `list()`/`head()`

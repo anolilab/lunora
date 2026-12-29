@@ -531,6 +531,7 @@ interface SubscriptionOutcomes {
     }[];
     gone: string[];
     ok: string[];
+    seenAt?: Record<string, number>;
 }
 ```
 
@@ -550,6 +551,7 @@ interface SubscriptionStore {
     get: (id: string) => Promise<StoredSubscription | undefined>;
     list: (filter?: SubscriptionFilter) => Promise<StoredSubscription[]>;
     markStatus: (id: string, status: SubscriptionStatus, error?: string) => Promise<void>;
+    deleteIfUnchanged?: (id: string, lastSeenAt: number) => Promise<boolean>;
     put: (subscription: StoredSubscription) => Promise<StoredSubscription>;
 }
 ```

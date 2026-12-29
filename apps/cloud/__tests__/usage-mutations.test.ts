@@ -543,7 +543,10 @@ describe("usage.ingest accrual (plan 365 W3)", () => {
 
         expect(ops.find((op) => op.kind === "patch")).toMatchObject({
             id: "org_1",
-            patch: { spendNanoCents: 100 + 2 * RATE_CARD.requests.nanoCentsPerUnit, spendPeriod: thisPeriod() },
+            patch: {
+                spendNanoCents: { increment: 2 * RATE_CARD.requests.nanoCentsPerUnit },
+                spendPeriod: thisPeriod(),
+            },
         });
     });
 

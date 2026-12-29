@@ -206,6 +206,10 @@ const d1SubscriptionStore = (database: D1Like, options: D1StoreOptions = {}): Su
         // and works on any D1-like binding.
         const stored = await get(subscription.id);
 
+        if (stored === undefined) {
+            throw new LunoraError("CONFLICT", `@lunora/notify: subscription "${subscription.id}" disappeared while being registered`);
+        }
+
         // A refused upsert is silent in SQL — the row is simply not updated — so the
         // read-back is also how the refusal is detected: the only way the stored owner
         // can differ from the one just written is the `DO UPDATE`'s WHERE having
@@ -338,7 +342,7 @@ const d1SubscriptionStore = (database: D1Like, options: D1StoreOptions = {}): Su
      * statement stays under D1's bound-parameter cap. Failures are grouped by
      * error text so each group is one `UPDATE … WHERE id IN (…)`.
      */
-    const applyOutcomes = async ({ failed, gone, ok }: SubscriptionOutcomes): Promise<void> => {
+    const applyOutcomes = async ({ failed, gone, ok, seenAt }: SubscriptionOutcomes): Promise<void> => {
         await ensureSchema();
 
         const now = Date.now();
@@ -374,11 +378,13 @@ const d1SubscriptionStore = (database: D1Like, options: D1StoreOptions = {}): Su
             update("failed", error, ids);
         }
 
-        for (let index = 0; index < gone.length; index += OUTCOME_CHUNK) {
-            const chunk = gone.slice(index, index + OUTCOME_CHUNK);
+        for (const id of gone) {
+            const seen = seenAt?.[id];
 
             statements.push(
-                database.prepare(`DELETE FROM ${table} WHERE id IN (${chunk.map((_, position) => `?${(position + 1).toString()}`).join(", ")})`).bind(...chunk),
+                seen === undefined
+                    ? database.prepare(`DELETE FROM ${table} WHERE id = ?1`).bind(id)
+                    : database.prepare(`DELETE FROM ${table} WHERE id = ?1 AND last_seen_at = ?2`).bind(id, seen),
             );
         }
 
@@ -387,7 +393,17 @@ const d1SubscriptionStore = (database: D1Like, options: D1StoreOptions = {}): Su
         }
     };
 
-    return { applyOutcomes, delete: remove, deleteOwned: removeOwned, get, list, markStatus, put };
+    const deleteIfUnchanged = async (id: string, lastSeenAt: number): Promise<boolean> => {
+        await ensureSchema();
+
+        const statement = database
+            .prepare(`DELETE FROM ${table} WHERE id = ?1 AND last_seen_at = ?2 RETURNING id`)
+            .bind(id, lastSeenAt);
+
+        return (await statement.first<{ id: string }>()) !== null;
+    };
+
+    return { applyOutcomes, delete: remove, deleteIfUnchanged, deleteOwned: removeOwned, get, list, markStatus, put };
 };
 
 export type { D1Like, D1PreparedLike, D1StoreOptions };

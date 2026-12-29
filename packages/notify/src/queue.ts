@@ -349,6 +349,12 @@ const jobProblem = (job: unknown): string | undefined => {
  * check matters beyond tidiness: `retryIds: {}` would otherwise broadcast to the whole audience,
  * and `retryIds: "abc"` would send to each character.
  */
+// Concurrent deliveries of the same queue page in one isolate share one execution:
+// the broadcast page has no durable per-recipient claim, so two overlapping runs
+// would send every push twice. Keyed by the push facade so test/different
+// deployments do not dedupe each other.
+const inflightBroadcasts = new WeakMap<LunoraPush, Map<string, Promise<PushBroadcastPageOutcome>>>();
+
 const runPushBroadcastPage = async (push: LunoraPush, job: PushBroadcastJob): Promise<PushBroadcastPageOutcome> => {
     // The parameter is typed, but a queue body is whatever was enqueued.
     const problem = jobProblem(job);
@@ -357,17 +363,36 @@ const runPushBroadcastPage = async (push: LunoraPush, job: PushBroadcastJob): Pr
         throw new LunoraError("VALIDATION_ERROR", `@lunora/notify: malformed push broadcast job (${problem})`);
     }
 
-    if (job.retryIds !== undefined && job.retryIds.length > 0) {
-        return runRetryIds(push, job.payload, job.retryIds);
+    const key = JSON.stringify(job);
+    const running = inflightBroadcasts.get(push) ?? new Map<string, Promise<PushBroadcastPageOutcome>>();
+    const existing = running.get(key);
+
+    if (existing !== undefined) {
+        return existing;
     }
 
-    const page = await push.broadcastPage(job.payload, job.filter);
+    inflightBroadcasts.set(push, running);
+    const execution = (async (): Promise<PushBroadcastPageOutcome> => {
+        if (job.retryIds !== undefined && job.retryIds.length > 0) {
+            return runRetryIds(push, job.payload, job.retryIds);
+        }
 
-    return {
-        failedIds: failedIdsOf(page.result.outcomes),
-        nextFilter: continuationFilter(job.filter, page.nextCursor, page.result.total),
-        result: page.result,
-    };
+        const page = await push.broadcastPage(job.payload, job.filter);
+
+        return {
+            failedIds: failedIdsOf(page.result.outcomes),
+            nextFilter: continuationFilter(job.filter, page.nextCursor, page.result.total),
+            result: page.result,
+        };
+    })().finally(() => {
+        if (running.get(key) === execution) {
+            running.delete(key);
+        }
+    });
+
+    running.set(key, execution);
+
+    return execution;
 };
 
 export { enqueuePushBroadcast, runPushBroadcastPage };

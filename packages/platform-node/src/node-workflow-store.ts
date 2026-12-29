@@ -62,6 +62,13 @@ export const createNodeWorkflowStore = (database: Database.Database): WorkflowSt
     )`);
     database.exec("CREATE INDEX IF NOT EXISTS _lunora_workflow_runs_due ON _lunora_workflow_runs (wake_at)");
     database.exec("CREATE TABLE IF NOT EXISTS _lunora_workflow_leases (run_id TEXT PRIMARY KEY, token TEXT NOT NULL, expires_at INTEGER NOT NULL)");
+    database.exec(`CREATE TABLE IF NOT EXISTS _lunora_workflow_alias_claims (
+        alias_id TEXT PRIMARY KEY,
+        token TEXT NOT NULL,
+        definition_id TEXT NOT NULL,
+        run_id TEXT,
+        created_at INTEGER NOT NULL
+    )`);
 
     const saveStatement = database.prepare<[string, string, string, string | null, number | null, number, string]>(
         `INSERT INTO _lunora_workflow_runs (run_id, definition_id, status, event_name, wake_at, updated_at, snapshot)
@@ -72,7 +79,8 @@ export const createNodeWorkflowStore = (database: Database.Database): WorkflowSt
              event_name = excluded.event_name,
              wake_at = excluded.wake_at,
              updated_at = excluded.updated_at,
-             snapshot = excluded.snapshot`,
+             snapshot = excluded.snapshot
+         WHERE _lunora_workflow_runs.definition_id <> '@lunora/platform-node:terminated'`,
     );
     const loadStatement = database.prepare<[string], RunRow>("SELECT * FROM _lunora_workflow_runs WHERE run_id = ?");
     const deleteRunStatement = database.prepare<[string]>("DELETE FROM _lunora_workflow_runs WHERE run_id = ?");
@@ -91,8 +99,32 @@ export const createNodeWorkflowStore = (database: Database.Database): WorkflowSt
          WHERE _lunora_workflow_leases.expires_at <= ? OR _lunora_workflow_leases.token = excluded.token`,
     );
     const releaseStatement = database.prepare<[string, string]>("DELETE FROM _lunora_workflow_leases WHERE run_id = ? AND token = ?");
+    const claimAliasStatement = database.prepare<[string, string, string, number]>(
+        "INSERT OR IGNORE INTO _lunora_workflow_alias_claims (alias_id, token, definition_id, created_at) VALUES (?, ?, ?, ?)",
+    );
+    const aliasRunStatement = database.prepare<[string, string, string]>("UPDATE _lunora_workflow_alias_claims SET run_id = ? WHERE alias_id = ? AND token = ?");
+    const aliasReadStatement = database.prepare<[string], { run_id: null | string; definition_id: string }>(
+        "SELECT run_id, definition_id FROM _lunora_workflow_alias_claims WHERE alias_id = ?",
+    );
+    const releaseAliasStatement = database.prepare<[string, string]>("DELETE FROM _lunora_workflow_alias_claims WHERE alias_id = ? AND token = ?");
+    const forgetAliasStatement = database.prepare<[string]>("DELETE FROM _lunora_workflow_alias_claims WHERE alias_id = ?");
 
-    return {
+    const extra = {
+        claimAlias: async (aliasId: string, token: string, definitionId: string): Promise<boolean> =>
+            claimAliasStatement.run(aliasId, token, definitionId, Date.now()).changes > 0,
+        setAliasRun: async (aliasId: string, token: string, runId: string): Promise<void> => {
+            aliasRunStatement.run(runId, aliasId, token);
+        },
+        aliasRunId: async (aliasId: string): Promise<string | undefined> => aliasReadStatement.get(aliasId)?.run_id ?? undefined,
+        forgetAlias: async (aliasId: string): Promise<void> => {
+            forgetAliasStatement.run(aliasId);
+        },
+        releaseAlias: async (aliasId: string, token: string): Promise<void> => {
+            releaseAliasStatement.run(aliasId, token);
+        },
+    };
+
+    const store: WorkflowStore & typeof extra = {
         // eslint-disable-next-line @typescript-eslint/require-await -- the contract is async so a real store can await I/O; better-sqlite3 is synchronous
         acquire: async (runId, token, ttlMs) => {
             const now = Date.now();
@@ -142,5 +174,8 @@ export const createNodeWorkflowStore = (database: Database.Database): WorkflowSt
             );
             /* eslint-enable unicorn/no-null */
         },
+        ...extra,
     };
+
+    return store;
 };
