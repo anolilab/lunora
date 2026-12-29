@@ -2355,6 +2355,9 @@ const remoteDataFreshAt = async (link: RemoteDataLink, minSeq: number | undefine
     return readiness;
 };
 
+/** The {@link ShardDO} methods an incoming request passes through, which a subclass can override. */
+const REQUEST_METHODS = ["admitInClientOrder", "dispatchFetchCloudflare", "fetch", "handleFetchCloudflare"] as const;
+
 /**
  * Base class for shard Durable Objects.
  *
@@ -4059,6 +4062,14 @@ abstract class ShardDO {
         }
 
         return this.fetchWithDeliveryAuthorization(request);
+    }
+
+    /**
+     * Whether an in-process host may hand this shard its cheap stand-in for a `Request`. Nothing here builds a new
+     * `Request` out of the one it is given; a subclass that overrides one of these methods might, so it gets a real one.
+     */
+    public get takesShardRequest(): boolean {
+        return REQUEST_METHODS.every((name) => this[name] === ShardDO.prototype[name]);
     }
 
     /**

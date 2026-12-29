@@ -1,4 +1,5 @@
 import { LunoraError } from "@lunora/errors";
+import type { ShardRequestTarget } from "@lunora/platform";
 import { LUNORA_ROLE_PREFIX } from "@lunora/platform";
 
 import { RELATION_HOP_KEY_INSTANCE } from "../../../shared/relation-hop";
@@ -10,7 +11,7 @@ const MERGED_ROLES = ["adminRevocations", "scheduler", "shardRegistry"] as const
 type MergedRole = (typeof MERGED_ROLES)[number];
 
 /** The lifecycle handlers the Workers runtime invokes on a Durable Object. */
-interface DurableObjectHandlers {
+interface DurableObjectHandlers extends ShardRequestTarget {
     alarm?: (alarmInfo?: AlarmInvocationInfo) => Promise<void> | void;
     fetch?: (request: Request) => Promise<Response> | Response;
     webSocketClose?: (ws: WebSocket, code: number, reason: string, wasClean: boolean) => Promise<void> | void;
@@ -77,6 +78,11 @@ const mergeDurableObjects = <Env = unknown>(roles: MergedRoles): MergedDurableOb
 
             // The role classes type their own slices of state and env (see `RoleClass`).
             this.#role = new Role(state as never, env as never);
+        }
+
+        /** Its own `fetch` only passes the request on, so the role decides; a subclass that overrides `fetch` gets a real `Request`. */
+        public get takesShardRequest(): boolean {
+            return this.fetch === LunoraDO.prototype.fetch && this.#role.takesShardRequest === true;
         }
 
         public async alarm(alarmInfo?: AlarmInvocationInfo): Promise<void> {

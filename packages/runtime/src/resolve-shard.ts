@@ -1,4 +1,4 @@
-import type { ShardDirectory, ShardJurisdiction } from "@lunora/platform";
+import type { ShardDirectory, ShardJurisdiction, ShardRequestInit } from "@lunora/platform";
 import { LUNORA_ROLE_PREFIX, resolveShard as resolveShardStub } from "@lunora/platform";
 
 import { pinToJurisdiction, resolveJurisdiction } from "../../../shared/jurisdiction-pin";
@@ -124,6 +124,14 @@ export interface ShardGetOptions {
  * unit-test doubles without coupling to `@cloudflare/workers-types`.
  */
 export interface ShardNamespaceLike {
+    /**
+     * Build the request for a shard in this very process, cheaper than a
+     * `Request` whose only reader is on the other side of a function call. An
+     * in-process host sets it; a real `DurableObjectNamespace` has none, and
+     * {@link shardRpcRequest} builds a `Request` there.
+     */
+    createRequest?: (url: string, init: ShardRequestInit) => Request;
+
     /** Materialize a stub from an opaque id, optionally hinting where to create it. */
     get: (id: unknown, options?: ShardGetOptions) => { fetch: (request: Request) => Promise<Response> };
 
@@ -165,6 +173,14 @@ export interface ShardNamespaceLike {
  * binding type was collateral.
  */
 export type ShardNamespaceInput = ShardDirectory | ShardNamespaceLike;
+
+/** The POST a shard's `/rpc` route expects, built the cheapest way `namespace` offers. */
+export const shardRpcRequest = (namespace: ShardNamespaceLike, headers: Record<string, string>, body: string, signal?: AbortSignal): Request => {
+    const url = "https://shard.internal/rpc";
+    const init: ShardRequestInit = { body, headers, method: "POST", ...(signal === undefined ? {} : { signal }) };
+
+    return namespace.createRequest === undefined ? new Request(url, init) : namespace.createRequest(url, init);
+};
 
 export interface ResolvedShard {
     fetch: (request: Request) => Promise<Response>;

@@ -2240,6 +2240,7 @@ type ShardNamespaceInput = ShardDirectory | ShardNamespaceLike;
 
 ```ts
 interface ShardNamespaceLike {
+    createRequest?: (url: string, init: ShardRequestInit) => Request;
     get: (id: unknown, options?: ShardGetOptions) => {
         fetch: (request: Request) => Promise<Response>;
     };

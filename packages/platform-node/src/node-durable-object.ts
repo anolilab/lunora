@@ -8,11 +8,13 @@
  * next event constructs a fresh one.
  */
 
+import type { ShardRequestTarget } from "@lunora/platform";
+
 import type { NodeShard } from "./node-shard-registry";
 import { bindShardSockets, createNodeShardState } from "./node-shard-state";
 
 /** What a Durable Object instance must answer on this host. The socket and alarm hooks are optional, as on Cloudflare. */
-interface NodeDurableObjectInstance {
+interface NodeDurableObjectInstance extends ShardRequestTarget {
     alarm?: () => Promise<void> | void;
     fetch: (request: Request) => Promise<Response> | Response;
     /** Write what the instance buffers in memory; the host calls it right before closing the shard's database. */

@@ -62,6 +62,24 @@ describe(mergeDurableObjects, () => {
 
         expect(mergeDurableObjects({ shard: recordingRole("shard"), shardRegistry: ShardRegistryDO })).toBeTypeOf("function");
     });
+
+    it("takes an in-process request exactly when the instance behind it does", () => {
+        expect.assertions(4);
+
+        const Taking = class extends recordingRole("shard") {
+            public readonly takesShardRequest = true;
+        };
+        const Merged = mergeDurableObjects({ scheduler: recordingRole("scheduler"), shard: Taking });
+        const Overriding = class extends Merged {
+            // eslint-disable-next-line class-methods-use-this -- the override under test
+            public override fetch = (request: Request): Promise<Response> => Promise.resolve(new Response(new Request(request).url));
+        };
+
+        expect(new Merged(stateNamed("user-42"), {}).takesShardRequest).toBe(true);
+        expect(new Merged(stateNamed("__lunora_do__:scheduler:default"), {}).takesShardRequest).toBe(false);
+        expect(new Overriding(stateNamed("user-42"), {}).takesShardRequest).toBe(false);
+        expect(new LunoraDO(stateNamed("user-42"), {}).takesShardRequest).toBe(false);
+    });
 });
 
 describe(roleNamespace, () => {
