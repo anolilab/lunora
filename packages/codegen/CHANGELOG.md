@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.519](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.518...@lunora/codegen@1.0.0-alpha.519) (2026-12-29)
+
+- fix(codegen): stop parallel ctx.run* calls failing as a cycle (#2359)
+
 ## @lunora/codegen [1.0.0-alpha.518](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.517...@lunora/codegen@1.0.0-alpha.518) (2026-12-26)
 
 - fix(codegen): discover registrations made through a namespace import or an inline default (#2315)
