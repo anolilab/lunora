@@ -351,8 +351,7 @@ export const ingest = mutation
             });
         const firedAlerts: Id<"alerts">[] = [];
 
-        // The typed ctx.db insert, adapted to the shared firing loop's structural
-        // row (cast is the same idiom the rulePage read above uses).
+        // The shared firing loops pass a structural row, so the typed insert is widened to it.
         const insertAlert = (row: Record<string, unknown>): Promise<Id<"alerts">> => context.db.insert("alerts", row);
 
         // Fire every enabled rule this source's count just crossed, via the shared
@@ -416,16 +415,13 @@ export const ingest = mutation
                 metricRules,
                 now,
                 METRIC_SCAN_LIMIT,
-                async ({ cursor, limit, since }) => {
-                    const result = await context.db.observations.findMany({
+                async ({ cursor, limit, since }) =>
+                    context.db.observations.findMany({
                         cursor,
                         limit,
                         orderBy: [{ startedAt: "desc" }],
                         where: { organizationId: args.organizationId, startedAt: { gt: since } },
-                    });
-
-                    return result;
-                },
+                    }),
             );
             // A rule whose windows reach past the bound is left to the periodic
             // sweep, which reports it, rather than fired or cleared on a partial count.
@@ -466,12 +462,9 @@ export const ingest = mutation
     });
 
 /**
- * Span observations older than this are pruned from D1's hot window. Set to 7
- * days (up from the original 48 h) so recent Traces browse further back without
- * a round-trip to the columnar archive. Traces older than this are served from
- * the R2/Iceberg archive via {@link traces.listArchived} / {@link traces.getArchived},
- * so history is effectively unbounded where a cell has provisioned the archive —
- * the hot window is a latency/cost tier, not the retention limit.
+ * Span observations older than this are pruned from D1's hot window (7 days).
+ * Older traces come from the R2/Iceberg archive via {@link traces.listArchived} /
+ * {@link traces.getArchived}: the window is a latency/cost tier, not the retention limit.
  */
 export const OBSERVATION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -481,11 +474,7 @@ const PRUNE_BATCH = 1000;
 /** Delete span observations past retention (Traces). SYSTEM only (cron dispatch). */
 export const pruneObservations = internalMutation.mutation(async ({ ctx: context }): Promise<{ pruned: number }> => {
     const cutoff = context.now - OBSERVATION_RETENTION_MS;
-    // Filter in the QUERY, not after it: the cutoff is a `where` predicate, so every
-    // row on the page is a row to delete and the sweep can never fill its page with
-    // rows it does not want. Oldest-first keeps a backlog draining in cutoff order,
-    // and PRUNE_BATCH bounds the work one cron tick does — a table far past retention
-    // converges over several ticks instead of timing out on one.
+    // Cutoff in the query, so the page holds only rows to delete.
     const { page: stale } = await context.db.observations.findMany({
         limit: PRUNE_BATCH,
         orderBy: [{ startedAt: "asc" }],
@@ -499,13 +488,6 @@ export const pruneObservations = internalMutation.mutation(async ({ ctx: context
 
     return { pruned: stale.length };
 });
-
-/**
- * Resolve the org that owns a deploy key, for the standard OTLP ingest endpoints
- * (`/v1/traces`, `/v1/logs`) — a stock OpenTelemetry exporter sends only an
- * `Authorization: Bearer &lt;key>` header, so the route resolves the org from the
- * key before delegating to the deploy-key-authorized ingest. SYSTEM only.
- */
 
 /**
  * The `service.name`s of an OTLP batch an ingest key may not send (SYSTEM — the
@@ -536,6 +518,10 @@ export const servicesOutsideKeyProject = internalQuery
         return { barred, projectScoped: true };
     });
 
+/**
+ * The org that owns a deploy key, for the OTLP routes (`/v1/traces`, `/v1/logs`):
+ * a stock exporter sends only the Bearer key. SYSTEM only.
+ */
 export const orgForDeployKey = internalQuery
     .input({ deployKey: boundedString(LIMITS.token) })
     .query(async ({ ctx: context, args }): Promise<{ organizationId: Id<"organizations"> } | null> => {

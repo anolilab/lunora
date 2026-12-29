@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 
 import { api } from "../../lunora/_generated/api";
 import { Field, FormError, StatusBadge } from "./section-ui";
+import { slugify } from "./slugify";
 import type { CellId, OrgId } from "./types";
 
 interface OrganizationListProps {
@@ -24,30 +25,6 @@ interface OrganizationListProps {
     /** Organizations, server-rendered by the `/` route loader. */
     preloadedOrganizations: Preloaded<ReturnOf<typeof api.organizations.list>>;
 }
-
-/** Derive a url-safe slug from a free-text organization name. */
-const slugify = (value: string): string => {
-    let out = "";
-    let lastDash = false;
-
-    for (const char of value.toLowerCase()) {
-        const ok = (char >= "a" && char <= "z") || (char >= "0" && char <= "9");
-
-        if (ok) {
-            out += char;
-            lastDash = false;
-        } else if (!lastDash && out.length > 0) {
-            out += "-";
-            lastDash = true;
-        }
-    }
-
-    while (out.endsWith("-")) {
-        out = out.slice(0, -1);
-    }
-
-    return out;
-};
 
 /**
  * Organization picker + create form. Listing organizations and the cells they

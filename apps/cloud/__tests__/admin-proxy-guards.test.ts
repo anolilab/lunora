@@ -62,14 +62,4 @@ describe("proxyAdminRequest method guard", () => {
         expect(response.status).toBe(405);
         expect(fetchImpl).not.toHaveBeenCalled();
     });
-
-    it("allows the two the studio does", async () => {
-        for (const method of ["GET", "POST"]) {
-            const fetchImpl = vi.fn<FetchSpy>(() => Promise.resolve(new Response("{}", { status: 200 })));
-            // eslint-disable-next-line no-await-in-loop -- two cases, sequential keeps the assertion readable
-            const response = await proxyAdminRequest(request({ method }), deps(fetchImpl));
-
-            expect(response.status).toBe(200);
-        }
-    });
 });

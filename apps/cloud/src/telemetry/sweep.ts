@@ -20,7 +20,7 @@
 import type { ControlPlaneDatabase } from "../store";
 import { drainTable } from "../store";
 import type { AlertChannel, AlertDelivery, MetricObservation, MetricRule, MetricTarget } from "./alerts";
-import { fireMetricRules, METRIC_TARGETS, partitionByCoverage, readMetricWindow } from "./alerts";
+import { alertRuleStateStore, fireMetricRules, METRIC_TARGETS, partitionByCoverage, readMetricWindow } from "./alerts";
 
 /** An `alertRules` row as the control-plane store returns it. */
 interface AlertRuleRow {
@@ -68,8 +68,6 @@ export interface AlertSweepOptions {
     /** Max observations read per org; a rule whose lookback reaches past them is reported incomplete. */
     scanLimit?: number;
 }
-
-/** The metric-window rule targets this sweep evaluates. */
 
 /** Twenty pages: an org busy enough to pass this inside a rule's lookback has the rule reported, not guessed. */
 const DEFAULT_SCAN_LIMIT = 20_000;
@@ -154,18 +152,7 @@ export const runAlertSweep = async (database: ControlPlaneDatabase, options: Ale
             covered,
             observations,
             organizationId,
-            {
-                insertAlert: (row) => database.insert("alerts", row) as Promise<string>,
-                wasFiring: (ruleId) => stateByRule.get(ruleId)?.firing ?? false,
-                writeState: async (ruleId, firing, value) => {
-                    const existing = stateByRule.get(ruleId);
-                    const patch = { firing, lastEvaluatedAt: options.now, lastValue: value, updatedAt: options.now };
-
-                    await (existing
-                        ? database.patch("alertRuleState", existing._id, patch)
-                        : database.insert("alertRuleState", { createdAt: options.now, organizationId, ruleId, ...patch }));
-                },
-            },
+            alertRuleStateStore(database, stateByRule, organizationId, options.now),
             options.now,
         );
 

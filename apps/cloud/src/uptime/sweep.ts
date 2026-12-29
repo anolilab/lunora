@@ -60,7 +60,6 @@ export interface UptimeSweepOptions {
     fetch: typeof globalThis.fetch;
     now: number;
     probe?: (url: string) => Promise<UptimeProbe>;
-    timeoutMs?: number;
 }
 
 /**
@@ -138,7 +137,7 @@ const advanceState = (
  * fired alerts for the edge to deliver.
  */
 export const runUptimeSweep = async (database: ControlPlaneDatabase, options: UptimeSweepOptions): Promise<UptimeSweepResult> => {
-    const probe = options.probe ?? ((url: string) => probeDeployment({ fetch: options.fetch, timeoutMs: options.timeoutMs, url }));
+    const probe = options.probe ?? ((url: string) => probeDeployment({ fetch: options.fetch, url }));
 
     // Drained: past one page the remaining live deployments were simply never
     // probed, so uptime silently reported nothing rather than reporting down.

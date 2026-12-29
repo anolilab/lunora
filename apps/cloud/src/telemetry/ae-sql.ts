@@ -73,3 +73,20 @@ export const bucketExpression = (bucketSec: number): string =>
  * text search that would otherwise have found it.
  */
 export const KEY_SEPARATOR = "\u0000";
+
+/** Coerce an AE cell (the SQL API can hand 64-bit numbers back as numeric strings) to a finite number. */
+export const asNumber = (value: unknown): number => {
+    if (typeof value === "number" && Number.isFinite(value)) {
+        return value;
+    }
+
+    if (typeof value === "string" && value.trim() !== "") {
+        const parsed = Number(value);
+
+        return Number.isFinite(parsed) ? parsed : 0;
+    }
+
+    return 0;
+};
+
+export const asString = (value: unknown): string => (typeof value === "string" ? value : "");

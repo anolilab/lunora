@@ -1,7 +1,11 @@
 import type { Subscription } from "@lunora/payment";
 import { resolveEntitlements } from "@lunora/payment";
 
+import type { toSubscription } from "../../lunora/entitlements";
 import { highestPlan, LUNORA_CLOUD_PLANS } from "./plans";
+
+/** A subscription row as `toSubscription` reads it, so every reader resolves the plan like the quota check does. */
+export type SubscriptionRow = Parameters<typeof toSubscription>[0];
 
 /**
  * The plan an organization is on, from its synced subscriptions: the highest
@@ -21,14 +25,7 @@ export const planFromSubscriptions = (subscriptions: ReadonlyArray<Subscription>
  * back to `free`.
  */
 export const plansByReference = (subscriptions: ReadonlyArray<Subscription & { referenceId: string }>): Map<string, string> => {
-    const byReference = new Map<string, Subscription[]>();
-
-    for (const subscription of subscriptions) {
-        const group = byReference.get(subscription.referenceId) ?? [];
-
-        group.push(subscription);
-        byReference.set(subscription.referenceId, group);
-    }
+    const byReference = Map.groupBy(subscriptions, (subscription) => subscription.referenceId);
 
     return new Map([...byReference].map(([reference, group]) => [reference, planFromSubscriptions(group)]));
 };

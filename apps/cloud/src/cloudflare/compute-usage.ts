@@ -1,5 +1,3 @@
-/* eslint-disable no-secrets/no-secrets -- GraphQL dataset, field and operation names read as entropy; none is a credential */
-
 /**
  * Compute read back from a Cloudflare account: Workers CPU time, and Durable
  * Object requests and duration, per tenant. These are the meters the rate card
@@ -45,10 +43,7 @@ import { UsageUnavailableError } from "../metering/unavailable";
 import type { UsageWindow } from "../targets/driver";
 import type { CloudflareAccountAccess } from "./fetch";
 import type { DatasetSpec, ProbedDataset, ProbedGroup } from "./storage-usage";
-import { listAll, PROBE_TTL_MS, probeDataset, readDurableObjectsByScript, readProbedGroups } from "./storage-usage";
-
-/** A positive, finite number; anything else is nothing. */
-const positive = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
+import { count, listAll, PROBE_TTL_MS, probeDataset, readDurableObjectsByScript, readProbedGroups } from "./storage-usage";
 
 /** The CPU-time dataset: `cpuTimeUs` (µs by name), else a `cpuTime` the schema says is in µs. */
 export const WORKERS_CPU: DatasetSpec<"cpuTime" | "cpuTimeUs", "scriptName"> = {
@@ -182,7 +177,7 @@ const placeCpuRows = (
         matched += 1;
 
         const script = group.dimensions?.[dataset.by];
-        const cpuMs = positive(group.sum?.[field]) / 1000;
+        const cpuMs = count(group.sum?.[field]) / 1000;
 
         if (script && cpuMs > 0) {
             byScript.set(script, { cpuMs: (byScript.get(script)?.cpuMs ?? 0) + cpuMs });
@@ -258,7 +253,7 @@ export const readDurableObjectRequestsByScript = async (
             dataset: await probeDataset(access, DURABLE_OBJECTS_REQUESTS),
             operation: "LunoraDurableObjectRequests",
             toUsage: (sum) => {
-                return { doRequests: positive(sum.requests) };
+                return { doRequests: count(sum.requests) };
             },
         },
         options,
@@ -282,7 +277,7 @@ export const readDurableObjectDurationByScript = async (
             dataset: await probeDataset(access, DURABLE_OBJECTS_DURATION),
             operation: "LunoraDurableObjectDuration",
             toUsage: (sum) => {
-                return { doDurationGbS: positive(sum.duration) };
+                return { doDurationGbS: count(sum.duration) };
             },
         },
         options,

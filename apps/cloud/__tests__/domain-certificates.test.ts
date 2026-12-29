@@ -3,11 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api as publicApi } from "../lunora/_generated/api";
 import { internal } from "../lunora/_generated/internal";
-import { add, recordCertificate, removalTarget, remove, routeForHostname, verifyTarget } from "../lunora/domains";
+import { add, markVerified, recordCertificate, removalTarget, remove, routeForHostname, verifyTarget } from "../lunora/domains";
 import { purgeDeleted } from "../lunora/organizations";
 import { remove as removeProject } from "../lunora/projects";
 import { certificateBadge } from "../src/client/domains";
-import type { CloudflareApi, CustomHostname } from "../src/cloudflare/api";
+import type { CustomHostname } from "../src/cloudflare/api";
 import { createHttpCloudflareApi } from "../src/cloudflare/api";
 import { handleDomainAddRoute, handleDomainRemoveRoute, handleDomainVerifyRoute } from "../src/deploy/routes/domains";
 import type { RouterEnv } from "../src/deploy/routes/shared";
@@ -21,6 +21,7 @@ import type { CertificateIssuer } from "../src/targets/driver";
 import { FAKE_PAGE_SIZE, fakeControlPlaneDb } from "./_helpers/fake-control-plane-db";
 import { makeCtx, owner } from "./_helpers/fake-ctx";
 import readJson from "./_helpers/read-json";
+import memoryHostnameZone from "./support/memory-hostname-zone";
 import { memoryStore } from "./support/memory-store";
 
 /**
@@ -79,33 +80,7 @@ const PURGED_TABLES = [
 /** What a stubbed `fetch` is called with. */
 type FetchInput = Request | string | URL;
 
-/** A SaaS zone in memory, behind the REST port's custom-hostname methods. */
-const memoryZone = (seed: CustomHostname[] = []) => {
-    const hostnames = new Map(seed.map((hostname) => [hostname.id, hostname]));
-    let next = 0;
-    const unused = (): Promise<never> => Promise.reject(new Error("not used by this test"));
-    const api: CloudflareApi = {
-        createCustomHostname: ({ hostname }) => {
-            next += 1;
-
-            const created: CustomHostname = { errors: [], hostname, id: `ch_${String(next)}`, sslStatus: "initializing", status: "pending" };
-
-            hostnames.set(created.id, created);
-
-            return Promise.resolve(created);
-        },
-        createDnsRecord: unused,
-        deleteCustomHostname: ({ id }) => Promise.resolve(hostnames.delete(id)),
-        deleteDnsRecord: unused,
-        exportD1Database: unused,
-        findCustomHostname: ({ hostname }) => Promise.resolve([...hostnames.values()].find((candidate) => candidate.hostname === hostname) ?? null),
-        getCustomHostname: ({ id }) => Promise.resolve(hostnames.get(id) ?? null),
-        listDnsRecords: unused,
-        listDnsRecordsUnder: unused,
-    };
-
-    return { api, hostnames, zone: { api, zoneId: ZONE } };
-};
+const memoryZone = (seed?: CustomHostname[]) => memoryHostnameZone(ZONE, seed);
 
 const hostnameRow = (overrides: Partial<CustomHostname> = {}): CustomHostname => {
     return { errors: [], hostname: "app.example.com", id: "ch_old", sslStatus: "pending_validation", status: "pending", ...overrides };
@@ -116,7 +91,7 @@ describe("issuing a certificate", () => {
         const { hostnames, zone } = memoryZone();
 
         await expect(issueCertificate(zone, { hostname: "app.example.com" })).resolves.toStrictEqual({
-            customHostnameId: "ch_1",
+            customHostnameId: "ch_new_1",
             scope: ZONE,
             sslStatus: "initializing",
         });
@@ -144,15 +119,17 @@ describe("issuing a certificate", () => {
         });
         // A row naming an id the zone holds for ANOTHER hostname is not handed that one either.
         await expect(issueCertificate(zone, { customHostnameId: "ch_other", hostname: "www.example.com" })).resolves.toMatchObject({
-            customHostnameId: "ch_1",
+            customHostnameId: "ch_new_1",
         });
-        expect([...hostnames.keys()]).toStrictEqual(["ch_other", "ch_1"]);
+        expect([...hostnames.keys()]).toStrictEqual(["ch_other", "ch_new_1"]);
     });
 
     it("requests a new one when the hostname the row names was deleted", async () => {
         const { zone } = memoryZone();
 
-        await expect(issueCertificate(zone, { customHostnameId: "ch_gone", hostname: "app.example.com" })).resolves.toMatchObject({ customHostnameId: "ch_1" });
+        await expect(issueCertificate(zone, { customHostnameId: "ch_gone", hostname: "app.example.com" })).resolves.toMatchObject({
+            customHostnameId: "ch_new_1",
+        });
     });
 
     it("carries the issuer's validation errors, capped", async () => {
@@ -191,12 +168,12 @@ describe("the cloudflare-wfp driver's domain hooks", () => {
         const { hostnames, zone } = memoryZone();
 
         await expect(driverWith(zone).domains.issue({ hostname: "app.example.com" })).resolves.toStrictEqual({
-            customHostnameId: "ch_1",
+            customHostnameId: "ch_new_1",
             scope: ZONE,
             sslStatus: "initializing",
         });
 
-        await createCloudflareWfpFleet({ cell: "default", saasZone: zone }).certificates?.release("ch_1");
+        await createCloudflareWfpFleet({ cell: "default", saasZone: zone }).certificates?.release("ch_new_1");
 
         expect(hostnames.size).toBe(0);
     });
@@ -459,6 +436,8 @@ describe("domains.recordCertificate / removalTarget / remove", () => {
         expect(remove.visibility).toBe("internal");
         expect(removalTarget.visibility).toBe("internal");
         expect(recordCertificate.visibility).toBe("internal");
+        // A public one would let a caller assert its own verification without the DNS proof.
+        expect(markVerified.visibility).toBe("internal");
     });
 });
 

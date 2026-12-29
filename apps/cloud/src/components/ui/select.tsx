@@ -82,10 +82,6 @@ function SelectContent({
     );
 }
 
-function SelectLabel({ className, ...props }: SelectPrimitive.GroupLabel.Props): React.ReactElement {
-    return <SelectPrimitive.GroupLabel data-slot="select-label" className={cn("px-2 py-2 text-xs text-muted-foreground", className)} {...props} />;
-}
-
 function SelectItem({ className, children, ...props }: SelectPrimitive.Item.Props): React.ReactElement {
     return (
         <SelectPrimitive.Item
@@ -102,10 +98,6 @@ function SelectItem({ className, children, ...props }: SelectPrimitive.Item.Prop
             </SelectPrimitive.ItemIndicator>
         </SelectPrimitive.Item>
     );
-}
-
-function SelectSeparator({ className, ...props }: SelectPrimitive.Separator.Props): React.ReactElement {
-    return <SelectPrimitive.Separator data-slot="select-separator" className={cn("pointer-events-none -mx-1 h-px bg-border", className)} {...props} />;
 }
 
 function SelectScrollUpButton({ className, ...props }: React.ComponentProps<typeof SelectPrimitive.ScrollUpArrow>): React.ReactElement {
@@ -135,15 +127,4 @@ function SelectScrollDownButton({ className, ...props }: React.ComponentProps<ty
     );
 }
 
-export {
-    Select,
-    SelectContent,
-    SelectGroup,
-    SelectItem,
-    SelectLabel,
-    SelectScrollDownButton,
-    SelectScrollUpButton,
-    SelectSeparator,
-    SelectTrigger,
-    SelectValue,
-};
+export { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue };

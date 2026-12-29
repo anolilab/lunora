@@ -8,6 +8,8 @@
  * single-key form, with the same at-rest property and a clear upgrade seam.)
  */
 
+import { fromBase64, toBase64 } from "../../../../shared/base64";
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -28,18 +30,6 @@ const hexToBytes = (hex: string): Uint8Array => {
 
     return bytes;
 };
-
-const bytesToBase64 = (bytes: Uint8Array): string => {
-    let binary = "";
-
-    for (const byte of bytes) {
-        binary += String.fromCodePoint(byte);
-    }
-
-    return btoa(binary);
-};
-
-const base64ToBytes = (value: string): Uint8Array => Uint8Array.from(atob(value), (character) => character.codePointAt(0) ?? 0);
 
 const importKey = async (keyHex: string): Promise<CryptoKey> => {
     if (keyHex.length !== 64) {
@@ -73,7 +63,7 @@ export const encryptSecret = async (keyHex: string, plaintext: string, additiona
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const ciphertext = await crypto.subtle.encrypt(gcmParameters(iv, additionalData), key, encoder.encode(plaintext));
 
-    return { ciphertext: bytesToBase64(new Uint8Array(ciphertext)), iv: bytesToBase64(iv) };
+    return { ciphertext: toBase64(new Uint8Array(ciphertext)), iv: toBase64(iv) };
 };
 
 /** WebCrypto's error for a ciphertext that does not authenticate: wrong key, wrong additional data, or tampered. */
@@ -82,11 +72,7 @@ export const isAuthenticationFailure = (error: unknown): boolean => error instan
 /** AES-256-GCM decrypt a stored secret back to plaintext; `additionalData` must be what it was encrypted with. */
 export const decryptSecret = async (keyHex: string, secret: EncryptedSecret, additionalData?: string): Promise<string> => {
     const key = await importKey(keyHex);
-    const plaintext = await crypto.subtle.decrypt(
-        gcmParameters(base64ToBytes(secret.iv), additionalData),
-        key,
-        base64ToBytes(secret.ciphertext) as BufferSource,
-    );
+    const plaintext = await crypto.subtle.decrypt(gcmParameters(fromBase64(secret.iv), additionalData), key, fromBase64(secret.ciphertext));
 
     return decoder.decode(plaintext);
 };

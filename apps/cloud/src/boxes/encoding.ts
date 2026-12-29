@@ -3,6 +3,7 @@
  * and every signature travel as base64url without padding, the form
  * the hostd protocol (`src/hostd/protocol.ts`) specifies (`protocol/hostd/README.md` §4.1, §6).
  */
+import { toBase64Url } from "../../../../shared/base64";
 import { isSignature } from "../hostd/protocol";
 
 const BASE64URL_PATTERN = /^[\w-]*$/u;
@@ -10,16 +11,7 @@ const BASE64URL_PATTERN = /^[\w-]*$/u;
 /** A raw Ed25519 public key is 32 bytes: 43 base64url characters without padding. */
 const RAW_PUBLIC_KEY_PATTERN = /^[\w-]{43}$/u;
 
-/** Encode bytes as base64url without padding. */
-export const toBase64Url = (bytes: Uint8Array): string => {
-    let binary = "";
-
-    for (const byte of bytes) {
-        binary += String.fromCodePoint(byte);
-    }
-
-    return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-};
+export { toBase64Url } from "../../../../shared/base64";
 
 /** Decode base64url (padding optional), or `null` when it is not base64url. */
 export const fromBase64Url = (text: string): null | Uint8Array<ArrayBuffer> => {

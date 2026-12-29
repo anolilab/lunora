@@ -17,6 +17,7 @@ import { tenantResourceName } from "../src/provision-contract";
 import { decryptSecret } from "../src/secrets/crypto";
 import type { DispatchNamespaceLike } from "../src/targets/cloudflare-wfp/dispatch";
 import { registeredFleets } from "../src/targets/registry";
+import { bridgeFor, referenceOf } from "./_helpers/bridge";
 import type { Row } from "./_helpers/fake-ctx";
 import { makeCtx } from "./_helpers/fake-ctx";
 import type { StoredObject } from "./_helpers/fake-object-store";
@@ -50,23 +51,6 @@ const HANDLERS: Record<string, unknown> = {
     "tenant_backups:beginBackup": beginBackup,
     "tenant_backups:finish": finish,
     "tenant_backups:heartbeat": heartbeat,
-};
-
-const referenceOf = (reference: unknown): string => (reference as { __lunoraRef: string }).__lunoraRef;
-
-/** The action context the edge runs with: each reference runs its real handler on the fake store. */
-const bridge = (ctx: unknown) => {
-    const run = async (reference: unknown, args: Record<string, unknown> = {}): Promise<unknown> => {
-        const fn = HANDLERS[referenceOf(reference)] as Fn | undefined;
-
-        if (!fn) {
-            throw new Error(`bridge: no handler for ${referenceOf(reference)}`);
-        }
-
-        return fn.handler(ctx, args);
-    };
-
-    return { runAction: run, runMutation: run, runQuery: run };
 };
 
 const own = (): Promise<StoredAdminToken> => sealAdminToken(OWN_TOKEN, OWN, KEY);
@@ -180,7 +164,7 @@ const eject = async (token: StoredAdminToken): Promise<string[]> => {
                 headers: { authorization: `Bearer ${DEPLOY_KEY}`, "cf-connecting-ip": "203.0.113.9", "content-type": "application/json" },
                 method: "POST",
             }),
-            { __lunoraCtx: bridge(ctx), SECRET_ENCRYPTION_KEY: KEY },
+            { __lunoraCtx: bridgeFor(HANDLERS, ctx), SECRET_ENCRYPTION_KEY: KEY },
         )
         .catch(() => undefined);
 
@@ -197,7 +181,7 @@ const adminRead = async (token: StoredAdminToken): Promise<string[]> => {
             headers: { "cf-connecting-ip": "198.51.100.8", "content-type": "application/json" },
             method: "POST",
         }),
-        { __lunoraCtx: bridge(ctx), SECRET_ENCRYPTION_KEY: KEY },
+        { __lunoraCtx: bridgeFor(HANDLERS, ctx), SECRET_ENCRYPTION_KEY: KEY },
     );
 
     return sent;
@@ -213,7 +197,7 @@ const backupNow = async (token: StoredAdminToken): Promise<string[]> => {
             headers: { "cf-connecting-ip": "198.51.100.21", "content-type": "application/json" },
             method: "POST",
         }),
-        { __lunoraCtx: bridge(ctx), DISPATCHER: dispatcher, SECRET_ENCRYPTION_KEY: KEY, TENANT_BACKUPS: memoryBucket() },
+        { __lunoraCtx: bridgeFor(HANDLERS, ctx), DISPATCHER: dispatcher, SECRET_ENCRYPTION_KEY: KEY, TENANT_BACKUPS: memoryBucket() },
     );
 
     return seen;
@@ -256,7 +240,7 @@ const queueBatch = async (token: StoredAdminToken): Promise<string[]> => {
 /** The rollback path's unseal: the admin token a re-provision of `dep_b` would set on the Worker. */
 const rollbackToken = async (token: StoredAdminToken): Promise<string> => {
     const { ctx } = makeCtx({ ...(await world(token)), deployments: [{ ...liveRow(token), status: "superseded" }] }, { now: NOW, userId: null });
-    const deps = deployDeps(bridge(ctx) as never, { RELEASES: {} as never, SECRET_ENCRYPTION_KEY: KEY }, createDeployPacer());
+    const deps = deployDeps(bridgeFor(HANDLERS, ctx) as never, { RELEASES: {} as never, SECRET_ENCRYPTION_KEY: KEY }, createDeployPacer());
 
     if (!deps) {
         throw new Error("deployDeps answered nothing with a RELEASES bucket");
@@ -414,6 +398,19 @@ describe("deployments.attachAdminToken", () => {
     });
 });
 
+/** What the deploy edge passes to create the row whose token these cases check. */
+const NEW_DEPLOYMENT = {
+    adminToken: "minted",
+    expectedPlacement: { target: "cloudflare-wfp" },
+    key: DEPLOY_KEY,
+    kind: "production" as const,
+    organizationId: "org_b",
+    projectId: "proj_b",
+    runtime: "lunora" as const,
+    scriptName: "shop",
+    statefulClasses: [] as string[],
+};
+
 describe("the deploy edge's createDeployment", () => {
     it("stores the minted token through the real create and attach, over the deploy key, sealed for the new row", async () => {
         const tables = { ...(await world({})), deployments: [] as Row[] };
@@ -442,17 +439,7 @@ describe("the deploy edge's createDeployment", () => {
             createDeployPacer(),
         );
 
-        const created = await deps?.backend.createDeployment({
-            adminToken: "minted",
-            expectedPlacement: { target: "cloudflare-wfp" },
-            key: DEPLOY_KEY,
-            kind: "production",
-            organizationId: "org_b",
-            projectId: "proj_b",
-            runtime: "lunora",
-            scriptName: "shop",
-            statefulClasses: [],
-        });
+        const created = await deps?.backend.createDeployment(NEW_DEPLOYMENT);
         const attached = ops.find((op) => op.kind === "patch" && op.id === created?.deploymentId);
         const stored = { _id: created?.deploymentId ?? "", organizationId: "org_b", ...(attached?.kind === "patch" ? attached.patch : {}) };
 
@@ -482,19 +469,7 @@ describe("the deploy edge's createDeployment", () => {
             createDeployPacer(),
         );
 
-        await expect(
-            deps?.backend.createDeployment({
-                adminToken: "minted",
-                expectedPlacement: { target: "cloudflare-wfp" },
-                key: DEPLOY_KEY,
-                kind: "production",
-                organizationId: "org_b",
-                projectId: "proj_b",
-                runtime: "lunora",
-                scriptName: "shop",
-                statefulClasses: [],
-            }),
-        ).rejects.toThrow(message);
+        await expect(deps?.backend.createDeployment(NEW_DEPLOYMENT)).rejects.toThrow(message);
         expect(calls.at(-1)).toStrictEqual({ args: { deployKey: DEPLOY_KEY, id: "dep_new", status: "failed" }, ref: "deployments:updateStatus" });
     });
 
@@ -511,17 +486,7 @@ describe("the deploy edge's createDeployment", () => {
             createDeployPacer(),
         );
 
-        await deps?.backend.createDeployment({
-            adminToken: "minted",
-            expectedPlacement: { target: "cloudflare-wfp" },
-            key: DEPLOY_KEY,
-            kind: "production",
-            organizationId: "org_b",
-            projectId: "proj_b",
-            runtime: "lunora",
-            scriptName: "shop",
-            statefulClasses: [],
-        });
+        await deps?.backend.createDeployment(NEW_DEPLOYMENT);
 
         expect(calls.map((call) => call.ref)).toStrictEqual(["deployments:create", "deployments:attachAdminToken"]);
         expect(Object.keys(calls[0]?.args ?? {}).filter((field) => field.startsWith("adminToken"))).toStrictEqual([]);

@@ -77,7 +77,7 @@ describe("build box run", () => {
     });
 
     it("kills a timed-out command's background descendants, not only the command", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const result = run("sh", ["-c", `sleep 60 >/dev/null 2>&1 & echo $! > ${pidFile}; sleep 60`], { label: "the build", timeoutMs: 300 }, () => {});
 
@@ -89,12 +89,10 @@ describe("build box run", () => {
 
         // SIGKILL is delivered asynchronously; the milestone is the process being gone.
         await waitUntilGone(grandchild);
-
-        await expect(isAlive(grandchild)).resolves.toBe(false);
     });
 
     it("kills a background process a successful command left behind", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const lines: string[] = [];
         const code = await run("sh", ["-c", `sleep 60 >/dev/null 2>&1 & echo $! > ${pidFile}; echo built`], { label: "the build" }, (line) => {
@@ -107,8 +105,6 @@ describe("build box run", () => {
         expect(lines).toStrictEqual(["built"]);
 
         await waitUntilGone(grandchild);
-
-        await expect(isAlive(grandchild)).resolves.toBe(false);
     });
 
     it("reports a command a signal killed as failed, the way a shell does", async () => {

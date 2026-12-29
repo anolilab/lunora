@@ -3,7 +3,7 @@ import { isNotificationEvent, isNotificationKind } from "../../notifications/eve
 import { encryptSecret } from "../../secrets/crypto";
 import { randomSecret } from "../keys";
 import type { RouterEnv } from "./shared";
-import { isOptionalString, jsonError, nonEmptyString, readJsonObject, rejected } from "./shared";
+import { isOptionalString, jsonError, nonEmptyString, readJsonObject, rejected, requireContext } from "./shared";
 
 /** Seal a channel's secret at the edge. A response to return instead when the key is missing or sealing fails. */
 const sealChannelSecret = async (
@@ -33,12 +33,7 @@ const sealChannelSecret = async (
  * ciphertext. Owner/admin gating happens in `notifications.createChannel`.
  */
 export const handleNotificationChannelRoute = async (request: Request, environment: RouterEnv): Promise<Response> => {
-    const context = environment.__lunoraCtx;
-
-    if (!context) {
-        return jsonError(500, "lunora context unavailable");
-    }
-
+    const context = requireContext(environment);
     const body = await readJsonObject(request);
     const organizationId = nonEmptyString(body?.["organizationId"]);
     const name = nonEmptyString(body?.["name"]);

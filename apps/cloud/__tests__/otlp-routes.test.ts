@@ -21,11 +21,11 @@ const context = {
 
 const environment = { __lunoraCtx: context } as unknown;
 
-const post = (path: string, body: BodyInit, headers: Record<string, string> = {}): Promise<Response> =>
-    createDeployRouter().fetch(new Request(`https://cloud.test${path}`, { body, headers, method: "POST" }), environment);
+const post = (path: string, body: BodyInit, headers: Record<string, string> = {}, env: unknown = environment): Promise<Response> =>
+    createDeployRouter().fetch(new Request(`https://cloud.test${path}`, { body, headers, method: "POST" }), env);
 
-const jsonPost = (path: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> =>
-    post(path, JSON.stringify(body), { "content-type": "application/json", ...headers });
+const jsonPost = (path: string, body: unknown, headers: Record<string, string> = {}, env?: unknown): Promise<Response> =>
+    post(path, JSON.stringify(body), { "content-type": "application/json", ...headers }, env);
 
 /** One OK worker span with valid ids + timing. */
 const okSpan = (index: number): Record<string, unknown> => {
@@ -91,12 +91,10 @@ describe("oTLP ingest routes", () => {
         const spans = Array.from({ length: 501 }, (_unused, index) => {
             return { ...okSpan(index), status: { code: 2, message: "boom" } };
         });
-        const response = await createDeployRouter().fetch(
-            new Request("https://cloud.test/v1/traces", {
-                body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ scope: { name: "@lunora/runtime" }, spans }] }] }),
-                headers: { authorization: "Bearer valid", "content-type": "application/json" },
-                method: "POST",
-            }),
+        const response = await jsonPost(
+            "/v1/traces",
+            { resourceSpans: [{ scopeSpans: [{ scope: { name: "@lunora/runtime" }, spans }] }] },
+            { authorization: "Bearer valid" },
             { __lunoraCtx: capped },
         );
 
@@ -118,12 +116,10 @@ describe("oTLP ingest routes", () => {
         };
         const spans = [{ ...okSpan(1), status: { code: 2, message: "boom" } }];
 
-        await createDeployRouter().fetch(
-            new Request("https://cloud.test/v1/traces", {
-                body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ scope: { name: "@lunora/runtime" }, spans }] }] }),
-                headers: { authorization: "Bearer valid", "content-type": "application/json" },
-                method: "POST",
-            }),
+        await jsonPost(
+            "/v1/traces",
+            { resourceSpans: [{ scopeSpans: [{ scope: { name: "@lunora/runtime" }, spans }] }] },
+            { authorization: "Bearer valid" },
             { __lunoraCtx: context, TELEMETRY_PIPELINE },
         );
 
@@ -152,14 +148,7 @@ describe("oTLP ingest routes", () => {
                 scopeLogs: [{ logRecords: [{ body: { stringValue: "hello" }, severityNumber: 9, timeUnixNano: "1700000000000000000" }] }],
             };
         });
-        const response = await createDeployRouter().fetch(
-            new Request("https://cloud.test/v1/logs", {
-                body: JSON.stringify({ resourceLogs }),
-                headers: { authorization: "Bearer valid", "content-type": "application/json" },
-                method: "POST",
-            }),
-            { __lunoraCtx: recording },
-        );
+        const response = await jsonPost("/v1/logs", { resourceLogs }, { authorization: "Bearer valid" }, { __lunoraCtx: recording });
 
         expect(response.status).toBe(200);
         expect(calls.map((call) => call.groups.map((group) => group.scriptName))).toStrictEqual([["web-a", "web-b"]]);
@@ -182,14 +171,7 @@ describe("oTLP ingest routes", () => {
                 scopeLogs: [{ logRecords: [record, record] }],
             };
         });
-        const response = await createDeployRouter().fetch(
-            new Request("https://cloud.test/v1/logs", {
-                body: JSON.stringify({ resourceLogs }),
-                headers: { authorization: "Bearer valid", "content-type": "application/json" },
-                method: "POST",
-            }),
-            { __lunoraCtx: recording },
-        );
+        const response = await jsonPost("/v1/logs", { resourceLogs }, { authorization: "Bearer valid" }, { __lunoraCtx: recording });
         const body = await readJson<{ partialSuccess: { rejectedLogRecords: number } }>(response);
 
         expect(response.status).toBe(200);

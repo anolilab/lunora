@@ -66,11 +66,6 @@ export interface DomainSweepOptions {
     resolve: DnsResolve;
 }
 
-/**
- * The sweep's `platformTargets` over the control-plane rows: the project's placement, then
- * its driver's targets. A box-hosted domain points at the box, not the cell apex, so
- * checking every domain against the apex failed each one of those.
- */
 type ProjectRowReader = { get: (table: string, id: string) => Promise<unknown> };
 
 type DriverFor = (placement: Placement) => { domains: Pick<DomainOps, "domainsChanged" | "platformTargets"> };
@@ -93,6 +88,11 @@ const projectDomainOps = async (
     return "placement" in placed ? driverFor(placed.placement).domains : undefined;
 };
 
+/**
+ * The sweep's `platformTargets`: the targets of the project's own placement. A
+ * box-hosted domain points at the box, not the cell apex, so checking every domain
+ * against the apex would fail it.
+ */
 export const projectPlatformTargets =
     (database: ProjectRowReader, driverFor: DriverFor) =>
     async (projectId: string): Promise<ReadonlyArray<string> | undefined> => {

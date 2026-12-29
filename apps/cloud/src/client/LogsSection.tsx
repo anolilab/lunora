@@ -12,7 +12,7 @@ import { COLUMN_LABEL } from "@/lib/typography";
 import { api } from "../../lunora/_generated/api";
 import { CrossTabLink } from "./CrossTabLink";
 import { formatTime } from "./format";
-import { Field } from "./section-ui";
+import { Field, ProjectSelect } from "./section-ui";
 import type { SectionProps } from "./tabs";
 import { TimeRangePicker, useTimeRange } from "./TimeRangeProvider";
 import type { OrgId, ProjectId } from "./types";
@@ -24,9 +24,8 @@ const ALL_LEVELS: ReadonlyArray<LogLevel> = ["trace", "debug", "info", "log", "w
 
 /**
  * Severity → the colour the LINE carries. Tints the value, never a row
- * background: a console stays a console, and the ramp is the same one the
- * legacy stylesheet used (fatal/error red, warn amber, trace/debug receded,
- * info/log at full contrast).
+ * background: a console stays a console (fatal/error red, warn amber,
+ * trace/debug receded, info/log at full contrast).
  */
 const LEVEL_CLASS: Record<LogLevel, string> = {
     debug: "text-muted-foreground",
@@ -58,15 +57,7 @@ const toggled = <T,>(set: ReadonlySet<T>, value: T): Set<T> => {
     return next;
 };
 
-/**
- * The `logs.list` arguments for the current filters.
- *
- * A module-level function rather than an inline ternary chain: every filter here
- * has its own "unset" spelling — an empty level set means *all* levels, not
- * none, and a blank search box means no `search` predicate rather than a search
- * for `""` — and those are easy to get backwards while reading a component's
- * render body.
- */
+/** The `logs.list` arguments for the current filters, leaving unset filters out. */
 const logQueryArguments = (filters: {
     from: number;
     levels: ReadonlySet<LogLevel>;
@@ -119,12 +110,8 @@ export const LogsSection = ({ focusTraceId, organizationId, preloaded }: Section
     // Deep-link in: adopt an incoming trace filter (from a trace's "View logs") as a
     // one-shot state seed, so the user can then clear or change it freely.
     //
-    // The invariant this relies on is the route's `key={traceId}` (see
-    // `src/routes/_authed.orgs.$organizationId.logs.tsx`), which remounts the section
-    // whenever `?traceId=` changes. It is NOT the old dashboard's `seq` counter —
-    // that was deleted with the SPA shell — and it is not free: the router alone
-    // remounts on a route change, not on a search-param change, so removing that
-    // `key` silently reintroduces a filter that outlives the URL.
+    // Relies on the route's `key={traceId}` (`src/routes/_authed.orgs.$organizationId.logs.tsx`):
+    // the router does not remount on a search-param change, so without it the filter outlives the URL.
     const [traceFilter, setTraceFilter] = useState<string | undefined>(focusTraceId);
 
     const logs = useQuery(api.logs.list, scriptName === "" ? "skip" : logQueryArguments({ from, levels, organizationId, scriptName, search, to, traceFilter }));
@@ -147,28 +134,16 @@ export const LogsSection = ({ focusTraceId, organizationId, preloaded }: Section
                     </CardAction>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-4 sm:flex-row sm:gap-6">
-                    <Field htmlFor="logs-project" label="Project">
-                        <Select
-                            onValueChange={(value) => {
-                                setProjectId(value ?? "");
-                                setScriptName("");
-                            }}
-                            value={projectId}
-                        >
-                            <SelectTrigger className="w-full sm:w-64" id="logs-project">
-                                <SelectValue placeholder="Select a project…" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectGroup>
-                                    {(projects ?? []).map((project) => (
-                                        <SelectItem key={project._id} value={project._id}>
-                                            {project.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectGroup>
-                            </SelectContent>
-                        </Select>
-                    </Field>
+                    <ProjectSelect
+                        className="w-full sm:w-64"
+                        id="logs-project"
+                        onChange={(value) => {
+                            setProjectId(value ?? "");
+                            setScriptName("");
+                        }}
+                        projects={projects}
+                        value={projectId}
+                    />
 
                     {projectId ? (
                         <Field htmlFor="logs-deployment" label="Deployment">

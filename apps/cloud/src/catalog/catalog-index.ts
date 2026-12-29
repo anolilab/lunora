@@ -7,7 +7,7 @@
  */
 import type { Refused } from "./artifact";
 import { CATALOG_FORMAT, refuse } from "./artifact";
-import { isHttpsUrl, isVersion, MAX_NAME_LENGTH, MAX_SUMMARY_LENGTH, SHA256, SLUG } from "./fields";
+import { isHttpsUrl, isRecord, isVersion, MAX_NAME_LENGTH, MAX_SUMMARY_LENGTH, SHA256, SLUG } from "./fields";
 import type { DetachedSignature, TrustedCatalogKey } from "./signature";
 import { INDEX_SIGNING_DOMAIN, sha256Hex, verifyDetached } from "./signature";
 
@@ -38,7 +38,7 @@ const invalid = (message: string): Refused<IndexErrorCode> => refuse("INVALID_IN
 
 /** Read one index entry, refusing anything the publisher would not have written. */
 const readEntry = (item: unknown): { entry: CatalogIndexEntry; ok: true } | Refused<IndexErrorCode> => {
-    const app = (typeof item === "object" && item !== null ? item : {}) as Record<string, unknown>;
+    const app = isRecord(item) ? item : {};
     const { slug } = app;
 
     if (typeof slug !== "string" || !SLUG.test(slug)) {
@@ -107,7 +107,7 @@ export const verifyCatalogIndex = async (input: {
         return invalid("the index is not valid JSON");
     }
 
-    const record = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+    const record = isRecord(raw) ? raw : {};
 
     if (record["format"] !== CATALOG_FORMAT) {
         return refuse("UNSUPPORTED_FORMAT", `the index is not format ${String(CATALOG_FORMAT)}`);

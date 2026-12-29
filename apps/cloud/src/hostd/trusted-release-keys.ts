@@ -22,11 +22,7 @@ import TRUSTED_RELEASE_KEYS_FILE from "../../../../protocol/hostd/trusted-releas
 /** Marks a trusted-key entry that is not a key yet. Verification and signing refuse it. */
 const HOSTD_RELEASE_KEY_PLACEHOLDER = "PLACEHOLDER-NOT-A-KEY";
 
-/**
- * Release-signing public keys, by key id (`ed25519-` + the first 16 hex digits of SHA-256 over the raw 32-byte key).
- * Read from `apps/hostd/trusted-release-keys.json`, the file the Rust daemon compiles in (`daemon/build.rs`), so the
- * control plane and every box pin one set.
- */
+/** Release-signing public keys by key id: `ed25519-` plus the first 16 hex digits of the SHA-256 of the raw key. */
 const HOSTD_TRUSTED_RELEASE_KEYS: Readonly<Record<string, string>> = Object.freeze({ ...TRUSTED_RELEASE_KEYS_FILE.keys });
 
 export { HOSTD_RELEASE_KEY_PLACEHOLDER, HOSTD_TRUSTED_RELEASE_KEYS };

@@ -5,7 +5,6 @@ import { LunoraError } from "@lunora/server";
 import { normalizeRootDirectory, normalizeWatchPaths } from "../src/builds/paths";
 import { randomSecret, sha256Hex } from "../src/deploy/keys";
 import { productionAliasCandidates } from "../src/deploy/production-alias";
-import { assertStatusMove } from "../src/deploy/status-transitions";
 import { githubRepoKey } from "../src/github/webhook";
 import type { ProjectRuntime } from "../src/project-runtime";
 import { runtimeColumn, storedRuntime } from "../src/project-runtime";
@@ -18,6 +17,7 @@ import type { MutationCtx as MutationContext } from "./_generated/server";
 import { internalMutation, internalQuery, mutation, query, v } from "./_generated/server";
 import { assertMember, assertRowInOrg } from "./authz";
 import { claimFirstFreeAlias, pendingTeardown, releaseIdleAliases } from "./deployment-aliases";
+import { destroyDeployments } from "./deployment-lifecycle";
 import { servingDeployment } from "./deployments";
 import { queueCertificateReleases } from "./domains";
 import { assertWithinQuota } from "./entitlements";
@@ -131,14 +131,8 @@ export const listByOrg = query
 /**
  * Resolve a project by its connected GitHub repository (`owner/name`).
  *
- * SYSTEM only. Its one caller is the HMAC-verified GitHub webhook route, but as a
- * PUBLIC query it was also an unauthenticated oracle on the tenant RPC surface:
- * post a repository name, learn whether it is deployed here and get back the
- * internal `organizationId`/`projectId` that own it. Every function that acts on
- * those ids checks membership, so this was disclosure rather than escalation —
- * but it is the read an attacker uses to choose a target. Unlike `planForScript`
- * and the two route resolvers, it carried no "public by design" justification and
- * sat behind no admin-token gate.
+ * SYSTEM only: its caller is the HMAC-verified GitHub webhook route. A public
+ * version would be an enumeration oracle from repository name to owning org.
  */
 export const byGithubRepo = internalQuery
     .input({ repository: boundedString(LIMITS.token) })
@@ -405,16 +399,9 @@ const PROJECT_SCOPED_TABLES = ["builds", "catalogInstalls", "domains", "halts", 
 /**
  * Delete a project and everything scoped to it (owners/admins).
  *
- * Projects could be created and renamed but never removed — the only way out was
- * deleting the whole organization, which is a far larger and slower action than
- * "I made this by mistake" warrants.
- *
- * Immediate rather than a retention window, unlike org deletion: an org holds
- * billing history and member identities that a regulator or an accountant may
- * need, while a project holds the tenant's own build artefacts. What it shares
- * with org deletion is the teardown contract — deployments go to `destroyed` and
- * the existing sweep reclaims the real Cloudflare resources — so this reuses that
- * path rather than inventing a second one.
+ * Immediate, unlike org deletion (which keeps billing history and member identities
+ * for a retention window). Deployments go to `destroyed`, so the existing teardown
+ * sweep reclaims the real Cloudflare resources.
  *
  * Audited, because it is destructive and irreversible.
  */
@@ -447,14 +434,7 @@ export const remove = mutation
         const deployments = await collectAll<Document_<"deployments">>((cursor) => context.db.deployments.findMany({ cursor, where: { projectId: id } }));
         const live = deployments.filter((row) => row.status !== "destroyed");
 
-        for (const deployment of live) {
-            assertStatusMove(deployment.status, "destroyed");
-        }
-
-        for (const deployment of live) {
-            // eslint-disable-next-line no-await-in-loop -- sequential patches; a project's volumes are small
-            await context.db.patch("deployments", deployment._id, { destroyedAt: now, status: "destroyed", updatedAt: now });
-        }
+        await destroyDeployments(context, live);
 
         await context.db.delete("projects", id);
         await context.db.insert("auditLog", {

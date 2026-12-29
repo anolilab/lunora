@@ -5,16 +5,6 @@ import * as React from "react";
 
 import { cn } from "../../lib/utils";
 
-/**
- * shadcn/ui Dialog on `@base-ui` — a centred modal, sibling to `sheet.tsx` (which
- * is the same primitive edge-anchored).
- *
- * Written here rather than copied from `apps/docs`, whose dialog sits on Radix and
- * lucide: pulling it in would put a second primitive library and a second icon set
- * into this app for one component. `packages/studio` has no dialog to copy, and the
- * original design session generated this file with the shadcn CLI, so it is absent
- * from the recovered transcript.
- */
 function Dialog({ ...props }: DialogPrimitive.Root.Props): React.ReactElement {
     return <DialogPrimitive.Root data-slot="dialog" {...props} />;
 }
@@ -36,9 +26,12 @@ function DialogOverlay({ className, ...props }: DialogPrimitive.Backdrop.Props):
     );
 }
 
-function DialogContent({ children, className, ...props }: DialogPrimitive.Popup.Props & { showCloseButton?: boolean }): React.ReactElement {
-    const { showCloseButton = true, ...rest } = props as DialogPrimitive.Popup.Props & { showCloseButton?: boolean };
-
+function DialogContent({
+    children,
+    className,
+    showCloseButton = true,
+    ...props
+}: DialogPrimitive.Popup.Props & { showCloseButton?: boolean }): React.ReactElement {
     return (
         <DialogPortal>
             <DialogOverlay />
@@ -48,7 +41,7 @@ function DialogContent({ children, className, ...props }: DialogPrimitive.Popup.
                     className,
                 )}
                 data-slot="dialog-content"
-                {...rest}
+                {...props}
             >
                 {children}
                 {showCloseButton ? (

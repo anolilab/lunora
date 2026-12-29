@@ -3,11 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readLineage } from "../src/dispatcher/lineage";
 import outbound from "../src/outbound/worker";
 
-/**
- * The Outbound Worker composes egress enforcement after lineage (plan 477 §4.4).
- * Lineage behaviour is unchanged; these tests pin the composition, not the
- * lineage signature (`recursion.test.ts` covers that).
- */
+/** Egress composition only; the lineage signature is covered by `recursion.test.ts`. */
 
 const egressParameter = JSON.stringify({ mode: "enforce", origins: ["https://api.example.com"], v: 1 });
 
@@ -16,7 +12,7 @@ describe("outbound Worker egress composition", () => {
         vi.restoreAllMocks();
     });
 
-    it("forwards a request with no egress parameter exactly as before", async () => {
+    it("forwards a request with no egress parameter", async () => {
         const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok", { status: 200 }));
 
         const response = await outbound.fetch(new Request("https://evil.example.net/x"), {});

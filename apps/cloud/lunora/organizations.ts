@@ -1,11 +1,11 @@
 import { LunoraError } from "@lunora/server";
 
-import { assertStatusMove } from "../src/deploy/status-transitions";
 import { DELETION_RETENTION_MS } from "../src/lib/deletion-retention";
 import type { Doc as Document_, Id, TableName } from "./_generated/dataModel";
 import { internalMutation, mutation, query, v } from "./_generated/server";
 import { assertMember, assertSignedIn } from "./authz";
 import { releaseIdleAliases } from "./deployment-aliases";
+import { destroyDeployments } from "./deployment-lifecycle";
 import { queueCertificateReleases } from "./domains";
 import { releaseEdgeRules } from "./edge";
 import { orgPlan } from "./entitlements";
@@ -14,17 +14,6 @@ import { anonymiseScopedRows, ERASED_REFERENCE, purgeScopedRows } from "./purge"
 import schema from "./schema";
 import { boundedString, LIMITS } from "./validators";
 
-/**
- * An organization as the dashboard consumes it.
- *
- * The suspension / pending-deletion columns are part of the contract, not an
- * afterthought: the studio's org banners key on them. They were
- * absent from this type while the rows carried them at runtime, so the UI had to
- * re-declare a local shape and cast to it — and the cast typed them as
- * `number | undefined` when D1 actually returns `null`, which silently made every
- * "is it suspended?" test false. Declared `| null` here so callers must handle the
- * value the backend really sends.
- */
 type OrganizationRow = Document_<"organizations">;
 
 /**
@@ -38,10 +27,7 @@ export const list = query.query(async ({ ctx: context }): Promise<OrganizationRo
     const { page: memberships } = await context.db.members.findMany({ where: { userId } });
     const orgIds = [...new Set(memberships.map((membership) => membership.organizationId))];
 
-    // Fetched BY ID, not read-all-and-filter: a single page of every organization on the
-    // platform would silently drop any org past the first thousand from its member's
-    // switcher, with nothing to say the list was truncated. The read scales with the
-    // caller's memberships, which is what the answer depends on.
+    // Fetched by id, so the read scales with the caller's memberships and no page cap can drop one.
     const organizations = await Promise.all(orgIds.map(async (id) => await context.db.get("organizations", id)));
     const present = organizations.filter((organization): organization is OrganizationRow => organization !== null);
 
@@ -53,15 +39,7 @@ export const list = query.query(async ({ ctx: context }): Promise<OrganizationRo
     );
 });
 
-/**
- * Look an organization up by its URL slug.
- *
- * Filtered in the QUERY, through the `by_slug` unique index. Reading every
- * organization and matching in memory was justified by "org volume is tiny",
- * which is an assumption that fails silently rather than loudly: past one page
- * the lookup simply returned null, and the member was told their org does not
- * exist. The index that makes this a point read was already declared.
- */
+/** Look an organization up by its URL slug: a point read through `by_slug`. */
 export const getBySlug = query.input({ slug: boundedString(LIMITS.id) }).query(async ({ ctx: context, args: { slug } }): Promise<OrganizationRow | null> => {
     const { userId } = context.auth;
 
@@ -365,14 +343,8 @@ export const purgeDeleted = internalMutation.mutation(async ({ ctx: context }): 
         // rather than re-written (`destroyed → destroyed` is not a move the table lists).
         const toDestroy = deployments.filter((deployment) => deployment.status !== "destroyed");
 
-        for (const deployment of toDestroy) {
-            assertStatusMove(deployment.status, "destroyed");
-        }
-
-        for (const deployment of toDestroy) {
-            // eslint-disable-next-line no-await-in-loop -- sequential patches; volumes are small
-            await context.db.patch("deployments", deployment._id, { destroyedAt: context.now, status: "destroyed", updatedAt: context.now });
-        }
+        // eslint-disable-next-line no-await-in-loop -- one org at a time
+        await destroyDeployments(context, toDestroy);
 
         // eslint-disable-next-line no-await-in-loop -- one delete per org
         await context.db.delete("organizations", organizationId);

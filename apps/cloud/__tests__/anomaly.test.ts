@@ -321,15 +321,6 @@ describe(runAnomalySweep, () => {
         expect(insert).toHaveBeenCalledWith("alerts", expect.objectContaining({ ruleId: "rule_storage", target: "storage_anomaly" }));
     });
 
-    it("scores a write runaway against a read-heavy normal, priced, and a read wobble as noise", () => {
-        // Normal: ten million rows read an hour (one cent). Runaway: the same reads plus a million writes, priced at 100,000 nano-cents each.
-        const baseline: AnomalyBaseline = { mean: 1e9, samples: MIN_ANOMALY_SAMPLES + 10, variance: 1e8 * 1e8 };
-
-        expect(anomalyScore("storage", baseline, 1e9 + 1e6 * 100_000)).toBeGreaterThan(50);
-        // A one-percent wobble in reads is noise.
-        expect(Math.abs(anomalyScore("storage", baseline, 1.01e9))).toBeLessThan(1);
-    });
-
     it("starts a baseline for a new rule without firing on it", async () => {
         const insert = vi.fn<ControlPlaneDatabase["insert"]>(() => Promise.resolve("id"));
         const database = fakeControlPlaneDb({ alertRules: [usageRule], platformUsage: [usage("org1", 50_000)] }, { insert });

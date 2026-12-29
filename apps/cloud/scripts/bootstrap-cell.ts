@@ -73,8 +73,6 @@ const firstLine = (output: string): string =>
         .map((line) => line.trim())
         .find((line) => line !== "") ?? "failed";
 
-// --- config -----------------------------------------------------------------
-
 interface CellConfig {
     d1_databases?: { database_id?: string; database_name?: string }[];
     dispatch_namespaces?: { namespace?: string }[];
@@ -94,8 +92,6 @@ if (cell === undefined) {
 const say = (line: string): void => {
     console.log(line);
 };
-
-// --- Cloudflare resources ---------------------------------------------------
 
 /** Look up the D1 database named `name` on the account: its uuid, or not found — with `error` when the account could not be read. */
 const d1IdFor = (name: string): { found: true; uuid: string } | { error?: string; found: false } => {
@@ -269,8 +265,6 @@ const bootstrapPipelines = (): void => {
     }
 };
 
-// --- GitHub Environment secrets --------------------------------------------
-
 /**
  * The repository whose Environment secrets are written. `--repo owner/name`, or
  * the checkout's own repository. Never a hard-coded default: from a fork, a guess
@@ -361,8 +355,6 @@ const bootstrapSecrets = (): void => {
         }
     }
 };
-
-// --- run --------------------------------------------------------------------
 
 console.log(`bootstrap ${environment}${dryRun ? " (dry run)" : ""} — ${REPO}\n`);
 

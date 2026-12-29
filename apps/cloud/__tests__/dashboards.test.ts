@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import type { DashboardPanel, MetricSeriesLike } from "../src/telemetry/dashboards";
 import {
-    addPanel,
     createPanel,
     isMetricPanel,
     movePanel,
@@ -25,14 +24,6 @@ const panel = (id: string, overrides: Partial<DashboardPanel> = {}): DashboardPa
 };
 
 describe("panel reducers", () => {
-    it("appends a panel immutably", () => {
-        const before: DashboardPanel[] = [panel("a")];
-        const after = addPanel(before, panel("b"));
-
-        expect(after.map((p) => p.id)).toStrictEqual(["a", "b"]);
-        expect(before).toHaveLength(1);
-    });
-
     it("removes a panel by id, and is a no-op for an unknown id", () => {
         const panels = [panel("a"), panel("b"), panel("c")];
 

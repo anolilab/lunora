@@ -53,13 +53,6 @@ export const parsePlanMaxStaleHours = (raw: string | undefined): number => {
     return Number.isFinite(hours) && hours > 0 ? hours : PLAN_MAX_STALE_HOURS_DEFAULT;
 };
 
-/*
- * The plan the resolver answers when it has nothing verified to go on: a lookup
- * that failed, timed out or came back malformed, with no fresh-enough answer
- * cached. Not servable, so it is refused — never served on a default tier.
- */
-export { UNAVAILABLE_PLAN } from "./plan-facts";
-
 /** How long the dispatcher's isolate cache keeps a plan answer before asking again. */
 export const PLAN_CACHE_TTL_MS = 60_000;
 
@@ -209,8 +202,7 @@ const decideFromStore = (input: { cached?: CachedVerdict; maxStaleMs: number; no
  *   during an outage, and an older record cannot revert a newer protection or
  *   suspension. Without a stored record to compare with, the isolate verdict is
  *   judged the same way.
- * - With no store configured, or a failed read, a verdict past grace is refused,
- *   as it was before the store existed.
+ * - With no store configured, or a failed read, a verdict past grace is refused.
  */
 export const decideFallback = (input: { cached?: CachedVerdict; maxStaleMs: number; now: number; read: StoredRead }): FallbackDecision => {
     const { cached, maxStaleMs, now, read } = input;

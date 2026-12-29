@@ -26,11 +26,8 @@ import type { AlertChannel, AlertDelivery } from "./alerts";
  * while the request that fired it is still working — without a "sending" status,
  * a claim column, or a lock.
  *
- * That only holds because delivery is now bounded: `deliverAlert` carries a
- * 10s `AbortSignal.timeout`, so an inline send finishes or fails well inside this
- * window. Without that bound the grace promised nothing at all — a hung webhook
- * held its row `firing` indefinitely and this re-sent it every minute. If the
- * delivery timeout is ever raised, raise this with it.
+ * This must exceed `deliverAlert`'s 10s `AbortSignal.timeout`, so an inline send
+ * finishes or fails inside the window; raise the two together.
  *
  * The residual is honest and one-directional: a row whose status patch fails
  * after a successful send is re-delivered. Duplicating a page is recoverable;
@@ -46,7 +43,6 @@ interface FiringAlertRow {
     _id: string;
     body: string;
     channel: AlertChannel;
-    createdAt: number;
     destination: string;
     subject: string;
 }
@@ -58,16 +54,9 @@ export interface AlertDrainResult {
 
 /** Collect the `firing` alerts that are past the grace window. */
 export const runAlertDrain = async (database: ControlPlaneDatabase, options: { now: number }): Promise<AlertDrainResult> => {
-    // Ordered and cutoff-filtered IN THE QUERY. Reading an unordered page and
-    // filtering after meant a burst of in-grace alerts could fill the page and
-    // drain nothing — and the oldest undelivered rows, the ones this sweep exists
-    // to rescue, could starve behind them indefinitely while `skipped` counted a
-    // number nobody reads. `uptime.prune` and `organizations.purgeDeleted` push
-    // both into the query for exactly this reason.
+    // Order and cutoff are in the query: filtering afterwards lets a burst of in-grace alerts fill the page and starve the oldest.
     const { page } = await database.findMany("alerts", {
         limit: ALERT_DRAIN_MAX,
-        // Oldest first: the drain is bounded per tick, so under a backlog the
-        // alert that has waited longest must be the one that goes next.
         orderBy: [{ createdAt: "asc" }],
         where: { createdAt: { lte: options.now - ALERT_DRAIN_GRACE_MS }, status: "firing" },
     });

@@ -1,43 +1,14 @@
 import type { ControlPlaneStore } from "../../src/d1-store";
 
 /**
- * A {@link ControlPlaneStore} double that behaves like the real store.
- *
- * The previous version returned every row for every call — `where`, `limit`,
- * `orderBy` and `cursor` were all discarded. That made several suites green
- * against a store that does not exist: org-scoping predicates were never
- * exercised, so a regression delivering another org's alerts would have failed
- * nothing, and the 1000-row page cap that
- * truncated the overage reconciler could not be reproduced at all — the bug and
- * its fix were equally invisible.
- *
- * So this honours the four things the sweeps actually depend on:
- *
- * - **`where`** — equality, plus the `{ lt }` / `{ lte }` / `{ gt }` / `{ gte }`
- *   operators the cutoff-filtered reads use.
- * - **`orderBy`** — because a sweep that pushes ordering into the query and gets
- *   an arbitrary order back is being tested against the wrong thing.
- * - **`limit` and `cursor`** — keyset pagination over a configurable page size,
- *   defaulting to the real cap, so a single-page read of a large table truncates
- *   here exactly as it does in production.
- *
- * Individual methods stay overridable for the suites that assert on call
- * arguments rather than results.
+ * A {@link ControlPlaneStore} double that behaves like the real store: it honours `where`
+ * (equality plus `lt`/`lte`/`gt`/`gte`), `orderBy`, and `limit`/`cursor` paging capped at
+ * the real page size. Methods stay overridable for suites that assert on call arguments.
  */
 
 /**
- * The real store REFUSES a patch that sets a key to `undefined`.
- *
- * The shard-engine guard throws
- * "use null to clear a nullable field, or omit the key to leave it unchanged",
- * because an explicitly-undefined key used to write SQL NULL silently. Every
- * fake here recorded the patch and returned, so fourteen call sites across the
- * control plane — the build-queue lease, spend-cap recovery, preview-protection
- * disable, org un-deletion, incident reopen and every rollout clear — were live
- * 500s that the whole suite reported as passing.
- *
- * Modelling the refusal is what makes that a failing test rather than a failing
- * deploy.
+ * The real store refuses a patch that sets a key to `undefined` ("use null to clear a
+ * nullable field"), so the doubles must too, or a live 500 passes the suite.
  */
 const assertNoExplicitUndefined = (patch: Record<string, unknown>): void => {
     for (const field of Object.keys(patch)) {
@@ -149,4 +120,4 @@ const fakeControlPlaneDb = (
     };
 };
 
-export { FAKE_PAGE_SIZE, fakeControlPlaneDb };
+export { assertNoExplicitUndefined, FAKE_PAGE_SIZE, fakeControlPlaneDb };

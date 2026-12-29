@@ -425,16 +425,17 @@ export const markDelivered = internalMutation
 const allEventRules = async (context: MutationContext, organizationId: Id<"organizations">, target: "deploy" | "spend"): Promise<AlertRuleRow[]> =>
     collectAll<AlertRuleRow>((cursor) => context.db.alertRules.findMany({ cursor, where: { organizationId, target } }));
 
-/** The org's enabled rules on one event target, shaped for the firing helpers. */
-const enabledEventRules = async (context: MutationContext, organizationId: Id<"organizations">, target: "deploy" | "spend"): Promise<EventRule[]> => {
-    const page = await allEventRules(context, organizationId, target);
-
-    return page
+/** The enabled ones among `rows`, shaped for the firing helpers. */
+const toEventRules = (rows: AlertRuleRow[]): EventRule[] =>
+    rows
         .filter((rule) => rule.enabled)
         .map((rule) => {
             return { channel: rule.channel, destination: rule.destination, name: rule.name, ruleId: rule._id };
         });
-};
+
+/** The org's enabled rules on one event target, shaped for the firing helpers. */
+const enabledEventRules = async (context: MutationContext, organizationId: Id<"organizations">, target: "deploy" | "spend"): Promise<EventRule[]> =>
+    toEventRules(await allEventRules(context, organizationId, target));
 
 /** Silences an org may hold at once (pending or active). Ended ones are pruned on create. */
 const MAX_SILENCES_PER_ORG = 20;
@@ -625,11 +626,7 @@ const spendRulesFor = async (context: MutationContext, organizationId: Id<"organ
     const page = await allEventRules(context, organizationId, "spend");
 
     if (page.length > 0) {
-        return page
-            .filter((rule) => rule.enabled)
-            .map((rule) => {
-                return { channel: rule.channel, destination: rule.destination, name: rule.name, ruleId: rule._id };
-            });
+        return toEventRules(page);
     }
 
     const ruleId = await context.db.insert("alertRules", {

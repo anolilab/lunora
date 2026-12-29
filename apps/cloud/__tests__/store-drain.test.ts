@@ -4,18 +4,7 @@ import type { ControlPlaneDatabase } from "../src/store";
 import { drainTable } from "../src/store";
 import { FAKE_PAGE_SIZE, fakeControlPlaneDb } from "./_helpers/fake-control-plane-db";
 
-/**
- * Whole-table draining for the control-plane sweeps.
- *
- * `findMany` answers ONE page, capped at 1000 rows, and `ControlPlaneDatabase`
- * had no cursor — so no sweep in `src/` could drain even where it had to. The
- * money path felt it worst: past the cap the overage reconciler read an arbitrary
- * slice, under-counted usage and under-debited, while reporting success.
- *
- * These tests only mean something because the fake now enforces the same cap. It
- * used to return every row for every call, which made the truncation bug and its
- * fix equally invisible — a suite green against a store that does not exist.
- */
+/** `drainTable` reads a whole table: `findMany` answers one page capped at 1000 rows, which the fake enforces. */
 
 const rows = (
     count: number,

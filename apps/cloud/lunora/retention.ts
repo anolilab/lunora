@@ -107,7 +107,7 @@ export const prune = internalMutation.mutation(
             await context.db.delete("auditLog", row._id);
         }
 
-        const { page: destroyed } = await (context.db.deployments as unknown as FindManyFacade).findMany({
+        const { page: destroyed } = await context.db.deployments.findMany({
             limit: PRUNE_BATCH,
             orderBy: [{ updatedAt: "asc" }],
             where: { status: "destroyed", updatedAt: { lt: context.now - DESTROYED_DEPLOYMENT_RETENTION_MS } },
@@ -115,7 +115,7 @@ export const prune = internalMutation.mutation(
 
         for (const row of destroyed) {
             // eslint-disable-next-line no-await-in-loop -- small batch; sequential deletes keep the writer simple
-            await context.db.delete("deployments", row._id as never);
+            await context.db.delete("deployments", row._id);
         }
 
         return { auditLog: entries.length, deployments: destroyed.length, events: events.length, financial };

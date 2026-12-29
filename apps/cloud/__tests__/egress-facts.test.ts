@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createPlanResolver, UNAVAILABLE_PLAN } from "../src/plans/plan-resolver";
+import { UNAVAILABLE_PLAN } from "../src/plans/plan-facts";
+import { createPlanResolver } from "../src/plans/plan-resolver";
 
 /**
  * The control plane's egress answer (plan 477 §5B). A valid policy reaches the

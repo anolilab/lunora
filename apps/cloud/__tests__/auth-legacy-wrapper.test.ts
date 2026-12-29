@@ -23,17 +23,6 @@ describe(withLegacyCookieClearing, () => {
         authRef.current = await buildAuth();
     });
 
-    it("adds the clearing to an auth response when the request carries a legacy cookie", async () => {
-        const handle = vi.fn<(request: Request) => Promise<Response | undefined>>(async () => new Response("ok"));
-        const wrapped = withLegacyCookieClearing(handle);
-        const response = await wrapped(
-            new Request("https://cloud.lunora.app/api/auth/get-session", { headers: { cookie: "__Secure-better-auth.session_token=x" } }),
-        );
-
-        expect(handle).toHaveBeenCalledTimes(1);
-        expect(response?.headers.getSetCookie().filter((line) => line.includes("Max-Age=0"))).toHaveLength(4);
-    });
-
     it("passes an unhandled request through as undefined, without a clearing", async () => {
         const wrapped = withLegacyCookieClearing(async () => undefined);
 

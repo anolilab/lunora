@@ -1,5 +1,8 @@
+import type { Mock } from "vitest";
 import { vi } from "vitest";
 
+import type { PlanResolverOptions } from "../../src/plans/plan-resolver";
+import { createPlanResolver } from "../../src/plans/plan-resolver";
 import type { PlanRecord, PlanStore } from "../../src/plans/plan-store";
 import { parseStoredRecord } from "../../src/plans/plan-store";
 import type { KvNamespaceLike } from "../../src/plans/plan-store-kv";
@@ -17,6 +20,21 @@ export const down = (): Promise<Response> => Promise.reject(new Error("control p
 
 /** A control-plane lookup that answers `body` with 200. */
 export const answer = (body: unknown): Promise<Response> => Promise.resolve(Response.json(body, { status: 200 }));
+
+/** A fetch that never answers on its own; it rejects only when the signal aborts, so only a timeout signal settles it. */
+export const hungFetch = (): Mock<typeof globalThis.fetch> =>
+    vi.fn<typeof globalThis.fetch>(
+        (_url, init) =>
+            new Promise<Response>((_resolve, reject) => {
+                init?.signal?.addEventListener("abort", () => {
+                    reject(new Error("aborted by the lookup timeout"));
+                });
+            }),
+    );
+
+/** A resolver whose control plane is unreachable unless the test passes its own `fetch`. */
+export const resolverWith = (options: Omit<PlanResolverOptions, "controlPlaneToken" | "controlPlaneUrl">): ReturnType<typeof createPlanResolver> =>
+    createPlanResolver({ controlPlaneToken: "t", controlPlaneUrl: "https://cp", fetch: down, ...options });
 
 /** An in-memory store. It holds JSON text exactly as KV does, so reads go through the same parse. `raw` seeds or corrupts a value. */
 export const createMemoryPlanStore = (): PlanStore & { raw: Map<string, string> } => {

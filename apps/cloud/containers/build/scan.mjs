@@ -36,19 +36,6 @@
  * output: a size cap before the (synchronous) parse, a cooperative deadline
  * checked inside every walk, and a cap on how many findings are reported.
  *
- * This module is the entry point and the scan's whole public surface; the
- * work is split by concern across its siblings:
- * - `scan-budget.mjs`: the caps, `ScanError`, and the time and heap checks.
- * - `scan-tree.mjs`: the acorn parse, the parent index and the tree walks.
- * - `scan-jumps.mjs`: jump targets (port of `discover/jumps.ts`).
- * - `scan-guards.mjs`: guarded positions (port of `conditionalPosition`).
- * - `scan-loops.mjs`: `unbounded_loop` (port of `discover/unbounded-loops.ts`).
- * - `scan-alarms.mjs`: `alarm_always_rearms`.
- * - `scan-queues.mjs`: `queue_self_resend`.
- * - `scan-detect.mjs`: the candidate walk and the detectors run together.
- * - `scan-attribution.mjs`: sourcemap and region-comment attribution.
- * - `scan-report.mjs`: the tenant-facing advisories and the report caps.
- *
  * Zero dependencies beyond the vendored parser (`vendor/acorn.mjs`, a verbatim
  * copy of the catalog-pinned release), like the rest of the box.
  */
@@ -173,4 +160,3 @@ const scanFailure = (error) => {
 export { analyzeSource, scanBundle, scanFailure };
 
 export { decodeMappings } from "./scan-attribution.mjs";
-export { DEFAULT_SCAN_LIMITS } from "./scan-budget.mjs";

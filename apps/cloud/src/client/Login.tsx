@@ -111,7 +111,6 @@ export const Login = ({ invited, onSignedIn }: LoginProps = {}): ReactElement =>
                 <ModeContext value={setMode}>
                     <div className="mx-auto w-full max-w-sm">
                         <AuthUIProvider
-                            // No cast: `AuthUIProvider` now accepts the client's own type.
                             // `createAuthClient` returns a dynamic-path PROXY — every method
                             // resolves at runtime while the static type carries only the core
                             // surface — which is why `registerAuthClientPlugins` still has to

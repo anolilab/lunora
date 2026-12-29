@@ -67,7 +67,6 @@ const memoryBucket = (
     };
 };
 
-/** A dispatch namespace whose scripts answer from `handlers`, recording every request it receives. */
 /** What a tenant received: method, path and the bearer it was sent with. */
 interface SeenRequest {
     authorization: null | string;
@@ -75,6 +74,7 @@ interface SeenRequest {
     path: string;
 }
 
+/** A dispatch namespace whose scripts answer from `handlers`, recording every request it receives. */
 const fakeDispatcher = (handlers: Record<string, (request: Request) => Promise<Response>>): { dispatcher: DispatchNamespaceLike; requests: SeenRequest[] } => {
     const requests: SeenRequest[] = [];
 

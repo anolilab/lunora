@@ -122,11 +122,8 @@ const callerKey = <Context extends { auth: { userId: string | null }; ip?: strin
  * The rate-limit middleware for one bucket — the only thing a procedure needs:
  * `.use(rateLimit("api"))`.
  *
- * Binds the config and the key selector so neither can be forgotten. The previous
- * shape — `dbRateLimit(RATE_LIMITS, "api", { key: callerKey })` spelled out at 49
- * sites — made the key look optional: omit it at one procedure and that bucket
- * silently becomes a single global counter shared by every caller, with no type
- * error and no test that would notice.
+ * Binds the config and the key selector so neither can be forgotten: without the
+ * key a bucket is one global counter shared by every caller, with no error.
  *
  * **The name is deliberate, not lazy.** `@lunora/codegen`'s feeder decides whether a
  * procedure is rate-limited by matching the callee name of each `.use(f(...))`
@@ -137,12 +134,8 @@ const callerKey = <Context extends { auth: { userId: string | null }; ip?: strin
  * security lint. `rateLimit` is in the set and, unlike `dbRateLimit`, carries no
  * abbreviation for `unicorn/prevent-abbreviations` to object to.
  *
- * Generic in the context for the same reason as {@link callerKey}: `Context`
- * appears only in the return type, so it is inferred from the `.use()` site and the
- * procedure's real ctx flows through. Naming it concretely pins the chain to the
- * constraint and strips `now`/`payments`/`ai` off every downstream handler. The
- * constraint spans both halves the middleware touches — `db` for the store,
- * `auth`/`ip` for {@link callerKey} — so the two stay unifiable.
+ * Generic in the context for the same reason as {@link callerKey}. The constraint
+ * spans `db` for the store and `auth`/`ip` for the key, so the two stay unifiable.
  */
 export const rateLimit = <Context extends { auth: { userId: string | null }; db: RateLimitDb; ip?: string }>(
     bucket: RateLimitBucket,

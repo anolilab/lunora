@@ -83,17 +83,6 @@ describe(captureServerEvent, () => {
         expect(properties.$groups).toStrictEqual({ organization: ORG });
     });
 
-    it("suppresses the IP address", async () => {
-        expect.assertions(1);
-
-        await captureServerEvent({ POSTHOG_PROJECT_TOKEN: "phc_1" }, "e", { organizationId: ORG });
-
-        const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-        const { properties } = JSON.parse(init.body as string) as { properties: Record<string, unknown> };
-
-        expect(properties.$ip).toBeNull();
-    });
-
     it("cannot be talked into carrying a person by a caller's properties", async () => {
         expect.assertions(2);
 

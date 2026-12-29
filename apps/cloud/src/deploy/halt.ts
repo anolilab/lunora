@@ -677,9 +677,8 @@ const settleHalted = async (
         state: "halted",
         updatedAt: ports.now,
     });
-    // The stub stops every workflow class's run() with an error, so an instance running at the stop fails on its next wake and does not resume.
-    // Listed in the alert, and counted in the audit row. The full list is on the halt record (`stubClasses`), because the audit target is cut to MAX_ERROR.
-    // The stub cannot resume such an instance after a resume, so the operator needs the list.
+    // The stub fails every running workflow instance on its next wake, and a resume cannot revive it, so the operator
+    // needs the list: it is on the halt record (`stubClasses`), because the audit target is cut to MAX_ERROR.
     const workflows = stubbedWorkflowsOf(outcome.stubClasses);
     const workflowNote = workflows.length === 0 ? "" : `; workflow classes stubbed, whose running instances fail on their next wake: ${workflows.join(", ")}`;
     const auditWorkflowNote = workflows.length === 0 ? "" : `; ${String(workflows.length)} workflow classes stubbed; see the halt record`;

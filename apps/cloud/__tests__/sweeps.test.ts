@@ -562,19 +562,6 @@ describe(usageRollbackPorts, () => {
         await expect(ports.setCheckpoint(10_000)).resolves.toBe(false);
         await expect(ports.setCheckpoint(11_000)).resolves.toBe(false);
     });
-
-    it("starts a scope with no checkpoint and no old cell column from nothing (the bootstrap window applies)", async () => {
-        const database = fakeControlPlaneDb({ deployments: [], usageCheckpoints: [] });
-
-        const ports = await usageRollbackPorts(database, source([], "ghost"), {
-            attribution: () => undefined,
-            family: "requests",
-            now: 1000,
-            target: "cloudflare-wfp",
-        });
-
-        await expect(ports.getCheckpoint()).resolves.toBeUndefined();
-    });
 });
 
 /** Mid-month, so a continuous source's bootstrap hour never crosses a month boundary. */

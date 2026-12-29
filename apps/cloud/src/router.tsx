@@ -24,12 +24,8 @@ export const getRouter = () => {
     return createTanStackRouter({
         context: { queryClient },
         defaultPreload: "intent",
-        // Long enough that the hover which triggered the preload actually gets to
-        // use it. With the previous `defaultPreloadStaleTime: 0` every preloaded
-        // match was stale on arrival, so hovering the 19-tab bar fired a
-        // server-function round trip per tab and discarded all of them. Session
-        // freshness is not a factor here — the gate is `_authed`'s `beforeLoad`,
-        // not loader data.
+        // Long enough for the click to reuse the preload its hover triggered. Session
+        // freshness is gated in `_authed`'s `beforeLoad`, not by loader data.
         defaultPreloadStaleTime: 10_000,
         routeTree,
         // The app window scrolls its inset content panel, not the document, and that

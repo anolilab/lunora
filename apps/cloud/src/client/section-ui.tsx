@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { COLUMN_LABEL } from "@/lib/typography";
 import { cn } from "@/lib/utils";
 
@@ -52,6 +53,38 @@ export const Field = ({ children, htmlFor, label }: { children: ReactNode; htmlF
     </div>
 );
 
+/** The labelled project picker a section scopes itself by. */
+export const ProjectSelect = <Value extends string>({
+    className,
+    id,
+    onChange,
+    projects,
+    value,
+}: {
+    className: string;
+    id: string;
+    onChange: (value: Value | null) => void;
+    projects: ReadonlyArray<{ _id: string; name: string }> | undefined;
+    value: Value | null;
+}): ReactElement => (
+    <Field htmlFor={id} label="Project">
+        <Select onValueChange={onChange} value={value}>
+            <SelectTrigger className={className} id={id}>
+                <SelectValue placeholder="Select a project…" />
+            </SelectTrigger>
+            <SelectContent>
+                <SelectGroup>
+                    {(projects ?? []).map((project) => (
+                        <SelectItem key={project._id} value={project._id}>
+                            {project.name}
+                        </SelectItem>
+                    ))}
+                </SelectGroup>
+            </SelectContent>
+        </Select>
+    </Field>
+);
+
 /** A vertical stack for the fields of a create/edit form (medium field rhythm). */
 export const FieldForm = ({
     action,
@@ -59,14 +92,7 @@ export const FieldForm = ({
     className,
     onSubmit,
 }: {
-    /**
-     * A React 19 form action. PREFER THIS over `onSubmit`: an action works without
-     * JavaScript and needs no `preventDefault`, which is what
-     * `react-doctor/no-prevent-default` asks for and what PR #224 converted every
-     * studio form to. `FieldForm` originally accepted only `onSubmit`, and that gap
-     * alone was enough to make a later redesign quietly convert two screens back to
-     * `preventDefault` — so the passthrough exists to stop that recurring.
-     */
+    /** A React 19 form action; prefer it over `onSubmit` (works without JavaScript, no `preventDefault`). */
     action?: ComponentProps<"form">["action"];
     children: ReactNode;
     className?: string;

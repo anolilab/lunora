@@ -40,6 +40,3 @@ export const previewScriptName = (projectSlug: string, branch: string): string =
  */
 export const forkPreviewScriptName = (projectSlug: string, pullRequest: number | undefined): string =>
     `${slugify(projectSlug)}-fork-${pullRequest === undefined ? "unknown" : String(pullRequest)}`;
-
-/** Expiry timestamp for a preview created at `now` (default 5-day TTL). */
-export const previewExpiry = (now: number, ttlMs: number = PREVIEW_TTL_MS): number => now + ttlMs;

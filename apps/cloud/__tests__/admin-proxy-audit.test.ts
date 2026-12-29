@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { recordAdminRequest } from "../lunora/audit-log";
 import { adminTarget } from "../lunora/deployments";
 import { createDeployRouter } from "../src/deploy/router";
+import { bridgeFor } from "./_helpers/bridge";
 import type { Row } from "./_helpers/fake-ctx";
 import { makeCtx } from "./_helpers/fake-ctx";
 
@@ -12,24 +13,7 @@ import { makeCtx } from "./_helpers/fake-ctx";
  * audit write are the ones production runs. The tenant is a stubbed `fetch`.
  */
 
-type Handler = { handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown> };
-
-const MODULES: Record<string, Record<string, unknown>> = { audit_log: { recordAdminRequest }, deployments: { adminTarget } };
-
-const bridge = (ctx: unknown) => {
-    const run = async (reference: unknown, args: Record<string, unknown> = {}): Promise<unknown> => {
-        const [module, name] = (reference as { __lunoraRef: string }).__lunoraRef.split(":");
-        const target = MODULES[module ?? ""]?.[name ?? ""] as Handler | undefined;
-
-        if (!target) {
-            throw new Error(`no handler for ${module ?? ""}:${name ?? ""}`);
-        }
-
-        return target.handler(ctx, args);
-    };
-
-    return { runAction: run, runMutation: run, runQuery: run };
-};
+const HANDLERS = { "audit_log:recordAdminRequest": recordAdminRequest, "deployments:adminTarget": adminTarget };
 
 const seed = (role: string): Record<string, Row[]> => {
     return {
@@ -72,7 +56,7 @@ const stubTenant = () => {
 const send = async (role: string, method: string, path: string) => {
     const { ctx, ops } = makeCtx(seed(role));
     const tenant = stubTenant();
-    const response = await createDeployRouter().fetch(adminRequest(method, path), { __lunoraCtx: bridge(ctx) });
+    const response = await createDeployRouter().fetch(adminRequest(method, path), { __lunoraCtx: bridgeFor(HANDLERS, ctx) });
     const audited = ops.flatMap((op) =>
         op.kind === "insert" && op.table === "auditLog" ? [{ action: op.document["action"], actor: op.document["actorUserId"] }] : [],
     );

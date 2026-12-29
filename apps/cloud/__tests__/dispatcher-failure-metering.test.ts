@@ -4,21 +4,7 @@ import dispatcher from "../src/dispatcher/worker";
 import type { AnalyticsEngineDatasetLike } from "../src/targets/cloudflare-wfp/analytics";
 import { dispatcherEnv } from "./_helpers/dispatcher-env";
 
-/**
- * A dispatch that never returns a response must still be metered.
- *
- * This was the metering stream's blind spot and the worst possible one. The meter
- * ran only after `userWorker.fetch(request)` RESOLVED, so every path where the
- * dispatch itself rejects — the tenant's own `fetch` throwing, a script missing
- * from the namespace, a plan limit exceeded — wrote no data point at all.
- *
- * A candidate release that throws on every request is the single most common way
- * a canary goes bad, and it produced no rows; one that throws intermittently
- * produced a sample containing only the requests it survived, which reads
- * HEALTHIER than the release it was replacing. Everything downstream inherited
- * that: the Traffic tab's error rate, per-deployment health, and the rollout
- * guard, whose entire job is to catch exactly this.
- */
+/** A dispatch that rejects must still write a 5xx data point: missing rows read as healthy. */
 
 /** No control plane here on purpose: this is the `development` free tier (plan 475). */
 const makeEnv = (fetchImpl: (request: Request) => Promise<Response>, analytics: AnalyticsEngineDatasetLike) =>

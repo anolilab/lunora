@@ -17,6 +17,7 @@ import {
     readFirewallEvents,
 } from "../src/targets/cloudflare-wfp/edge";
 import { cloudflareWorkersFleetFromEnv } from "../src/targets/cloudflare-workers/driver";
+import { edgeRow, NOW, orgTables, SHOP } from "./_helpers/edge-fixtures";
 import { fakeControlPlaneDb } from "./_helpers/fake-control-plane-db";
 import { makeCtx, owner } from "./_helpers/fake-ctx";
 
@@ -404,41 +405,11 @@ describe("firewall events over a hostname another organization held before", () 
     });
 });
 
-const NOW = 1_700_000_000_000;
-
-const edgeRow = (overrides: Partial<EdgeRuleRow> = {}): EdgeRuleRow => {
-    return {
-        _id: "edge1",
-        applied: false,
-        attempts: 0,
-        targets: [],
-        kind: "ddos_l7",
-        organizationId: "org1",
-        sensitivity: "low",
-        status: "pending",
-        updatedAt: NOW - 1000,
-        ...overrides,
-    };
-};
-
-/** The target the default org's one live deployment gives it. */
-const SHOP = { hostname: "shop.lunora.app", projectId: "p1", rowId: "dep1", source: "deployment" as const };
-
 /** The control-plane store with a table-pinned `get`, as the real ctx-db has. */
 const store = (tables: Record<string, unknown[]>, spies: Partial<ControlPlaneDatabase> = {}) => {
     return {
         ...fakeControlPlaneDb(tables, spies),
         get: (table: string, id: string) => Promise.resolve((tables[table] ?? []).find((row) => (row as { _id: string })._id === id) ?? null),
-    };
-};
-
-const orgTables = (row: EdgeRuleRow, organization?: Record<string, unknown>) => {
-    return {
-        deployments: [{ _id: "dep1", alias: "shop", organizationId: "org1", projectId: "p1", scriptName: "shop", status: "live" }],
-        domains: [],
-        edgeRules: [row],
-        organizations: [organization ?? { _id: "org1" }],
-        projects: [{ _id: "p1", name: "Shop", organizationId: "org1" }],
     };
 };
 

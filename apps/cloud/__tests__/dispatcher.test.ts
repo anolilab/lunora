@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { limitsForPlan } from "../src/billing/plans";
-import { createPlanResolver, PLAN_STALE_GRACE_MS, UNAVAILABLE_PLAN } from "../src/plans/plan-resolver";
+import { UNAVAILABLE_PLAN } from "../src/plans/plan-facts";
+import { createPlanResolver, PLAN_STALE_GRACE_MS } from "../src/plans/plan-resolver";
 import { resolveTenant } from "../src/targets/cloudflare-wfp/route";
 
 describe(resolveTenant, () => {

@@ -10,9 +10,8 @@
  *    tenant in its organization's cell (`organizations.cellId` → `cells.name`):
  *    one Cloudflare account, one dispatch namespace, one control-plane
  *    deployment. `LUNORA_CELL` names the cell THIS control plane runs in and
- *    nothing else — it no longer decides where a release lands. A project whose
- *    organization is placed on another cell is refused, loudly: converging it
- *    here would put it in the wrong account, behind the wrong dispatcher, where
+ *    nothing else. A project whose organization is placed on another cell is
+ *    refused, loudly: converging it here would put it in the wrong account, behind the wrong dispatcher, where
  *    nothing routes to it.
  * 3. Any other target places its tenant on a HOST row its organization owns,
  *    which the project names in its one placement column

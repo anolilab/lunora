@@ -198,17 +198,8 @@ describe(runBuildStage, () => {
         return { input: { context, deploy: undefined, environment: {} }, mutations };
     };
 
-    it("fails an interrupted build under its own lease, with the reason", async () => {
-        const { input, mutations } = wiring();
-
-        await expect(runBuildStage(input, job, "interrupted")).resolves.toStrictEqual({ next: null });
-        expect(mutations.at(-1)).toMatchObject({ buildId: "bld_1", error: expect.stringContaining("cut off mid-run") as string, runnerId: "edge-1" });
-    });
-
-    it("re-releases a commit already built from its deployment's stored release, keeping it for the release half", async () => {
-        const { input, mutations } = wiring();
-        const objects = new Map<string, string>();
-        const bucket = {
+    const fakeBucket = (objects: Map<string, string>) => {
+        return {
             delete: (key: string) => {
                 objects.delete(key);
 
@@ -221,6 +212,19 @@ describe(runBuildStage, () => {
             },
             put: (key: string, value: string) => Promise.resolve(objects.set(key, value)),
         };
+    };
+
+    it("fails an interrupted build under its own lease, with the reason", async () => {
+        const { input, mutations } = wiring();
+
+        await expect(runBuildStage(input, job, "interrupted")).resolves.toStrictEqual({ next: null });
+        expect(mutations.at(-1)).toMatchObject({ buildId: "bld_1", error: expect.stringContaining("cut off mid-run") as string, runnerId: "edge-1" });
+    });
+
+    it("re-releases a commit already built from its deployment's stored release, keeping it for the release half", async () => {
+        const { input, mutations } = wiring();
+        const objects = new Map<string, string>();
+        const bucket = fakeBucket(objects);
         const stored = { bundle: "QUJD", manifest: { bindings: [] } };
         const deploy = { releases: { get: (id: string) => Promise.resolve(id === "dep_old" ? stored : null) } } as unknown as DeployHandlerDeps;
         const context = { ...input.context, runQuery: <R>() => Promise.resolve({ bundleHash: "h1", cronSpecs: ["0 0 * * *"], deploymentId: "dep_old" } as R) };
@@ -240,16 +244,7 @@ describe(runBuildStage, () => {
         const objects = new Map<string, string>([
             ["build-executions/bld_1.json", JSON.stringify({ bundle: "QUJD", bundleHash: "h1", manifest: { bindings: [] } })],
         ]);
-        const bucket = {
-            delete: () => Promise.resolve(),
-            get: (key: string) => {
-                const value = objects.get(key);
-
-                return Promise.resolve(value === undefined ? null : { text: () => Promise.resolve(value) });
-            },
-            put: () => Promise.resolve(),
-        };
-        const environment = { RELEASES: bucket };
+        const environment = { RELEASES: fakeBucket(objects) };
 
         await expect(runBuildStage({ ...input, environment }, job, "build-interrupted")).resolves.toStrictEqual({ next: "release" });
         expect(mutations.some((args) => "error" in args)).toBe(false);

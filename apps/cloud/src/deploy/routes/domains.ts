@@ -20,16 +20,7 @@ import type { DomainCertificate, TargetDriver } from "../../targets/driver";
 import { registeredFleet, resolveTargetDriver } from "../../targets/registry";
 import { placementFor } from "./deploy";
 import type { RouterEnv } from "./shared";
-import { isOptionalString, jsonError, nonEmptyString, readJsonObject, rejected, requireContext } from "./shared";
-
-/** The `{ id, organizationId }` a domain verify or remove names, or `undefined` when either is not a non-empty string. */
-const readDomainTarget = async (request: Request): Promise<undefined | { id: string; organizationId: string }> => {
-    const body = await readJsonObject(request);
-    const id = nonEmptyString(body?.["id"]);
-    const organizationId = nonEmptyString(body?.["organizationId"]);
-
-    return id && organizationId ? { id, organizationId } : undefined;
-};
+import { isOptionalString, jsonError, nonEmptyString, readIdTarget, readJsonObject, rejected, requireContext } from "./shared";
 
 interface DomainRowLike {
     certificateIssuer?: null | string;
@@ -155,7 +146,7 @@ const issueFor = async (driver: TargetDriver, domain: DomainRowLike): Promise<Do
 export const handleDomainVerifyRoute = async (request: Request, environment: RouterEnv): Promise<Response> => {
     const context = requireContext(environment);
 
-    const body = await readDomainTarget(request);
+    const body = await readIdTarget(request);
 
     if (!body) {
         return jsonError(400, "id and organizationId are required strings");
@@ -218,7 +209,7 @@ export const handleDomainVerifyRoute = async (request: Request, environment: Rou
  */
 export const handleDomainRemoveRoute = async (request: Request, environment: RouterEnv): Promise<Response> => {
     const context = requireContext(environment);
-    const body = await readDomainTarget(request);
+    const body = await readIdTarget(request);
 
     if (!body) {
         return jsonError(400, "id and organizationId are required strings");

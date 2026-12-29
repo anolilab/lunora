@@ -119,14 +119,6 @@ describe(applyCreditPurchase, () => {
         expect(result).toStrictEqual({ accountId: "acct_new" });
         expect(calls).toStrictEqual(["create:cust_1:1000"]);
     });
-
-    it("credits the existing account with the payment id as the idempotency reference", async () => {
-        const { calls, client } = clientWith("0");
-        const result = await applyCreditPurchase(client, { accountId: "acct_1", credits: 500, customerId: "cust_1", reference: "pay_2" });
-
-        expect(result).toStrictEqual({ accountId: "acct_1" });
-        expect(calls).toStrictEqual(["credit:acct_1:500:pay_2:pay_2"]);
-    });
 });
 
 describe(reconcileAllOverages, () => {

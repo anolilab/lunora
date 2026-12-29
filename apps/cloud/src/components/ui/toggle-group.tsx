@@ -6,9 +6,6 @@ import { cn } from "../../lib/utils";
 /**
  * A segmented control on `@base-ui`'s toggle group: a recessed track with the pressed
  * segment raised on a tile. Single-select, since base-ui's `multiple` is off by default.
- *
- * Hand-written in the shadcn style rather than added with the CLI, because this app has
- * no `components.json` and both primitives already ship in the installed `@base-ui/react`.
  */
 function ToggleGroup<Value extends string>({ className, ...props }: ToggleGroupPrimitive.Props<Value>): React.ReactElement {
     return (

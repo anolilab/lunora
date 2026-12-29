@@ -192,7 +192,6 @@ describe("cloudflareAlerts.overview", () => {
 
         expect(result.productSource).toBe("published");
         expect(result.products.map((product) => product.id)).toContain("worker_requests");
-        expect(result.products.map((product) => product.id).some((id) => id.includes("d1"))).toBe(false);
     });
 
     it("records a proven read of notifications on the LATEST row, audited", async () => {

@@ -3,30 +3,12 @@ import type { Validator } from "@lunora/values";
 import { v } from "./_generated/server";
 
 /*
- * Length-bounded string arguments for the control plane's public procedures.
- *
- * Every public `v.string()` arg needs a max-length bound — an unbounded one lets a
- * client post megabytes per request (the `unbounded_string_arg` advisory). Written
- * inline, that bound appears THREE times per argument: the predicate, the message,
- * and the JSON Schema fragment. Across ~77 arguments that was 231 places a number
- * could drift, and it did — a numeric-separator autofix reached inside the message
- * literals, so ten of them told users "must be at most 2_048 characters". Formatting
- * the message from the same number that is enforced means the three cannot disagree.
- *
- * This does not blind the advisory. Codegen's detector tests for `v.string(` FIRST
- * and only then for a bound, so a `boundedString(…)` call never enters the unbounded
- * bucket at all and the bound-matching fallback is never consulted. A bare
- * `v.string()` anywhere still flags, as it should.
+ * Length-bounded string arguments for the control plane's public procedures. One
+ * number feeds the predicate, the message and the JSON Schema, so they cannot
+ * disagree. A `boundedString(…)` call never enters the `unbounded_string_arg`
+ * advisory, and `.check()` widens the type to `Validator<string>`.
  */
 
-/*
- * `.check()` widens away the string-specific builder methods (`.max`, `.email`,
- * …), so the annotation is `Validator<string>` rather than `ReturnType<typeof
- * v.string>`. `v.string().max(max)` is now first-class sugar for this exact
- * predicate + `maxLength` fragment; it is kept spelled out here only for the
- * message, which reads for an API consumer rather than "expected string length
- * <= 2048".
- */
 /** A string argument capped at `max` characters, enforced and described consistently. */
 export const boundedString = (max: number): Validator<string> =>
     v.string().check((value) => value.length <= max, { message: `must be at most ${String(max)} characters`, schema: { maxLength: max } });

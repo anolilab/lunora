@@ -16,15 +16,12 @@ import { canDiagnose, canManage, pickBox } from "./boxes";
 import { BoxListItem } from "./BoxListItem";
 import { DiagnoseBoxDialog } from "./DiagnoseBoxDialog";
 import { EnrolBoxDialog } from "./EnrolBoxDialog";
-import { projectNamesByHost } from "./host-projects";
+import { NO_PROJECTS, projectNamesByHost } from "./host-projects";
 import { RenameBoxDialog } from "./RenameBoxDialog";
 import { RevokeBoxDialog } from "./RevokeBoxDialog";
 import { HostEmpty, RowList, SectionLabel } from "./section-ui";
 import type { SectionProps } from "./tabs";
 import { useBoxDomain, useMyRole } from "./use-boxes";
-
-/** Stable empty list for a box with no projects (a fresh `[]` per row trips react-perf). */
-const NO_PROJECTS: ReadonlyArray<string> = [];
 
 interface BoxBrowserProps {
     boxes: ReadonlyArray<BoxView>;

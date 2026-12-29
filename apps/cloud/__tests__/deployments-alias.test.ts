@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { MutationCtx } from "../lunora/_generated/server";
 import { claimAlias } from "../lunora/deployment-aliases";
 import { create as createDeployment } from "../lunora/deployments";
+import { PREVIEW_TTL_MS } from "../src/deploy/preview";
 import { ALIAS_RECLAIM_COOLDOWN_MS } from "../src/plans/plan-resolver";
 import { makeCtx as makeFullCtx, owner } from "./_helpers/fake-ctx";
 
@@ -139,9 +140,14 @@ describe("deployments.create while the alias is torn down", () => {
     });
 
     it("creates the release when the hold is cleared, or stale from a sweep that died", async () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
-        await expect(release().created).resolves.toMatchObject({ deploymentId: "deployments_new" });
+        const { created, ops } = release();
+
+        await expect(created).resolves.toMatchObject({ deploymentId: "deployments_new" });
+        expect(ops).toContainEqual(
+            expect.objectContaining({ document: expect.objectContaining({ expiresAt: NOW + PREVIEW_TTL_MS }), kind: "insert", table: "deployments" }),
+        );
         await expect(release(NOW - 31 * 60_000).created).resolves.toMatchObject({ deploymentId: "deployments_new" });
     });
 });

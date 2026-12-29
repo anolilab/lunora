@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createPlanResolver, LOOKUP_FAILURE_BACKOFF_MS, UNAVAILABLE_PLAN } from "../src/plans/plan-resolver";
+import { UNAVAILABLE_PLAN } from "../src/plans/plan-facts";
+import { createPlanResolver, LOOKUP_FAILURE_BACKOFF_MS } from "../src/plans/plan-resolver";
 import { createCustomDomainResolver } from "../src/targets/cloudflare-wfp/route";
-import { answer, down, HOUR, spiedStore, T0 } from "./_helpers/plan-fixtures";
+import { answer, down, HOUR, hungFetch, spiedStore, T0 } from "./_helpers/plan-fixtures";
 
 describe("plan lookup failure backoff", () => {
     it("skips the control plane for the backoff window after a failed lookup, when a store is bound", async () => {
@@ -132,17 +133,8 @@ describe("plan lookup failure backoff", () => {
 });
 
 describe("custom-domain lookup bound", () => {
-    /** Never answers on its own; rejects only when the signal aborts, so only a timeout signal settles it. */
-    const hung = vi.fn<typeof globalThis.fetch>(
-        (_url, init) =>
-            new Promise<Response>((_resolve, reject) => {
-                init?.signal?.addEventListener("abort", () => {
-                    reject(new Error("aborted by the lookup timeout"));
-                });
-            }),
-    );
-
     it("aborts a hung lookup and refuses the hostname", async () => {
+        const hung = hungFetch();
         const resolve = createCustomDomainResolver({ controlPlaneToken: "t", controlPlaneUrl: "https://cp", fetch: hung, lookupTimeoutMs: 10, now: () => T0 });
 
         await expect(resolve("shop.example.com")).resolves.toBeNull();

@@ -86,7 +86,6 @@ export interface RunOptions {
     maxFailureRate?: number;
     /** Called once when a group halts, before the run goes on without it. */
     onGroupHalt?: (group: string) => Promise<void>;
-    onProgress?: (progress: { batch: number; failed: number; released: number }) => void;
 
     /**
      * Rebuild + release one project on the target runtime (build → deploy →
@@ -171,7 +170,6 @@ export const runFleetUpgrade = async (plan: FleetUpgradePlan, options: RunOption
         released += outcomes.filter(Boolean).length;
         failed += outcomes.filter((outcome) => !outcome).length;
         attempted += batch.length;
-        options.onProgress?.({ batch: batchIndex + 1, failed, released });
 
         const canary = batchIndex === 0;
         const touched = new Set(batch.flatMap((deployment) => (deployment.group === undefined ? [] : [deployment.group])));

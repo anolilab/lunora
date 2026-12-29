@@ -1,15 +1,8 @@
 /**
  * The primitives every control-plane route shares.
  *
- * Extracted so a route module can be split out of `router.ts` without importing
- * `router.ts` — which would be circular, since the router imports the routes. It
- * holds only what more than one route file needs: the env shape, the two error
- * responses, the context accessor, and the two bearer parsers.
- *
- * Nothing here decides policy. `requireContext` throws a private error that
- * `withContext` converts at the dispatch boundary, and `rejected` maps a thrown
- * `LunoraError` onto its own status — both are mechanics the route files would
- * otherwise each restate.
+ * Only what more than one route file needs, so a route never imports `router.ts`
+ * (which imports the routes).
  */
 import type { AnalyticsEngineDatasetLike } from "@lunora/bindings/analytics";
 import type { PipelineBindingLike } from "@lunora/bindings/pipelines";
@@ -123,6 +116,15 @@ export const nonEmptyString = (value: unknown): string | undefined => (typeof va
 /** Whether an optional body field is absent or a string. */
 export const isOptionalString = (value: unknown): value is string | undefined => value === undefined || typeof value === "string";
 
+/** The `{ id, organizationId }` a body names, or `undefined` when either is not a non-empty string. */
+export const readIdTarget = async (request: Request): Promise<undefined | { id: string; organizationId: string }> => {
+    const body = await readJsonObject(request);
+    const id = nonEmptyString(body?.["id"]);
+    const organizationId = nonEmptyString(body?.["organizationId"]);
+
+    return id && organizationId ? { id, organizationId } : undefined;
+};
+
 /** Thrown by {@link requireContext}; caught by {@link withContext} at the route boundary. */
 export class MissingContextError extends Error {
     public constructor() {
@@ -134,11 +136,8 @@ export class MissingContextError extends Error {
 /**
  * The Lunora action context every handler needs, read once.
  *
- * Twenty-one handlers opened with the same four-line null check, which is sixty
- * lines of noise that pushed each handler's actual logic below the fold. The
- * context is installed by the worker before any route runs, so its absence is a
- * wiring bug rather than a request condition — {@link withContext} converts it
- * into the same 500 the copies produced, once, at the dispatch boundary.
+ * The worker installs the context before any route runs, so its absence is a
+ * wiring bug, which {@link withContext} answers with a 500.
  */
 export const requireContext = (environment: RouterEnv): NonNullable<RouterEnv["__lunoraCtx"]> => {
     const context = environment.__lunoraCtx;
@@ -178,14 +177,9 @@ export const withContext =
  * Map a thrown error from a control-plane mutation onto the right HTTP status for a
  * machine caller.
  *
- * These routes serve OTel exporters, CI and the MCP bridge, and every catch here
- * used to answer `403` with the raw message. That was fine while the only failure
- * was a bad deploy key, but rate limits and argument bounds now throw through the
- * same path — and a client that correctly backs off on 429/503 treats 403 as a
- * permanent credential failure and **drops the batch**, so a throttled tenant is
- * indistinguishable from a misconfigured one. A `LunoraError` already carries the
- * status it means; honour it, and echo `Retry-After` so a throttled exporter knows
- * when to come back. Anything unrecognised still falls back to 403.
+ * OTel exporters, CI and the MCP bridge back off on 429/503 but treat 403 as a
+ * permanent credential failure and **drop the batch**, so a `LunoraError` keeps
+ * its own status and `Retry-After`. Anything unrecognised falls back to 403.
  */
 export const rejected = (error: unknown, fallback: string): Response => {
     const message = error instanceof Error ? error.message : fallback;
@@ -222,12 +216,9 @@ export const strictBearer = (request: Request): string => {
 /**
  * Extract the deploy key from a standard OTLP `Authorization` header.
  *
- * DELIBERATELY LENIENT — it accepts a bare token as well as `Bearer &lt;key>`,
- * because these routes serve stock OpenTelemetry exporters and some send the
- * former. That is an interop decision, not an oversight, which is worth naming:
- * the strict form lives in {@link strictBearer} and the two used to be four
- * anonymous copies that disagreed, so the same token authenticated on
- * `/v1/traces` and was rejected on `/v1/tenants/plan` with nothing explaining why.
+ * DELIBERATELY LENIENT, for interop: it accepts a bare token as well as
+ * `Bearer &lt;key>`, because some stock OpenTelemetry exporters send the former.
+ * Every other route takes {@link strictBearer}.
  */
 export const otlpBearer = (request: Request): string | undefined => {
     const header = request.headers.get("authorization");

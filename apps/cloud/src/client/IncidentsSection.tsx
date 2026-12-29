@@ -17,16 +17,8 @@ import { formatDateTime } from "./format";
 import { FormError, StatusBadge, Upsell } from "./section-ui";
 import type { SectionProps } from "./tabs";
 
-/** The structured investigation result the runner produces (mirrors the query view). */
-interface InvestigationView {
-    by: "deterministic" | "llm";
-    confidence: "high" | "low" | "medium";
-    evidenceNote: string;
-    relatedTraceIds: string[];
-    rootCauseHypothesis: string;
-    suggestedRemediation: string;
-    summary: string;
-}
+/** The structured investigation result the runner produces. */
+type InvestigationView = ReturnOf<typeof api.incidents.investigate>;
 
 /** Human labels for the incident kinds the ingest opens. */
 const KIND_LABELS: Record<"crash_loop" | "error_spike" | "oom", string> = {

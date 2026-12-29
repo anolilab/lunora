@@ -14,8 +14,6 @@ import { boundedString, LIMITS } from "./validators";
  * Members read the org's live installs through `installs`.
  */
 
-/** A claim older than this is a crashed install and no longer blocks its project. Matches the release-key lease. */
-
 /** One live install, as the catalog listing reads it. */
 export interface CatalogInstallView {
     _id: string;

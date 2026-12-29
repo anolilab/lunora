@@ -39,15 +39,11 @@ const PLATFORM_VARIABLES = ["LUNORA_OTLP_ENDPOINT", "LUNORA_AI_PROXY_URL"] as co
 export const PLATFORM_VARIABLE_COUNT = PLATFORM_VARIABLES.length;
 
 /**
- * Slots kept free for the platform's own origins, one per platform variable, which
- * {@link egressOutbound} appends. A user list at the full ceiling plus those origins
- * would exceed the wire limit, and the Outbound Worker would then refuse every
- * request in the project.
+ * The most origins a user may enter. One slot per platform variable stays free on
+ * the wire for the origins {@link egressOutbound} appends; past the wire limit the
+ * Outbound Worker refuses every request in the project.
  */
-export const PLATFORM_ORIGIN_RESERVE = PLATFORM_VARIABLE_COUNT;
-
-/** The most origins a user may enter. Leaves `PLATFORM_ORIGIN_RESERVE` free on the wire. */
-export const MAX_USER_EGRESS_ORIGINS = MAX_WIRE_EGRESS_ORIGINS - PLATFORM_ORIGIN_RESERVE;
+export const MAX_USER_EGRESS_ORIGINS = MAX_WIRE_EGRESS_ORIGINS - PLATFORM_VARIABLE_COUNT;
 
 export type EgressMode = "enforce" | "off" | "report";
 

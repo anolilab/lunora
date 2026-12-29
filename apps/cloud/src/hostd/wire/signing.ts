@@ -15,7 +15,7 @@
  * Each payload starts with its own domain tag, so a signature made for one
  * purpose can never be replayed as the other.
  */
-import { InvalidField, readBoxId, readNonce } from "./validate";
+import { InvalidField, readId, readNonce } from "./validate";
 
 /** Domain tag of the WebSocket challenge payload. */
 const HOSTD_AUTH_DOMAIN = "lunora-hostd-auth:v1";
@@ -79,7 +79,7 @@ const check = <T>(read: () => T): T => {
  * @throws {TypeError} when `nonce` is not a 22-128 character base64url string or `boxId` is not a valid id.
  */
 const challengeSigningPayload = (nonce: string, boxId: string): Uint8Array => {
-    const checkedBoxId = check(() => readBoxId(boxId, "boxId"));
+    const checkedBoxId = check(() => readId(boxId, "boxId"));
     const checkedNonce = check(() => readNonce(nonce, "nonce"));
 
     return utf8.encode(`${HOSTD_AUTH_DOMAIN}:${checkedBoxId}:${checkedNonce}`);
@@ -134,7 +134,7 @@ const requestSigningPayload = (input: RequestSigningInput): Uint8Array => {
         throw new TypeError("timestamp must be a non-negative integer of Unix epoch milliseconds");
     }
 
-    const boxId = check(() => readBoxId(input.boxId, "boxId"));
+    const boxId = check(() => readId(input.boxId, "boxId"));
     const nonce = check(() => readNonce(input.nonce, "nonce"));
     return utf8.encode([HOSTD_REQUEST_DOMAIN, input.method, input.path, boxId, String(input.timestamp), nonce].join("\n"));
 };

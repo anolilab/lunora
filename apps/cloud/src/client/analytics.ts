@@ -215,5 +215,3 @@ export const captureEvent = (event: string, properties: Record<string, boolean |
 
     posthogClient.capture(event, properties);
 };
-
-export { UNMASK_ATTRIBUTE };

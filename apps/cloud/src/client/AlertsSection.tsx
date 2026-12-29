@@ -25,9 +25,6 @@ import type { OrgId } from "./types";
 import { usageCondition, usageProgressLine } from "./usage-alert";
 import { UsageRuleFields, useUsageRuleDraft } from "./UsageRuleFields";
 
-/** Every alert-rule target, from the one place the taxonomy is declared (`src/telemetry/alerts.ts`). */
-type RuleTarget = AlertTarget;
-
 /** Delivery channels — `email` via the mailer, the rest typed webhook POSTs. */
 type Channel = "email" | "pagerduty" | "slack" | "webhook";
 
@@ -40,7 +37,7 @@ const DESTINATION_HINT: Record<Channel, string> = {
 };
 
 /** Human labels for each target in the create form. */
-const TARGET_LABELS: Record<RuleTarget, string> = {
+const TARGET_LABELS: Record<AlertTarget, string> = {
     deploy: "Failed deploy",
     error_anomaly: "Error anomaly (σ)",
     error_rate: "Error rate (%)",
@@ -60,7 +57,7 @@ const TARGET_LABELS: Record<RuleTarget, string> = {
  * rolling window strictly (above / below); count rules fire on *reaching* the
  * threshold, which is why the default glyph differs by target.
  */
-const comparatorGlyph = (target: RuleTarget, comparator: "gt" | "lt" | undefined): string => {
+const comparatorGlyph = (target: AlertTarget, comparator: "gt" | "lt" | undefined): string => {
     if (comparator === "lt") {
         return "<";
     }
@@ -73,7 +70,7 @@ const comparatorGlyph = (target: RuleTarget, comparator: "gt" | "lt" | undefined
  * anomaly `lt` rule takes a negative score ("-4" = four sigma below normal), so
  * it has none — the server checks the sign against the comparator.
  */
-const thresholdMin = (target: RuleTarget): number | undefined => {
+const thresholdMin = (target: AlertTarget): number | undefined => {
     if (ANOMALY_TARGETS.has(target)) {
         return undefined;
     }
@@ -267,7 +264,7 @@ const NewRuleForm = ({ organizationId }: { organizationId: OrgId }): ReactElemen
     const createRule = useMutation(api.alerts.createRule);
 
     const [name, setName] = useState("");
-    const [target, setTarget] = useState<RuleTarget>("issue");
+    const [target, setTarget] = useState<AlertTarget>("issue");
     const [threshold, setThreshold] = useState("5");
     const [comparator, setComparator] = useState<"gt" | "lt">("gt");
     const [windowMinutes, setWindowMinutes] = useState("15");
@@ -339,7 +336,7 @@ const NewRuleForm = ({ organizationId }: { organizationId: OrgId }): ReactElemen
                     <Field htmlFor="alert-target" label="Target">
                         <Select
                             onValueChange={(value: unknown) => {
-                                setTarget(value as RuleTarget);
+                                setTarget(value as AlertTarget);
                             }}
                             value={target}
                         >
@@ -348,7 +345,7 @@ const NewRuleForm = ({ organizationId }: { organizationId: OrgId }): ReactElemen
                             </SelectTrigger>
                             <SelectContent>
                                 <SelectGroup>
-                                    {(Object.keys(TARGET_LABELS) as RuleTarget[]).map((value) => (
+                                    {(Object.keys(TARGET_LABELS) as AlertTarget[]).map((value) => (
                                         <SelectItem key={value} value={value}>
                                             {TARGET_LABELS[value]}
                                         </SelectItem>

@@ -38,13 +38,12 @@ const DEFAULT_TIMEOUT_MS = 10_000;
  * `redirect: "manual"` so a 3xx to a login/parking page reads as its own status
  * rather than being followed into a misleading 200.
  */
-export const probeDeployment = async (options: { clock?: Clock; fetch: typeof globalThis.fetch; timeoutMs?: number; url: string }): Promise<UptimeProbe> => {
+export const probeDeployment = async (options: { clock?: Clock; fetch: typeof globalThis.fetch; url: string }): Promise<UptimeProbe> => {
     const clock = options.clock ?? Date.now;
-    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const controller = new AbortController();
     const timer = setTimeout(() => {
         controller.abort();
-    }, timeoutMs);
+    }, DEFAULT_TIMEOUT_MS);
     const started = clock();
 
     try {

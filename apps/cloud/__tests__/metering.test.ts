@@ -5,6 +5,16 @@ import type { AnalyticsEngineDatasetLike } from "../src/targets/cloudflare-wfp/a
 import { createHttpAnalyticsReader, normalizeHostname, normalizeRoutePath, recordRequestUsage, statusClass } from "../src/targets/cloudflare-wfp/analytics";
 
 describe(recordRequestUsage, () => {
+    /**
+     * The regression this pins is a BILLING one, and it is silent.
+     *
+     * The usage rollup's SQL reads `blob1 AS scriptName` and the ledger derives
+     * each org's charges from that column; `double1` is likewise the request
+     * count the meter sums. So a widening that inserts a dimension anywhere
+     * before them — rather than appending — keeps every type check and every
+     * other test green while quietly re-attributing one tenant's traffic to
+     * another's invoice. Nothing else in the repo would notice.
+     */
     it("writes a per-request data point carrying the full traffic dimension set", () => {
         const writeDataPoint = vi.fn<AnalyticsEngineDatasetLike["writeDataPoint"]>();
         const dataset: AnalyticsEngineDatasetLike = { writeDataPoint };
@@ -26,30 +36,6 @@ describe(recordRequestUsage, () => {
             doubles: [1, 37, 2048],
             indexes: ["acme-app"],
         });
-    });
-
-    /**
-     * The regression this pins is a BILLING one, and it is silent.
-     *
-     * The usage rollup's SQL reads `blob1 AS scriptName` and the ledger derives
-     * each org's charges from that column; `double1` is likewise the request
-     * count the meter sums. So a widening that inserts a dimension anywhere
-     * before them — rather than appending — keeps every type check and every
-     * other test green while quietly re-attributing one tenant's traffic to
-     * another's invoice. Nothing else in the repo would notice.
-     */
-    it("pins script, plan and count to the positions the billing rollup reads", () => {
-        const writeDataPoint = vi.fn<AnalyticsEngineDatasetLike["writeDataPoint"]>();
-        const dataset: AnalyticsEngineDatasetLike = { writeDataPoint };
-
-        recordRequestUsage(dataset, { country: "DE", plan: "pro", scriptName: "acme-app", status: 200 });
-
-        const point = writeDataPoint.mock.calls[0]?.[0];
-
-        expect(point?.blobs?.[0]).toBe("acme-app");
-        expect(point?.blobs?.[1]).toBe("pro");
-        expect(point?.doubles?.[0]).toBe(1);
-        expect(point?.indexes).toStrictEqual(["acme-app"]);
     });
 
     it("writes a well-formed point when a caller reports no optional dimension", () => {

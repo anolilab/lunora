@@ -10,7 +10,7 @@ export const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/u;
 /** A lowercase hex SHA-256 digest. */
 export const SHA256 = /^[0-9a-f]{64}$/u;
 
-/** A version string the catalog accepts: non-empty and bounded. */
+/** Longest version string, in characters. */
 export const MAX_VERSION_LENGTH = 64;
 
 /** An app's display name, in characters. */

@@ -184,10 +184,8 @@ describe("the catalog routes", () => {
             expect(installApp).not.toHaveBeenCalled();
         });
 
-        it("refuses a member who is neither owner nor admin, before anything is written", async () => {
-            const members = [{ role: "member", userId: "user_owner" }];
-
-            const response = await handleCatalogInstallRoute(installRequest(validBody), environmentWith(members), pacer);
+        it.each(["member", "viewer"])("refuses a %s, who is neither owner nor admin, before anything is written", async (role) => {
+            const response = await handleCatalogInstallRoute(installRequest(validBody), environmentWith([{ role, userId: "user_owner" }]), pacer);
 
             expect(response.status).toBe(403);
             await expect(readJson(response)).resolves.toStrictEqual({ error: "only owners and admins can install a catalog app" });
@@ -201,14 +199,6 @@ describe("the catalog routes", () => {
 
             expect(response.status).toBe(200);
             expect(installApp).toHaveBeenCalledTimes(1);
-        });
-
-        it("refuses a viewer, before anything is written", async () => {
-            const response = await handleCatalogInstallRoute(installRequest(validBody), environmentWith([{ role: "viewer", userId: "user_owner" }]), pacer);
-
-            expect(response.status).toBe(403);
-            await expect(readJson(response)).resolves.toStrictEqual({ error: "only owners and admins can install a catalog app" });
-            expect(installApp).not.toHaveBeenCalled();
         });
 
         it("refuses a signed-in user who is not a member of the organization", async () => {

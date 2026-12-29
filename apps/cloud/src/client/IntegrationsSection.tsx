@@ -14,17 +14,8 @@ import { FormError, Row, RowActions, RowList, StatusBadge } from "./section-ui";
 import type { SectionProps } from "./tabs";
 
 /**
- * The organization's connected integrations — today, its GitHub App
- * installations.
- *
- * This exists because `claim` had no inverse anywhere a user could reach. An
- * installation linked to the wrong organization — a plausible mistake, since
- * claiming is one click on an id the operator does not choose — could only be
- * undone by uninstalling the App from GitHub entirely, which detaches every
- * OTHER organization legitimately using it.
- *
- * Releasing marks the installation unclaimed rather than deleting it, so the
- * right organization can still claim it without a reinstall.
+ * The organization's connected integrations — today, its GitHub App installations.
+ * Release unclaims without deleting, so the right organization can bind it without a reinstall.
  */
 export const IntegrationsSection = ({ organizationId, preloaded }: SectionProps<ReturnOf<typeof api.github_installations.list>>): ReactElement => {
     const installations = usePreloadedQuery(preloaded) ?? [];
@@ -63,9 +54,7 @@ export const IntegrationsSection = ({ organizationId, preloaded }: SectionProps<
                                     <HugeiconsIcon className="size-4 shrink-0 text-muted-foreground" icon={GithubIcon} strokeWidth={2} />
                                     <span className="font-medium">{installation.accountLogin}</span>
                                     <span className="font-mono text-xs text-muted-foreground">#{installation.installationId}</span>
-                                    <StatusBadge tone={installation.claimedAt === undefined ? "neutral" : "success"}>
-                                        {installation.claimedAt === undefined ? "unclaimed" : "connected"}
-                                    </StatusBadge>
+                                    <StatusBadge tone="success">connected</StatusBadge>
                                     {installation.claimedAt == null ? null : (
                                         <span className="text-xs text-muted-foreground">since {formatDateTime(installation.claimedAt)}</span>
                                     )}

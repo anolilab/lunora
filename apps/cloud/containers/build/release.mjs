@@ -18,7 +18,7 @@
  */
 import { readFile, stat } from "node:fs/promises";
 
-import { BuildError } from "./workspace.mjs";
+import { BuildError, isRecord } from "./workspace.mjs";
 
 /**
  * The control plane's own caps (`MAX_BODY_BYTES`, `MAX_ASSET_FILES`,
@@ -38,12 +38,6 @@ const MIB = 1024 * 1024;
  * @returns {number} The decoded size in bytes.
  */
 const base64Bytes = (encoded) => (encoded.length / 4) * 3 - (Number(encoded.endsWith("=")) + Number(encoded.endsWith("==")));
-
-/**
- * @param {unknown} value Anything.
- * @returns {value is Record<string, unknown>} Whether it is a plain JSON object.
- */
-const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * Hold the static assets to the control plane's caps.

@@ -2,13 +2,6 @@
  * The standard OTLP ingest endpoints — `POST /v1/traces`, `/v1/logs`,
  * `/v1/metrics`.
  *
- * Split out of `router.ts` because it is a coherent sub-domain whose imports
- * nothing else in that file used: the wire decoders, the two protobuf decoders
- * and the telemetry store factory were pulled in for these three routes alone.
- * Its coupling back to the router is only the shared primitives in `./shared`,
- * which is why those had to move first — importing them from `router.ts` would
- * be circular, since the router imports these handlers.
- *
  * These serve STOCK third-party OpenTelemetry collectors, which explains the
  * behaviour that looks unusual beside the rest of the app: a deliberately
  * lenient bearer parse (some exporters send a bare token), a hard
@@ -18,6 +11,7 @@
  */
 import { api } from "../../../lunora/_generated/api";
 import { internal } from "../../../lunora/_generated/internal";
+import { readCappedBytes } from "../../lib/read-capped-bytes";
 import type { OtlpLogEntry, OtlpLogsPayload, OtlpMetricsPayload, OtlpTracePayload } from "../../telemetry/otlp";
 import { decodeLogRecords, decodeMetricPoints, decodeObservations, decodeTelemetryEvents } from "../../telemetry/otlp";
 import { decodeLogsPayloadProto, decodeMetricsPayloadProto, decodeTracePayloadProto } from "../../telemetry/otlp-protobuf";
@@ -42,48 +36,13 @@ export class OtlpBodyTooLargeError extends Error {
 
 /** Drain a byte stream to a single buffer, throwing {@link OtlpBodyTooLargeError} once the running total exceeds {@link MAX_OTLP_BODY_BYTES}. */
 export const readAllCapped = async (stream: ReadableStream<Uint8Array> | null): Promise<Uint8Array> => {
-    if (!stream) {
-        return new Uint8Array();
+    const bytes = await readCappedBytes(stream, MAX_OTLP_BODY_BYTES, { keepRest: true });
+
+    if (bytes === undefined) {
+        throw new OtlpBodyTooLargeError();
     }
 
-    const reader = stream.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-
-    try {
-        for (;;) {
-            // eslint-disable-next-line no-await-in-loop -- sequential stream drain
-            const { done, value } = await reader.read();
-
-            if (done) {
-                break;
-            }
-
-            total += value.byteLength;
-
-            if (total > MAX_OTLP_BODY_BYTES) {
-                throw new OtlpBodyTooLargeError();
-            }
-
-            chunks.push(value);
-        }
-    } finally {
-        reader.releaseLock();
-    }
-
-    if (chunks.length === 1) {
-        return chunks[0];
-    }
-
-    const out = new Uint8Array(total);
-    let offset = 0;
-
-    for (const chunk of chunks) {
-        out.set(chunk, offset);
-        offset += chunk.byteLength;
-    }
-
-    return out;
+    return bytes;
 };
 
 /**
@@ -136,9 +95,9 @@ const otlpAuthorize = async (request: Request, context: LunoraActionContext): Pr
 };
 
 /** Per-request caps; excess is dropped and reported via OTLP `partialSuccess`. */
-const MAX_OTLP_OBSERVATIONS = 1000;
+export const MAX_OTLP_OBSERVATIONS = 1000;
 /** `telemetry.ingest` refuses a call carrying more error events than this, losing the whole batch. */
-const MAX_OTLP_ERROR_EVENTS = 500;
+export const MAX_OTLP_ERROR_EVENTS = 500;
 const MAX_OTLP_LOG_RECORDS = 500;
 
 /**
@@ -240,12 +199,7 @@ const withOtlpIngest = async (
     try {
         return otlpAccepted(await ingest(payload, auth, context), rejectedField);
     } catch (error) {
-        // `rejected`, not a hardcoded 500. These are the STANDARD OTLP endpoints —
-        // stock OpenTelemetry Collectors, which treat 5xx as non-retryable and drop
-        // the batch. A throttled tenant hitting the 12k/min ingest bucket therefore
-        // lost telemetry permanently instead of backing off on a 429 + Retry-After.
-        // The Lunora-native `/v1/telemetry` route next door already does this, which
-        // is why first-party testing never saw it.
+        // `rejected`, not a 500: stock collectors drop the batch on 5xx, so honour the error's own status.
         return rejected(error, "ingest failed");
     }
 };
