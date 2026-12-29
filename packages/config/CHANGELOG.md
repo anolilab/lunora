@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.517](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.516...@lunora/config@1.0.0-alpha.517) (2026-12-29)
+
+- fix(config): reject and remove container constraints under durable_object (#2355)
+
 ## @lunora/config [1.0.0-alpha.516](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.515...@lunora/config@1.0.0-alpha.516) (2026-12-26)
 
 - fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
