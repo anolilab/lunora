@@ -216,13 +216,6 @@ const pathSegments = (field: string): string[] => {
 };
 
 /**
- * Shared body of {@link jsonPath} / {@link qualifiedJsonPath}; `prefix` is `""`
- * or a quoted `"table".` qualifier. Internal columns live alongside the doc;
- * expose them via the dedicated stored column so SQLite can hit the regular
- * index lookup path instead of decoding JSON.
- */
-
-/**
  * The SQL string literal of a document path: `'$.profile.plan'`. Two grammars, both owed, in this order:
  * `jsonPathSegment` quotes each key for SQLite's JSON-path grammar, then `'` doubling escapes the finished path for
  * the literal it sits in. A dotted name is a path into an object column (`profile.plan`): each segment is quoted
@@ -239,6 +232,7 @@ const jsonPathLiteral = (field: string): string => {
     return `'$.${path.replaceAll("'", "''")}'`;
 };
 
+/** Internal columns resolve to their stored column, not JSON, so SQLite can use the regular index. `prefix` is `""` or `"table".`. */
 const documentPath = (prefix: string, field: string): string => {
     if (field === "_id" || field === "id") {
         return `${prefix}id`;
@@ -312,22 +306,12 @@ const decodeGroupKeyValue = (validator: KindedValidator | undefined, value: unkn
 const TABLE_COLUMNS_CACHE = new WeakMap<TableDefinitionLike, ReadonlyArray<readonly [string, ColumnMetaLike]>>();
 
 /**
- * The schema-declared columns of a table, as `[field, columnMeta]` pairs (skips
- * fields without a `.column()` validator meta).
+ * The schema-declared columns of a table, as `[field, columnMeta]` pairs (skips fields without a `.column()`
+ * validator meta).
  *
- * Memoized because it is on the write path, not merely because it repeats:
- * `applyInsertDefaults` calls it on every insert and `applyOnUpdate` on every
- * patch/replace, and each call walked `Object.entries(shape)` and built a fresh
- * array of fresh pairs — allocation proportional to the table's width, per row
- * written, to rebuild a value that cannot have changed.
- *
- * The returned array is shared and frozen, and so is every pair in it. This
- * function is exported from the package root, so "shared" cannot be left to a
- * doc comment: a caller that pushed to the array — or reassigned a pair's column
- * meta — would poison the memo for every later write on that table, and the
- * symptom, `.default()` values silently no longer applying, is data loss that no
- * test would attribute back here. Freezing costs one call per column per table,
- * once, and turns the mutation into an immediate throw instead.
+ * Memoized per definition because every insert, patch and replace calls it. The array and its pairs are
+ * frozen: it is exported from the package root, and a caller's mutation would poison the memo and silently
+ * stop `.default()` values applying on every later write.
  */
 const tableColumns = (definition: TableDefinitionLike): ReadonlyArray<readonly [string, ColumnMetaLike]> => {
     const cached = TABLE_COLUMNS_CACHE.get(definition);
@@ -455,10 +439,7 @@ const isFtsAvailable = (wrapper: SqlExec, existingFtsTable?: string): boolean =>
     } catch {
         available = false;
     } finally {
-        // Always attempt the DROP so the probe table never lingers — if the
-        // CREATE threw, the IF EXISTS makes the DROP a no-op; if the CREATE
-        // succeeded but a later statement threw (today there isn't one,
-        // but keep the invariant for future probes), the DROP still runs.
+        // Always attempt the DROP so the probe table never lingers.
         try {
             runDrizzle(sql, dsql`DROP TABLE IF EXISTS ${dsql.identifier("__lunora_fts_probe")}`);
         } catch {

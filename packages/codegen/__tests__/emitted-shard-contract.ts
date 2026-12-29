@@ -64,9 +64,8 @@ class EmittedShardContract extends ShardDO {
     /**
      * Mirrors the two `.dropStalePatches()` seams the generated `databaseOptions`
      * wires into `createShardCtxDb`: the per-dispatch baseline getter, and the
-     * callback the shard logs a dropped patch through. Both are `protected` for
-     * exactly this — the drop record used to want the private log ring, which is
-     * the mistake this whole file exists to catch.
+     * callback the shard logs a dropped patch through. Both are `protected` so the
+     * emitted subclass can call them.
      */
     protected ctxDbStaleSeams(): number | undefined {
         this.recordStalePatchDropped({ fields: ["title"], id: "doc_1", table: "documents" });

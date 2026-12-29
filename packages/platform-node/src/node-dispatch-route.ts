@@ -3,10 +3,8 @@
  *
  * `@lunora/dispatch` (the queue and topic `ctx.run` / `message.run` path) and
  * `@lunora/scheduler` both deliver work by POSTing a JSON body to the scheduler
- * dispatch path on the app origin. On Cloudflare the Worker
- * answers that path; on Node nothing did, so a delivered handler's call failed
- * and retried until it parked. This factory is the Node answer: a
- * `(Request) => Promise<Response>` that authenticates the caller and hands the
+ * dispatch path on the app origin. On Cloudflare the Worker answers that path; on Node
+ * this factory does: a `(Request) => Promise<Response>` that authenticates the caller and hands the
  * function call to `invoke`, which the platform wires onto the shard directory.
  *
  * It is NOT an HTTP listener. The caller decides how the request arrives: a

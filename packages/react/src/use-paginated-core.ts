@@ -16,11 +16,7 @@ import useLazyRef from "./use-lazy-ref";
  * both `usePaginatedQuery` (flattened feed) and `useInfiniteQuery` (per-page
  * arrays).
  *
- * Where the legacy model fetched each page as "first `numItems` rows after the
- * previous page's last-row cursor" — independent subscriptions whose start
- * cursors drifted whenever a row landed in the middle of the list, producing
- * duplicated/skipped rows at page boundaries under live edits — this core tracks
- * pages as an ordered list of stable boundary cursors and subscribes each page
+ * Pages are an ordered list of stable boundary cursors, and each page subscribes
  * to a FIXED half-open range `(lower, upper]`:
  *
  * - Page `i`'s `upper` IS page `i+1`'s `lower`. Boundaries are shared stable

@@ -6,16 +6,6 @@ import applyJurisdiction from "./jurisdiction";
 import type { DurableObjectNamespaceLike, LunoraSchedulerOptions } from "./types";
 
 /**
- * Resolve the `SchedulerDO` stub for a scheduler/workpool instance, applying any
- * configured data-residency jurisdiction. Shared verbatim by `createScheduler`
- * and `createWorkpool` — a workpool is just a named pool inside the SAME DO — so
- * the stub resolution, internal origin, and error shaping live here once instead
- * of drifting between two byte-identical copies. Typed on the common base
- * {@link LunoraSchedulerOptions}; `WorkpoolOptions` extends it, so both factories
- * pass their options straight through.
- */
-
-/**
  * Defensive runtime guard shared by `createScheduler` and `createWorkpool`:
  * `namespace` is required by the type, but a JS caller can omit it (exercised
  * by `createScheduler({} as never)` in the tests).
@@ -27,6 +17,7 @@ const assertSchedulerOptions = (options: LunoraSchedulerOptions): void => {
     }
 };
 
+/** The `SchedulerDO` stub for `options.instanceName`, pinned to the configured data-residency jurisdiction. */
 const schedulerStub = (options: LunoraSchedulerOptions): ReturnType<DurableObjectNamespaceLike["get"]> => {
     const namespace = applyJurisdiction(options.namespace, options.jurisdiction, options.env);
 

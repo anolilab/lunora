@@ -16,8 +16,8 @@ import { describe, expect, it, vi } from "vitest";
  * turning every signup into a 500. The first test therefore re-runs the module's
  * own import specifiers under a real `node` process, outside any bundler.
  *
- * The load is also memoised with `??=`, which caches a REJECTED promise for the
- * isolate's life. One transient failure would brick the gate permanently.
+ * A memoised load must also evict a rejection, or one transient failure would
+ * brick the gate for the isolate's life.
  */
 
 const packageDirectory = fileURLToPath(new URL("..", import.meta.url));

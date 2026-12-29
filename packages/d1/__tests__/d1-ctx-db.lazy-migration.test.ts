@@ -8,25 +8,8 @@ import sqliteDialect from "../src/sqlite-dialect";
 import { createD1Exec, FTS5_IN_BUILD } from "./_helpers/node-sqlite-d1";
 
 /**
- * Audit-fix coverage for the D1 column dialect.
- *
- * Lazy companion migration: the writer's per-ctx-db `ensureMigrated()` must
- * CREATE the fts5 / `__agg_` / `__rank_` companions before the first write
- * touches them, WITHOUT the host having called the `runD1*Migrations` helpers.
- * Search writes must no longer hit "no such table"; aggregate reads must return
- * the maintained value rather than silently scanning.
- *
- * groupBy emptied-group pruning: when a group's last contributing source row is
- * removed, the companion row must be DELETED (not zeroed) so the indexed
- * `groupBy` walk omits it, matching a SQL `GROUP BY`.
- *
- * Non-numeric avg divisor: an `avg` index over a field whose value is
- * non-numeric on one row must exclude that row from the divisor, so the indexed
- * result equals the scan result.
- *
- * Forced scan path: `searchViaScan` is exercised deterministically via a
- * no-fts5 `D1Exec` double, so the LIKE-scan fallback is covered even on a
- * `node:sqlite` build that happens to ship fts5.
+ * Lazy companion migration, emptied-group pruning, the non-numeric `avg` divisor and the LIKE-scan search path.
+ * `searchViaScan` is forced through a no-fts5 `D1Exec` double, so it is covered even where `node:sqlite` ships fts5.
  */
 
 const col = (kind: string): ValidatorLike => {
@@ -295,8 +278,7 @@ describe("d1 ctx-db avg divisor excludes non-numeric fields", () => {
 
         const indexed = await indexedWriter.aggregate("todos", { field: "seq", op: "avg", where: { projectId: "p1" } });
 
-        // Scan reader over the same physical rows (no aggregate index → SQL AVG,
-        // which also skips the non-numeric "oops" string).
+        // Scan reader over the same physical rows (no aggregate index → SQL AVG).
         const scanWriter = createD1ContextDatabase({ clock: () => 1_700_000_000_000, exec: harness.exec, schema: makeAggregateSchema() });
         const scan = await scanWriter.aggregate("todos", { field: "seq", op: "avg", where: { projectId: "p1" } });
 

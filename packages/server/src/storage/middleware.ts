@@ -3,66 +3,26 @@
  * Storage Access Rules for the downstream handler. The object-storage analogue
  * of `rls(policies)` (`../rls/middleware`).
  *
- * What it does, at runtime:
+ * It resolves the request identity/roles once, then wraps `ctx.storage` so each
+ * method checks the key it targets against the rules for its operation before
+ * delegating ({@link GUARDED_METHODS}).
  *
- * 1. Resolves the request identity/roles once (like `rls`), then wraps
- * `ctx.storage`. Each guarded method (`download` / `getMetadata` / `head` /
- * `getUrl` → `read`; `store` / `upload` / `generateUploadUrl` /
- * `createMultipartUpload` / `resumeMultipartUpload` → `write`; `delete` →
- * `delete`) checks the key it targets against the rules for that operation before delegating to
- * the underlying storage. `getSignedUrl` is gated by the requested HTTP method:
- * `{ method: "PUT" }` mints an upload URL and is checked as `write`, otherwise
- * `read` — so a signed PUT URL can't bypass the bucket's write rules.
+ * **Per-op default-deny**: if ANY rule governs an operation, it is allowed only
+ * when a rule whose `prefix` matches the key returns `true` (rules OR together).
+ * An operation with no rules passes through untouched.
  *
- * 2. **Per-op default-deny**: if ANY rule governs an operation, that operation
- * is locked down — it is allowed only when a rule whose `prefix` matches the
- * key returns `true` (rules OR together; each grants a slice of the keyspace).
- * An operation with no rules at all passes through untouched (opt-in, exactly
- * like a table with no RLS policy).
- *
- * That opt-in only holds when "this operation has no rules" means the author
- * chose to leave it open. A rule naming a bucket the request's storage cannot
- * address is not a rule that doesn't fire — it is a rule that governs nothing,
- * and it leaves its intended operation wide open while reading as enforced in
- * source and in the studio's access-rules view. So the bucket of every rule is
- * checked for reachability before any wrapping happens — see
- * {@link assertRuleBucketsReachable}.
- *
- * 3. **Opt-in scope**: rules apply only inside procedures whose builder chain
+ * **Opt-in scope**: rules apply only inside procedures whose builder chain
  * includes this middleware. A procedure without `.use(storageRules(...))` sees
  * the unwrapped `ctx.storage`.
  *
- * The wrapper is an allowlist, not a passthrough: it re-exposes only the gated
- * surface. The two members no rule can gate — `getPresignedUrl` (a URL that
- * reaches R2 directly, past every rule) and `list` (an enumeration of keys no
- * `read` rule has vetted) — are replaced by stubs that reject with `FORBIDDEN`
- * and say what to use instead ({@link UNAVAILABLE_METHODS}), so neither can be
- * invoked under a guarded procedure to evade the rules.
+ * The wrapper is an allowlist, not a passthrough: a member it does not name is
+ * silently absent under a guarded procedure, and calling it throws a bare
+ * `TypeError`. Anything added to `ctx.storage` belongs in
+ * {@link GUARDED_METHODS} or {@link UNAVAILABLE_METHODS}, in the same change.
  *
- * An allowlist has one failure mode, and it has already fired once: a method the
- * ctx GROWS is silently absent under a guarded procedure, so a handler calling it
- * throws a bare `TypeError` on a method its own type promises.
- * `ctx.storage.deleteAfterCommit` — installed by `withDeferredDeletes` on every
- * dispatch that can host a mutation handler — was dropped exactly that way. It is
- * in {@link GUARDED_METHODS} now, gated as a `delete` AT ENQUEUE TIME (the queued
- * call replays `delete(key)` against the unwrapped facade after the transaction
- * commits, past every wrapper — so the enqueue is the only point a rule can see).
- * Anything added to `ctx.storage` from here on belongs in that table or in
- * {@link UNAVAILABLE_METHODS}, deliberately, in the change that adds it.
- *
- * **`ctx.db.system` is gated too.** `ctx.db.system.query("_storage")` and
- * `.get("_storage", key)` read the SAME R2 adapter `ctx.storage` does — codegen
- * builds the adapter once and shares it — so leaving that sibling alone made it an
- * ungated route to every object's key, size and `sha256` in the bucket, past a
- * `read` prefix rule that the source and the studio's access-rules view both read
- * as "this caller sees only their own objects". Bytes stayed gated; keys and
- * hashes did not. The enumeration is FILTERED (a listing that throws on the first
- * unreadable object is not a listing) and the by-key `get` is refused, matching
- * `getMetadata`/`head`.
- *
- * `list` rules therefore DO govern something: they scope `_storage` enumeration
- * through `ctx.db.system`. They still govern nothing at the `ctx.storage` layer:
- * the action-only `ctx.storage.list` is refused under the wrapper, not gated.
+ * `ctx.db.system` reads the same objects, so its `_storage` half is gated too
+ * ({@link wrapSystemReader}). `list` rules govern only that enumeration (see
+ * {@link StorageOperation}): `ctx.storage.list` is refused, not gated.
  */
 import { LunoraError } from "@lunora/errors";
 
@@ -151,10 +111,6 @@ const assertKnownSystemTable = (table: unknown): void => {
 /**
  * Gate the `_storage` half of `ctx.db.system` against the SAME rules `gate`
  * closes over, in the same bucket scope as `ctx.storage`.
- *
- * Module-level, with the two per-request predicates passed in, so the wrapper's
- * own closures start at the top nesting level rather than four deep inside the
- * middleware.
  *
  * `ctx.db.system` is a sibling field on the same ctx backed by the same R2
  * adapter (codegen builds the adapter once and shares it), and neither `rls`

@@ -11,12 +11,6 @@ import { createNodeShardHost } from "../src/node-shard-host";
  * Alarm delivery semantics this host owns itself, because a Node process has no
  * runtime to lean on: redelivery of a throwing handler, and the durable row and
  * the in-process timer agreeing after a transaction settles.
- *
- * Both were places the host quietly diverged from workerd. A throwing `alarm()`
- * had its row deleted before delivery and its rejection swallowed, so the
- * wakeup was gone for good — while workerd retries it. And `alarms.set` inside a
- * transaction armed the timer immediately while the row rolled back with the
- * transaction, leaving an alarm that fires once in this process and never again.
  */
 describe("createNodeShardHost alarms", () => {
     // Every test fakes the clock before creating its host; restoring here, not in each `finally`,
@@ -81,8 +75,7 @@ describe("createNodeShardHost alarms", () => {
 
             expect(attempts).toBe(1);
 
-            // The row the pre-fix host deleted before delivery and never wrote
-            // back. Without it a restart between attempts loses the alarm.
+            // Without this row a restart between attempts loses the alarm.
             expect(alarmRowCount(database)).toBe(1);
         } finally {
             dispose();

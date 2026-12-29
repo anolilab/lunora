@@ -211,10 +211,8 @@ describe("tokenChunker", () => {
         expect(chunks.length).toBeGreaterThan(1);
     });
 
-    // The character window is scaled by the atom's AVERAGE token density, so an
-    // atom whose density is uneven — one very long token followed by many short
-    // ones — used to emit pieces far over `maxTokens`, which is exactly the
-    // silent truncation at the embedding model this chunker exists to prevent.
+    // The character window is scaled by the atom's AVERAGE token density, so uneven
+    // density (one very long token, then many short ones) can overshoot `maxTokens`.
     it("keeps every piece of an unevenly dense oversized atom within maxTokens", () => {
         expect.hasAssertions();
 

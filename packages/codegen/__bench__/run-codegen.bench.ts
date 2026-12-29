@@ -59,7 +59,7 @@ let largeWorkdir: string | undefined;
 let reuseProject: ReturnType<typeof createCodegenProject> | undefined;
 let largeReuseProject: ReturnType<typeof createCodegenProject> | undefined;
 
-/** A primed synthetic 200-procedure / 40-table app, created lazily like `primedWorkdir`. */
+/** A primed synthetic app (`largeProcedures` / `largeTables`), created lazily like `primedWorkdir`. */
 const primedLargeWorkdir = (): string => {
     largeWorkdir ??= primeLargeWorkdir(largeProcedures, largeTables);
 
@@ -115,18 +115,8 @@ const saveBodyEdit = alternatingSave("mod0.ts", (source) => source.replace(".tak
 const saveReturnTypeEdit = alternatingSave("mod1.ts", (source) => source.replace(".take(50)", ".first()"));
 
 /**
- * A workdir with `_generated/*` already written, created on first use.
- *
- * tinybench's `setup`/`teardown` options are ignored by the instrumented
- * runner outright, so the priming cannot live there.
- *
- * `beforeAll`/`afterAll` DO run under it — `AnalysisRunner` calls the suite's
- * hooks around the benchmarks, in the same process as the bodies.
- *
- * Priming lazily on first use is still the better shape: the workdir is owned
- * by the code that needs it, a cold run stays entirely self-contained, and it
- * runs in whichever context the bench body runs in, priming exactly once per
- * context — again after `afterAll` has removed it, should a body run later.
+ * A workdir with `_generated/*` already written, primed on first use (and again after
+ * `afterAll`): the instrumented runner ignores tinybench's `setup`/`teardown` options.
  * @returns the primed workdir path
  */
 const primedWorkdir = (): string => {

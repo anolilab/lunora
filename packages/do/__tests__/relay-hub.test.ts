@@ -5,19 +5,10 @@ import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import createSqliteExec from "./_helpers/node-sqlite";
 
-/* eslint-disable no-secrets/no-secrets -- doc comment names framework classes/methods, not credentials */
-
 /**
- * Plan 118: `OwnerRelay.buildShapeSeedFrames`'s `resolveShape` catch now routes
- * through `toErrorBody` instead of embedding a caught error's raw `.message`
- * directly into the `relay_shape_subscribe` reply — the relay surfaces that
- * `error` verbatim to the subscribing socket (see `relay.ts`'s `RelayShapeSeed`
- * doc), so an unredacted internal message there is a real leak. This drives the
- * owner's real `/_lunora/relay` control-channel path (the same one a sibling
- * relay POSTs to) rather than constructing an `OwnerRelay` + `RelayHost` mock by
- * hand, so it also pins the control-channel wiring itself.
+ * The relay sends a `resolveShape` error verbatim to the subscribing socket, so
+ * internal messages must be redacted. Driven through the real `/_lunora/relay` path.
  */
-/* eslint-enable no-secrets/no-secrets */
 class ThrowingShard extends ShardDO {
     // eslint-disable-next-line class-methods-use-this -- abstract stub; this test never dispatches a user RPC
     public override handleRpc(): Promise<unknown> {

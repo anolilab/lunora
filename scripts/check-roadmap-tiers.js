@@ -6,14 +6,7 @@
  * Two hand-maintained copies of one taxonomy: `scripts/api-snapshot.js` stamps
  * the tier into every snapshot header (and picks the stability sentence from
  * it), while `ROADMAP.md` publishes the same tiers as the public commitment and
- * hangs the graduation bar off them. They had already drifted by eight packages
- * before anyone noticed — `platform`, `platform-cloudflare`, `shard-engine` and
- * `observability` were Core in the script and absent from the roadmap;
- * `auth-ui`, `notify`, `sql-store` and `dispatch` likewise for Stable adapters.
- *
- * That matters more than untidiness: a published bar that tells an adopter how
- * a package earns its SemVer promise is worthless if the two documents disagree
- * about which promise it has today.
+ * hangs the graduation bar off them.
  *
  * Deliberately loose in the same spirit as `check-agents-md-packages.js`: it
  * asserts each covered directory is mentioned somewhere inside the matching
@@ -22,9 +15,7 @@
  *
  * It also reconciles the tier lists against `packages/` itself, which neither
  * document did. Both taxonomies are hand-typed, so a package in NEITHER list is
- * invisible to both checks and to `api:check` — `@lunora/container` shipped a
- * changed public surface that way ("api:check had never heard of the package"),
- * and `@lunora/search-core` was still uncovered. The reconciliation lives here
+ * invisible to both checks and to `api:check`. The reconciliation lives here
  * rather than in `api-snapshot.js` because this runs on every `pnpm install`,
  * while `api:check` needs a full build first.
  *

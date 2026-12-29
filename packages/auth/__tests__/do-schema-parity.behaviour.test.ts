@@ -29,10 +29,6 @@ import { scim } from "../src/plugins-scim";
  * actually ended up with. A drift in better-auth's rendering fails here, with the
  * column or table named.
  *
- * It already earned its place: the first run found that our `id` column was **nullable**
- * (a `TEXT PRIMARY KEY` in SQLite accepts NULL, unlike the `INTEGER PRIMARY KEY` rowid
- * alias) and that we emitted `DEFAULT` values upstream does not.
- *
  * ## What it compares, and what it deliberately does not
  *
  * Columns, types, and nullability are compared exactly. Uniqueness is compared as

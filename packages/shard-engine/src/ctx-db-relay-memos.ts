@@ -3,34 +3,18 @@
  * baselines, keyed `(connection_id, sub_id)`.
  *
  * A relay delivers an owner's multicast poke to a socket only while that
- * socket's memo sits on the poke's epoch and inside the range it covers. Those
- * memos lived in an instance `WeakMap`, and `ShardDO` builds a fresh
- * `RelayMember` on every wake while the hibernatable sockets and their
- * attachments survive. A relay is evicted freely — `armWebSocketKeepalive`
- * answers client pings from the hibernation auto-response without waking the
- * DO, and a relay receives no other inbound traffic between owner pokes, so
- * idle-and-evicted is the steady state rather than an edge case. The memos were
- * therefore empty on the next poke, every socket was skipped, and the relay
- * still answered 204 — so the owner advanced the cohort frontier and no later
- * poke could reopen the range. Every relayed subscriber froze on stale rows for
- * the life of its socket, silently, in both directions.
- *
- * This is the relay half of what `__shape_poke_cursor` does for the owner's
- * local shape memos and `__lunora_relay_shapes` / `__lunora_relay_binding` do
- * for the rest of the owner's relay state.
- *
- * ## Cleanup
+ * socket's memo sits on the poke's epoch and inside the range it covers. The
+ * memos are durable because a relay is freely evicted between pokes while its
+ * hibernatable sockets survive: with empty memos every socket is skipped, the
+ * relay still answers 204, the owner advances the cohort frontier, and relayed
+ * subscribers silently freeze on stale rows.
  *
  * A row is dropped on `shape_unsubscribe` and on socket close, both through
  * `RelayMember.releaseRelayShapes`. Neither runs for a SERVER-initiated close
  * (`dropExpiredCredentialSocket` calls `ws.close(4001)`, which the runtime does
  * not answer with a `webSocketClose` dispatch), so {@link deleteAllRelayMemos}
  * is the backstop: the relay clears the table when it loses its last socket,
- * which is the only moment every remaining row is provably dead.
- *
- * Modelled line for line on `ctx-db-shape-poke-cursor.ts`, the owner-side
- * sibling this mirrors, and internal to the relay tier the same way
- * `ctx-db-relay-shapes.ts` is.
+ * the only moment every remaining row is provably dead.
  */
 
 import { sql as dsql } from "drizzle-orm";

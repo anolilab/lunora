@@ -171,9 +171,7 @@ describe(checkDevEnv, () => {
     it("still checks the env past a binding section of the wrong shape", async () => {
         expect.assertions(1);
 
-        // `kv_namespaces` as an object used to throw out of the binding read, so
-        // the whole check came back unloadable. Wrangler names the bad key itself;
-        // the well-formed sections still count as bindings.
+        // Wrangler names the bad key itself; well-formed sections still count as bindings.
         writeFileSync(join(projectRoot, "wrangler.jsonc"), `{ "name": "app", "kv_namespaces": {}, "r2_buckets": [{ "binding": "FILES" }] }`);
 
         await expect(check(requireKeys("API_URL", "FILES"))).resolves.toMatchObject({

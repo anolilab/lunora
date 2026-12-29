@@ -91,9 +91,7 @@ export const summary = query({
 });
 `;
 
-// Names the key literals in an order of its own before `backups.ts` is checked.
-// Stands in for a pipeline stage before inference that touches the key literals
-// in an order of its own, on the checker only the first pass uses.
+// Creates the key literals in an order of its own before `backups.ts` is checked, on the checker only the first pass uses.
 const AUDIT = `type Keys = "trigger" | "status" | "_creationTime" | "bytes" | "_id";
 
 export type { Keys };

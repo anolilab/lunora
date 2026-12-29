@@ -68,15 +68,9 @@ import { AGENT_RUN_FUNCTION_PATH } from "../../../shared/scheduler-dispatch";
  *
  * ## Why each window owns its own buffer
  *
- * One buffer per FACADE with a depth counter — which is what this was — makes
- * every transaction reachable through a context share one list, and the two
- * halves of that are both wrong. A window that settles as rolled back while
- * another is still open used to return without draining, so its jobs stayed in
- * the shared list and the next window to commit dispatched them: work whose
- * writes are gone. And the mirror image, an outermost rollback, spliced the
- * whole list — discarding jobs a sibling had already committed. A ctx is shared
- * (`ctx.runMutation` hands it down) and an action need not await the mutation it
- * composes, so both orderings are reachable from ordinary code.
+ * A ctx is shared (`ctx.runMutation` hands it down) and an action need not await the mutation it
+ * composes, so sibling windows interleave. One buffer per facade would let a rolled-back window's jobs
+ * be dispatched by the next commit, or an outer rollback discard jobs a sibling had committed.
  *
  * So a window is a buffer: the calls made while it is the innermost open one are
  * its own, a rollback drops only those, and a commit either dispatches them (no
@@ -328,15 +322,10 @@ interface DeferredScheduleContext {
  * every one of them while still pinning the shape and the `Promise<string>` a
  * caller depends on.
  *
- * `args` is REQUIRED here and that is load-bearing, not a typo. A parameter
- * declared optional widens to `never | undefined` — i.e. `undefined` — and
- * `undefined` is not assignable to the `ScheduleTargetArgs<T>` that
- * `@lunora/scheduler`'s `Scheduler.runAfter`/`runAt` require, so with `args?`
- * the one scheduler this facade exists to wrap was the one scheduler that could
- * not be passed to it: `withDeferredSchedules(createScheduler(env))` failed to
- * compile and every real call site had to cast. Required, `never` is assignable
- * to anything, so the real `Scheduler`, the shard-engine mirror (whose `args` IS
- * optional) and the harness fake all satisfy it.
+ * `args` is REQUIRED on purpose. An optional `never` parameter widens to `undefined`, which is not
+ * assignable to the `ScheduleTargetArgs<T>` that `@lunora/scheduler`'s `Scheduler.runAfter`/`runAt`
+ * require. Required, `never` accepts the real `Scheduler`, the shard-engine mirror (whose `args` IS
+ * optional) and the harness fake.
  */
 interface SchedulerLike {
     cancel?: (id: string) => Promise<unknown>;

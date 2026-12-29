@@ -61,9 +61,6 @@ const BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
  * between: 4.4x at 32 bytes (an HMAC signature), 3.9x at 64 (identity claims),
  * 2.4x at 1 MB. The fixed cost of the three remap passes is what dominates the
  * small end, which is where both callers live.
- *
- * Byte-identical to the previous implementation — fuzzed over every length from
- * 0 to 400, which covers all three residue classes of the 3-byte group.
  */
 const toBase64Url = (bytes: Uint8Array): string => {
     let out = "";

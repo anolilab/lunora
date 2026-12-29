@@ -23,15 +23,7 @@ import { backupObjectKey, isBackupManifestEntry } from "@lunora/runtime";
 
 import isInsideDirectory from "../../util/path-containment";
 
-/**
- * A local path this destination has handed out, and how to let go of it.
- *
- * Used in both directions — a snapshot staged for writing, and one materialised
- * for reading — because the caller's obligation is identical either way: use
- * `path`, then call `release` however the run ends. They are one type rather
- * than two because TypeScript is structural, so a "staged vs materialised"
- * distinction would be documentation the compiler does not enforce.
- */
+/** A local snapshot file, staged for writing or materialised for reading: use `path`, then call `release` however the run ends. */
 interface SnapshotFile {
     /** Local path to write to, or to read from. */
     path: string;
@@ -62,9 +54,7 @@ interface SnapshotDigest {
  * snapshot that was not written.
  *
  * Implementations differ in how much work each step is, not in whether it
- * happens — an implementation whose `commit` or `release` does nothing is a bug
- * (it was one: staging straight to the final path left partial snapshots in the
- * operator's directory).
+ * happens — an implementation whose `commit` or `release` does nothing is a bug.
  */
 interface BackupDestination {
     /**
@@ -179,24 +169,14 @@ const writeManifest = async (directory: string, entries: ReadonlyArray<BackupMan
  * Resolve a manifest entry's `file` inside the backup directory, refusing
  * anything that escapes it. `undefined` when there is simply no such file.
  *
- * A manifest is data, and `file` is a path taken from it: `"../../../etc/hosts"`
- * or an absolute path would otherwise make `restore <id>` read and import a file
- * from anywhere on disk. The shape guard that accepted the entry only knows it
- * is a string — a shape check is not a safety check, and it is shared with
- * retention, which compares object keys where path semantics do not apply.
+ * A manifest is data, so `file` is untrusted: `"../../../etc/hosts"` or an
+ * absolute path would make `restore <id>` import any file on disk. `resolve`
+ * catches those, even for a missing file, but never sees a symlink pointing out
+ * of the directory. `realpath` does, and runs on BOTH sides because the backup
+ * directory can itself sit behind a symlink (every macOS temp directory).
  *
- * Two checks, because they catch different things. `resolve` normalises text
- * against the working directory and never inspects the filesystem, so it closes
- * `../` and absolute paths — including for a file that does not exist, which is
- * still an attack signal worth naming — and is blind to a symlink sitting inside
- * the directory that points out of it. `realpath` is what asks the filesystem,
- * on BOTH sides: a backup directory can itself sit behind a symlink (`/home` →
- * `/mnt/home` on plenty of installs; every macOS temp directory, which is how
- * the test suite catches it), so canonicalising only the candidate rejects
- * legitimate paths.
- *
- * Order matters: `realpath` throws on a missing path, and a missing snapshot is
- * ordinary — "not found" and "escaped" must not collapse into one answer.
+ * `realpath` throws on a missing path, so existence is checked first: "not
+ * found" and "escaped" must not collapse into one answer.
  */
 const resolveInsideDirectory = async (directory: string, entry: BackupManifestEntry): Promise<string | undefined> => {
     const lexicalRoot = resolve(directory);

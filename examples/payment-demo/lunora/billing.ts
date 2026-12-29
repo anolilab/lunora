@@ -140,12 +140,8 @@ export const processWebhook = internalAction
             method: "POST",
         });
         const response = await ctx.payments.handleWebhook(request);
-        // Narrowed rather than asserted: the platform types `Response.json()` as
-        // `Promise<unknown>`, and an `as { applied?: boolean }` here is a claim
-        // about a body that crossed an RPC hop. `in` narrows without asserting,
-        // which also keeps `no-unnecessary-type-assertion` from "fixing" the
-        // assertion away and leaving `result` untyped — its autofix did exactly
-        // that, and `tsc` then failed with TS18046.
+        // The body crossed an RPC hop, so narrow with `in` instead of asserting:
+        // `no-unnecessary-type-assertion` autofixes an `as` away, leaving TS18046.
         const payload: unknown = await response.json();
         const applied = typeof payload === "object" && payload !== null && "applied" in payload && payload.applied === true;
 

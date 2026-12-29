@@ -2,14 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { ClientQueryStore, createClientQuery } from "../src/client-query-store";
 
-/**
- * `set(ref, undefined)` must honor the documented reset semantics: the doc on
- * `ClientQueryStore.set` says passing `undefined` resets the slot to
- * `ref.defaultValue`. Before the fix, `set` stored `undefined` directly and
- * `get` checked `values.has(key)` (true even for a stored `undefined`), so
- * `setClientQuery(ref, undefined)` returned `undefined` instead of the
- * default — e.g. a boolean client query would silently collapse to falsy.
- */
 describe("clientQueryStore reset semantics (CLIENT-04 regression)", () => {
     it("set(ref, undefined) resets to the default, not a stored undefined", () => {
         expect.assertions(3);

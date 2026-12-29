@@ -28,10 +28,7 @@ interface FindingLogger {
  *
  * Codegen returns these without printing — each caller presents them through its
  * own channel. Both bundler plugins present them identically, so this is that one
- * presentation: severity → logger method, rendered by {@link advisoryLine}. It
- * lives here rather than in either plugin because the loops were copied verbatim
- * between them, and a copy is how `vite build` and `rspack build` start
- * disagreeing about what a schema problem looks like.
+ * presentation: severity → logger method, rendered by {@link advisoryLine}.
  *
  * Reporting only — {@link blockingFindingsMessage} decides what BLOCKS.
  */
@@ -79,9 +76,7 @@ const reportCodegenFindings = (result: Pick<CodegenResult, "advisories" | "platf
  * all refuse them.
  *
  * The filter+dedup+sort behind it stays in `@lunora/codegen` (shared with the CLI
- * gates); only the wording and the fold of the two categories live here, which is
- * presentation — and presentation is what this module owns, which is also why
- * this needs no `tag` parameter: {@link LUNORA_TAG} is right above it.
+ * gates); only the wording and the fold of the two categories live here.
  */
 const blockingFindingsMessage = (
     result: Pick<CodegenResult, "advisories" | "platformDiagnostics">,

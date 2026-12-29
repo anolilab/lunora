@@ -8,8 +8,7 @@
  * of XOR ops as equal-length ones — a shorter candidate cannot short-circuit the
  * loop, and the compare never leaks match progress or length via an early exit.
  * This is a security-relevant primitive, so it must have exactly ONE definition
- * rather than byte-similar copies that can drift (an earlier relay-hub copy
- * returned early on a length mismatch, diverging from the DO copies).
+ * rather than byte-similar copies that can drift.
  *
  * Like `shared/quote-identifier.ts`, it is deliberately **not** a package:
  * consumers on the same tier import this file by relative path and the bundler

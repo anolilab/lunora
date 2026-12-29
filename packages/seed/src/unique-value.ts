@@ -128,12 +128,8 @@ const uniquifyString = (value: string, index: number, constraints: Constraints):
         const domain = value.slice(at);
         const room = maxLength === undefined ? local.length : maxLength - domain.length - tag.length - 1;
 
-        // A generated address whose own domain fills the column leaves no room
-        // for a plus-tag: clamping to zero here would emit `+7@a-very-long.example`
-        // OVER `maxLength`, which is the overflow this reservation exists to
-        // prevent. Fall through instead — an `email` column rebuilds the address
-        // around the fixed fallback domain {@link stringCapacity} budgeted for,
-        // and anything else takes the plain index suffix.
+        // No room for a plus-tag: clamping to zero would emit an address over `maxLength`, so fall
+        // through to the `email` rebuild ({@link stringCapacity} budgets for it) or the index suffix.
         if (room >= 0) {
             return `${local.slice(0, room)}+${tag}${domain}`;
         }
@@ -281,11 +277,8 @@ const redrawingDeal = (table: string, column: string): UniqueDeal => {
  * range is then a hard capacity the planner must refuse past), otherwise an
  * ascending count.
  *
- * A partially-declared range is completed by {@link resolveRange} — the very
- * interval the generator would have drawn from — so the two paths cannot drift.
- * Completing it here with the raw default instead reported a capacity of ZERO
- * for `v.bigint().max(-1).unique()`, refusing at plan time a column with
- * infinitely many values below its bound.
+ * A partially-declared range is completed by {@link resolveRange}, the same
+ * interval the generator draws from, so the two paths cannot drift.
  */
 const boundedNumeric = (constraints: Constraints, defaults: { max: number; min: number }, column: string): UniqueDeal => {
     if (constraints.maximum === undefined && constraints.minimum === undefined) {
@@ -332,12 +325,7 @@ const refuse = (table: string, column: string, why: string): never => {
  *
  * The overhead an `email` column pays is the whole {@link FALLBACK_EMAIL_DOMAIN},
  * not the one-character separator: {@link uniquifyString} rebuilds the address
- * around that domain whenever the generated one leaves no room for a plus-tag,
- * so it is the fixed cost the tag has to fit around. Budgeting the cheaper
- * suffix form is what let `v.string().email().max(10).unique()` report a
- * billion possible values and then seed `0@example.com` — thirteen characters
- * into a ten-character column, rejected by the column's own validator on
- * insert, which is exactly the outcome the capacity check exists to pre-empt.
+ * around that domain whenever the generated one leaves no room for a plus-tag.
  *
  * With this budget the largest index the planner admits is `10 ** (maxLength -
  * overhead) - 1`, whose tag is at most `maxLength - overhead` characters — so

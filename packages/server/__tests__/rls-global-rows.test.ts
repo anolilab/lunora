@@ -6,10 +6,7 @@
  * middleware prefers over its `get` + per-table `findFirst` probe. That seam is
  * SHARD-LOCAL: a `.global()` row lives in D1, so its owning table is not
  * resolvable from the DO's index and every global id misses. `null` from it
- * therefore means "not resolvable here", not "no such row" — and the middleware
- * that read it as the latter classified every global row as "in no policy-gated
- * table", which made `get()` answer `null` and `patch`/`delete`/`deleteAll` skip
- * the write policy entirely.
+ * therefore means "not resolvable here", not "no such row".
  *
  * The fake writer below reproduces exactly that split: `lookupById` answers only
  * for shard-local rows, while `get`/`findFirst` (which reach the global backend
@@ -272,11 +269,9 @@ describe("rls — .global() rows addressed by id", () => {
  * probe path. `deleteAll`/`deleteWhere` pin `tableName` as `expectedTable`, which
  * the engine still routes to D1 (`globalFallbackFor` allows the fall-through and
  * re-applies the pin over there), so a global delete is never a silent no-op —
- * and the pin keeps the probe set to that one table. Unpinned USED to mean "probe
- * every policy-gated table", so a chunked erase of N rows over a T-table schema
- * issued N × T `findFirst` round trips (2 + T subrequests per row) and hit
- * workerd's 1000-subrequest ceiling partway through an account deletion. Both
- * callers know the table their ids came from, so it rides along as a pin.
+ * and the pin keeps the probe set to that one table. Both callers know the table their ids came from, so it rides
+ * along as a pin: probing every policy-gated table would cost N × T `findFirst` round trips and can hit workerd's
+ * 1000-subrequest ceiling partway through an account deletion.
  */
 describe("rls — probe scope on chunked erases", () => {
     /** Three policy-gated tables; only `profiles` is ever erased. */

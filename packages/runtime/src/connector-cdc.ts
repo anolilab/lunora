@@ -1,11 +1,4 @@
-/**
- * Pure CDC-connector helpers, extracted from `create-worker.ts`. These back the
- * turn-key warehouse-connector sync endpoint (`/_lunora/admin/connector/sync`):
- * the opaque cursor codec (a base64url token wrapping the per-shard + global CDC
- * positions) and the change-folding that flattens each source's raw CDC page into
- * the connector wire shape. All functions here are pure — no worker options, no
- * I/O — so they live free of `create-worker` and are unit-testable in isolation.
- */
+/** Cursor codec and change folding for the warehouse-connector sync endpoint. */
 import { fromBase64Url, toBase64Url } from "../../../shared/base64";
 import type { ConnectorChange } from "./connector-format";
 
@@ -99,12 +92,8 @@ const flattenCdcChange = (change: Record<string, unknown>): ConnectorChange => {
  * (optional) `limit`. Mirrors `readCdcChanges` in `@lunora/shard-engine`, which
  * clamps to `[1, 10000]` and defaults an ABSENT limit to 1000.
  *
- * `limit` is optional on every CDC route, so comparing a page's length against
- * the raw `limit` reports "no more work" for any unlimited request — a shard
- * that returned its full 1000-row page looked identical to one that returned
- * everything it had, and a cron poking the route with no limit drained 1000 rows
- * per tick out of an arbitrarily large backlog while claiming it was caught up.
- * Compare against this instead.
+ * `limit` is optional on every CDC route, so compare a page's length against this: against the raw `limit`,
+ * a full default-sized page of an unlimited request reads as "caught up".
  */
 const shardCdcPageSize = (limit: number | undefined): number => Math.max(1, Math.min(limit ?? 1000, 10_000));
 

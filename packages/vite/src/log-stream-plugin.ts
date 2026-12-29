@@ -171,9 +171,6 @@ const logStreamPlugin = (): Plugin => {
             runPendingClose(pendingMiddlewareTeardowns, this.environment);
         },
         configureServer(server) {
-            // JSON mode: leave the streams untouched — the runtime's structured
-            // events are already single-line JSON, which is exactly what a
-            // machine consumer wants on stdout.
             if (wantRawJsonLogs()) {
                 return;
             }
@@ -198,10 +195,6 @@ const logStreamPlugin = (): Plugin => {
 
             activeRestore = restore;
 
-            // Classic mode: `httpServer.once("close")`. Middleware mode (null
-            // httpServer, e.g. Vite's programmatic API — the exact "process outlives
-            // the server" case): parked for the `buildEnd` hook. Either way the
-            // streams are unpatched on shutdown rather than left wrapped.
             registerDevServerClose(server, pendingMiddlewareTeardowns, restore);
         },
         name: "lunora:log-stream",

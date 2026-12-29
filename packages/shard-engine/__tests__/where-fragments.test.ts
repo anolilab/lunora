@@ -11,16 +11,8 @@ import { compileWhereSql } from "../src/where-sql";
 import type { WhereInput } from "../src/where-types";
 
 /**
- * `compileWhereSql` is one traversal with two output builders: drizzle for
- * `@lunora/sql-store`, whose four dialects need drizzle to own placeholder
- * syntax, and text for the Durable Object, which has one dialect and was paying
- * 5.35µs a read to build and render what costs 0.10µs to assemble directly.
- *
- * The entire basis for the second is that it emits the SAME statement. So these
- * compile every predicate BOTH ways and compare the rendered text and the bound
- * parameters — including their ORDER, which is the half that fails silently: a
- * builder that transposes parameters still produces runnable SQL that binds
- * cleanly and answers the wrong question.
+ * Both `compileWhereSql` builders must emit identical text and bound parameters, in order: a transposed
+ * parameter still binds cleanly and answers the wrong question.
  */
 
 const drizzleStrategy: WhereSqlStrategy = { rangeTypeGuard: () => sql`1 = 1`, fieldRef: jsonPathSql, serialize: serializeSqlValue };

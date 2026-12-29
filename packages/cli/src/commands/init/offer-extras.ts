@@ -146,9 +146,7 @@ interface OfferDeps {
      * defaults to `auth-ui-react` when absent so this module stays pure/testable.
      *
      * `undefined` is a REFUSAL, not "unknown": no auth-UI item fits this project
-     * (React Native). `lunora add auth-ui` already refuses there, and this offer
-     * used to `?? "auth-ui-react"` its way past that — copying ~85 DOM files into
-     * an Expo app and exiting 0.
+     * (React Native), as `lunora add auth-ui` also decides.
      */
     resolveAuthUiItem?: () => string | undefined;
     /** Single-select among the auth providers (TTY-backed in production). */
@@ -336,10 +334,7 @@ const applyPreselected = async (deps: OfferDeps): Promise<boolean> => {
 };
 
 /**
- * Offer the stack features (ai, auth, backup, browser, cloudflare-access,
- * crons, email, flags, hyperdrive, payment, presence, queue, storage,
- * workflow) in ONE multi-select after a successful scaffold. Auth,
- * presence, backups) in ONE multi-select after a successful scaffold. Auth,
+ * Offer the stack features in ONE multi-select after a successful scaffold. Auth,
  * email, and storage run a follow-up prompt (provider / destination / bucket
  * name); every other feature value is applied as its registry item directly.
  *

@@ -28,7 +28,7 @@ const IN_PLACE_NAV = {
 };
 
 /**
- * The signed-in half of the copy-in auth screens, mounted behind `?authui=1`
+ * The signed-in half of the copy-in auth screens, mounted behind `?authui=account`
  * beside {@link AuthUiDemo}'s signed-out half.
  *
  * Only the cards that need no better-auth feature plugin are here. The

@@ -2,9 +2,7 @@ import type { AdvisorCallSiteScope } from "./call-site-scope";
 
 /**
  * One `createAuth({...})` call's configuration snapshot — the shared input for
- * the five `auth_*` security lints (`auth_trusted_origins_wildcard`,
- * `auth_csrf_check_disabled`, `auth_secure_cookies_disabled`,
- * `auth_email_verification_disabled`, `auth_session_freshage_zero`).
+ * the lints that read `context.authConfigs`.
  *
  * The feeder matches the `createAuth` call by callee name and, when its config
  * argument is a static object literal, reads the handful of nested facts each

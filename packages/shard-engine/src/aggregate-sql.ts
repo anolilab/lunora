@@ -1,14 +1,6 @@
 /**
- * Shared aggregate-SQL helpers used by both the DO ctx-db (`ctx-db.ts`) and
- * the D1 ctx-db twin (`@lunora/d1`'s `d1-ctx-db.ts`).
- *
- * These four pure helpers were previously duplicated in both files and are
- * now consolidated here to ensure that a bug fix or a tightening of the SQL
- * allowlist is applied to both backends simultaneously. In particular,
- * `aggregateSqlFunction` + `AGGREGATE_SQL_FUNCTION` are the SQL-injection
- * guard that prevents an off-list `op` from being concatenated into a query
- * string — having a single definition is the strongest available guarantee
- * that both backends enforce the same allowlist.
+ * Aggregate-SQL helpers shared by the DO ctx-db and the D1 ctx-db (`@lunora/d1`), so both enforce one
+ * allowlist: `aggregateSqlFunction` + `AGGREGATE_SQL_FUNCTION` keep an off-list `op` out of the SQL string.
  */
 
 import { LunoraError } from "@lunora/errors";
@@ -34,13 +26,8 @@ const noScheduler = (): never => {
  * An ABSENT field reads as `null`, which is what the read path already means by
  * it: the SQL compiler renders `{ deletedAt: null }` as `IS NULL`, and a
  * document with no `deletedAt` key extracts to SQL NULL, so the scan counts it.
- * A strict `undefined !== null` here disagreed, and the disagreement was total —
- * the overwhelmingly common shape for a soft-delete/tombstone index is
- * `where: { deletedAt: null }` over documents that simply omit the key, so the
- * companion tallied ZERO rows while the scan tallied all of them, and any read
- * routed to the counter answered 0. `encodeAggregateKey` already folds an
- * absent `by` field to `null` for exactly this reason; this is the same rule on
- * the predicate side.
+ * Otherwise a `where: { deletedAt: null }` counter tallies none of the documents that omit the key.
+ * `encodeAggregateKey` folds an absent `by` field to `null` by the same rule.
  */
 export const matchesStaticWhere = (document: Record<string, unknown>, predicate: Record<string, unknown>): boolean => {
     for (const [field, expected] of Object.entries(predicate)) {

@@ -150,11 +150,7 @@ const runAlerts = async ({ cwd, format, logger, options, rest }: ToolRun): Promi
 const runContainers = async ({ cwd, format, logger, options, rest }: ToolRun): Promise<CommandResult<unknown>> => {
     const result = await runContainersCommand({ argument: rest, cwd, env: options.env, format, logger, push: options.push === true, tag: options.tag });
 
-    // Both markers travel, and both matter in `--format json`. Dropping
-    // `delegated` appended a second envelope after wrangler's own document, so
-    // the stdout of a forwarded read was two JSON documents concatenated and
-    // parsed as neither. Dropping `error` left a refusal's envelope carrying an
-    // exit code with nothing saying why.
+    // Both markers must travel: `delegated` keeps a forwarded wrangler read one JSON document, `error` keeps a refusal's reason.
     return { code: result.code, delegated: result.delegated, error: result.error };
 };
 

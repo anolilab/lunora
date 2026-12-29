@@ -521,9 +521,7 @@ describe("definePresence", () => {
 
         vi.setSystemTime(1000);
 
-        // 2000 CJK chars: 2000 UTF-16 code units (well under the 4096 cap by the
-        // old `.length` check) but ~6000 UTF-8 bytes (over it). The byte-based
-        // cap must reject this; a code-unit cap would have let it through.
+        // 2000 CJK chars are 2000 UTF-16 units but ~6000 UTF-8 bytes; the 4096 cap counts bytes.
         const multibyte = "中".repeat(2000);
 
         expect(new TextEncoder().encode(multibyte).length).toBeGreaterThan(4096);

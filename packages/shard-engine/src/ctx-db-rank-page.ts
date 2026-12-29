@@ -1,5 +1,5 @@
 /**
- * Cross-shard rank-page read machinery, extracted from `ctx-db.ts`.
+ * Cross-shard rank-page read machinery.
  *
  * This module owns the cohesive unit behind the DO writer's `rankPage()` /
  * `rankPageRows()` surfaces: encode/decode of the rank cursor, the
@@ -7,15 +7,8 @@
  * single `IN (...)` doc hydration, and the `{ doc, key }` projection whose key
  * tuple the cross-shard query coordinator's k-way merge orders on.
  *
- * Behavior is byte-identical to the in-`ctx-db` original — the SQL text, the
- * `ORDER BY`, the cursor encoding, the echoed `directions` array, and the
- * hydration order all feed the coordinator merge and the codegen golden
- * fixture, so nothing here may shift.
- *
- * The compute and hydrate functions need the DO writer's locals (`sql`,
- * `schema`, the read hook, the rank backfill/partition guards, etc.). Those are
- * threaded explicitly through {@link RankPageDeps} rather than captured from a
- * factory closure, so the unit reads as a pure function of its dependencies.
+ * The SQL text, `ORDER BY`, cursor encoding, echoed `directions` and hydration
+ * order feed the coordinator merge and the codegen golden fixture.
  */
 
 import { LunoraError } from "@lunora/errors";
@@ -179,12 +172,7 @@ const buildRankPageRows = (
     return rows;
 };
 
-/**
- * The DO-writer locals the rank-page read unit needs. The factory
- * (`createShardCtxDb`) builds one of these and threads it into
- * `computeRankPage`, replacing what was previously closure capture so the unit
- * is a pure function of its dependencies.
- */
+/** The DO-writer locals the rank-page read unit needs. */
 interface RankPageDeps {
     /** Refuse a shard-local page when the rank partition spans shards. */
     assertRankPartitionLocal: (tableName: string, definition: TableDefinitionLike, index: RankIndexDefinitionLike) => void;
@@ -251,7 +239,7 @@ const hydrateDocsById = (deps: RankPageDeps, tableName: string, ids: ReadonlyArr
  * page's docs in one `IN (...)` query, and returns the keyed rows so the
  * query coordinator's k-way merge can order rows across shards without
  * re-deriving the key from each doc. Factored out so the two surfaces share
- * one SQL/order/hydration path — see PLAN5 §7.1 / PLAN2 #3.
+ * one SQL/order/hydration path.
  */
 const computeRankPage = (deps: RankPageDeps, tableName: string, indexName: string, rankPageOptions: RankPageOptions): RankPageComputation => {
     const { assertRankPartitionLocal, ensureRankBackfilled, onRead, schema } = deps;

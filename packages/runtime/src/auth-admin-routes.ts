@@ -712,8 +712,6 @@ const AUTH_ROUTES: Record<string, AuthRouteDescriptor> = {
         http: "GET",
         method: "listOrgRoles",
     },
-
-    // --- mutations (POST) -------------------------------------------------------
     [`${AUTH_BASE}/users/create`]: {
         audit: { event: "admin-user-create", resultId: "targetUserId", role: true },
         build: ({ body }) => {
@@ -1024,14 +1022,7 @@ const AUTH_ROUTES: Record<string, AuthRouteDescriptor> = {
     },
 };
 
-/**
- * Build the `/_lunora/admin/auth/*` route map merged into the worker's internal
- * route table. Every route shares one driver: admin-token gate (FIRST, so an
- * unauthenticated probe can't fingerprint routes) → HTTP method guard → resolve
- * the auth plane → assert the method exists (`AUTH_OP_NOT_SUPPORTED` if the host
- * didn't wire it) → build input → run, mapping a thrown `authAdmin` error onto a
- * coded `LunoraError` with a generic (non-leaking) message.
- */
+/** Build the `/_lunora/admin/auth/*` route map merged into the worker's internal route table; every route shares one driver. */
 const buildAuthAdminRoutes = (deps: AuthAdminRouteDeps): Record<string, (request: Request) => Promise<Response>> => {
     const runAuthOp = async <R>(op: () => Promise<R>): Promise<R> => {
         try {

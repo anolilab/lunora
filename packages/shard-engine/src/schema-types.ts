@@ -95,9 +95,7 @@ export interface ValidatorLike {
      * `v.literal(...)`'s one permitted value) are here because storage reads
      * them: a literal's column type and codec pair are the ones its VALUE's type
      * needs, and whether a NULL in a column means `null` or means "field unset"
-     * turns on whether any union member accepts `null`. Both were read off an
-     * untyped bag before, which is how each stayed wrong without a compiler
-     * anywhere in a position to say so.
+     * turns on whether any union member accepts `null`.
      */
     readonly _meta?: {
         readonly column?: ColumnMetaLike;
@@ -842,11 +840,7 @@ export interface LifecycleEvent {
  * Per-socket lifecycle dispatch payload: the hook's argument, plus the caller
  * context to replay it under.
  *
- * That context is {@link SubscriptionIdentity} itself rather than a restatement
- * of its members. It used to restate them, which is why it was the one place a
- * socket's context was assembled by hand instead of through the shared helper —
- * and why `ip` had to be added here separately. Extending means the helper's
- * output spreads straight in, and the next member added is not a second edit.
+ * That context extends {@link SubscriptionIdentity}, so the shared helper's output spreads straight in.
  */
 export interface LifecycleDispatchInfo extends SubscriptionIdentity {
     event: LifecycleEvent;
@@ -889,15 +883,12 @@ export interface DatabaseWriterLike {
      * It exists so a poller can find out that nothing it watches has changed
      * without re-reading what it watches. The `.global()` shape path polls on a
      * timer because a global table is written from other shards and other
-     * regions, with no coordinator to poke it; before this, every tick answered
-     * "did anything change?" by draining the entire membership of every live
-     * shape from the global backend and diffing it, which costs the same whether
-     * the answer is yes or no — and on a healthy deployment it is overwhelmingly
-     * no.
+     * regions, with no coordinator to poke it; without this probe every tick
+     * would drain and diff the entire membership of every live shape.
      *
      * Optional because it is only meaningful on a store with CDC enabled: a
      * caller that gets `undefined` has no visibility and must fall back to
-     * re-reading, which is what every caller did before this method existed.
+     * re-reading.
      *
      * `cursorOnly` asks for the head WITHOUT the table list, for a caller that
      * has already decided to read everything this pass — a cold instance with no
@@ -1200,14 +1191,7 @@ export interface DatabaseWriterLike {
      */
     softDeleteFields?: ReadonlyMap<string, string>;
 
-    /**
-     * The system-table reader.
-     *
-     * Typed as `unknown` until the engine extraction completed: `system-reader`
-     * lived in `@lunora/do` while this file was already here, so naming it would
-     * have inverted the dependency. Both are in this package now, so the real
-     * type applies and callers stop asserting their way past it.
-     */
+    /** The system-table reader. */
     system?: SystemDatabaseReader;
 
     /**

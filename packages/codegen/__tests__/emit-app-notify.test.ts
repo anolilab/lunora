@@ -7,11 +7,8 @@ describe("emitApp — notify subscription store wiring", () => {
     it("widens `env` when handing it to the `defineNotify` store factory", () => {
         expect.assertions(2);
 
-        // `defineApp`'s `Env` is bound to `object` so a wrangler-generated
-        // `interface Env` is accepted; `defineNotify`'s `store` takes `NotifyEnv`
-        // (`Record<string, unknown>`), which an interface does not satisfy. Passing
-        // `env` through unwidened made every notify app's generated `app.ts` fail
-        // tsc with TS2345 ("Index signature for type 'string' is missing").
+        // `Env` may be an `interface`, which does not satisfy the `NotifyEnv` record `store` takes (TS2345),
+        // so the emitted call must widen it.
         const output = emitApp({ ...baseOptions, hasNotify: true });
 
         expect(output).toContain("options.notifySubscriptionStore = notifyConfig.store(env as Record<string, unknown>);");

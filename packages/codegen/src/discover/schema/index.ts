@@ -137,13 +137,10 @@ const discoverSchema = (project: Project, schemaPath: string, projectRoot?: stri
     const locate = siteLocatorFor(dirname(schemaPath));
     const tables: TableIR[] = parseBaseTables(argument, locate);
 
-    // Standalone vector indexes live in the optional second argument (Shape B).
     const standaloneArgument = defineSchemaCall.getArguments()[1];
     const standaloneIndexes = Node.isExpression(standaloneArgument) ? resolveObjectLiteral(standaloneArgument) : undefined;
     const standaloneVectorIndexes = standaloneIndexes === undefined ? [] : parseStandaloneVectorIndexes(standaloneIndexes, locate);
 
-    // Merge chained `.extend(...)` extensions, mutating `tables` and collecting
-    // their standalone vector indexes.
     const { unresolved: unresolvedExtensions, vectorIndexes: extensionStandaloneVectorIndexes } = applyExtensions(
         defineSchemaCall,
         tables,
@@ -151,12 +148,9 @@ const discoverSchema = (project: Project, schemaPath: string, projectRoot?: stri
         locate,
     );
 
-    // Standalone aggregate indexes live in the optional third argument; extension
-    // tables are merged above, so they are marked too.
+    // Extension tables are merged first so they are marked too.
     markStandaloneAggregates(tables, defineSchemaCall.getArguments()[2]);
 
-    // Flatten inline Shape A indexes (hoisted with their owning table) plus Shape B
-    // plus extension-contributed standalone vector indexes.
     const vectorIndexes: VectorIndexIR[] = [...tables.flatMap((table) => table.vectorIndexes), ...standaloneVectorIndexes, ...extensionStandaloneVectorIndexes];
 
     // Same rule as `defineSchema`'s `validateGlobalVectors`, surfaced at generate

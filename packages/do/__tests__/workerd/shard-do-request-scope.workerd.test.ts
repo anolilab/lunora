@@ -1,28 +1,12 @@
 /**
- * Real-workerd verification that a dispatch re-pins its own caller CLAIMS after
- * a sibling has run.
+ * A dispatch re-pins its own caller CLAIMS after a sibling has run. An action parked on outbound I/O holds no
+ * single-writer gate, so a second `/rpc` can run end to end meanwhile, stamping and then clearing the shared
+ * `currentRequest*` fields. The parked action must restore its own claims (what `readIdentityRoles` and
+ * `ctx.auth.getIdentity()` read) before filing its `__lunora_reqlog__` row, or the row names a principal that never
+ * made the call.
  *
- * The interleave is the one a Durable Object actually serves: an action parked
- * on outbound I/O — no single-writer gate, so delivery of other events is not
- * blocked — while a second `/rpc` arrives, runs end to end, and both stamps and
- * then clears the shared `currentRequest*` fields. When the parked action
- * resumes it re-pins its own request scope before filing its durable
- * `__lunora_reqlog__` row; anything that scope does not carry is the sibling's
- * leftovers. The claims object is the one RLS grants roles from
- * (`readIdentityRoles`) and what `ctx.auth.getIdentity()` returns, so before it
- * joined the scope the row — and the Logpush/SIEM event built from it — named a
- * principal that never made the call.
- *
- * `packages/do/__tests__/shard-do.request-scope-identity.test.ts` pins the same
- * property against a hand-rolled `blockConcurrencyWhile` double. A double
- * encodes the very scheduling assumption under test — whether a sibling really
- * gets to run while another dispatch waits is decided by the runtime, not by us
- * — so this file re-runs it against real `workerd`, which also settles that the
- * interleave is reachable in production and not an artifact of the double.
- *
- * Like every file in this directory, this suite only runs with
- * `LUNORA_WORKERD_TESTS=1` (see `packages/do/vitest.config.ts`). Run explicitly:
- * `LUNORA_WORKERD_TESTS=1 pnpm --filter "@lunora/do" run test`.
+ * `__tests__/shard-do.request-scope-identity.test.ts` pins this against a `blockConcurrencyWhile` double, but whether
+ * a sibling really runs while another dispatch waits is decided by the runtime, so real `workerd` is needed too.
  */
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";

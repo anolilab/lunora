@@ -2,10 +2,9 @@
  * Refusing a `lunora.config.*` that would do something other than what it says.
  *
  * The readers in `project-config-file.ts` look up the keys they know and ignore
- * the rest, so `remot: true` or `codegen: { lazyFuntions: true }` was a config
- * that did nothing and said nothing, and `remote: "true"` read as "no
- * preference". The checks themselves live with the readers, in the same table
- * and the same parse; this is where `runCodegen` turns them into an error.
+ * the rest, so `remot: true` or `remote: "true"` would do nothing and say
+ * nothing. The checks live with the readers, in the same table and the same
+ * parse; this is where `runCodegen` turns them into an error.
  */
 import { basename } from "node:path";
 

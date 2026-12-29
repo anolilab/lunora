@@ -22,9 +22,8 @@
  * behaviour rather than over prose.
  *
  * Shaped as `lunora eval`'s `EvalModule` (a lone default export of
- * `{ name, run, threshold }`) so the two runners stay one file, though only
- * `__tests__/ai-chat-evals.test.ts` can execute it today — see this directory's
- * README for that and for why the set lives outside `packages/`.
+ * `{ name, run, threshold }`) so the two runners stay one file. This directory's
+ * README says why the set lives outside `packages/`.
  */
 import type { EvalResult, Scorer } from "@lunora/testing";
 import { absentScorer, containsScorer, evaluate, keywordScorer } from "@lunora/testing";

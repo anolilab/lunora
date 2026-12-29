@@ -8,13 +8,9 @@ import { v } from "../src/v";
  * 1. v.object hoists Object.keys(shape) + toInternal() to construction time.
  * 2. object/array/record thread a single mutable path stack (push/pop) instead
  *    of spreading `[...context.path, segment]` per child.
- * 3. v.array builds its result with `push` onto an empty literal. It previously
- *    preallocated with `Array.from({ length })`, which has no V8 fast path and
- *    made this bench report the baseline as ~6x FASTER than the "optimized"
- *    parser. NOTE the array pair below no longer isolates that: both arms now
- *    push, so they differ only in iteration/path strategy. The `Array.from`
- *    shape is therefore benched explicitly as a third arm ("regression guard"),
- *    which is what actually pins the pessimization out.
+ * 3. v.array builds its result with `push`. Both arms of the array pair push, so
+ *    they differ only in iteration/path strategy; the "regression guard" arm is
+ *    what benches the `Array.from({ length })` shape.
  *
  * Each `*-baseline` bench re-implements the pre-optimization parser inline over
  * the same fixtures so the relative win is demonstrable in one run. The

@@ -95,16 +95,6 @@ interface SchemaDriftGateResult {
     rebless?: () => void;
 }
 
-/**
- * Run the schema-drift gate against the snapshot codegen produced. `options`
- * carries `codegen` (this run's `CodegenResult`, with the current snapshot +
- * baseline path), `allowDrift` (the `--allow-schema-drift` override — report but
- * never block, check nothing, leave the baseline alone), and `readOnly` (evaluate +
- * report but never write — used by `lunora verify`).
- *
- * The returned `rebless` thunk (when present) is the ONLY baseline write — the
- * caller invokes it on success so a failed deploy never advances the baseline.
- */
 interface GateContext {
     checkStoredRows?: StoredRowChecker;
     command?: string;
@@ -263,6 +253,11 @@ const blockedDecisionResult = async (decision: SchemaDriftDecision, context: Gat
     return { blocked: true, changes: decision.changes, reason };
 };
 
+/**
+ * Run the schema-drift gate against the snapshot codegen produced. `allowDrift` (`--allow-schema-drift`) reports but never
+ * blocks, checks nothing and leaves the baseline alone; `readOnly` (`lunora verify`) never writes. The returned `rebless`
+ * thunk is the ONLY baseline write: the caller invokes it on success, so a failed deploy never advances the baseline.
+ */
 const runSchemaDriftGate = async (options: {
     allowDrift: boolean;
 
@@ -273,12 +268,7 @@ const runSchemaDriftGate = async (options: {
     checkStoredRows?: StoredRowChecker;
     codegen: CodegenResult;
 
-    /**
-     * The command running the gate. Threaded through so the blocked-drift
-     * remediation names only the override flags THAT command accepts — it used
-     * to list both unconditionally, and following it verbatim failed on the
-     * command that printed it.
-     */
+    /** The command running the gate, so the blocked-drift remediation names only the override flags it accepts. */
     command?: string;
 
     /** Counts the rows a widened TTL deletes next sweep, for the warning. Present only where a deployment can be read. */

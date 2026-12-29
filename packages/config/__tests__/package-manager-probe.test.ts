@@ -43,20 +43,13 @@ describe("the default package-manager probe", () => {
     it("spawns each manager through a shell on Windows, where they are .cmd shims", () => {
         expect.assertions(5);
 
-        // Since Node's CVE-2024-27980 hardening, `spawn`/`spawnSync` cannot start a
-        // `.cmd` shim directly — and every package-manager CLI on Windows is one.
-        // Without `shell`, the probe threw for all four managers and the catch
-        // reported `false`: `detectInstalledManagers()` was ALWAYS `[]`, so `init`
-        // silently skipped the install prompt and `detectPackageManager` threw for
-        // a fresh directory. The repo states the hazard and this exact fix twice in
-        // siblings (`post-codegen-hook.ts`, the CLI's `spawn.ts`).
+        // Every package-manager CLI on Windows is a `.cmd` shim, which `spawn`/`spawnSync`
+        // cannot start without `shell` (CVE-2024-27980 hardening).
         detectInstalledManagers();
 
         expect(spawnSync).toHaveBeenCalledTimes(4);
 
-        // Asserted against this platform's own answer rather than a hardcoded
-        // `true`: the point is that the option is COMPUTED from the platform at
-        // all. It was absent entirely.
+        // This platform's own answer, not `true`: the option must be computed from the platform.
         for (const call of spawnSync.mock.calls as unknown as ReadonlyArray<[string, string[], Record<string, unknown>]>) {
             expect(call[2]).toHaveProperty("shell", process.platform === "win32");
         }

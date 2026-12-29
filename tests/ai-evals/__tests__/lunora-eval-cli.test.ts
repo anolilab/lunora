@@ -34,18 +34,12 @@ interface EvalJson {
 }
 
 /**
- * The only honest seam for this behaviour.
+ * Shells out to the built binary on plain Node: vitest transforms any `.ts` it
+ * is handed, even through a runtime `import()`, so a `runEvalCommand` unit test
+ * passes whether or not the command can load an eval file.
  *
- * Vitest transforms and resolves any `.ts` it is handed, including one reached
- * through a runtime `import()` — so a `runEvalCommand` unit test passes whether
- * or not the command can load an eval file, which is exactly how the bug
- * survived. Proving it needs the shipped binary on plain Node, where nothing
- * else is transforming anything, so this test shells out to it.
- *
- * `ai-chat.eval.ts` is the subject on purpose: it imports `../../shared/ai-chat`,
- * which imports `./sql-readonly` — the extension-less relative import every
- * Lunora project writes under `moduleResolution: "bundler"`, and the exact hop
- * a bare `import()` dies on.
+ * `ai-chat.eval.ts` is the subject on purpose: it reaches `./sql-readonly` through
+ * an extension-less relative import, the hop a bare `import()` dies on.
  */
 describe("lunora eval (built binary, plain Node)", () => {
     it("loads and runs an eval file that imports project source through extension-less relative imports", async () => {

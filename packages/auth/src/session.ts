@@ -1,29 +1,13 @@
 import type { BetterAuthOptions } from "better-auth";
 
 /**
- * Lunora-friendly view over better-auth's `session` option.
- *
- * This is a typed alias for better-auth's own `session` shape — Lunora stays a
- * thin wrapper, so we don't reimplement the fields, we just give them a named,
- * documented home so callers get autocomplete without reaching into
- * `BetterAuthOptions`. The most relevant fields for session rotation / richer
- * policies are `expiresIn` (absolute session lifetime, in seconds),
- * `updateAge` (rolling-rotation interval, in seconds — how often an active
- * session's expiry is pushed forward; `0` rotates on every use),
- * `disableSessionRefresh` (turn rolling rotation off entirely so sessions
- * expire at the absolute `expiresIn` regardless of activity), `freshAge`
- * (freshness window, in seconds, for sensitive operations like account
- * deletion; `0` treats every session as fresh — not recommended), and
- * `cookieCache` (signed-cookie session cache that skips DB reads —
- * `createAuth` fills `{ enabled: true, maxAge: 60 }` when you leave it unset, so
- * a revoked session keeps authenticating for up to that many seconds; pass
- * `{ enabled: false }` where that window is unacceptable).
- *
- * See better-auth's `session` option for the full field list.
+ * better-auth's `session` option; durations are in seconds. `createAuth` fills
+ * `cookieCache: { enabled: true, maxAge: 60 }` when it is unset (off with `admin()` installed), so
+ * a revoked session keeps authenticating for up to 60s; pass `{ enabled: false }` where that
+ * window is unacceptable.
  */
 type SessionPolicy = NonNullable<BetterAuthOptions["session"]>;
 
-/** One minute, expressed in seconds — for readable preset arithmetic. */
 const MINUTE = 60;
 
 const HOUR = 60 * MINUTE;

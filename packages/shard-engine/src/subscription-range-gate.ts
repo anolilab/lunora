@@ -2,10 +2,6 @@
  * The subscription refresh gate: does a batch of writes require re-running a
  * given live query?
  *
- * Split out of `ShardDO` because it is pure — three folds over plain data with
- * no `this` — and because the rules below are the subtlest part of range-based
- * invalidation, so they need to be testable on their own.
- *
  * Every rule here is deliberately pessimistic. Narrowing is an optimization;
  * under-invalidating serves a live subscriber stale data forever, while
  * over-invalidating costs one re-run. Whenever a position, an index, or a

@@ -38,11 +38,9 @@ const WARN_AT_SHARDS = 500;
  *
  * This measures **capacity, not observed fan-out**, and the distinction is the
  * whole reason for the wording. The `shardTraffic` feeder reports one entry per
- * live shard — the studio backend supplies no group at all, and the
- * Analytics-Engine feeder groups by shard TABLE over its whole retention window
- * — so neither carries "how many shards one invocation actually touched". What
- * they do carry is how wide the shard set is, which is the ceiling on any fan-out
- * over it. An app whose every read is shard-pinned is never at risk; it is told
+ * live shard, so it does not carry "how many shards one invocation actually
+ * touched". It carries how wide the shard set is, which is the ceiling on any
+ * fan-out over it. An app whose every read is shard-pinned is never at risk; it is told
  * how much room a cross-shard read would have, not that it made one.
  *
  * Idle shards are excluded, matching `hot_shard`: a shard with no traffic in the

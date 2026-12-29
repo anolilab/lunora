@@ -8,12 +8,6 @@
  * the real type gate for everything that lands, and it is a hand-kept second
  * copy of commitlint's `type-enum`.
  *
- * It had drifted in both directions at once: the workflow allowed `infra`, which
- * commitlint rejects and semantic-release cannot map to a release, and rejected
- * `deps`, `security`, `style` and `translation`, all four of them valid types
- * documented in `CLAUDE.md`. Neither direction failed anything until someone
- * used one.
- *
  * The workflow cannot derive the list at runtime — it checks nothing out and
  * installs nothing, deliberately, so it never runs a pull request's code. So the
  * copy stays, and this compares it.

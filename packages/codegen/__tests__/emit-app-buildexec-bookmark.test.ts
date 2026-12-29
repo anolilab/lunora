@@ -4,17 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { emitApp } from "../src/emit-app";
 import allOffOptions from "./emit-app-options";
 
-/**
- * Plan 336: the D1 bookmark wiring lives in `buildExec`, the module-level
- * helper `emitApp()` emits into every project's `_generated/app.ts`. A prior
- * execution attempt correctly stopped after discovering that the naive fix
- * (just calling `this.getInboundBookmark()` at `buildExec`'s call site) does
- * not compile — see plan 336 §1a. These tests exercise the REAL emitted
- * `buildExec` text (extracted verbatim from `emitApp()`'s output, types
- * stripped, then executed), not a hand-reimplementation — a hand-rolled
- * double would happily keep passing even if the emitter's actual template
- * literal drifted from what these tests assert on.
- */
+// These tests run the `buildExec` text `emitApp()` emits (types stripped), not a hand-written copy of it.
 
 /** Minimal `EmitAppOptions` with every capability off except `.global()`. */
 const baseOptions = { ...allOffOptions, hasGlobal: true };

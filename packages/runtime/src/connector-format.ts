@@ -8,14 +8,6 @@
  * reshape that page into the response envelopes the two ecosystems expect, so a
  * connector wrapper stays a few lines.
  *
- * {@link toFivetranResponse} produces the `{ state, insert, update, delete,
- * hasMore, schema }` object a Fivetran connector function returns from its
- * handler. {@link toAirbyteMessages} produces an ordered array of Airbyte
- * protocol messages (a `RECORD` per row, a trailing `STATE` carrying the cursor),
- * the line-delimited stream an Airbyte incremental source emits.
- *
- * Both consume the SAME page, so a single endpoint feeds either ecosystem.
- *
  * Shard admin RPCs hand docs over in wire form (`encodeWire` tags for bigint /
  * bytes), so both formatters decode each doc and map it to warehouse-portable
  * JSON before it reaches third-party output — see {@link toPortableDocument}.

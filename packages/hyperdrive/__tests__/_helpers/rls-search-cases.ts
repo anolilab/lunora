@@ -209,7 +209,7 @@ const boundaryCase = (target: RlsSearchTarget, policy: Policy) => async (): Prom
 
 /**
  * Pushed: the five rows plus the index-coverage probe. Not pushed: every match its exact conjuncts admit, plus the
- * probe, for the rest of the policy to filter. Before the push-down every policy read the 511.
+ * probe, for the rest of the policy to filter.
  */
 const expectedRead = (target: RlsSearchTarget, policy: Policy): number => {
     if (policy.pushed(target)) {

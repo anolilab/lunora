@@ -48,14 +48,8 @@ const printPlan = (
         logger.info(`  file  ${displaySafe(file.to)}  (${displaySafe(file.merge)})`);
     }
 
-    // Show the range that will actually be WRITTEN, not the manifest's internal
-    // one. Registry manifests pin siblings with `workspace:*` so development
-    // resolves to the local checkout, but that protocol is meaningless in a
-    // consumer's package.json — printing it raw made the plan look like it was
-    // about to break `pnpm install`.
-    // `resolveDepRange` resolves the CLI's dist-tag to the concrete version in
-    // `pinned` for every bare `workspace:` specifier — the same resolution the
-    // write path uses, so preview and package.json cannot disagree.
+    // Show the range as written, not the manifest's `workspace:*`: `resolveDepRange` with `pinned` is the
+    // same resolution the write path uses.
     for (const [dep, range] of Object.entries(manifest.deps ?? {})) {
         logger.info(line("dep  ", dep, range));
     }
@@ -253,7 +247,6 @@ const runAddCommand = async (options: AddCommandOptions): Promise<AddCommandResu
               })
             : resolvedItems;
 
-        // --- Plan ---
         // One batched registry lookup for the whole plan: every bare
         // `workspace:` range resolves to the CONCRETE version the CLI's channel
         // dist-tag points at. Written into package.json rather than the floating
@@ -284,7 +277,6 @@ const runAddCommand = async (options: AddCommandOptions): Promise<AddCommandResu
             return { ...empty, data };
         }
 
-        // --- Diff preview: show file-level changes, mutate nothing ---
         if (options.diff) {
             reconcileItems(items, cwd, logger, { diff: true });
             logger.info("diff: preview only — re-run without --diff to apply");
@@ -292,14 +284,10 @@ const runAddCommand = async (options: AddCommandOptions): Promise<AddCommandResu
             return { ...empty, data };
         }
 
-        // --- Confirm package.json mutation (if any item adds deps) ---
         const confirmation = await confirmDepMutation(items, options);
 
         if (!confirmation.ok) {
-            // The two cases differ: a non-TTY run without `--yes` is a wrong
-            // invocation (USAGE), a declined prompt is a deliberate abort
-            // (CANCELLED). Collapsing them told automation a user said no when
-            // nobody was ever asked.
+            // A non-TTY run without `--yes` is a wrong invocation (USAGE); a declined prompt is an abort (CANCELLED).
             return confirmation.reason === "declined"
                 ? { ...empty, code: EXIT_CODE.CANCELLED, data, error: "registry add: the package.json change was declined" }
                 : { ...empty, code: EXIT_CODE.USAGE, data, error: "registry add: stdin is not a TTY — re-run with --yes to confirm" };
@@ -314,7 +302,6 @@ const runAddCommand = async (options: AddCommandOptions): Promise<AddCommandResu
             );
         }
 
-        // --- Reconcile ---
         const applied = reconcileItems(items, cwd, logger, { overwrite: options.overwrite, pinnedVersions });
         const { bindings, deps, skipped, written } = applied;
 

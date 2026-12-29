@@ -56,11 +56,7 @@ import { needsJsonSchemaCheck, toolInputProblem } from "./validate-tool-input";
 interface AgentLoopOptions {
     agent: AgentDefinition;
 
-    /**
-     * The history-compaction seam — production wires AI SDK `generateText`.
-     * Absent (the default) disables compaction, so an agent with no `compaction`
-     * config, and every unit test that doesn't opt in, is byte-identical.
-     */
+    /** The history-compaction seam — production wires AI SDK `generateText`. Absent disables compaction. */
     compact?: AgentCompact;
     env: Record<string, unknown>;
     /** The agent's `lunora/agents.ts` export name (thread attribution). */
@@ -68,19 +64,10 @@ interface AgentLoopOptions {
     /** The invoking context's `ctx.exports`, where Cloudflare exposes this and sibling agents. */
     exports?: unknown;
 
-    /**
-     * The run-end episode-summary seam — production wires AI SDK `generateText`.
-     * Absent (the default) disables episode recording, so an agent with no
-     * episodic memory, and every unit test that doesn't opt in, is byte-identical.
-     */
+    /** The run-end episode-summary seam — production wires AI SDK `generateText`. Absent disables episode recording. */
     extractEpisode?: AgentEpisodeExtract;
 
-    /**
-     * The run-end graph-extraction seam — production wires AI SDK `generateText`
-     * with a structured `Output.object`. Absent (the default) disables
-     * extraction, so an agent with no graph memory, and every unit test that
-     * doesn't opt in, is byte-identical.
-     */
+    /** The run-end graph-extraction seam — production wires AI SDK `generateText` with `Output.object`. Absent disables extraction. */
     extractGraph?: AgentGraphExtract;
     /** The LLM-turn seam — production wires AI SDK `generateText`. */
     generate: AgentGenerate;
@@ -88,12 +75,8 @@ interface AgentLoopOptions {
     instanceId: string;
 
     /**
-     * Live-only sink for streamed token deltas. Supplied by the runtime (tees to
-     * the existing stream transport); when present together with
-     * {@link AgentLoopOptions.streamGenerate} each turn streams its deltas here
-     * instead of a single non-streaming `generate` call. Absent (the default)
-     * keeps the byte-identical non-streaming path. Never fired on a replay — the
-     * memoized turn skips the step body that would emit deltas.
+     * Live-only sink for streamed token deltas; with {@link AgentLoopOptions.streamGenerate} each turn streams here.
+     * Absent keeps the non-streaming path. Never fired on a replay: the memoized turn skips the step body.
      */
     onTokenDelta?: AgentTokenSink;
     params: AgentRunInput;
@@ -816,20 +799,13 @@ const runToolCall = async (turnContext: TurnContext, call: AgentToolCall, turn: 
         ...(approvalScope === undefined ? {} : { approvalScope }),
     };
 
-    // `toolInputProblem` above catches a type-wrong model argument for a bare `jsonSchema()`,
-    // but not what only the dispatched function knows (a path that must exist, a value out of
-    // range), which arrives as that function's own 400 thrown out of `execute`, and the SAME
-    // 400 comes back on every retry. Recorded as a tool result the next turn can
-    // read, exactly as an `invalid` call is, rather than burning the durable
-    // step's retry budget re-dispatching it until the run fails. Only the
-    // branded deterministic statuses are converted — a transient failure keeps
-    // the host's retry, which is the whole point of running in a step. Mirrors
-    // `@lunora/workflow`'s `createRunStep`, which the loop does not route
-    // through.
+    // A dispatched function's own deterministic failure (its 400 thrown out of
+    // `execute`) comes back on every retry, so it is recorded as a tool result the
+    // next turn can read. Only the branded deterministic statuses are converted;
+    // a transient failure keeps the host's retry.
     //
     // Caught INSIDE `step.do` so the outcome is what the host memoizes: caught
-    // outside, the step would have already exhausted its retries before the
-    // throw reached us.
+    // outside, the step would already have exhausted its retries.
     const outcome = readToolOutcome(
         await step.do(stepName, async (): Promise<ToolOutcomeMemo> => {
             try {
@@ -1900,9 +1876,6 @@ const runAgentLoop = async (options: AgentLoopOptions): Promise<AgentRunResult> 
         const { final, stoppedByCondition, turnsRun } = await runTurns(turnContext, maxTurns, stopConditions, usageBox);
         const usagePatch = usageBox.value === undefined ? {} : { usage: usageBox.value };
 
-        // Run-end graph extraction (owner-scoped, best-effort). No-ops unless a
-        // graph memory source, an `owner`, a final answer, and the seam are all
-        // present — so a semantic-only or anonymous run is byte-identical.
         await extractGraphMemoryAtRunEnd({
             agent,
             env,
@@ -1916,9 +1889,6 @@ const runAgentLoop = async (options: AgentLoopOptions): Promise<AgentRunResult> 
             step,
         });
 
-        // Run-end episode recording (owner-scoped, best-effort). No-ops unless an
-        // episodic memory source, an `owner`, a final answer, and the seam are all
-        // present — so a non-episodic or anonymous run is byte-identical.
         await extractEpisodeAtRunEnd({
             agent,
             env,

@@ -42,10 +42,6 @@ export type ServerClientOptions = ServerClientBaseOptions & (ServerClientCredent
  * Create one per request rather than sharing a module-level instance: the bearer
  * token (and any forwarded cookies in `fetch`) are per-user, and a shared client
  * would leak one request's identity into another.
- *
- * This is the framework-neutral home of the helper that previously lived only in
- * `@lunora/react/server`; the React server module re-exports the same surface so
- * existing imports keep working.
  */
 export const createServerClient = (options: ServerClientOptions): LunoraClient => {
     // `fetch` falls back to the ambient global inside LunoraClient when omitted.

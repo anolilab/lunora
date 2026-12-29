@@ -43,8 +43,7 @@ class ClientQueryStore {
 
     /**
      * Return the current value for `ref`, or `ref.defaultValue` if none has
-     * been set explicitly. Returns `ref.defaultValue` when the slot has been
-     * set to `undefined` (which is distinct from "never set").
+     * been set explicitly.
      */
     public get<T>(ref: ClientQueryRef<T>): T {
         if (this.values.has(ref.key)) {

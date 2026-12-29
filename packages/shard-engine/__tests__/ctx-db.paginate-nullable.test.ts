@@ -9,13 +9,8 @@ import createSqliteExec from "./_helpers/node-sqlite";
  * engine — the only place the defect shows, because it lives in how the seek
  * predicate and the `ORDER BY` place NULLs relative to each other.
  *
- * Two spellings of "no value" reach the cursor, and both used to break paging.
- * An explicit `null` compiled the seek's `{ gt: null }` down to `col IS NULL`,
- * which matched every null row instead of none — page 2's predicate was subsumed
- * by its own first disjunct, so it returned page 1 again forever and every
- * non-null row was unreachable. An ABSENT field (a `v.optional()` column the
- * document omits) put a literal `undefined` in the cursor, which the compiler
- * bound verbatim to SQLite.
+ * Both spellings of "no value" reach the cursor, an explicit `null` and an absent `v.optional()` field, and both
+ * must page across the null group.
  *
  * The fixture keeps two rows in the null group and three outside it, paged two
  * at a time, so a page boundary lands INSIDE the null group and another crosses

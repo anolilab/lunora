@@ -1,16 +1,8 @@
 /**
  * The class-A composed worker entry, EXECUTED rather than string-matched.
  *
- * A class-A app has no hand-written worker entry, so `virtual:lunora/worker` is
- * the only thing wrangler deploys — and it used to hand-roll `composeWorker`
- * with four options, exporting a bare `{ fetch }`. Everything else the generated
- * `defineApp()` builder wires (`scheduled`, `queue`, `email`, `cronJobs`,
- * `listSchemaTables`, `logArchive`, the studio introspectors, `identity`,
- * `jurisdiction`, `workflowsClient`, the `.global()` D1 writer, the DO-side
- * shard config) was unreachable. `lunora deploy` writes a `triggers.crons` entry
- * from the same codegen discovery, so the first `lunora/crons.ts` a user added
- * got a cron provisioned into a worker with no `scheduled` export — Cloudflare
- * fires it into nothing, silently.
+ * A class-A app has no hand-written worker entry: `virtual:lunora/worker` is the only thing wrangler
+ * deploys, so whatever it does not forward is unreachable in production.
  *
  * The emitted module is written to disk against a stub `_generated/app` and
  * imported for real, so this asserts what the deployed entry DOES, not what it

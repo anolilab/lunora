@@ -2,14 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { readJsonBodyWithLimit } from "../src/body-readers";
 
-/**
- * `readJsonBodyWithLimit` promised `Record<string, unknown>` but only checked
- * that the body was valid JSON — `null`, `[1, 2]`, and a bare scalar all parse
- * cleanly and used to satisfy the `as` cast, so a caller that dereferenced a
- * property on the "object" (every admin route does) would 500 on what should
- * be a 400 (RUNTIME-04, advisor 226). `handleBatchRpc` used to run this same
- * check by hand after its own parse — it now delegates here instead.
- */
 const jsonRequest = (body: string): Request => new Request("https://app.example/x", { body, method: "POST" });
 
 describe("readJsonBodyWithLimit", () => {

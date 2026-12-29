@@ -70,9 +70,7 @@ describe("runBin", () => {
         expect(connect.mock.calls[2]?.[0]).not.toHaveProperty("elicitWrites");
     });
 
-    // Every tool reaches admin-gated `/_lunora/admin/*` routes, so a tokenless
-    // server has no working surface at all — it used to start happily and 403 on
-    // the first tool call instead.
+    // Every tool reaches admin-gated `/_lunora/admin/*` routes, so a tokenless server has no working surface.
     it("refuses to start when LUNORA_ADMIN_TOKEN is unset", async () => {
         expect.assertions(3);
 
@@ -118,7 +116,7 @@ describe("runBin", () => {
         });
     });
 
-    // The five `lunora_get_*` reads ship production log lines and grouped error
+    // The `lunora_get_*` reads ship production log lines and grouped error
     // messages to the model provider, so holding the admin bearer (which every
     // tool needs) must not be what turns them on.
     it("exposes the observability tools only when LUNORA_MCP_ALLOW_OBSERVABILITY is truthy", async () => {

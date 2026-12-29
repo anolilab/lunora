@@ -27,11 +27,9 @@ const TERMINAL_STATUSES = new Set(["complete", "errored", "terminated"]);
  * Default cap on child-run status polls before the tool gives up. With
  * {@link DEFAULT_POLL_INTERVAL_MS} this is a **five-minute** wall-clock budget.
  *
- * The old 120 polls were 60 seconds, which is under one multi-turn child run: a
- * sub-agent that makes two or three tool-using LLM turns routinely passes it, so
- * the default terminated legitimate delegations and told the parent the child
- * "did not finish". Five minutes is inside a Workflow step's own bounds and
- * still stops a wedged child from holding the parent forever.
+ * A sub-agent making a few tool-using LLM turns routinely outlasts a minute. Five
+ * minutes is inside a Workflow step's own bounds and still stops a wedged child
+ * from holding the parent forever.
  */
 const DEFAULT_MAX_POLLS = 600;
 
@@ -188,24 +186,13 @@ const agentAsTool = (options: AgentAsToolOptions): AgentToolDefinition<AgentSubT
             );
         }
 
-        // Derived, replay-stable identifiers: the same parent step re-running
-        // (only on failure — a completed step is memoized) reuses the same child
-        // run instead of starting a second one.
+        // Derived, replay-stable identifiers, so a retried parent step reuses the same child run.
         //
-        // `childInstanceId` must satisfy Cloudflare's instance-id grammar —
-        // `^[a-zA-Z0-9_][a-zA-Z0-9-_]*$`, at most 100 characters, NO `:` — which
-        // `create` rejects deterministically, and not as a duplicate, so the
-        // rejection rethrows and the enclosing `step.do` burns its retries.
-        //
-        // The `toolCallId` is therefore hashed rather than spliced in: it is not
-        // always the provider's own alphanumeric call id. `codeTool` gives each
-        // script step `${context.toolCallId}:${step.id}` and its `tools` map
-        // takes any `AnyAgentTool`, so `codeTool({ research: agent.asTool() })`
-        // produced `sub-research-call_abc:fetch` and could never start a child.
-        // The digest is fixed-length too, which leaves the export name as the
-        // only variable part of the 100-character budget. It keeps the raw id
-        // out of the instance id only — `childThreadKey` is not an instance id
-        // and stays readable.
+        // `childInstanceId` must satisfy Cloudflare's instance-id grammar (`^[a-zA-Z0-9_][a-zA-Z0-9-_]*$`, at most 100
+        // characters, no `:`); `create` rejects a violation as a non-duplicate, so the enclosing `step.do` burns its
+        // retries. The call id is therefore hashed: it is not always the provider's alphanumeric id (`codeTool` passes
+        // `${toolCallId}:${step.id}`), and a fixed-length digest leaves only the export name variable.
+        // `childThreadKey` is not an instance id and stays readable.
         // The call key, not the provider's id: a provider can reuse an id in a later turn, and that call must start its own
         // child rather than attach to the earlier, finished one. On a first use the two are equal, so its ids stay as they were.
         const callKey = context.callKey ?? context.toolCallId;

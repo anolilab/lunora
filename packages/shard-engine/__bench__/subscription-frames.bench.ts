@@ -4,39 +4,14 @@ import { describe, test } from "vitest";
 import { subscriptionFrames } from "../src/subscription-delivery";
 
 /**
- * `subscriptionFrames` runs once per `(socket, subscription)` on every
- * write-flush that touches a live query's read tables — the hottest CPU on the
- * WebSocket fan-out path. It re-parses the previously-delivered snapshot,
- * indexes both lists by `_id`, fingerprints every row of the new result, then
- * renders the candidate frames and measures them.
- *
- * The cost scales with the LIST length, not with how much changed, and that
- * asymmetry is the thing to watch: a one-row edit to a 200-row list still pays a
- * 200-row diff, and it pays it again for every subscribed socket.
- *
- * The cases hold the list length fixed and vary the change ratio, so a
- * regression in either half is visible:
- *
- * - **1 of N changed** — the case the delta path exists for. Dominated by the
- * `JSON.parse` of the baseline plus N `JSON.stringify(encodeWire(row))`
- * fingerprints; one frame is rendered and wins.
- * - **half of N changed** — fingerprints unchanged, frame rendering scales up.
- * - **all of N changed** — every row renders a frame, and the measurement then
- * rejects them all in favour of the snapshot. This is the cost of *deciding*
- * not to use deltas, and it is the case the old row-count rule got wrong.
- * - **reordered** — survivors moved, so `survivorsKeepOrder` rejects before any
- * frame is built. The early-out must not cost a full diff.
- * - **not a list** — the paginated `{ page, isDone, continueCursor }` shape
- * `usePaginatedQuery` subscribes to. It fails the `Array.isArray` precondition
- * immediately, so every write re-sends the whole page as a snapshot; the bench
- * records what that rejection costs today.
+ * The cost of `subscriptionFrames` scales with the LIST length, not with how much changed: a one-row edit to a
+ * 200-row list still pays a 200-row diff, once per subscribed socket.
  *
  * Pure functions over plain data — no DO, no socket, no SQLite.
  *
- * The diff is memoised per `diffKey` (one run's outcome). The change-ratio and
- * fallback cases pass none, so every call pays the full diff a run's first socket
- * pays. The "same result" cases prime one key outside the timed body and pass it,
- * so they measure what every further socket on that run pays.
+ * The diff is memoised per `diffKey` (one run's outcome). The change-ratio and fallback cases pass none, so every
+ * call pays the full diff a run's first socket pays. The "same result" cases prime one key outside the timed body
+ * and pass it, so they measure what every further socket on that run pays.
  */
 
 const row = (index: number, revision: number): Record<string, unknown> => {

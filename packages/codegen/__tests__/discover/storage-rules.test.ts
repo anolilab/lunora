@@ -58,10 +58,6 @@ describe("discoverStorageRulesMetadata", () => {
     it("sees an aliased storageRules import and a cast mid-chain", () => {
         expect.assertions(2);
 
-        // Storage rules was the last `.use(...)` policy family walking its own
-        // hand-written chain and matching the callee by text, so both of these
-        // read as "declares no rules" — silently — while RLS and mask handled
-        // them. It shares the walk now.
         const aliased = `${PREAMBLE}
             import { storageRules as rules } from "@lunora/server";
             export const upload = c.action

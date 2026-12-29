@@ -139,10 +139,9 @@ const migrateCdcArchive = (sql: SqlExec): void => {
  * a cost that grows with everything ever written, paid on a write path, to
  * answer a question the shard already knows.
  *
- * A restore rolls this back along with the changelog, and — this is the part
- * that was assumed rather than true — it rolls the EPOCH back as well, since
- * that is a SQLite row too. So the rewound shard does not automatically write
- * under a fresh prefix; it re-issues the old prefix's keys for different
+ * A restore rolls this back along with the changelog, and it rolls the EPOCH
+ * back too, since that is a SQLite row as well. So the rewound shard does not
+ * write under a fresh prefix; it re-issues the old prefix's keys for different
  * changes. The rewind of this very watermark is what makes that detectable:
  * see {@link cdcArchiveRewound}, which the sweep consults before it writes.
  */
@@ -221,8 +220,7 @@ const archiveCdcSegment = async (bucket: R2BucketLike, scope: CdcArchiveScope, c
  * rolled-back changes as if they were the ones it missed. Neither is reported
  * anywhere. Answering `true` lets the caller re-mint the epoch first, which puts
  * the new timeline under its own prefix and leaves the old one intact and
- * unreachable — the behaviour {@link CdcArchiveScope} describes and, until the
- * epoch could be shown to survive a restore, did not get.
+ * unreachable — the behaviour {@link CdcArchiveScope} describes.
  *
  * One `list` of one key, and in the steady state it matches nothing: the
  * watermark only ever trails what has been written.
@@ -397,14 +395,6 @@ const readArchivedCdcChanges = async (
 
         const serveable = serveableChanges(segment, servedThrough);
 
-        // Coverage is decided by what the segment CONTAINS, never by the `from`
-        // and `to` it declares. Those are two independent claims, and only the
-        // contents are the data — a segment asserting `from: 1, to: 1000` while
-        // holding one row would otherwise advance the cursor over 999 changes
-        // nobody was handed, which is the silent warehouse gap this module is
-        // built to make impossible. For a segment this writer produced the two
-        // agree, so nothing is lost by ignoring the cheaper claim; for a foreign
-        // object under the prefix, ignoring it is the whole defence.
         servedThrough = appendContiguousRun(changes, serveable, servedThrough);
 
         // `servedThrough !== segment.to` means this segment did not deliver the

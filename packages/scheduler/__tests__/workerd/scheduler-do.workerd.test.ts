@@ -223,10 +223,7 @@ describe("schedulerDO (workerd)", () => {
 
             await instance.alarm();
 
-            // Sampled from REAL Durable Object storage from inside each open
-            // dispatch — the instant an eviction would strike. Before the lease
-            // the claim deleted the entry outright, so this was `[]` and the
-            // record was an orphan a successor re-fired on sight.
+            // Sampled from REAL DO storage inside each open dispatch: a claimed record must stay indexed.
             expect(instance.indexDuringDispatch).toHaveLength(2);
 
             for (const sample of instance.indexDuringDispatch) {
@@ -291,8 +288,7 @@ describe("schedulerDO (workerd)", () => {
 
             await instance.alarm();
 
-            // The failed attempt used to re-arm the job through the retry path,
-            // resurrecting it after `/cancel` answered `{ cancelled: true }`.
+            // A failed attempt must not resurrect a cancelled job through the retry path.
             const rows = await state.storage.list({ prefix: "" });
             const live = [...rows.keys()].filter((key) => key.endsWith(":cancelled-0") && !key.startsWith("done:") && !key.startsWith("dt:"));
 

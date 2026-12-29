@@ -21,15 +21,6 @@ import type { Solution } from "@lunora/errors";
 import { findIssueSolution, flattenHint, LunoraError } from "@lunora/errors";
 
 /**
- * The Workers AI text model the Issue explainer uses when the caller does not
- * override it. The fp8-fast instruct model the rest of the repo defaults to —
- * the explainer is a short, grounded rewrite (not a reasoning task), so a
- * latency-optimized build beats a larger one. Deliberately not the retired
- * `@cf/meta/llama-3.1-8b-instruct`: a deprecated model-id makes `binding.run`
- * throw, which would silently degrade every explain to `"ai-error"`.
- */
-
-/**
  * Fallback model id when neither the caller nor the request names one.
  *
  * A Workers AI id, which makes it the *host's* default rather than this
@@ -37,6 +28,9 @@ import { findIssueSolution, flattenHint, LunoraError } from "@lunora/errors";
  * `explainIssue` therefore takes `defaultModel`, and this constant is only what
  * the Cloudflare host happens to pass. Kept exported so that host has a name to
  * pass rather than a string literal.
+ *
+ * Not the retired `@cf/meta/llama-3.1-8b-instruct`: a deprecated model id makes `binding.run`
+ * throw, which silently degrades every explain to `"ai-error"`.
  */
 const DEFAULT_EXPLAIN_ISSUE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 

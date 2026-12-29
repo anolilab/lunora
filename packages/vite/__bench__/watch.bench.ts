@@ -15,7 +15,7 @@ import { createFixture, removeFixture, resolvedOptions } from "./fixture";
 //   - A Lunora schema/function save end to end — debounce, codegen, the
 //     `postcodegen` probe, invalidation, the HMR notify — split into the FIRST
 //     save after startup and a steady-state save, because they take different
-//     paths (the first one used to build a whole ts-morph program from cold).
+//     paths.
 //
 // The 100ms debounce is real time and identical on both sides of an A/B.
 //

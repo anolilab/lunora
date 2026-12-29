@@ -45,22 +45,11 @@ const configuredVariables = (parsed: WranglerConfig, cwd: string): Set<string> =
 };
 
 /**
- * Run the three AI checks. All of them only apply to a project that uses `ctx.ai`.
+ * Run the three AI checks, for a project that uses `ctx.ai`.
  *
- * No `ai` binding is a WARN (`ai-binding-missing`): every model call fails at
- * runtime. WARN rather than FAIL because usage is inferred from an import, which
- * a type-only import can trip.
- *
- * `LUNORA_AI_GATEWAY_TOKEN` set is a WARN (`ai-gateway-token-unused`): the
- * Workers AI binding has no field to send it, so `ctx.ai` never does — the same
- * condition `@lunora/ai` warns about at runtime.
- *
- * No `LUNORA_AI_GATEWAY_ID` is an INFO (`ai-gateway-default`): slugs go through
- * the account's `default` gateway, which works but is shared by everything on
- * the account.
- *
- * `LUNORA_AI_PROXY_URL` replaces both the binding and the gateway for slugs, so
- * it silences the first and last.
+ * A missing `ai` binding only WARNs, because usage is inferred from an import that a type-only one can trip. A gateway
+ * token WARNs because the Workers AI binding has no field to send it. `LUNORA_AI_PROXY_URL` replaces the binding and
+ * the gateway for slugs, so it silences the binding and default-gateway findings.
  */
 const checkAi = (parsed: WranglerConfig | undefined, cwd: string, usesAi: boolean, findings: Finding[]): void => {
     if (parsed === undefined || !usesAi) {

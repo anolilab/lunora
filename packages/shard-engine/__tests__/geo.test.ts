@@ -209,9 +209,8 @@ describe("geo helpers", () => {
 
             // Inside the ~0.57° pole caps the covering switches from a 3×3 neighbourhood
             // to a COMPLETE polar band (every longitude sector of each latitude band the
-            // circle touches), so the clamped east-west width test can no longer drop an
-            // in-radius row. The band therefore returns MORE than 9 cells — the old
-            // "≤ 9 cells" relaxation is gone — and is still deduplicated.
+            // circle touches), so the clamped east-west width test cannot drop an
+            // in-radius row. The band therefore returns MORE than 9 cells, deduplicated.
             const prefixes = coveringGeohashes({ lat: 89.999, lng: 0 }, 100, MAX_PRECISION);
 
             expect(prefixes.length).toBeGreaterThan(9);
@@ -226,7 +225,7 @@ describe("geo helpers", () => {
             // center must hash (at the covering precision) into the covering set — else
             // it is a silent false negative. Deterministic fixed grid (no Math.random):
             // centers incl. high latitude, radii landing just above each N-S cell-height
-            // (min-dimension) threshold where the old width-only covering under-reached —
+            // (min-dimension) threshold, where a width-only covering would under-reach —
             // notably just past the ~611 m len-6 height (611/700/1000/1200) and the
             // ~19.1 m len-8 height (30/38/50) — and a dense lat/lng grid of candidate
             // points around each center.
@@ -239,8 +238,8 @@ describe("geo helpers", () => {
                 { lat: 60, lng: 10 }, // high latitude
                 { lat: 70, lng: -100 }, // higher latitude — strong longitude convergence
             ];
-            // Radii chosen at and inside the precision-gap intervals where the old
-            // width-only covering silently dropped candidates.
+            // Radii chosen at and inside the precision-gap intervals where a
+            // width-only covering would silently drop candidates.
             const radii = [30, 38, 50, 100, 200, 611, 700, 1000, 1200, 5000, 10_000, 39_000];
 
             for (const center of centers) {

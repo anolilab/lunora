@@ -62,7 +62,7 @@ const USE_FLAG_SUBSCRIPTION = `
     export const compact = useFlag("compact-list", false);
 `;
 
-/** A destructured receiver — NOT recorded, matching the precedent feeders' surface-text matching. */
+/** A destructured receiver (`{ flags }`) is recorded too. */
 const QUERY_DESTRUCTURED_FLAGS = `
     import { query } from "@lunora/server";
 

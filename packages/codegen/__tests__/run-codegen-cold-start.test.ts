@@ -34,9 +34,8 @@ export const schema = defineSchema({
 });
 `;
 
-// The return type depends only on \`./_generated/dataModel\`'s \`Doc<"notes">\` —
-// present from the very first pass once the fix bootstraps it, absent (module
-// not found) on a cold pass without the fix.
+// The return type depends only on `./_generated/dataModel`'s `Doc<"notes">`, so it collapses to `unknown`
+// if inference runs before that file exists.
 const NOTES = `import type { Doc } from "./_generated/dataModel";
 import { query } from "@lunora/server";
 
@@ -149,13 +148,8 @@ export const feed = httpRoute.get("/api/feed").stream(async function* () {
     it("does not collapse a Doc<T> for a table added since the last run (warm but stale)", () => {
         expect.assertions(2);
 
-        // The residual half of #283. The cold-start bootstrap only fires when a
-        // generated file is MISSING, so an everyday edit — add a table, add a
-        // handler that returns a row from it — still inferred pass 1 against the
-        // PREVIOUS run's `dataModel.ts`, which has no `Doc_projects`. That is why
-        // `lunora codegen` still needed two passes on a warm tree, and why a
-        // project ends up wrapping the CLI in a run-until-the-hash-stops-changing
-        // loop.
+        // Warm but stale: a table added since the last run must not be inferred against the previous run's
+        // `dataModel.ts`, which has no `Doc_projects` (#283).
         runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] });
 
         writeFileSync(
@@ -230,9 +224,7 @@ export const bad = query.input({ x: v.bogusKind() }).query(async () => 1);
     it("does not rewrite server.ts a second time on a warm run for a project using a feature flag", () => {
         expect.assertions(1);
 
-        // `ctx.kv` usage sets `hasKv`, so the bootstrap's schema-only render
-        // (no feature flags) genuinely differs from the final render — the
-        // exact precondition the double-write bug needed to reproduce.
+        // `ctx.kv` usage narrows `server.ts`, so a render that skipped the usage scan would differ from the final one.
         writeFileSync(
             join(workdir, "lunora", "cache.ts"),
             `import { query } from "@lunora/server";
@@ -245,23 +237,14 @@ export const read = query({
             "utf8",
         );
 
-        // First (cold) run creates the full \`_generated/\` output on disk,
-        // including the \`hasKv\`-narrowed \`server.ts\`.
+        // First (cold) run creates the full `_generated/` output on disk, including the narrowed `server.ts`.
         runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] });
 
-        // Spies on the module's own \`emitServer\` export: the bootstrap phase
-        // calls it with only \`{ schema, useUmbrella }\` (no feature flags), the
-        // final phase with the full narrowed option set. Counting TOTAL calls
-        // across the second run is enough to prove the bootstrap one didn't
-        // fire — the final phase always calls it exactly once.
+        // `server.ts` is rendered once per run: a second render with fewer inputs would rewrite the file and then
+        // write it back, touching disk twice for no observable change.
         const emitServerSpy = vi.spyOn(emitModule, "emitServer");
 
-        // Second (warm) run: nothing changed, so the final full \`server.ts\`
-        // this run computes is byte-identical to what's already on disk. The
-        // bootstrap gate under test should skip its schema-only render
-        // entirely — without it, the bootstrap phase would overwrite the full
-        // content with a reduced one, and the final phase would immediately
-        // write it back, touching disk twice for no observable change.
+        // Second (warm) run: nothing changed.
         runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] });
 
         expect(emitServerSpy).toHaveBeenCalledTimes(1);

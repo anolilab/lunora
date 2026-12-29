@@ -109,8 +109,6 @@ const startFakeProvider = async (): Promise<FakeProvider> => {
         route: (method, path, route) => {
             routes.set(`${method} ${path}`, route);
         },
-        // The fake is bound to loopback only, so the request never leaves the machine and TLS would add nothing.
-
         url: `http://127.0.0.1:${String(port)}`,
     };
 };

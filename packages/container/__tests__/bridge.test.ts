@@ -49,12 +49,6 @@ describe(createContainerBridge, () => {
     it("brackets both directions with the wire codec", async () => {
         expect.assertions(2);
 
-        // This bridge speaks the same `/_lunora/rpc` protocol as `LunoraClient`,
-        // so it owes the same codec: the shard runs `decodeWire` over inbound
-        // `args` and answers `encodeWire(result)`. Un-bracketed, a `bigint` arg
-        // throws inside `JSON.stringify`, a `Date` arg arrives as an ISO string,
-        // and a `v.bigint()` column comes back as a raw tag array instead of a
-        // value.
         const { calls, fetch } = stubFetch({ result: encodeWire({ at: new Date("2024-01-01T00:00:00.000Z"), views: 9_007_199_254_740_993n }) });
         const lunora = createContainerBridge({ baseUrl: "https://app.example.com/", fetch });
 

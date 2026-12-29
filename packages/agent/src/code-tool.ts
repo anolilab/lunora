@@ -119,11 +119,9 @@ const resolveReferences = (value: unknown, results: Record<string, unknown>): un
     if (typeof object["$from"] === "string") {
         const from = object["$from"];
 
-        // `Object.hasOwn`, not `in`, for the same reason `getPath` uses it: `in`
-        // walks the prototype chain, so a model-supplied `$from` of
-        // `constructor` / `toString` / `__proto__` passed this guard and handed
-        // the composed tool a real `Function` or `Object.prototype` as its
-        // argument instead of raising the documented unknown-ref error.
+        // `Object.hasOwn`, not `in`, as in `getPath`: `in` walks the prototype chain, so a
+        // model-supplied `$from` of `constructor` / `__proto__` would hand the composed tool a
+        // real `Function` or `Object.prototype`.
         if (!Object.hasOwn(results, from)) {
             throw new LunoraError("BAD_REQUEST", `@lunora/agent: code step references unknown result "${from}" (define it in an earlier step)`);
         }
@@ -156,14 +154,11 @@ const resolveReferences = (value: unknown, results: Record<string, unknown>): un
  * Validate a resolved step input against the composed tool's own `inputSchema`.
  *
  * The model-facing schema declares a step's `input` as
- * `{ additionalProperties: true }` — it cannot describe every composed tool's
- * shape — so a script step could hand a `defineAgentTool` anything: wrong types,
- * extra keys, a `$from` that resolved to a scalar. Nothing between
- * `resolveReferences` and `tool.execute` looked at the schema, while a
- * TOP-LEVEL call to the same tool goes through the AI SDK's validation first.
+ * `{ additionalProperties: true }` (it cannot describe every composed tool's
+ * shape), and nothing else between `resolveReferences` and `tool.execute` checks it.
  *
- * `asSchema(...).validate` is exactly what the SDK uses for that top-level
- * check, so the two paths accept and reject the same inputs. A bare `jsonSchema(...)`
+ * `asSchema(...).validate` is exactly what the SDK uses to check a top-level
+ * call, so the two paths accept and reject the same inputs. A bare `jsonSchema(...)`
  * with no validator, which the SDK cannot check, goes through the same JSON Schema
  * check the loop applies to a top-level call.
  */
@@ -221,11 +216,7 @@ const runToolScript = async (
 ): Promise<ToolScriptResult> => {
     const steps = Array.isArray(script.steps) ? script.steps : [];
 
-    // Refuse an over-long script rather than running its prefix. Slicing to
-    // `maxSteps` dropped the trailing steps — typically the writes the earlier
-    // reads were gathered for — and still reported success, so the model saw a
-    // completed script and moved on. Failing hands the cap back to the model,
-    // which can split the work across turns.
+    // Refuse an over-long script: running its prefix would drop trailing steps (typically writes) and still report success.
     if (steps.length > maxSteps) {
         throw new LunoraError(
             "BAD_REQUEST",
@@ -279,16 +270,10 @@ const runToolScript = async (
 
         const runStep = (): Promise<unknown> => Promise.resolve(tool.execute(input, stepContext));
 
-        // Give each script step its OWN nested durable boundary — named from
-        // the per-step key just derived above — instead of running inside only
-        // the ENCLOSING codeTool call's step.do. Without this a failure at step
-        // 3 retried the whole script, re-running steps 1 and 2's already-
-        // committed side effects (the idempotency keys they mint were derived
-        // correctly but nothing durable was actually keyed on them). Cloudflare
-        // Workflows supports a step.do nested inside another step.do's callback
-        // (the codeTool call's own enclosing step), so this nests cleanly.
-        // `context.step` is REQUIRED — there is no un-durable fallback, because
-        // one would silently drop replay safety exactly when the invariant broke.
+        // Each script step gets its OWN nested durable boundary, named from the per-step
+        // key, so a failure at a later step does not re-run earlier committed side effects.
+        // Workflows supports a `step.do` nested inside the codeTool call's own. `context.step`
+        // is REQUIRED: an un-durable fallback would silently drop replay safety.
         //
         // NOTE: the output therefore crosses a durable-step boundary and is
         // SERIALIZED by the workflow host before it lands in `byId` — see the
@@ -406,10 +391,8 @@ const codeTool = (tools: Record<string, AnyAgentTool>, options: CodeToolOptions 
     }
 
     if (options.maxSteps !== undefined && !isPositiveInteger(options.maxSteps)) {
-        // `slice(0, maxSteps)` swallows every bad value silently: `0`, `0.5` and
-        // `NaN` run NO step and still report success, `-1` drops the LAST step —
-        // a script that looks like it committed its final side effect and did
-        // not. Fail at declaration time, like `defineAgent`'s `maxTurns`.
+        // A bad value would silently run no step, or drop the last, and still report
+        // success. Fail at declaration time, like `defineAgent`'s `maxTurns`.
         throw new LunoraError("INTERNAL", "@lunora/agent: codeTool `maxSteps` must be a positive integer");
     }
 

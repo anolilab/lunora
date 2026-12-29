@@ -56,7 +56,7 @@ const wrapped = new WeakSet<object>();
  *
  * The Cloudflare plugin rejects a `config` customizer together with
  * `experimental.newConfig`, so in that mode nothing is wrapped and the binding
- * stays, as it did before this helper existed.
+ * stays.
  */
 const localAiBinding = (options: CloudflarePluginOptions, localOptions: LocalAiOptions = {}): Plugin => {
     let serving = false;

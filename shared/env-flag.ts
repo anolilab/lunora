@@ -21,14 +21,6 @@
  * deliberately accept only `1/on/true/yes` and `0/false/no/off`, because there a
  * value that is neither is a user-facing parse ERROR rather than a fallback —
  * widening those would silently accept typos. Do not fold them in here.
- *
- * Like the sibling `shared/*` helpers this is deliberately **not** a package:
- * the three consumers sit on different tiers with no common lower-level home, so
- * each imports this file by relative path and the bundler (packem/rollup)
- * inlines it — no runtime dependency edge. Keep it genuinely zero-dependency
- * (relative/built-in imports only) or inlining breaks. Consumers must drop
- * `outDir`/`rootDir` from their `tsconfig.json` (a set `rootDir` raises TS6059
- * for this out-of-package file under `tsc --noEmit`).
  */
 
 /** Env values that read as "turn this layer off". */

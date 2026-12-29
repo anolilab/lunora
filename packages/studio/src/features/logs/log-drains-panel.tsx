@@ -23,7 +23,7 @@ interface DestinationCard {
 /** Outcome of a client-side webhook test send, tagged with the URL it was sent to. */
 type WebhookResult = ({ kind: "error"; message: string } | { kind: "success"; latencyMs: number; status: number }) & { url: string };
 
-/** One destination card: title + explainer + a copyable setup snippet. Extracted so its copy handler is a stable `useCallback`. */
+/** One destination card: title, explainer and a copyable setup snippet. */
 const DestinationRow = ({ destination }: { readonly destination: DestinationCard }): ReactElement => {
     const t = useT();
     const onCopy = (): void => {

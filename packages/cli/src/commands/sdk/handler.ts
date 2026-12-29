@@ -150,9 +150,7 @@ const execute: CommandHandler<SdkOptions> = defineHandler<SdkOptions>(async ({ a
     // next run can still prune what this one left behind.
     writeStamp({ generatedFiles, language, outputDirectory, result: vendored, writeRoot });
 
-    // How many functions still return the untyped placeholder — i.e. declare no
-    // `.output()`. Uses the same predicate the emitter does, so the warning can
-    // never disagree with what was generated.
+    // The untyped count uses the emitter's own predicate, so the warning cannot disagree with what was generated.
     // A `stream` is in the document for tooling but is not an SDK method, so the counts skip it.
     const methods = document.methods.filter((method) => method["x-lunora-function-kind"] !== "stream");
     const untypedResults = methods.filter((method) => !isTypedSchema(method.result?.schema)).length;

@@ -5,9 +5,8 @@ import { beforeAll, describe, test } from "vitest";
 import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 
 /**
- * Plan 077 Phase 0 gate (design shipped in PR #80 `d5cf9151e`; §9 in git history): the DO-side
- * per-tick cost of the **full-pull** external-source materialize loop, the path
- * a sourced table runs on every poll alarm.
+ * The DO-side per-tick cost of the **full-pull** external-source materialize
+ * loop, the path a sourced table runs on every poll alarm.
  *
  * A steady-state tick is `read local membership → diff vs the freshly-pulled
  * source membership → apply the delta`. This file measures the first two —

@@ -150,9 +150,7 @@ describe("reprojection backfill", () => {
             expect(countLegacyRows(harness.sql, "one", reprojectableFields(single.tables["one"]!))).toBe(expected);
         });
 
-        // Field names are compared as `json_each` keys now, so the JSON-path
-        // grammar cannot mangle them — this is the case the old path-building
-        // form needed `jsonPathSegment` to survive.
+        // Field names are compared as `json_each` keys, so the JSON-path grammar cannot mangle them.
         it("counts a field whose name would not survive an unquoted json path", () => {
             expect.assertions(1);
 

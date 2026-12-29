@@ -6,11 +6,6 @@ import { useT } from "../../i18n/i18n-context";
 import type { LogLevel } from "../../lib/admin";
 import { cn } from "../../lib/utils";
 
-/**
- * One level chip in the multi-select. Extracted so each chip closes over its own
- * `level` and the parent's map body stays a single element — the alternative is an
- * inline arrow per chip, which reads worse and buries the toggle logic in JSX.
- */
 const LevelToggle = ({ level, onToggle, selected }: LevelToggleProps): ReactElement => {
     const onClick = (): void => {
         onToggle(level);
@@ -31,19 +26,11 @@ const LevelToggle = ({ level, onToggle, selected }: LevelToggleProps): ReactElem
 
 interface LevelToggleProps {
     readonly level: LogLevel;
-    /** Lifts the per-item click out of the map so the row carries no inline closure. */
     readonly onToggle: (level: LogLevel) => void;
     readonly selected: boolean;
 }
 
-/**
- * Filters for the error view: full-text search, path, time range, the level
- * toggles, and the summary switch.
- *
- * Its own component because these controls exist only in this view and read
- * nothing the requests view uses — inline they sat next to a second, unrelated
- * filter bar guarded by the opposite condition.
- */
+/** Filters for the error view: full-text search, path, time range, the level toggles, and the summary switch. */
 const LogsErrorFilters = ({
     levelFilter,
     onLogPathChange,

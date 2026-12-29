@@ -95,13 +95,7 @@ interface EnvCommandOptions {
  * stdout, so the document discloses nothing the command did not already exist to
  * disclose).
  *
- * `generate --set` is deliberately a SEPARATE shape carrying only `written`.
- * There the values' destination is `.dev.vars`, and the caller never asked to
- * see them — the pretty path names the keys and prints no value. Serializing
- * them anyway made `--format json` strictly more disclosing than the default for
- * the same flags, putting freshly-minted admin bearers and signing secrets into
- * CI logs, shell history and whatever consumed the pipe. Two members rather than
- * an optional `value` so the `--set` document cannot carry one by construction.
+ * `generate --set` is a separate member carrying only `written`, so its document cannot carry a value by construction.
  */
 type EnvCommandData =
     | { both: string[]; localOnly: string[]; missingRequired: string[]; remoteOnly: string[]; subcommand: "diff" }
@@ -859,9 +853,7 @@ const writeGeneratedSecrets = (context: EnvContext, generated: ReadonlyArray<{ k
     writeDevVariablesFileAtomically(devVariablesPath, raw);
     logger.success(`env: generated ${String(writable.length)} secret(s) into ${context.devVariablesFile}: ${writable.map((entry) => entry.key).join(", ")}`);
 
-    // Key names only. The values went into `.dev.vars`; echoing them back on
-    // stdout would hand a fresh admin bearer to every CI log and pipe consumer,
-    // which the pretty path of this same flag combination does not do.
+    // Key names only: echoing the values would hand a fresh admin bearer to every CI log and pipe consumer.
     return { code: 0, data: { subcommand: "generate", written: writable.map((entry) => entry.key) }, descriptors: [] };
 };
 
@@ -984,8 +976,6 @@ const runEnvCommand = async (options: EnvCommandOptions): Promise<EnvCommandResu
         devVariablesFile,
         devVariablesPath: join(cwd, devVariablesFile),
         environment,
-        // In json mode every human line moves to stderr so stdout carries only
-        // the result document.
         logger: options.logger,
         options,
     };

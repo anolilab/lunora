@@ -76,8 +76,7 @@ const onCopyLink = (): void => {
  * from one section. A schema switch in the sidebar header (Supabase's
  * `schema public ▾`) toggles between the per-shard SQLite browser
  * (`.shardBy(...)`, editable when the host opts in) and the read-only global D1
- * browser (`.global()`) — folding what used to be a separate "Global Tables" tab
- * into a single editor (`STUDIO-REDESIGN-PLAN.md` §2).
+ * browser (`.global()`).
  *
  * The active tier and open table live in the URL search params (`?schema=global`,
  * `?table=…`) rather than component state, so every selection is a real, shareable
@@ -222,22 +221,16 @@ export const TableEditor = ({ canGenerateRows = false, editable = false, initial
         const patch = dataViewToSearch(next);
         const { current } = searchRef;
 
-        // Skip the mirror when the URL already reflects the loaded view — i.e.
-        // the four params this callback owns are unchanged. The data browser
-        // fires this on every load (including a deep-link `/data?table=…`),
-        // where it would otherwise re-assert the current URL via a
-        // `navigate({ to: "/data" })` that races and cancels a concurrent tab
-        // switch, trapping the user on the data tab.
         const unchanged =
             (current["filters"] ?? undefined) === patch.filters &&
             (current["order"] ?? undefined) === patch.order &&
             (current["search"] ?? undefined) === patch.search &&
             (current["shard"] ?? undefined) === patch.shard;
 
-        // Skip the mirror when the URL already reflects the loaded view, or when a
-        // tab switch has already left the data route — either way a `navigate({ to:
-        // "/data" })` here is at best redundant and at worst clobbers the in-flight
-        // navigation, stranding the user on the data tab.
+        // Skip the mirror when the URL already reflects the loaded view (the data
+        // browser fires this on every load, deep links included), or when a tab
+        // switch has already left the data route. A `navigate({ to: "/data" })` here
+        // would race and cancel that switch, stranding the user on the data tab.
         if (unchanged || !onDataRoute()) {
             return;
         }
@@ -253,8 +246,6 @@ export const TableEditor = ({ canGenerateRows = false, editable = false, initial
         );
     };
 
-    // Copy the current view's full URL to the clipboard. Best-effort: a missing/
-    // throwing clipboard (insecure context) is swallowed — the URL is still in the bar.
     // Persist the current view under a name, then refresh the toolbar's list.
     const onSaveQuery = (name: string, snapshot: DataView): void => {
         setSavedQueries(saveQuery(name, snapshot));

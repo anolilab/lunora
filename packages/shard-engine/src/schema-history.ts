@@ -16,8 +16,7 @@
  *
  * **Content addressed.** A version's identity is the hash of its snapshot, so
  * reverting a schema re-links to the existing row instead of appending a
- * duplicate, and the append is a cheap `INSERT … ON CONFLICT DO NOTHING` on
- * every cold start rather than a comparison against the previous row.
+ * duplicate, and a cold start on a known schema costs one primary-key probe.
  *
  * **Best effort, always.** `recordSchemaVersion` is called from
  * `runShardMigrations` on the DO's cold-start path. It must never be the reason

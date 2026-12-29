@@ -141,9 +141,6 @@ describe("lunora reset", () => {
 
             const prompts: string[] = [];
 
-            // Both confirmation strings hardcoded ".wrangler/state" while `--all`
-            // also removes `.lunora-cache`, so the operator agreed to less than the
-            // loop below then deleted.
             await runResetCommand({
                 all: true,
                 confirm: async (prompt) => {

@@ -12,9 +12,8 @@ import { BASE_URL, resolvePort } from "./origin";
  * embedded `@cloudflare/vite-plugin` worker (Miniflare under the hood) is the
  * SINGLE backend for auth, RPC, WebSockets, R2, and the `/test/*` helpers — all
  * on one D1. There is deliberately no second standalone `wrangler dev`: a second
- * worker would have its own D1 and split auth state from the RPC/WS state (the
- * bug this harness used to have). The child process is kept on `globalThis` so
- * `globalTeardown.ts` can stop it.
+ * worker would have its own D1 and split auth state from the RPC/WS state. The
+ * child process is kept on `globalThis` so `globalTeardown.ts` can stop it.
  *
  * Port: Vite + worker share one port (same origin, so cookies + CSRF just
  * work). `origin.ts` decides which; `LUNORA_E2E_BASE_URL` overrides it.
@@ -31,7 +30,7 @@ import { BASE_URL, resolvePort } from "./origin";
  *     from the Playwright output alone (set `E2E_VERBOSE=true` to stream).
  *   - A cold boot (fresh Vite dep-optimizer cache + first wrangler/Miniflare
  *     init) can take well over a minute on slow or network-constrained
- *     runners; the boot budget is 180s, not the old 60s.
+ *     runners; the boot budget is 180s.
  *   - If the child EXITS during boot (port already bound, broken install) the
  *     setup fails immediately with the child's output instead of burning the
  *     whole budget polling a dead server.

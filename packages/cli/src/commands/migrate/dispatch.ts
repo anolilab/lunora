@@ -198,9 +198,7 @@ const execute: CommandHandler<MigrateOptions> = defineHandler<MigrateOptions, Mi
 
             context.logger.error(message);
 
-            // Same class as an unknown top-level command, which `cli.ts` already
-            // exits USAGE for. A misspelled subcommand is a wrong invocation, not
-            // a failed run.
+            // USAGE, as `cli.ts` does for an unknown top-level command.
             return { code: EXIT_CODE.USAGE, error: message };
         }
     }

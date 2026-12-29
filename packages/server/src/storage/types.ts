@@ -19,17 +19,13 @@ import type { Permission, Role } from "../rls/types";
  * Operations a storage rule can gate. `read` covers `download` / `getMetadata` /
  * `head` / `getSignedUrl` / `getUrl`; `write` covers `store` / `upload` /
  * `generateUploadUrl` / `createMultipartUpload` / `resumeMultipartUpload`;
- * `delete` covers `delete` and the `deleteAfterCommit`
- * enqueue; `list` is a prefix listing.
+ * `delete` covers `delete` and the `deleteAfterCommit` enqueue; `list` is a
+ * prefix listing.
  *
- * `list` governs `ctx.db.system.query("_storage")` — the object enumeration
- * reachable from a handler — plus the file browser / admin path. It governs
- * nothing on `ctx.storage`: the action-only `ctx.storage.list` is not a gated
- * method, so `storageRules` refuses it with `FORBIDDEN` rather than enforcing
- * it. Note the
- * enumeration is additionally narrowed by the bucket's `read`
- * rules, so a `read` prefix rule scopes what a handler can enumerate even with
- * no `list` rule declared.
+ * `list` governs `ctx.db.system.query("_storage")` (the object enumeration a
+ * handler can reach) and the file browser / admin path, not `ctx.storage.list`,
+ * which `storageRules` refuses with `FORBIDDEN`. The `read` rules narrow that
+ * enumeration too, so a `read` prefix rule scopes it even with no `list` rule.
  */
 export type StorageOperation = "delete" | "list" | "read" | "write";
 

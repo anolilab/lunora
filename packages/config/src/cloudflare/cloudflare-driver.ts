@@ -14,10 +14,7 @@ import type { DeployDriver, DriverToolchain } from "../deploy-driver";
 /**
  * Cloudflare's `wrangler` command surface.
  *
- * Each builder reproduces exactly the argv the CLI assembled inline before the
- * driver existed — including flag order, which keeps the change invisible to
- * the handlers' spawn assertions. `tool` is the bare binary: the CLI wraps it
- * for the project's package manager.
+ * `tool` is the bare binary: the CLI wraps it for the project's package manager.
  */
 const CLOUDFLARE_TOOLCHAIN: DriverToolchain = {
     devServer: "workerd",

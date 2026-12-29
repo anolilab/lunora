@@ -1,21 +1,9 @@
 /**
- * Per-query D1 cost accounting.
+ * Per-query D1 cost accounting, read off the `meta` of each result.
  *
- * D1 returns `rows_read` / `rows_written` / `duration` in the `meta` object of
- * every result, and until this module existed every one of those numbers was
- * thrown away at the exec boundary. That is the one measurement that explains a
- * D1 bill, because **rows read counts rows SCANNED, not rows returned**: a query
- * filtering on an unindexed column scans the table to find its subset, so a
- * query that cost 200 rows against a small table costs 200k once the table
- * grows. Nothing deployed, and the cost went up a thousandfold — which is
- * exactly the shape of "usage spiked and no code changed".
- *
- * The dashboard's own `rowsRead` metric is per-DATABASE, so it can tell you the
- * total moved but never which query moved it. Tagging each query is what turns
- * "D1 reads spiked" into a single culprit, so the tag is the point of this
- * module and {@link d1QueryTag} keeps it deliberately low-cardinality:
- * `select:users`, never the rendered SQL with its literals, or the tag space
- * grows once per distinct parameter value and groups by nothing.
+ * D1 bills `rows_read`, which counts rows SCANNED, not returned, so a missing index grows the bill with the table.
+ * The dashboard's `rowsRead` is per database; {@link d1QueryTag} names the query, and stays low-cardinality
+ * (`select:users`, never the SQL with its literals, which would mint a tag per parameter value).
  */
 
 /** Stable tag on every emitted event so a Logpush/SIEM consumer can filter these out of the raw Workers-trace firehose. Matches the request log's envelope. */
@@ -52,11 +40,6 @@ const tableToken = (sql: string): string | undefined => {
 /**
  * Derive a low-cardinality tag for a rendered statement — `select:users`,
  * `insert:orders`, `select:unknown` when no table token is recognisable.
- *
- * Cardinality is the whole design constraint. The rendered SQL is unique per
- * shape and near-unique per call site, so grouping on it produces a tag space
- * that grows without bound and answers nothing; verb + table is the coarsest
- * label that still points at a specific culprit.
  */
 const d1QueryTag = (sql: string): string => {
     const verbMatch = LEADING_VERB_PATTERN.exec(sql);

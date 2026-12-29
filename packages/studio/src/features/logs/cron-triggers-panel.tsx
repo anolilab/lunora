@@ -52,17 +52,7 @@ const SCHEDULER_NOT_CONFIGURED = "SCHEDULER_NOT_CONFIGURED";
 
 const NO_RUNS: CronRunsResult = { inFlight: [], runs: [] };
 
-/**
- * Read-only view of the **static cron triggers** — the `cronJobs()` map compiled
- * into the worker — with a per-row **Run now** action. Unlike the dynamic
- * `runAfter` / `runAt` schedule, the triggers themselves are fixed for the
- * deployment (Cloudflare exposes no runtime cron introspection, so the injected
- * map is the only source of truth and nothing here is editable). One row per
- * scheduled invocation: its cron expression, its target (a function dispatch or
- * a durable workflow start), any bound shard / args, and a button to fire it on
- * demand.
- */
-
+/** How to run a trigger, or `undefined` when the panel is read-only: the host's runner wins; otherwise the client can run what it also lists. A custom loader without a runner stays read-only. */
 const cronRunner = (
     client: ReturnType<typeof useStudioClient>,
     loadCronJobs: CronTriggersPanelProps["loadCronJobs"],
@@ -75,7 +65,16 @@ const cronRunner = (
     return loadCronJobs === undefined ? (name: string) => client.runCronJob(name) : undefined;
 };
 
-/** How to run a trigger, or `undefined` when the panel is read-only: the host's runner wins; otherwise the client can run what it also lists. A custom loader without a runner stays read-only. */
+/**
+ * Read-only view of the **static cron triggers** — the `cronJobs()` map compiled
+ * into the worker — with a per-row **Run now** action. Unlike the dynamic
+ * `runAfter` / `runAt` schedule, the triggers themselves are fixed for the
+ * deployment (Cloudflare exposes no runtime cron introspection, so the injected
+ * map is the only source of truth and nothing here is editable). One row per
+ * scheduled invocation: its cron expression, its target (a function dispatch or
+ * a durable workflow start), any bound shard / args, and a button to fire it on
+ * demand.
+ */
 export const CronTriggersPanel = ({ loadCronJobs, loadCronRuns, runCronJob }: CronTriggersPanelProps = {}): ReactElement => {
     const client = useStudioClient();
     const t = useT();
@@ -110,9 +109,6 @@ export const CronTriggersPanel = ({ loadCronJobs, loadCronRuns, runCronJob }: Cr
 
     useAutoRefresh(() => runsQuery.poll(), runsImpl !== undefined);
 
-    // Running is available when the host supplies a runner, or when the panel is
-    // sourcing triggers from the client (then the client can run them too). A
-    // custom `loadCronJobs` without a `runCronJob` stays read-only.
     const runImpl = cronRunner(client, loadCronJobs, runCronJob);
 
     const run = async (name: string): Promise<void> => {
@@ -131,9 +127,6 @@ export const CronTriggersPanel = ({ loadCronJobs, loadCronRuns, runCronJob }: Cr
                 return { ...previous, [name]: { kind: "ok" } };
             });
 
-            // Re-read the triggers after a manual run so any state the run touched
-            // is reflected (the list itself is static, but this matches the
-            // post-action refetch model used across the scheduler panels).
             jobsQuery.refetch();
             runsQuery.refetch();
         } catch (error_) {

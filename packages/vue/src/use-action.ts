@@ -29,10 +29,6 @@ export interface ActionHandle<F extends FunctionReference> {
  * Returns a reactive {@link ActionHandle} for the given action reference — the
  * Vue equivalent of React's `useAction`.
  *
- * Actions were the one procedure kind with no adapter hook: `useQuery` and
- * `useMutation` shipped in every adapter and nothing covered actions, so each
- * app re-derived the same pending/error wrapper by hand.
- *
  * **Narrower than `useMutation` on purpose:** there are no `optimistic` /
  * `optimisticUpdate` call options. An optimistic update patches the subscription
  * cache on the assumption a write will land; an action is not a write — it runs

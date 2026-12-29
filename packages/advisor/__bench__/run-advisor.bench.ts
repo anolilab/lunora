@@ -32,8 +32,6 @@ import { ALL_LINTS, fromServerSchema, runAdvisor, STATIC_LINTS } from "../src";
  * the lint skips the pass that indexes them by table.
  */
 
-// ---- Fixtures ------------------------------------------------------------
-
 /**
  * Build a realistically-shaped schema of `size` tables: a couple of shared
  * parent tables (`users`, `orgs`) that most tables point at, plus a short
@@ -161,8 +159,6 @@ const lintNamed = (name: string): Lint => {
 
 const circularFkLint = lintNamed("circular_fk");
 const duplicateIndexLint = lintNamed("duplicate_index");
-
-// ---- Benches -------------------------------------------------------------
 
 describe("runAdvisor — static tier", () => {
     test(sizeLabel(small), async ({ bench }) => {

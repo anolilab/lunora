@@ -148,36 +148,13 @@ class FunctionMetrics {
     }
 
     /**
-     * Fold one dispatch into the per-function counters keyed by `functionPath`,
-     * creating the entry on first sight. `errorMessage` is supplied only when
-     * the handler threw, in which case the failure counters advance too. The
-     * caller is expected to have already redacted `errorMessage` (via
-     * `redactArgs`, the same `standardRules` treatment the request-log sinks
-     * use) — this method persists/caches it verbatim into BOTH the durable
-     * `__lunora_metrics.last_error_message` column and the in-memory
-     * `functionStats.lastErrorMessage` served by `getFunctionStats`, so an
-     * un-redacted message reaching here leaks into the Studio.
-     * `scannedTables` carries the tables the dispatch full-scanned (collected by
-     * `getCtxDbReadHook`), which advance the causal scan attribution.
-     * `indexHits` carries the declared indexes it exercised (collected by
-     * `getCtxDbIndexUseHook`, NUL-free `JSON.stringify([table, index])` keys),
-     * which advance the durable `__lunora_metrics_index` hit counter behind the
-     * dead-index lint. Called once per `/rpc` dispatch alongside the aggregate
-     * `metrics` update.
+     * Fold one dispatch into the per-function counters for `functionPath`; `errorMessage` is set only when the handler
+     * threw. The caller MUST have redacted it (`redactArgs`): it is stored verbatim and served by `getFunctionStats`,
+     * so an unredacted message leaks into the Studio.
      *
-     * Two writes happen here. The in-memory {@link functionStats} map is kept
-     * for the fast warm-instance path, and the durable `__lunora_metrics`
-     * table is upserted so the counters survive hibernation/restart — the
-     * persisted table is the source of truth the admin RPCs read from. The
-     * persist is best-effort: a SQL failure (e.g. a test double without a
-     * `sql` handle) must never turn a successful dispatch into a failed one,
-     * so it is swallowed and the in-memory counters still advance.
-     *
-     * The durable write is COALESCED, not per-dispatch: the call is folded into
-     * {@link FunctionMetrics.pendingFunctionMetrics} (exact counts, durations, scans and
-     * index hits) and {@link FunctionMetrics.maybeFlushMetrics} writes the whole delta once
-     * every N dispatches ({@link FunctionMetrics.metricsFlushEvery}; default 8; 1 = every dispatch),
-     * so the durable counters stay exact and only the write frequency drops.
+     * The durable write is coalesced: counts, durations, scans and index hits stay exact and are flushed once every
+     * {@link FunctionMetrics.metricsFlushEvery} dispatches (default 8; 1 = every dispatch). It is best-effort, as a SQL
+     * failure must never turn a successful dispatch into a failed one.
      */
     public recordFunctionCall(
         functionPath: string,
@@ -310,17 +287,8 @@ class FunctionMetrics {
     }
 
     /**
-     * Assemble the per-function readout served by
-     * `__lunora_admin__:getFunctionStats`, sorted most-recently-called first so
-     * the busiest functions surface at the top of the studio table.
-     *
-     * Reads from the durable `__lunora_metrics` table — the source of truth —
-     * so the counts reflect the function's lifetime, not just calls since this
-     * instance woke. Falls back to the in-memory map only if the durable read
-     * throws (e.g. a test double without a usable `sql` handle), keeping the
-     * warm-instance counters available even then. The wire shape is unchanged
-     * (`{ functions, sinceMs }`), so existing studio/runtime consumers keep
-     * working; the rows are now backed by persisted data.
+     * The per-function readout for `__lunora_admin__:getFunctionStats`, most recently called first. Reads the durable
+     * `__lunora_metrics` table (lifetime counts) and falls back to the in-memory map only if that read throws.
      */
     public collectFunctionStats(sinceMs: number): FunctionStatsResult {
         this.flushUnwrittenMetrics();

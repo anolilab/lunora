@@ -248,8 +248,6 @@ const clientIdCollision = async (database: D1Database): Promise<{ codes: (null |
     };
 };
 
-/** POST routes that take only the database and answer with JSON. */
-
 /**
  * Import rows with explicit `_id`s into a `.global()` table three times: a fresh insert, a skip-mode pass that
  * repeats an id beside a new one and an idless row, and a replace-mode pass. The ownership probe is a batched

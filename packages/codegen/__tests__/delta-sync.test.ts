@@ -1,36 +1,15 @@
 /**
- * The `delta-sync` fixture: a project that declares BOTH `defineShape`s and
- * `.global()` tables, with its whole `_generated/` tree committed.
+ * The `delta-sync` fixture: a project that declares both `defineShape`s and `.global()` tables.
  *
- * **Why it exists.** Every emission in the local-first sync path is gated —
- * `resolveShape` on `hasShapes`, `readGlobalShapeRows`/`readGlobalChangedTables`
- * on `hasShapes && hasGlobalTables`. No fixture, example or template declared a
- * shape, so none of those gates ever opened in committed output and the
- * subsystem shipped with nothing behind it. That is how the global writers came
- * to be built without the shard's `cdc` flag: the unit tests construct the
- * writers directly with CDC on, so the one thing nobody asserted was what
- * codegen actually wires — and a global `__cdc_log` that is never written looks,
- * from the shard side, exactly like a backend with CDC disabled.
+ * The local-first sync emissions are gated (`resolveShape` on `hasShapes`, the global reads on
+ * `hasShapes && hasGlobalTables`), and no other fixture, example or template opens those gates.
+ * The writers' unit tests construct them with CDC on, so only this file checks what codegen wires:
+ * a global `__cdc_log` that is never written looks like a backend with CDC disabled.
  *
- * Three layers, cheapest first.
- *
- * Byte-equality against `lunora/_generated`: any drift in the generated
- * delta-sync code shows up as a diff a reviewer reads. That claim only holds
- * because the regeneration workdir resolves types the way a real app does — see
- * `makeFixtureWorkdir`, which is what stopped the golden from recording
- * `unknown` for every inferred return type.
- *
- * Named assertions on the CDC threading, so a regression reports the defect
- * rather than "snapshot differs".
- *
- * A type-only import of the generated `shard.ts`, which pulls the fixture's whole
- * generated tree (shard → functions → server → dataModel → the app's own
- * `schema.ts`/`shapes.ts`) into the program, where `lint:types` compiles it. This
- * is the layer the substring tests never had: a genuine type error in emitted
- * code used to pass the entire suite. It is also why this fixture keeps its
- * golden at `lunora/_generated` rather than under `expected/` — emitted code says
- * `import schema from "../schema.js"`, which only resolves from inside the app
- * tree it was written for.
+ * The golden stays at `lunora/_generated`, not under `expected/`: emitted code imports
+ * `../schema.js`, which only resolves inside the app tree, and the type-only `shard.ts` import
+ * below makes `lint:types` compile that whole generated tree. Byte-equality only holds because
+ * `makeFixtureWorkdir` resolves types as a real app does (otherwise return types are `unknown`).
  */
 import { readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -119,10 +98,7 @@ describe("delta-sync fixture", () => {
         // poll's changed-tables fast path is unreachable.
         expect(app).toContain("cdc: request?.cdc ?? false,");
         expect(shard).toContain("runShardMigrations(this.sql as SqlExec, schema as unknown as SchemaLike, { cdc: config.cdc ?? false");
-        // …and the app builder has to be able to turn it ON. It could not: the
-        // whole chain above bottoms out in `config.cdc`, which no `defineApp()`
-        // method assigned, so the subsystem was unreachable from the only
-        // composition path the templates use.
+        // …and `defineApp()`, the composition path the templates use, has to be able to turn it on.
         expect(app).toContain("public cdc(enabled = true): this {");
         expect(app).toContain("cdc: this.cdcEnabled,");
     });
@@ -132,13 +108,10 @@ describe("delta-sync fixture", () => {
 
         const { app, shard } = generated;
 
-        // The shard end has always been there: the poll loop reads the resolver
-        // off its config and records an error when it comes back undefined.
+        // The poll loop reads the resolver off its config and records an error when it gets undefined.
         expect(shard).toContain("client = config.sourceClient?.(env, source.binding);");
-        // The app end was not, and `createShardDO` is called from `app.ts` and
-        // nowhere else in a `defineApp()` project — which is every template. So
-        // the "no sourceClient resolved" branch fired on every tick forever, the
-        // table stayed empty, and codegen exited 0.
+        // `createShardDO` is called from `app.ts` alone in a `defineApp()` project, so without this
+        // every tick fails, the table stays empty, and codegen still exits 0.
         expect(app).toContain("public sourceClient(factory: (env: Env, binding: string) =>");
         expect(app).toContain("...(this.sourceClientFactory === undefined ? {} : { sourceClient: this.sourceClientFactory }),");
     });

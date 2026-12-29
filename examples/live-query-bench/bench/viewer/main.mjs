@@ -120,7 +120,6 @@ const render = () => {
 };
 
 const renderTable = () => {
-    // Every value interpolated here passes through esc().
     // eslint-disable-next-line no-unsanitized/property -- every value is passed through esc() above
     rowsEl.innerHTML = cursors
         .map(
@@ -264,7 +263,6 @@ WIDTHS.forEach((w) => {
 
     button.setAttribute("aria-label", `width ${w}`);
     button.setAttribute("aria-pressed", String(w === width));
-    // The only values here are numbers from WIDTHS.
     // eslint-disable-next-line no-unsanitized/property -- the only interpolated values are numbers
     button.innerHTML = `<span class="dot" style="width:${w + 4}px;height:${w + 4}px"></span>`;
     button.addEventListener("click", () => {

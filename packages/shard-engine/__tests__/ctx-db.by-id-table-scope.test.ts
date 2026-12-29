@@ -165,13 +165,6 @@ describe("by-id table scoping (IDOR)", () => {
     });
 });
 
-/**
- * `locateTablesByIds` (`ctx-db.ts`), exercised through the RLS guard's
- * `deleteMany`/`patchMany` batch pre-check — it has no public export of its
- * own, so its resolution is observed via the guard decisions and row state it
- * drives. Perf-plan companion to the IDOR suite above: same table-resolution
- * machinery, now batched for `.rls("required")` schemas.
- */
 describe('a trusted dispatch under .rls("required")', () => {
     let harness: ReturnType<typeof createSqliteExec>;
 

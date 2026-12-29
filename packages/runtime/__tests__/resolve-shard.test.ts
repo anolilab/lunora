@@ -168,8 +168,7 @@ describe("resolveShard", () => {
         resolveShard(namespace, "room-7");
 
         expect(idFromName).toHaveBeenCalledWith("room-7");
-        // No placement asked for → no options bag, so the call is
-        // indistinguishable from the pre-placement `get(id)`.
+        // Without a hint, `get` receives no options bag.
         expect(get).toHaveBeenCalledWith(id, undefined);
     });
 

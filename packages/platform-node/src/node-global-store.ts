@@ -1,39 +1,8 @@
 /**
- * Node binding of the shared `@lunora/sql-store` core — the `.global()` table
- * backend for this target.
- *
- * `.global()` tables are the one part of the engine that does not live in a
- * shard: they are a single replicated SQL store every shard reads. On
- * Cloudflare that store is D1 (`@lunora/d1`); on PlanetScale it is Postgres or
- * MySQL through Hyperdrive (`@lunora/hyperdrive/global`). Both are the same
- * dialect-parameterized core (`createSqlCtxDb`) with a different
- * `SqlDialect` and a different exec bolted on.
- *
- * This module is the third such binding, and the cheapest: the engine that
- * already backs a Node shard *is* SQLite, so the dialect is the same one D1
- * injects, and the exec is `createNodeSqlExec`'s own wrap of a dedicated
- * `better-sqlite3` connection (below) — a separate connection from any shard's,
- * not `ShardHost.asyncSql` (which no engine path reads). The store lives in its
- * own database file rather than a shard's, because a global table shared by
- * every shard must not be inside any one of them.
- *
- * # Why this imports from `@lunora/d1`
- *
- * `sqliteDialect` is the reference dialect the store core was written against,
- * and it happens to live in `@lunora/d1` — the package's own docstring says it
- * is "kept as a separate module ... so the Postgres/MySQL dialects in
- * `@lunora/hyperdrive/global` have a concrete template to mirror". Nothing
- * about it is Cloudflare-bound (`@lunora/d1`'s dependencies are `@lunora/errors`,
- * `@lunora/platform`, `@lunora/shard-engine`, `@lunora/sql-store` and
- * `drizzle-orm` — the `@cloudflare/workers-types` reference is type-only and
- * erased), so importing it here is a naming awkwardness rather than a layering
- * violation: a Node host depends on a package called `d1`.
- *
- * The tidy fix is to move `sqliteDialect` down into `@lunora/sql-store`, beside
- * the `SqlDialect` contract it implements. That was not done here because it
- * also requires moving `sqlAffinityForKind` out of `@lunora/d1`'s `dialect.ts`,
- * which the CLI migration emitter imports — a three-package refactor with
- * nothing to do with this target. Filed in `plans/234-node-host-findings.md`.
+ * Node binding of the shared `@lunora/sql-store` core: the `.global()` table
+ * backend. It has its own database file because a table shared by every shard
+ * must not live inside any one of them. `sqliteDialect` comes from `@lunora/d1`,
+ * which is not Cloudflare-bound.
  */
 
 import { sqliteDialect } from "@lunora/d1";

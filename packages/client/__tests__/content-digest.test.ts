@@ -4,20 +4,9 @@ import { describe, expect, it } from "vitest";
 import { contentDigest } from "../../../shared/content-digest";
 
 /**
- * The shared change-detection digest (`shared/content-digest.ts`).
- *
- * Two consumers depend on it and neither tolerates instability: the schema
- * version ledger treats a repeated digest as "already recorded" and keeps the
- * OLDER snapshot, and an `onQueryChange` reactor treats a repeated digest as
- * "nothing changed" and skips its handler. So the properties under test are the
- * two that matter — **determinism** (the same input always digests the same, or
- * a reactor fires on every flush forever) and **discrimination** (different
- * inputs digest differently, or a reactor silently stops firing).
- *
- * Collisions are possible at ~64 bits and are an accepted cost, documented at the
- * source: content addressing here is for identity and dedup, never security.
- * These tests pin the shape and the obvious near-miss cases, not the absence of
- * collisions, which no test could establish.
+ * The schema version ledger and `onQueryChange` reactors both treat a repeated `contentDigest`
+ * as "unchanged", so it must be deterministic and must discriminate. Collisions at ~64 bits are
+ * accepted (identity and dedup, never security), so these pin shape and near-miss cases only.
  */
 describe("contentDigest", () => {
     it("returns a stable 16-character lowercase hex string", () => {

@@ -1,6 +1,6 @@
 /**
  * The two reserved fan-out entrypoints a Workers-for-Platforms tenant depends
- * on, extracted from `create-worker.ts` (mirrors `./scheduled-admin-routes`).
+ * on.
  *
  * A Worker uploaded into a WfP dispatch namespace gets neither `triggers.crons`
  * nor a queue consumer of its own, so the platform drives both over HTTP
@@ -91,13 +91,10 @@ const buildTenantFanoutRoutes = (
             throw new LunoraError("scheduled tick endpoint requires POST", { code: "METHOD_NOT_ALLOWED", status: 405 });
         }
 
-        // Read under the shared byte budget, like every sibling admin route: a
-        // bare `request.json()` drains whatever is sent, so a chunked body slips
-        // the cap the `Content-Length` fast path only loosely enforces.
-        // `| null`, not `| undefined`: the reader returns `{}` for an empty body,
-        // the parsed value, or throws — so it never resolves `undefined`, but
-        // `JSON.parse("null")` is a perfectly good parsed value, and reading a
-        // property off it would 500 a request that deserves the 400 below.
+        // `readLooseJsonBody` enforces the byte cap a bare `request.json()` skips.
+        // `| null`, not `| undefined`: an empty body reads as `{}`, but JSON `null`
+        // is a valid parsed value, and reading a property off it would 500 a
+        // request that deserves the 400 below.
         const body = (await readLooseJsonBody(request, "Scheduled tick")) as { cron?: unknown } | null;
         const cron = typeof body?.cron === "string" ? body.cron : "";
 

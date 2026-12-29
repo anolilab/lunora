@@ -41,7 +41,6 @@ const exportSinkMisconfigured: Lint = {
     remediation:
         "Supply the missing field: a non-empty `url` for `webhookExportSink`, a `bucket` R2 binding for `r2Sink`, or `name` + `deliver` for `defineExportSink`.",
     run: (context) => {
-        // No sink evidence supplied → nothing to assert (mirrors the other feeders).
         if (context.exportSinks === undefined) {
             return [];
         }

@@ -1,12 +1,11 @@
 /**
  * The CI gate over the assistant eval set in `ai-chat.eval.ts`.
  *
- * The eval module is shaped for `lunora eval`, which nothing in CI runs — so
- * without this file the set would be a report nobody reads. Running it here
- * costs nothing (the model is scripted; no network, no token) and turns it into
- * a real regression signal: a prompt edit that drops the grounding block, a
- * ladder change that offers a tool above the configured tier, or a refactor that
- * lets a model failure throw instead of degrade, all fail here.
+ * This is the in-process gate; `lunora-eval-cli.test.ts` covers running the set
+ * through the built `lunora eval` binary. It costs nothing (the model is
+ * scripted; no network, no token) and fails when a prompt edit drops the
+ * grounding block, a ladder change offers a tool above the configured tier, or a
+ * refactor lets a model failure throw instead of degrade.
  *
  * Asserted per case rather than on the aggregate: a mean is a number nobody can
  * act on, while a failing case names the behaviour and prints the scorer reasons

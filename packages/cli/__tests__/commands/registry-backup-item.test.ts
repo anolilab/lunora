@@ -110,8 +110,6 @@ describe("registry item: backup", () => {
         const record: Document = { _id: "p1", amountMinor: 9_007_199_254_740_993n, currency: "eur" };
         const { ctx } = contextOver({ paymentSessions: [record] });
 
-        // Before the fix this rejected with
-        // `TypeError: Do not know how to serialize a BigInt` and stored nothing.
         const result = await snapshot({ args: { tables: ["paymentSessions"] }, ctx });
 
         expect(result.rows).toBe(1);
@@ -120,7 +118,6 @@ describe("registry item: backup", () => {
         const row = JSON.parse(line as string) as { doc: Record<string, unknown>; table: string };
 
         expect(row).toStrictEqual({ doc: encodeWire(record), table: "paymentSessions" });
-        // …and `lunora backup restore` decodes it back to the same real bigint.
         expect(decodeWire(row.doc)).toStrictEqual(record);
     });
 
@@ -135,8 +132,6 @@ describe("registry item: backup", () => {
 
         const row = JSON.parse(storedLines()[0] as string) as { doc: Record<string, unknown> };
 
-        // A bare `JSON.stringify` stored `{"avatar":{}}` here — healthy counts,
-        // empty column at recovery.
         expect(row.doc).toStrictEqual(encodeWire(record));
         expect(decodeWire(row.doc)).toStrictEqual(record);
     });

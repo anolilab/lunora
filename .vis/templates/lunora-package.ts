@@ -15,7 +15,7 @@ import { dashCase, isPackageName } from "./_helpers/case";
 
 // ESM-only: every @lunora/* package ships ESM with no CommonJS output. Do not
 // reintroduce `main: index.cjs`, an `exports.require` condition, or a packem
-// `cjsInterop`/`requireCJS` block — see CLAUDE.md ("ESM-only packages").
+// `cjsInterop`/`requireCJS` block.
 const pkgJson = (name: string, description: string): string => `{
     "name": "@lunora/${name}",
     "version": "0.0.0",

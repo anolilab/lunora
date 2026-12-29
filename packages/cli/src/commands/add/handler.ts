@@ -258,13 +258,9 @@ const syncLintIgnores = (cwd: string, logger: Logger): void => {
  * Whether `lunora add` may skip the registry's own confirmation prompt.
  *
  * Running `lunora add` IS the opt-in for the package.json / wrangler mutations
- * the FIRST-PARTY registry declares, so those need no second confirmation. It is
- * NOT an opt-in for a registry the user pointed at: that gate (in
- * `confirmDepMutation`) hangs off the same `yes` flag, and passing `true`
- * unconditionally disarmed it — `lunora registry add … --source gh:attacker/evil`
- * refused while `lunora add` wrote files, deps, wrangler bindings and `.dev.vars`
- * at exit 0. `--from` is the same kind of origin as `--source` (see
- * {@link isCustomRegistrySource}), and was the half that still skipped it.
+ * the FIRST-PARTY registry declares. It is NOT an opt-in for a registry the user
+ * pointed at with `--from` / `--source` (see {@link isCustomRegistrySource}):
+ * that gate hangs off the same `yes` flag, so those must still confirm.
  */
 const autoConfirmRegistryApply = (options: AddFeatureOptions): boolean => !isCustomRegistrySource(options) || options.yes === true;
 

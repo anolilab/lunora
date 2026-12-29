@@ -29,7 +29,6 @@ const geoIndexUnused: Lint = {
     remediation:
         'Query the index from a handler with `ctx.db.query("<table>").withGeoIndex("<name>", q => q.near(point, radius))`, or drop the `.geoIndex(...)` declaration so writes stop maintaining its geohash companion.',
     run: (context) => {
-        // No usage evidence supplied → nothing to assert (mirrors workflow_unused).
         if (context.geoIndexUsages === undefined) {
             return [];
         }

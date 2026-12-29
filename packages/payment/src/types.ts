@@ -510,13 +510,10 @@ export type WebhookActionType =
 /**
  * How a refund action's {@link WebhookAction.amount} should be interpreted by the sync layer.
  *
- * `"delta"` is an incremental amount added to the running refunded total (Polar `refund.created`,
- * and the historical default), so multiple events accumulate. `"absolute"` is the provider's
- * cumulative refunded-to-date total (Stripe `charge.refunded` carries `amount_refunded`, which
- * already sums all prior partial refunds); the sync layer sets the refunded total to this value
- * rather than adding, so repeated partial-refund events do not over-count.
- *
- * Omitted means `"delta"`, preserving the original behavior for callers that predate this field.
+ * `"delta"` is an increment added to the running refunded total (Polar `refund.created`), so multiple
+ * events accumulate. `"absolute"` is the provider's cumulative refunded-to-date total (Stripe
+ * `charge.refunded` `amount_refunded`): the sync layer sets the total to it, so repeated partial
+ * refunds are not over-counted.
  */
 export type RefundAmountKind = "absolute" | "delta";
 

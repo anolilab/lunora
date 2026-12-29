@@ -24,10 +24,6 @@ import { lunoraQueryKey } from "./query-key";
  */
 
 export type { ArgsOf, FunctionReference, Preloaded, ReturnOf } from "@lunora/client";
-// Re-exported so callers can do all server-side data loading from one import.
-// `preloadQuery`/`preloadedQueryResult` are the explicit-token flow; `dehydrate`
-// is a pure serializer (server-safe); `HydrationBoundary` carries its own client
-// boundary from TanStack, so re-exporting it here is just a convenience pass-through.
 export { preloadedQueryResult, preloadQuery } from "@lunora/client";
 
 /**
@@ -113,14 +109,8 @@ export const fetchAction = async <F extends FunctionReference>(
 // `await queryClient.ensureQueryData(lunoraQueryOptions(serverClient, fn, args))`.
 export type { LunoraQueryOptions } from "@lunora/client/query";
 export { lunoraQueryOptions } from "@lunora/client/query";
-// `createServerClient`/`ServerClientOptions` are sourced from `@lunora/client/ssr`, the
-// framework-neutral home of the server contract, so there is one implementation
-// shared across every adapter. They are re-exported (not re-implemented) here so
-// existing `import { createServerClient } from "@lunora/react/server"` keeps
-// working unchanged — same name, same signature. `getServerSession`, the
-// `serializePreloaded`/`deserializePreloaded` dehydrate helpers, and
-// `preloadQuery` are re-exported too so a React SSR loader can get everything it
-// needs from this one entry.
+// The framework-neutral server contract lives in `@lunora/client/ssr`; it is re-exported so an SSR loader needs only this entry.
 export type { AuthLike, HeadersSource, ServerClientOptions, ServerSession } from "@lunora/client/ssr";
 export { createServerClient, deserializePreloaded, getServerSession, requireServerSession, serializePreloaded } from "@lunora/client/ssr";
+// `dehydrate` is server-safe; `HydrationBoundary` carries its own client boundary from TanStack.
 export { dehydrate, HydrationBoundary } from "@tanstack/react-query";

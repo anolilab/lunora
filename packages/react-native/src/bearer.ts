@@ -23,13 +23,8 @@ const SESSION_TOKEN_COOKIE = /(?:^|;)[^;=]*session_token=([^;]+)/;
  * `Cookie`, which the runtime's CSRF guard rejects on an `Origin`-less native
  * request (React Native sends no `Origin`). Resolves `null` when signed out.
  *
- * **Async since better-auth 1.7** (1.7.0-rc.4), which changed `@better-auth/expo`'s
- * `getCookie` from `() => string` to `() => Promise<string>` (it reads
- * `SecureStore` asynchronously now). The awaited value is what gets matched:
- * regexing the Promise itself would test `"[object Promise]"`, find no
- * `session_token`, and return `null` on every call — a signed-in native app
- * that silently behaves as anonymous, which is exactly the failure this
- * signature change prevents by making callers await.
+ * `getCookie` may be async (better-auth 1.7), so it is awaited: regexing the
+ * Promise would always yield `null` and leave a signed-in app anonymous.
  *
  * Re-run it whenever the session changes and feed the result to the client (see
  * the package README):

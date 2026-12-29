@@ -232,8 +232,7 @@ const toScheduledFunctionDoc = (record: Record<string, unknown>): ScheduledFunct
 /**
  * Map a storage `list()` object (shape-compatible with `R2ObjectLike` after the
  * adapter's `getMetadata`/`list` normalisation) onto the documented
- * {@link StorageMetadata}. `getMetadata` already returns this shape, so it
- * passes through untouched.
+ * {@link StorageMetadata}.
  */
 const toStorageMetadata = (object: Record<string, unknown>): StorageMetadata => {
     const meta: StorageMetadata = {
@@ -313,9 +312,6 @@ const createSystemReader = (options: SystemReaderOptions = {}): SystemDatabaseRe
         return objects.map((object) => toStorageMetadata(object));
     };
 
-    /**
-     * @returns the system query object for the given table
-     */
     // Cast (like `get` below) rather than annotate: the per-table branches return
     // concrete `SystemQuery` shapes that TS can't structurally verify against the
     // generic `<T>(table: T) => SystemQuery<T>` signature.

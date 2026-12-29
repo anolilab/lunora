@@ -26,16 +26,6 @@
  * An unregistered `target` is a configuration error, reported as
  * `platform_unknown_target` — and, crucially, the usage set is left untouched
  * so codegen never silently omits a surface against a matrix it does not have.
- *
- * `node` is registered here, and `@lunora/config`'s driver registry now
- * registers a `NODE_DRIVER` too — so `platformMatrixIds()` and
- * `deployTargetIds()` agree again. They are still not the SAME question:
- * "codegen can gate capabilities for this target" and "the CLI can deploy to
- * it" are answered by different registries, and a host can legitimately answer
- * the first before the second (which is what `node` did while its matrix landed
- * ahead of its driver). Asserting equality between the two id spaces would make
- * the next such host a test failure rather than a normal intermediate state,
- * which is why `project-config.test.ts` keeps the relaxed assertion.
  */
 
 import type { PlatformCapabilities } from "@lunora/platform";
@@ -196,18 +186,8 @@ const platformFeatureAvailable = (target: string, feature: PlatformFeatureKey): 
 };
 
 /**
- * The target ids codegen can gate against.
- *
- * `@lunora/config`'s driver registry (`deployTargetIds`) used to assert
- * equality against this — "two id spaces for one concept" — on the theory that
- * a target with a matrix but no driver "gates a surface nothing can deploy."
- * Both registries list `cloudflare` and `node` today, so they happen to agree;
- * the assertion stays relaxed because agreement is a coincidence of timing, not
- * an invariant. "Codegen can gate capabilities for this target" and "the CLI can
- * deploy to it" are different questions, and a new host answers the first the
- * moment its capability matrix lands — before its deploy driver exists. See
- * `@lunora/config`'s `project-config.test.ts` for where that relaxed invariant
- * lives.
+ * The target ids codegen can gate against. Not the CLI's deploy-target ids (`deployTargetIds`): a host can have
+ * a capability matrix before its deploy driver, so do not assert equality (see `@lunora/config`'s `project-config.test.ts`).
  * @returns the registered matrix ids, sorted.
  */
 const platformMatrixIds = (): ReadonlyArray<string> => Object.keys(PLATFORM_MATRICES).toSorted(compareCodeUnits);
@@ -242,10 +222,7 @@ type PlatformFeatureKey = keyof PlatformCapabilities["features"];
  * Credential-based is spelled `null`, not omission, and the map is TOTAL
  * (`Record`, not `Partial`). That is the whole enforcement: adding a member to
  * `CapabilityKey` without classifying it here fails `tsc`, at the moment it is
- * written, rather than defaulting silently to un-gated. An earlier revision kept
- * the unmapped keys in a second list with a test asserting the two partitioned
- * `CapabilityKey` — same guarantee, but deferred to CI and costing a list, two
- * exports and a test to say what the type already says.
+ * written, rather than defaulting silently to un-gated.
  *
  * `access` stays unmapped even though the matrix now rates `identityProxy`,
  * and the distinction is the point: `identityProxy` records whether the *host*
@@ -683,16 +660,7 @@ const gateSignalPass = (context: {
             continue;
         }
 
-        // Reject FIRST, then decide whether to say so. `reported` suppresses a
-        // duplicate DIAGNOSTIC for a feature reachable both as a capability and
-        // as a signal — it must never suppress the rejection itself. Skipping
-        // the whole iteration left `gatedSignals[key]` at `true`, so an app that
-        // BOTH declares `.vectorize()` AND reads `ctx.vectors` had the surface
-        // emitted anyway: the capability pass reported it, the signal pass saw
-        // `reported.has(key)` and bailed before recording the rejection, and
-        // `hasVectors` read the stale `true`. That is the more common shape —
-        // you rarely declare a vector index without querying it — so the gate
-        // was off in exactly the case it exists for.
+        // Reject FIRST: `reported` suppresses only the duplicate diagnostic, never the rejection.
         gatedSignals[key] = false;
 
         if (reported.has(key)) {
@@ -747,15 +715,8 @@ const gateAgainstMatrix = (usage: FeatureUsage, matrix: PlatformCapabilities, ta
                 target,
             });
         } else if (level === undefined) {
-            // Every `features` key is optional (`Capability | undefined`), so a
-            // matrix that OMITS a key — the shape a WIP second host ships while its
-            // capability matrix is still partial — would otherwise fall through
-            // this `if` entirely and leave `gated` (and the emitted surface)
-            // untouched: fail OPEN. An omitted rating is not evidence of support,
-            // so it is treated the same as an explicit `"unsupported"` for gating
-            // purposes, but reported under its own name — the fix is different
-            // (rate the feature) from an explicit unsupported (remove the usage or
-            // change target), and collapsing them would send the wrong remediation.
+            // Unrated is treated as unsupported (fail closed), but reported under its own name: the fix
+            // differs (rate the feature, not remove the usage or change target).
             gated[capability] = false;
             reported.add(featureKey);
             diagnostics.push({

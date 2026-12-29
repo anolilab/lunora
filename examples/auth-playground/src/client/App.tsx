@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 
 import { authClient } from "./auth-client";
 
+// A no-op router bridge: this single-page demo swaps views off better-auth's
+// reactive `useSession()`, so the cards don't need to navigate on success.
 const nav = { navigate: (): void => {}, replace: (): void => {} };
 
 const SignedOutView = (): ReactElement => (
@@ -223,7 +225,7 @@ interface UserRow {
 }
 
 /**
- * Auth-playground UI. Five flows demonstrate the better-auth plugin surface:
+ * Auth-playground UI. Four flows demonstrate the better-auth plugin surface:
  *
  * 1. Sign-up / sign-in (email + password) using the core auth client.
  * 2. Create an organization (organizationClient).
@@ -249,16 +251,3 @@ export const App = (): ReactElement => {
         </main>
     );
 };
-
-// A no-op router bridge: this single-page demo swaps views off better-auth's
-// reactive `useSession()`, so the cards don't need to navigate on success.
-
-/**
- * Sign-in / sign-up — now rendered with the copy-in `@lunora/auth-ui` React
- * screens (the same components `lunora add auth-ui` scaffolds) instead of
- * hand-rolled forms, wrapped in `<AuthUIProvider>` with the app's authClient.
- */
-
-/** Org management + admin panel — shown once a session is active. */
-
-/** Lists every user and lets the admin ban or unban them. */

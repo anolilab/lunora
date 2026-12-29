@@ -36,10 +36,10 @@ interface Reply {
     status: number;
 }
 
-/** A deployment double. `reply` decides each response from the function path, and every call is recorded. */
 /** The `fetch` a deployment double stands in for. */
 type FetchDouble = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
+/** A deployment double. `reply` decides each response from the function path, and every call is recorded. */
 const deployment = (reply: (functionPath: string) => Reply) => {
     const calls: { args: unknown; authorization: string | null; functionPath: string; shardKey: unknown }[] = [];
     const fetch = vi.fn<FetchDouble>(async (_input, init) => {

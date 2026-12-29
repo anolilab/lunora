@@ -32,8 +32,7 @@ interface AlertProps extends VariantProps<typeof alertVariants> {
  * A small inline callout banner — a tinted, bordered box for a status or error
  * message that sits within a panel (not a full-page empty state). Variants map to
  * the studio's semantic tones: `default` (neutral), `destructive` (errors),
- * `warning` (amber cautions). Replaces the copy-pasted
- * `border … bg-…/5 text-…` callout divs that had accreted across the panels.
+ * `warning` (amber cautions).
  */
 export const Alert = ({ children, className, icon, testId, variant }: AlertProps): ReactElement => (
     <div className={cn(alertVariants({ variant }), className)} data-testid={testId} role="alert">

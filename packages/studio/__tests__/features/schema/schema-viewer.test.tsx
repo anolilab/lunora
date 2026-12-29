@@ -222,9 +222,6 @@ describe("schemaViewer", () => {
 
         render(renderViewer(createClient()));
 
-        // Graph is the default view, so no switch is needed — and the node
-        // appearing below is itself the signal that the tables loaded.
-
         // A single canvas holds both a shard node (`messages`) and a global node (`user`).
         await screen.findByTestId("sd-node-messages");
 
@@ -241,9 +238,6 @@ describe("schemaViewer", () => {
         expect.assertions(1);
 
         render(renderViewer(createClient()));
-
-        // Graph is the default view, so no switch is needed — and the node
-        // appearing below is itself the signal that the tables loaded.
 
         // `session.userId` carries a `ref` from `readGlobalTablePage`'s `refs` map
         // (no schema entry), so its node row shows the FK badge → the global→global

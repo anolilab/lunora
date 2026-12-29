@@ -1,11 +1,6 @@
 /**
- * The shared builder-chain collector the mask and RLS metadata feeders walk.
- *
- * It was previously two copies, one per feeder, that had drifted: the mask copy
- * returned bare receivers and the RLS copy returned `{ name, receiver }`. They
- * are one function now, so the name every caller can rely on — and the
- * exclusions both always depended on — are pinned here rather than implicitly
- * in whichever feeder happened to exercise them.
+ * The builder-chain collector shared by the mask and RLS metadata feeders: pins the
+ * name and the exclusions both rely on.
  */
 import { Project } from "ts-morph";
 import { beforeEach, describe, expect, it } from "vitest";

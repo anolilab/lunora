@@ -12,15 +12,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createNodeGlobalStore, createNodeSqlExec } from "../src/node-global-store";
 
 /**
- * End-to-end coverage for the `.global()` backend on the Node target.
- *
- * `@lunora/sql-store` already proves the dialect-blind store core against a
- * hand-rolled SQLite dialect, and `@lunora/d1` proves the D1 binding. What is
- * unproven until here is that *this package's* assembly — the reference
- * `sqliteDialect` bound to a `better-sqlite3` exec, in its own database file —
- * actually provisions tables and round-trips documents. `globalTables` moves
- * from `unsupported` to a real rating on the strength of this file, so it
- * asserts behaviour rather than wiring.
+ * End-to-end coverage for the `.global()` backend on the Node target: this
+ * package's assembly of `sqliteDialect` over a `better-sqlite3` exec, in its own
+ * database file, provisions tables and round-trips documents.
  */
 
 const col = (kind: string, extra: Record<string, unknown> = {}): ValidatorLike => {

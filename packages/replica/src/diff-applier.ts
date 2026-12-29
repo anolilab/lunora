@@ -2,8 +2,6 @@ import type { SqliteAdapter } from "./adapters/types";
 import { deriveInsertId } from "./apply-diff";
 import type { TableDiff } from "./table-diff";
 
-// ── Helpers ──────────────────────────────────────────────────────────────
-
 /** Escape an identifier for use in SQL (backtick-quoting; doubles embedded backticks so an identifier can't break out). */
 const escapeIdentifier = (id: string): string => `\`${id.replaceAll("`", "``")}\``;
 
@@ -20,24 +18,9 @@ const valueList = (count: number): string => `(${Array.from({ length: count }).f
 type BindValue = bigint | number | string | Uint8Array | null;
 
 /**
- * Normalize a diff row value into a type every adapter's `exec`/`query` can
- * bind, so a value the underlying driver rejects never reaches it and aborts
- * the whole `applyDiff` transaction — `better-sqlite3` in particular throws
- * `TypeError: can only bind numbers, strings, bigints, buffers, and null` on
- * anything else, which previously took the ENTIRE diff's transaction down
- * with it (including unrelated rows in the same batch) rather than just the
- * one bad column.
- *
- * - `null`/`undefined` → SQL `NULL`.
- * - `number` / `bigint` / `string` → pass through unchanged.
- * - `boolean` → `1` / `0` (SQLite has no native boolean type).
- * - `Uint8Array` (incl. `Buffer`) → pass through unchanged (a supported bind type).
- * - Plain objects and arrays → `JSON.stringify`'d. The column is declared
- * `TEXT` by `LocalMirror#ensureTableSchema`'s affinity inference, so the
- * value reads back as a **string** — callers that stored an object/array
- * must `JSON.parse` it themselves.
- * - Anything else (function, symbol, …) → `String(value)`, as a last-resort
- * fallback so an exotic value type still can't abort the batch.
+ * Normalize a diff row value into a bindable type: a driver rejects anything else, which
+ * aborts the whole `applyDiff` transaction. Objects and arrays are stored as JSON strings
+ * and read back as TEXT.
  */
 // eslint-disable-next-line sonarjs/function-return-type -- normalizing onto the adapter's supported bind-value union IS the point; every branch returns a member of `BindValue`
 const normalizeBindValue = (value: unknown): BindValue => {
@@ -65,11 +48,9 @@ const normalizeBindValue = (value: unknown): BindValue => {
     // Function, symbol, etc. — no sane SQL representation. `String()` (not
     // template-literal interpolation, which `no-base-to-string` also flags)
     // is the explicit, intentional stringification here.
-    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- intentional last-resort stringification of an otherwise-unbindable value; see the docblock above
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- intentional last-resort stringification of an otherwise-unbindable value
     return String(value);
 };
-
-// ── Internal (no transaction) ─────────────────────────────────────────────
 
 /**
  * Apply a single diff's statements directly (no transaction wrapping).
@@ -97,24 +78,10 @@ const applySingleDiff = (database: SqliteAdapter, diff: TableDiff, pkColumn: str
                     continue;
                 }
 
-                // `RowChange`'s insert variant carries no `id` field, and
-                // `subscribeToMirror` pushes an un-keyed row on purpose for any
-                // result it cannot key (an aggregate, or a projection that does
-                // not select the pk). Without a value the pk column takes no
-                // binding, `LocalMirror` declares it `PRIMARY KEY NOT NULL`, and
-                // the throw discards every well-keyed row in the same
-                // transaction — the whole-batch failure `normalizeBindValue`
-                // exists to stop, arriving through a different column. Worse, it
-                // is permanent: `subscribeToMirror` advances `known` only after a
-                // successful apply, so every later frame re-derives the same
-                // un-keyed insert and the mirror never receives a single row.
-                //
-                // So derive the id the way the in-memory apply path already does
-                // — same function, so the two paths agree on the key a given row
-                // lands under, and a replayed diff upserts instead of
-                // accumulating rows. A derived id is `row-` plus 16 hex
-                // characters; an application key of that literal shape would
-                // collide with one, so the two must not share a table.
+                // An un-keyed insert (aggregate, or a projection without the pk) needs an
+                // id, or the `NOT NULL` key fails the whole batch. Derive it as the in-memory
+                // path does, so a replayed diff upserts. A real key shaped like a derived
+                // one (`row-` + 16 hex) would collide with it.
                 const rawId = data[pkColumn];
                 const row =
                     typeof rawId === "bigint" || typeof rawId === "number" || typeof rawId === "string"
@@ -147,8 +114,6 @@ const applySingleDiff = (database: SqliteAdapter, diff: TableDiff, pkColumn: str
         }
     }
 };
-
-// ── Public API ───────────────────────────────────────────────────────────
 
 /**
  * Apply a {@link TableDiff} to the given SQLite database by translating

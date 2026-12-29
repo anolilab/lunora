@@ -98,7 +98,6 @@ interface UsePresenceResult<L extends ListPresentReference> {
     setData: (data: Record<string, unknown> | undefined) => void;
 }
 
-/** A best-effort unique id for a presence session — `crypto.randomUUID` when available, else a `crypto.getRandomValues` fallback. */
 const DEFAULT_INTERVAL_MS = 10_000;
 
 export const usePresence = <H extends HeartbeatReference, L extends ListPresentReference>(
@@ -189,20 +188,10 @@ export const usePresence = <H extends HeartbeatReference, L extends ListPresentR
         };
     }, []);
 
-    // Heartbeat: immediately, on an interval, and whenever the tab regains
-    // visibility. Cleared on unmount so no timer leaks.
-    //
-    // `document` is guarded (`typeof document !== "undefined"`, matching
-    // vue/solid/svelte/angular's presence) rather than read bare: React Native
-    // has no `document` global at all, so an unguarded read throws a
-    // ReferenceError on mount (RN-01) instead of just skipping the
-    // visibility-driven heartbeat, which is a web-only refinement anyway (the
-    // interval heartbeat still covers RN).
-    //
-    // Re-armed when the heartbeat target (client, room, session, shard) changes,
-    // so a new room is joined at once rather than on the next interval tick.
-    // `sendHeartbeat` reads those from `inputsRef`, which the effect above has
-    // already refreshed by the time this one runs.
+    // Heartbeat now, on an interval and when the tab regains visibility. `document` is
+    // guarded because React Native has none, so a bare read would throw. A target change
+    // (client, room, session, shard) re-arms the effect so a new room is joined at once;
+    // `sendHeartbeat` reads the target from `inputsRef`, refreshed by the effect above.
     // react-doctor-disable-next-line react-doctor/exhaustive-deps -- intentional: `client`/`roomId`/`generatedSessionId`/`shardKey` are read through `inputsRef`; they are listed so a change of target sends an immediate heartbeat and restarts the interval.
     useEffect(() => {
         sendHeartbeat();

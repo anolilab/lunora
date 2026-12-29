@@ -42,7 +42,7 @@ const METHODS = [
     "restore",
     "wipeShard",
 ];
-// Recorded from the spread-based wrappers before the change: the key set and the overridden methods must not move.
+// The key set and the overridden methods must not move.
 const BASE_KEYS = [...METHODS, "system", ...TABLES];
 const MASK_OVERRIDES = [
     "aggregate",
@@ -297,7 +297,7 @@ describe.each(SCENARIOS)("$name keeps table entries lazy", (scenario) => {
         const { base } = makeBase(["count"]);
 
         await run(scenario, base, (state) => {
-            // Recorded before the change: a gate re-binds the facade over its own key; rls([]) keeps its override.
+            // A gate re-binds the facade over its own key; rls([]) keeps its override.
             expect(typeof outermost(state)["count"]).toBe(scenario.name === "rls([])" ? "function" : "object");
         });
     });

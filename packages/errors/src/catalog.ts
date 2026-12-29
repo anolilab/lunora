@@ -271,22 +271,9 @@ const ERROR_CATALOG = {
     WORKFLOWS_REST_ERROR: { status: 502, title: "Cloudflare Workflows REST API error" },
 
     /*
-     * `@lunora/payment` codes, minted through `LunoraPaymentError` — a
-     * `LunoraError` subclass. They shipped uncatalogued because the
-     * registration gate's scanner only matched the literal `new LunoraError(`,
-     * so every subclass mint was invisible to it and `isInternalCode` (which
-     * fails OPEN) classed all six as client-safe. `status` mirrors the
-     * package's own `STATUS_BY_CODE`. The remaining payment codes — `FORBIDDEN`,
-     * `INVALID_TRANSITION`, `NOT_FOUND`, `VALIDATION_ERROR` — are the generic
-     * entries above and keep their existing verdicts.
-     *
-     * `CONFIG_INVALID` is `internal` because its messages name server wiring
-     * ("webhook secret not configured", a duplicate/absent adapter), and the
-     * caller can do nothing with them. That verdict only holds while the code
-     * is reserved for server configuration: `check()`'s argument-shape guard
-     * used to mint it for "requires a featureId or priceId", which is the
-     * caller's own mistake and now mints `VALIDATION_ERROR` instead. Keep new
-     * caller-fixable failures off this code rather than widening it.
+     * `@lunora/payment` codes, minted through `LunoraPaymentError`; `status` mirrors its `STATUS_BY_CODE`.
+     * `CONFIG_INVALID` is `internal` because its messages name server wiring, which holds only while it is
+     * reserved for server configuration: give caller-fixable failures another code (`VALIDATION_ERROR`).
      */
 
     /** Server-side payment wiring is wrong or missing (`webhook secret not configured`, a duplicate/absent adapter). A 500 that names internal configuration — redact on the wire. */
@@ -318,14 +305,9 @@ const ERROR_CATALOG = {
     WEBHOOK_TIMESTAMP_INVALID: { status: 400, title: "Webhook timestamp outside tolerance" },
 
     /**
-     * Admin-gated `/_lunora/admin/*` and `__lunora_admin__:*` codes. Registered
-     * here (plan 230, ERRORS-01) after an audit found them minted with `code:`
-     * but never added to the catalog — `isInternalCode` fails OPEN for an
-     * unregistered code, so each was already echoing its message unredacted.
-     * Below is that audit's verdict per code, not a blanket allow: most of these
-     * are deliberately actionable ("you forgot to configure X") and stay
-     * client-safe; the ones that can carry backend detail are flagged
-     * `internal: true` individually, with the reason noted alongside.
+     * Admin-gated `/_lunora/admin/*` and `__lunora_admin__:*` codes. `isInternalCode` fails OPEN, so the
+     * ones that can carry backend detail are flagged `internal` individually; the rest are actionable and
+     * deliberately client-safe.
      */
     ADMIN_FORBIDDEN: { status: 403, title: "Admin access forbidden" },
     ADMIN_ROOT_REQUIRED: { status: 403, title: "Root admin token required" },
@@ -723,9 +705,7 @@ const ERROR_CATALOG = {
      * `502` because the failure is upstream of the caller: their query was valid
      * and the payload that came back was not readable. Delivered to the
      * subscription's `onError` rather than thrown, so one bad frame cannot escape
-     * the socket listener and abort every other subscription on the connection —
-     * which is what it did before, while the status indicator still read
-     * `connected` and the cursor silently stopped advancing.
+     * the socket listener and abort every other subscription on the connection.
      */
     WIRE_DECODE_FAILED: { status: 502, title: "Could not decode a server frame" },
 

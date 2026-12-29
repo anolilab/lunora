@@ -9,9 +9,7 @@ import type { AdvisorCallSiteScope } from "./call-site-scope";
  * simply find nothing there.
  *
  * Both are structural subsets of codegen's `WorkflowIR` / `WorkflowCallIR`, so
- * the feeder passes the IR arrays straight through without conversion (mirrors
- * how `AdvisorContainer` tracks `ContainerIR` and `AdvisorInsertWrite` tracks
- * `InsertWriteIR`).
+ * the feeder passes the IR arrays straight through without conversion.
  */
 
 /** One durable step call lifted from a workflow handler body — the input the duplicate-step-name lint compares. Structural subset of codegen's `WorkflowStepIR`. */

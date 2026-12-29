@@ -1,11 +1,7 @@
 /**
- * The shared `messages` schema fixture for the DO test suites.
- *
- * This file once housed a hand-rolled regex SQL interpreter (`createFakeSql`)
- * that the ctx-db tests ran against. Every suite now executes on the real
- * `node:sqlite` harness (`./node-sqlite`), so only the schema fixture remains —
- * `messages` (sharded) with `by_channel`/`by_channel_creation` indexes and a
- * UNIQUE `by_text`, a `.global()` `profiles`, and `roomMembers`.
+ * The shared `messages` schema fixture for the DO test suites: `messages`
+ * (sharded) with `by_channel`/`by_channel_creation` indexes and a UNIQUE
+ * `by_text`, a `.global()` `profiles`, and `roomMembers`.
  */
 import type { SchemaLike } from "@lunora/shard-engine";
 

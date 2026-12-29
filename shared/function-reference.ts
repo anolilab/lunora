@@ -2,19 +2,9 @@
  * The generated function-reference type, shared by every package that needs to
  * infer a call's args or return from `api.<file>.<fn>`.
  *
- * This lives in `shared/` rather than in one package because the consumers span
- * a dependency boundary they must not cross: `@lunora/scheduler` and
+ * One declaration in `shared/`, because `@lunora/scheduler` and
  * `@lunora/workflow` accept a reference in `runAfter`/`runAt`/`step.run*` but
- * cannot depend on `@lunora/client`, which is a browser package. Each of them
- * previously hand-copied this declaration, and both copies silently rotted when
- * the phantom carrier was renamed — the conditional matched an OPTIONAL property
- * that no longer existed, so `ArgsOf<F>` quietly resolved to `unknown` and every
- * `step.run(ref, args)` in the repo lost its arg checking without a single error.
- *
- * `shared/` is the repo's answer to exactly that shape: bundler-inlined,
- * zero-dependency source imported by relative path, so it creates no runtime
- * edge between the packages that inline it. Being ONE declaration, there is
- * nothing to keep in lockstep and no drift test to write.
+ * cannot depend on the browser package `@lunora/client`.
  */
 
 /** The registered function kinds a {@link FunctionReference} can describe. `stream` is a query that yields multiple frames over the WS. */

@@ -59,15 +59,10 @@ const measureSerialized = (value: unknown, lengthOf: (encoded: string) => number
  * column and hand the transaction meter its "not serializable" error for a
  * write that is perfectly valid.
  *
- * Both are charged for BOTH copies, because a top-level one is stored twice —
- * the SQL-comparable projection at `$.field` plus the wire-tagged original
- * parked under `__originals__`. Charging one copy undercounted a `bigint` column
- * by ~6x (measured: a single `10n` estimated 20 characters against a
- * 122-character blob; three of them, 28 against 268) and bytes by ~2x, enough to
- * let a write sail past `maxWrittenBytes` while the meter called it small. The
- * projection also means a `v.bigint()` column costs roughly **4x** its naive
- * JSON size on disk and a `v.bytes()` column roughly **2x** — worth knowing
- * before putting a wide money table in a 10 GB Durable Object.
+ * Both are charged for BOTH copies, because a top-level one is stored twice (the SQL-comparable projection
+ * at `$.field` plus the wire-tagged original under `__originals__`); charging one would let a write sail past
+ * `maxWrittenBytes`. On disk a `v.bigint()` column costs roughly **4x** its naive JSON size and a
+ * `v.bytes()` column roughly **2x**, worth knowing for a wide money table in a 10 GB Durable Object.
  *
  * A NESTED `bigint`/bytes is charged the same way and so is mildly
  * over-counted, since only top-level fields are projected. Over-counting is the

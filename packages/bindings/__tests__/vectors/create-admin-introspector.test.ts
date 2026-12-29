@@ -106,8 +106,7 @@ describe("createVectorAdminIntrospector", () => {
 
         // Admin queries always request full metadata, which lowers Vectorize
         // V2's topK ceiling from 100 to 50 — the same bound `createVectors`
-        // enforces and the docs publish. A silent `Math.min` at 20 truncated
-        // every studio query the user path would have served in full.
+        // enforces and the docs publish.
         await introspector.queryIndex?.({ name: "by_body", text: "hello", topK: 50 });
 
         expect(index.query).toHaveBeenCalledWith([1, 0, 0], { returnMetadata: "all", topK: 50 });
@@ -122,9 +121,8 @@ describe("createVectorAdminIntrospector", () => {
             registry: REGISTRY,
         });
 
-        // Clamping made the studio show 20 rows for a 100-row request and say
-        // nothing, so the caller could not tell a truncated page from an
-        // exhausted index. The user path throws; so does this one.
+        // A clamped page is indistinguishable from an exhausted index. The user
+        // path throws; so does this one.
         await expect(introspector.queryIndex?.({ name: "by_body", text: "hello", topK: 100 })).rejects.toThrow(/topK must be an integer in \[1, 50\]/);
     });
 

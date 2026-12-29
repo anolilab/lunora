@@ -73,8 +73,8 @@ interface StudioFeatureSignals {
  * The dependency names tested here are PACKAGE names, which is what
  * `readPackageDependencies` collects — never a subpath. `analytics` and `kv` both
  * ship inside `@lunora/bindings`, so both test that one name; testing
- * `"@lunora/bindings/kv"` (as they did) matched nothing, and the arm that exists
- * to fail open could never fire. Both pages render an empty state on a
+ * `"@lunora/bindings/kv"` would match nothing and the arm that exists to fail
+ * open could never fire. Both pages render an empty state on a
  * deployment that binds nothing — `createKvIntrospectorFromEnv` returns an
  * introspector whose namespace list is `[]` rather than erroring — so failing
  * open costs at most a page that says "none bound".
@@ -94,12 +94,8 @@ interface StudioFeatureSignals {
  * verdict, and a nav entry pointing at what was just withheld is worse than a
  * hidden page.
  *
- * `payments` is the lone exception: it has no dependency arm. Its panel reads the
- * `payment_subscriptions`/`payment_events` tables directly, which exist only once
- * the app's schema merges `paymentExtension`, so a dependency-only signal would
- * fail *open into an error* rather than an empty page. It gates on {@link StudioFeatureSignals.hasPaymentTables} — the store tables'
- * actual presence, matched by their signature columns (`hasPaymentStoreTables`)
- * — instead, so the page shows exactly when it can render.
+ * `payments` takes no dependency arm either; see
+ * {@link StudioFeatureSignals.hasPaymentTables}.
  */
 const buildStudioFeatures = (usage: FeatureUsage, signals: StudioFeatureSignals): StudioFeaturesResult => {
     const platform = studioPlatformFor(signals.target);

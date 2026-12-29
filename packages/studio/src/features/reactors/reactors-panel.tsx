@@ -24,26 +24,16 @@ const STATE_VARIANT: Record<ReactorMetadata["state"], "default" | "destructive" 
 
 /**
  * Render an epoch-ms instant, or an em dash when the reactor has never
- * dispatched.
- *
- * Explicit UTC rather than `toLocaleString()`: that formats with the renderer's
- * locale and timezone, so a server render and the browser's hydration disagree.
- * UTC is also the better answer for this panel — a reactor's timing is compared
- * against shard logs and CI output, which are UTC, and an operator reading it
- * alongside a colleague in another timezone gets the same string.
+ * dispatched. Explicit UTC, not `toLocaleString()`: a server render and the
+ * browser's hydration must agree.
  */
 const formatLastRan = (lastRanAt: number | undefined): string =>
     lastRanAt === undefined ? "—" : `${new Date(lastRanAt).toISOString().slice(0, 19).replace("T", " ")} UTC`;
 
 /**
- * Ratio of suppressed dispatches to total ones, as a percentage — the number
- * that tells an operator whether a reactor is watching more than it needs to.
- *
- * A suppressed dispatch means `select` re-ran and the digest matched, so the
- * handler did not fire: real work was done to learn that nothing changed. A high
- * ratio is not an error, but it is the signal that the read wants narrowing or an
- * index. `undefined` when the reactor has never been dispatched, so the column
- * shows an em dash rather than a meaningless `0%`.
+ * Suppressed dispatches (`select` re-ran, digest matched) as a percentage of all
+ * dispatches. `undefined` when never dispatched, so the column shows an em dash
+ * rather than `0%`.
  */
 const suppressionRate = (reactor: ReactorMetadata): number | undefined => {
     const total = reactor.runs + reactor.suppressed;

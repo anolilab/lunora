@@ -1,10 +1,5 @@
 /**
  * Report what the lint-ignore writers did, in one place.
- *
- * `init` and `add` both call the writers and both have to say what changed. Two
- * copies of the same loop is how one of them ends up with a worse message than
- * the other and nobody notices — which had already started: one named the tool
- * and the effect, the other said nothing at all.
  */
 import type { LintIgnoreOutcome } from "@lunora/config";
 
@@ -23,19 +18,14 @@ const reportLintIgnoreOutcomes = (outcomes: ReadonlyArray<LintIgnoreOutcome>, lo
             logger.success(`${outcome.status} ${outcome.path} — ${outcome.tool} now skips Lunora's generated files`);
         }
 
-        // Two cases reach `manual`, and neither is safe to do automatically: an
-        // ESLint flat config is arbitrary JavaScript, and a config inherited from
-        // a monorepo root belongs to the whole workspace rather than this package.
-        // Print exactly what to add instead of leaving it to surface as a few
-        // thousand lint errors.
-        // A writer that could not run. The command itself succeeded — this step
-        // runs after the real work — so it is a warning, never an exit code.
+        // A writer that could not run: the command itself succeeded, so this is a warning, never an exit code.
         if (outcome.status === "failed") {
             logger.warn(
                 `could not configure ${outcome.tool} to skip Lunora's generated files: ${outcome.message ?? "unknown error"}. Add the entries by hand, or re-run once the path is writable.`,
             );
         }
 
+        // An arbitrary-JS flat config or a monorepo-owned one is not safe to edit, so print what to add.
         if (outcome.status === "manual" && outcome.snippet !== undefined) {
             logger.warn(`${outcome.path} needs an entry so ${outcome.tool} skips Lunora's generated files — add:\n${outcome.snippet}`);
         }

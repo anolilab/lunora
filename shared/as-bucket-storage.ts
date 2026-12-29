@@ -5,13 +5,9 @@
  * (or the no-storage stub) gets `.bucket(name)` as the identity — single-bucket
  * apps address one binding under every name.
  *
- * Its `bucketName` tag is the storage's OWN name when it has one, and only
- * `"default"` when it does not. The tag is what `storageRules(...)` matches
- * `(bucket, operation)` rules against and what `assertRuleBucketsReachable`
- * checks, while `getSignedUrl` signs with the name the storage was built with —
- * stamping `"default"` over a `createStorage({ bucketName: "avatars" })` split
- * those two apart, so URLs were signed as `avatars` while an `avatars` rule was
- * rejected as unreachable and the storage was governed as `default`.
+ * Its `bucketName` tag is the storage's OWN name, the one `getSignedUrl` signs
+ * with, because `storageRules(...)` and `assertRuleBucketsReachable` match on
+ * it. It is `"default"` only when the storage has no name.
  *
  * Lives here rather than in `@lunora/server` because two packages need it and
  * neither may depend on the other: `@lunora/server` re-exports it as the runtime

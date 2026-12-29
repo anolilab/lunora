@@ -620,12 +620,6 @@ export interface AgentPrepareStepResult {
 export type AgentPrepareStep = (input: AgentPrepareStepInput) => AgentPrepareStepResult | Promise<AgentPrepareStepResult | undefined> | undefined;
 
 /**
- * The subset of {@link AgentRunInput} an {@link AgentEmailMapper} returns to
- * start a run from an inbound email.
- * @experimental
- */
-
-/**
  * Where a triggered run should send its answer back to — captured by the
  * mapper, from fields the verified inbound payload already carries, and carried
  * through the run so {@link AgentConfig.onReply} can answer in the same place
@@ -643,6 +637,11 @@ export type AgentReplyRef =
     | { channel: "github"; commentId?: number; issueNumber: number; owner: string; repo: string }
     | { channel: "slack"; channelId: string; threadTs: string };
 
+/**
+ * The subset of {@link AgentRunInput} an {@link AgentEmailMapper} returns to
+ * start a run from an inbound email.
+ * @experimental
+ */
 export interface AgentEmailRun {
     /** The user message that starts (or continues) the thread — the model's prompt. */
     input: string;

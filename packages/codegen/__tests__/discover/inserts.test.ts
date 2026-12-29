@@ -80,7 +80,6 @@ describe("discoverInserts", () => {
             return { file, scope, table };
         });
 
-        // Conventional + non-conventional + assigned-to-const all attribute correctly.
         expect(writes).toContainEqual({ file: "messages", scope: { kind: "export", name: "send" }, table: "messages" });
         expect(writes).toContainEqual({ file: "messages", scope: { kind: "export", name: "post" }, table: "messages" });
         expect(writes).toContainEqual({ file: "channels", scope: { kind: "export", name: "create" }, table: "channels" });

@@ -15,15 +15,8 @@ const clientMethodsCalled = (source: string): ReadonlyArray<string> =>
 
 describe("init overlay welcome sources", () => {
     /**
-     * The overlay is scaffolded verbatim into a user's project and is NOT covered
-     * by `scripts/template-build-smoke.sh`, which builds `templates/*` — so
-     * `client.onUpdate(...)` shipped in the vanilla starter, a method
-     * `@lunora/client` has never had. Every `lunora init --vite vanilla` produced
-     * a project that failed `tsc` with TS2339 and threw
-     * `client.onUpdate is not a function` in the browser.
-     *
-     * Reads the published client surface rather than importing it: the scaffolded
-     * source is a string, so nothing else type-checks these call sites.
+     * The overlay is scaffolded as strings and `scripts/template-build-smoke.sh` builds only `templates/*`, so nothing
+     * type-checks these call sites; the client surface is read from the API snapshot.
      */
     it("only calls LunoraClient methods that exist on the published client surface", () => {
         expect.assertions(1);

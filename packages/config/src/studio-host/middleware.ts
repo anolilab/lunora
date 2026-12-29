@@ -162,13 +162,6 @@ const createStudioMiddleware = (options: StudioMiddlewareOptions): ((request: In
     // Serve a static studio asset — the compiled stylesheet, the `studio.js`
     // entry, or one of its on-demand `chunk-*.js` code-split siblings — re-reading
     // from disk when a mid-session `@lunora/studio` rebuild changes the bytes.
-    //
-    // The entry + stylesheet sit at stable, unhashed URLs, so the browser would
-    // heuristically cache them and shadow a picked-up rebuild until a hard-reload
-    // (this once masked a fixed render loop behind a stale bundle). Send `no-cache`
-    // + a `${file}-${stamp}` ETag so the browser must revalidate: an unchanged
-    // asset costs a cheap `304`, a rebuild (new stamp, new chunk names) is always
-    // fetched fresh.
     const serveStaticAsset = (pathname: string, request: IncomingMessage, response: ServerResponse): void => {
         const stamp = studioAssetsStamp();
 
@@ -186,12 +179,8 @@ const createStudioMiddleware = (options: StudioMiddlewareOptions): ((request: In
         }
 
         const isStyle = pathname === STUDIO_STYLE_PATH;
-        // Key the ETag on the requested file (not just its kind) so each chunk
-        // revalidates independently; the rebuild stamp busts them all at once.
         const fileName = pathname.slice(pathname.lastIndexOf("/") + 1);
 
-        // Shared with the CLI host so the two cannot drift: cache headers, the
-        // `304`, and compression all happen there.
         if (isStyle) {
             sendStudioAsset(request, response, assets.styles, "text/css; charset=utf-8", fileName, stamp);
 

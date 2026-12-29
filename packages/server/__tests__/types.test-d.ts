@@ -1,6 +1,6 @@
 /**
  * Compile-time only: this file is included by `tsc --noEmit` to exercise the
- * type surface. It is also imported by a no-op test so vitest counts it.
+ * type surface.
  *
  * All builder chains under test live inside the `check` function body so their
  * inferred (generic-builder) types stay function-local — not part of the
@@ -25,10 +25,6 @@ import { defineSchema, defineTable, httpRoute, initLunora, v } from "../src/inde
 type Assert<T extends true> = T;
 // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- canonical type-equality idiom; each fresh `T` in the two function signatures is structurally load-bearing (relaxing it breaks the invariance check).
 type Equal<X, Y> = (<T>() => T extends X ? 1 : 2) extends <T>() => T extends Y ? 1 : 2 ? true : false;
-
-// Server-to-server callers: `ctx.runQuery` / `runMutation` infer both the args
-// type and the result type from the passed function reference. Ambient (`declare`)
-// so they can't live inside the function body.
 
 /**
  * Structural stand-in for `@lunora/client`'s `FunctionReference`, matching what
@@ -163,22 +159,15 @@ const check = (): void => {
     type Check14 = Assert<Equal<Awaited<typeof ranQuery>, number>>;
     type Check15 = Assert<Equal<Awaited<typeof ranMutation>, string>>;
 
-    // A wrong arg type is a compile error now that args are inferred from the
-    // reference's validator (the result type still flows, hence Check16).
+    // Args are checked against the reference's validator; the result type still flows.
     // @ts-expect-error - limit must be a number, per the query's args validator
     const ranBadArgs = actionCtx.runQuery(list, { limit: "nope" });
 
     type Check16 = Assert<Equal<Awaited<typeof ranBadArgs>, number>>;
 
-    // `_generated/api.ts` types every entry as a
-    // `FunctionReference` — the CLIENT-side handle — but `ctx.run*` only
-    // accepted `RegisteredQuery`, the server-side registration object. So the
-    // documented example (`ctx.runQuery(api.todos.list, args)`, from this
-    // package's own JSDoc) did not typecheck, and there was no user-side fix
-    // short of a cast at every call site.
-    //
-    // `apiList` stands in for what codegen emits: the phantom carries the args
-    // and return types, and `__lunoraRef` is the runtime `<file>:<fn>` id.
+    // `_generated/api.ts` types every entry as a `FunctionReference`, the client-side handle, so `ctx.run*`
+    // accepts it too. `apiList` stands in for what codegen emits: the phantom carries the args and return
+    // types, and `__lunoraRef` is the runtime `<file>:<fn>` id.
     const apiList = { __lunoraRef: "todos:list" } as FunctionReferenceLike<"query", { limit: number }, number>;
     const apiSend = { __lunoraRef: "todos:send" } as FunctionReferenceLike<"mutation", { text: string }, string>;
 
@@ -198,10 +187,7 @@ const check = (): void => {
     // whatever the last overload widened to — not something worth pinning.
     type Check21 = Assert<typeof ranReferenceBadArgs extends Promise<unknown> ? true : false>;
 
-    // `ctx.scheduler` takes the same generated reference every doc page and setup
-    // skill passes it (`runAfter(ms, internal.billing.endTrial, args)`) — the
-    // runtime always resolved it off `__lunoraRef`, only the type refused it,
-    // pushing every caller to `as any`. The path-string form still works.
+    // `ctx.scheduler` takes the same generated reference, and the path-string form too.
     const scheduledByReference = actionCtx.scheduler.runAfter(1000, apiSend, { text: "hi" });
     const scheduledByPath = actionCtx.scheduler.runAfter(1000, "todos:send", { text: "hi" });
 

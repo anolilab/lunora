@@ -20,14 +20,8 @@ import type { Mysql2Like, SqlClient } from "./types";
 const CLIENT_FOUND_ROWS_FLAG = 0x00_00_00_02;
 
 /**
- * Connections already warned about, so the "undeterminable" warning really is
- * once per connection rather than once per construction.
- *
- * `buildMysqlExec` is called by `createMysqlGlobalCtxDb`, which the generated
- * shard factory invokes through its `hyperdriveGlobal` thunk PER REQUEST — so
- * any driver that doesn't expose flag introspection (including the package's own
- * documented minimal `Mysql2Like`, which has only `query`) printed this on
- * every single request.
+ * Connections already warned about. `buildMysqlExec` runs per request (the generated `hyperdriveGlobal` thunk),
+ * so the "undeterminable" warning is deduplicated per connection, not per construction.
  */
 const warnedConnections = new WeakSet<object>();
 
@@ -157,34 +151,13 @@ const raiseNoTransaction = (needs: string): never => {
 export type RowClient = SqlClient;
 
 /**
- * Minimal `mysql2/promise` connection/pool surface — `query` resolves to
- * `[rows | ResultSetHeader, fields]`. Aliases {@link Mysql2Like} so the /global
- * entry's driver surface can never drift from the main entry's, widened with the
- * (optional, structural) shape {@link assertFoundRows}'s `CLIENT_FOUND_ROWS`
- * probe reads.
+ * {@link Mysql2Like} plus the fields {@link assertFoundRows}'s `CLIENT_FOUND_ROWS` probe reads. The merged flags
+ * sit at `connection.config.clientFlags` on a connection and `pool.pool.config.connectionConfig.clientFlags` on a
+ * `mysql2/promise` pool.
  *
- * A real `mysql2/promise` connection/pool exposes the merged client-flags
- * bitmask synchronously, but at two different depths depending on which one it
- * is, and NEITHER is in `mysql2`'s own `.d.ts` — its `Pool extends Connection`
- * signature claims a top-level `config`, but at runtime a `mysql2/promise`
- * `Pool` has none; the real value lives one level down, on the core pool it
- * wraps:
- *
- * - a single `Connection`/`PoolConnection` → `connection.config.clientFlags`
- * - a `Pool` (the `createPool({ flags: ["FOUND_ROWS"] })` example above) →
- * `pool.pool.config.connectionConfig.clientFlags`
- *
- * Because those paths are undocumented driver internals, `global-dialect.test.ts`
- * pins them against a REAL `mysql2` pool (built without connecting) rather than
- * only against hand-written doubles — if a `mysql2` release relocates them, the
- * probe would otherwise degrade silently to the warn branch and the OCC guard
- * would go unchecked.
- *
- * The probe fields are typed `unknown` publicly: the paths are not in `mysql2`'s
- * typings, so spelling them out made a real `createPool(...)` fail to type-check
- * (TS2345, weak-type mismatch on `config`). {@link readMysqlClientFlags} reads
- * them through the internal `FlagProbeShape` instead, and a minimal test double
- * (only `query`) resolves to "undeterminable" rather than a `TypeError`.
+ * Neither path is in `mysql2`'s typings, so both fields are `unknown` (spelling them out fails a real
+ * `createPool(...)` with TS2345). `global-dialect.test.ts` pins the paths against a real pool: if a release moves
+ * them, the probe silently degrades to the warn branch and the OCC guard goes unchecked.
  */
 export type Mysql2Client = Mysql2Like & { config?: unknown; pool?: unknown };
 
@@ -194,18 +167,9 @@ export type Mysql2Client = Mysql2Like & { config?: unknown; pool?: unknown };
  * for Postgres, so `all`/`run` forward verbatim. Postgres uses `RETURNING` for
  * OCC (read via `all`), so `run` reports no affected-row count.
  *
- * `batch` dispatches every statement concurrently (`Promise.all`) over `client`
- * rather than awaiting each `query` call in turn — `RowClient` only exposes a
- * single-statement `query`, so there is no wire-level multi-statement command
- * to reach for. When `client` is backed by a pool (the common production
- * shape), this genuinely spreads the statements across multiple physical
- * connections instead of serializing one full round trip at a time; against a
- * single connection it still removes the sequential *await*, though the
- * underlying driver may itself queue the sends. Either way it stays
- * non-atomic, at-least-once, and unordered between elements, same as the
- * sequential fallback minus the ordering — safe only for statements whose
- * effects don't depend on each other, which is what every current caller
- * batches (distinct-keyed companion rows).
+ * `batch` dispatches every statement concurrently (`Promise.all`): non-atomic,
+ * at-least-once and unordered, so safe only for statements whose effects do not
+ * depend on each other (every current caller batches distinct-keyed companion rows).
  *
  * `transaction` is present when `client` has one (`fromPostgresJs`): the
  * store's row + companion writes then run on one reserved connection and
@@ -264,12 +228,7 @@ export const buildPgExec = (client: RowClient): SqlExec => {
  * `transaction` is present but rejects with `GLOBAL_TRANSACTION_UNSUPPORTED`: a
  * write to a table with companions fails before it writes anything.
  *
- * `batch` dispatches every statement concurrently (`Promise.all`), same
- * rationale as {@link buildPgExec}'s `batch` — `Mysql2Like` only exposes a
- * single-statement `query`, so this is "spread across a pool's connections"
- * rather than one wire-level multi-statement command; still non-atomic,
- * at-least-once, and unordered between elements, safe only for statements
- * with no cross-effect (what every current caller batches).
+ * `batch` dispatches concurrently, with the same caveats as {@link buildPgExec}'s.
  */
 export const buildMysqlExec = (load: () => Mysql2Client | Promise<Mysql2Client>): SqlExec => {
     const connection = lazyValue(async () => {
@@ -296,11 +255,7 @@ export const buildMysqlExec = (load: () => Mysql2Client | Promise<Mysql2Client>)
             const driver = await connection();
             const [rows] = await driver.query(sql, toMysqlParams(params));
 
-            // mysql2 hands back a `ResultSetHeader`, not a row array, for a
-            // statement that returns no rows. Normalised to `[]` here the same
-            // way `fromMysql2` (`create-hyperdrive.ts`) does — two adapters over
-            // one driver that disagreed on the same shape is how one of them
-            // ends up handing a caller a non-array it will index into.
+            // mysql2 returns a `ResultSetHeader`, not an array, for a statement that returns no rows.
             return Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [];
         },
         batch: async (statements) => {

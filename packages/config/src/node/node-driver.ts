@@ -22,11 +22,6 @@
  * `@lunora/platform-node` server, a Dockerfile, the env it reads) and builds
  * the image only when asked (`resolveDeployTargetOrError`). Running and
  * hosting that container is the operator's.
- *
- * That process is also where the target's gaps get reported. This file used to
- * carry an `infer`/`provision` pair naming them. Nothing ever called either
- * method, so no operator could read either warning; the honest home for the
- * gaps is `NODE_CAPABILITIES`, which codegen does consult.
  */
 
 import type { DeployDriver } from "../deploy-driver";

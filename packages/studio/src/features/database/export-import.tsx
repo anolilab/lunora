@@ -37,13 +37,8 @@ type Translate = ReturnType<typeof useT>;
 /**
  * Serialise export rows to NDJSON — one `{table,doc}` object per line.
  *
- * Encoded with `encodeWire`, not stringified bare. The client `decodeWire`s
- * every admin reply, so a `v.bigint()` column reaches this panel as a real
- * `bigint` (which `JSON.stringify` THROWS on — the whole export fails) and a
- * `v.bytes()` column as an `ArrayBuffer` (which flattens to `{}` — the export
- * "succeeds" and the bytes are gone). The wire codec is identity for pure JSON,
- * so an ordinary table's NDJSON is byte-identical to before, and
- * {@link rowFromJson} decodes symmetrically so the round trip restores types.
+ * Encoded with `encodeWire`: admin replies are wire-decoded, and `JSON.stringify`
+ * throws on a `bigint` and flattens an `ArrayBuffer` to `{}`.
  */
 const toNdjson = (rows: ExportRow[]): string => rows.map((row) => JSON.stringify(encodeWire(row))).join("\n");
 

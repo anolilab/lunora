@@ -6,21 +6,10 @@
  * whose matrix rates the traversal `unsupported` instead of emitting a
  * `ctx.db.related` that fails on the first hop.
  *
- * **Why it is not the edge SET.** `@lunora/shard-engine` derives the real edge
- * set at runtime, off the live `defineSchema` validators — that is what
- * `ctx.db.related` walks, and it is the only derivation whose output anything
- * consumes. This side used to derive its own, identically-named-and-shaped copy
- * (118 lines, a public `RelationEdge` export, an api-snapshot entry) and then
- * throw all of it away but `.length > 0`. Two derivations of the same fact, each
- * pinned by its own independent fixtures, with nothing comparing them: adding
- * `v.union` unwrapping to one would have silently desynced the codegen gate from
- * the runtime with every test green. So this keeps the QUESTION and drops the
- * duplicate answer, and `relation-graph.test.ts` cross-pins what remains against
- * `deriveRelationEdges` over one shared fixture.
- *
- * The inputs still differ — static AST IR here, runtime validators there — for
- * the same reason every `*Like` structural mirror in `@lunora/shard-engine`
- * does; only the DERIVATION is now single.
+ * The edge SET is derived only by `@lunora/shard-engine`, at runtime, from the
+ * live `defineSchema` validators (the inputs differ: AST IR here).
+ * `relation-graph.test.ts` cross-pins this boolean against `deriveRelationEdges`
+ * over one shared fixture.
  */
 import type { SchemaIR, ValidatorIR } from "./ir";
 

@@ -1,10 +1,4 @@
-/**
- * The one "wrong HTTP method" guard shared by the internal route handlers
- * (health/readiness probes, the public REST surface, and the data-movement admin
- * routes). Centralizing it ensures every 405 carries a correct `Allow` header —
- * the data-movement routes previously threw a `405` with none — while each call
- * site keeps its own allowed-method set unchanged.
- */
+/** The "wrong HTTP method" guards shared by the internal route handlers. */
 import { LunoraError } from "./errors";
 
 /**

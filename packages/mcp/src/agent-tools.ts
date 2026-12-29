@@ -42,12 +42,8 @@ const AGENT_STATUS_TOOL_NAME = "lunora_agent_status";
  * Thread statuses that mean the run has stopped — every member of
  * `AgentThreadStatus` except `"running"`.
  *
- * `"awaiting_input"` belongs here: a run paused on a human-in-the-loop decision (a
- * tool approval or a secret request) is STOPPED, and nothing this server can do
- * resumes it (MCP offers no way to answer either one). Treating it as still-running burned the whole
- * `maxWaitMs` budget on ~100 admin queries per call and then reported
- * `status: "running"` with a hint to poll a tool that would answer
- * `awaiting_input` forever.
+ * `"awaiting_input"` belongs here: a run paused on a tool approval or a secret
+ * request is STOPPED, because MCP offers no way to answer either one.
  */
 const TERMINAL_STATUSES: ReadonlySet<string> = new Set(["awaiting_input", "cancelled", "error", "idle"]);
 

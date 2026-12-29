@@ -4,8 +4,6 @@ import { foldIdentifier } from "../../../shared/sql-identifier";
 import type { LocalMirror } from "./local-mirror";
 import type { RowChange } from "./table-diff";
 
-// ── Helpers ──────────────────────────────────────────────────────────────
-
 /** Derive a table name from a Lunora function ref (e.g. `"todos/list"` → `"fn_todos_list"`). */
 const deriveTableName = (functionRef: string): string => `fn_${functionRef.replaceAll(/[/:.]/g, "_")}`;
 
@@ -93,11 +91,9 @@ const seedKnown = (mirror: LocalMirror, table: string): Map<string, string> => n
  * @experimental
  */
 const createMirrorFrameSink = (mirror: LocalMirror, functionRef: { __lunoraRef: string }): MirrorFrameSink => {
-    // Derive a table name from the function path (e.g. "todos/list" → "fn_todos_list")
     const tableName = deriveTableName(functionRef.__lunoraRef);
 
-    // Register the table so the mirror creates it on first diff (merges into a
-    // pre-registered definition, so a user-supplied `primaryKey` survives).
+    // Merges into a pre-registered definition, so a user-supplied `primaryKey` survives.
     mirror.registerTable(tableName, {});
 
     const pk = mirror.primaryKeyOf(tableName);
@@ -180,24 +176,10 @@ const createMirrorFrameSink = (mirror: LocalMirror, functionRef: { __lunoraRef: 
             const record = row as Record<string, unknown>;
             const rawId = record[pk];
 
-            // `bigint` belongs here with the other two: it is what the wire
-            // decoder hands back for an int64 column, so an id-typed primary
-            // key arrives as one. Rejecting it as un-keyed made every frame
-            // re-insert every row (never recorded in `known`, so never
-            // "unchanged") and made removal undetectable (never in `known`,
-            // so never deleted). `String()` keys them consistently — 1n and 1
-            // are the same row id, which is what the mirror stores.
+            // `bigint` is what the wire decoder gives for an int64 key; `String()` makes 1n and 1
+            // the same row id, as the mirror stores it.
             if (typeof rawId !== "string" && typeof rawId !== "number" && typeof rawId !== "bigint") {
-                // Un-keyed row: cannot be diffed, so it is not recorded in
-                // `next` and is re-emitted every frame. The apply path
-                // derives a key from its content, so it lands rather than
-                // failing the mirror's `PRIMARY KEY NOT NULL` — which rolled
-                // back the whole frame, every well-keyed row in it included,
-                // and (since `known` only advances after a successful apply)
-                // permanently emptied the mirror table. Content-derived means
-                // the re-emission upserts onto the same row; see the docblock of
-                // `createMirrorFrameSink`
-                // for what it still cannot reconcile.
+                // Cannot be diffed, so it is re-emitted every frame; see `createMirrorFrameSink`'s docblock.
                 unkeyed.push({ type: "insert", data: record });
 
                 continue;
@@ -210,14 +192,9 @@ const createMirrorFrameSink = (mirror: LocalMirror, functionRef: { __lunoraRef: 
             records.set(id, record);
         }
 
-        // Diffed only AFTER the frame is deduplicated, never row by row.
-        // A frame may repeat a primary key, and `known` is replaced with
-        // `next` — the LAST row per key. Comparing each row as it arrived
-        // let `[id=1: A, id=1: B]` over a prior frame of `id=1: B` queue A
-        // (differs from `known`) and then skip B (matches `known`), leaving
-        // the mirror on A while `known` claimed B: a divergence no later
-        // frame could correct, because every subsequent frame of B looks
-        // unchanged.
+        // Diff only AFTER the frame is deduplicated: `known` keeps the LAST row per key, so diffing
+        // row by row could leave the mirror on an earlier duplicate while `known` claims the last,
+        // which no later frame would correct.
         for (const [id, encoded] of next) {
             // A changed row is upserted (`insert` → INSERT OR REPLACE), not
             // `update`d: a snapshot row is the WHOLE row, and UPDATE would

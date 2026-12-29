@@ -1,15 +1,6 @@
 /**
- * The ERROR-advisory gate shared by `lunora codegen` and `lunora deploy`:
- * both fail the run on an ERROR-level schema advisory the same way, opting
- * out via the same `--no-strict-advisories` flag that defaults off CI
- * detection. The two copies had already drifted once — this file exists so a
- * third drift needs a deliberate second implementation, not a silent copy.
- *
- * Platform diagnostics are NOT this gate's concern: they stay on
- * `reportPlatformDiagnostics` (`./platform-diagnostics.ts`), which is always
- * blocking (no strict opt-out) and returns the diagnostic's own message
- * rather than a name-list summary — a different, non-optional contract this
- * gate must not fold into.
+ * The ERROR-advisory gate shared by `lunora codegen` and `lunora deploy`, opted out of with
+ * `--no-strict-advisories`; strictness defaults to CI detection.
  */
 import type { Finding } from "@lunora/advisor";
 import { errorAdvisoryNames } from "@lunora/codegen";
@@ -38,8 +29,7 @@ const resolveStrictAdvisories = (options: AdvisoryGateOptions): boolean =>
 /**
  * Filter, dedup+sort names, and decide whether `strict` mode should block the
  * run. Callers append their own remediation tail to the message they build
- * from `names`/`errorAdvisories.length` — this only owns the part that had
- * already drifted once between `lunora codegen` and `lunora deploy`.
+ * from `names`/`errorAdvisories.length`.
  *
  * Generic over the advisory shape (rather than pinned to `@lunora/advisor`'s
  * full `Finding`) because `lunora codegen`'s own result type re-maps

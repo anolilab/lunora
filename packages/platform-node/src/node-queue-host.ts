@@ -66,16 +66,7 @@ const MAX_BATCHES_PER_QUEUE_POLL = 100;
 /** Cloudflare caps a per-message delay at 24 hours. */
 const MAX_DELAY_SECONDS = 86_400;
 
-/**
- * Cloudflare Queues caps one message at 128 KiB and one `sendBatch` at 256 KiB.
- *
- * `@lunora/queue`'s producer deliberately leaves both to the platform —
- * measuring them there means serializing every body a second time on the send
- * path — "which rejects them clearly". This host is the platform for this
- * target, and it is the only point where the encoded bytes already exist, so
- * the measurement is free here and nowhere else. Without it a producer works
- * all the way through development and fails on its first deploy.
- */
+/** Cloudflare Queues ceilings: 128 KiB per message, 256 KiB per `sendBatch`. */
 const MAX_MESSAGE_BYTES = 131_072;
 const MAX_BATCH_BYTES = 262_144;
 
@@ -286,15 +277,7 @@ interface NodeQueueHost<Queues extends Record<string, { isLunoraQueue: true }>> 
     /** Per-export-name `QueueBindingLike` — the map `ctx.queues` consumes. */
     readonly bindings: { [K in keyof Queues]: QueueBindingLike };
 
-    /**
-     * The parked messages — those that exhausted `maxRetries` with no
-     * `deadLetterQueue` declared.
-     *
-     * `list` + `requeue`, mirroring `SchedulerHost.deadLetter` rather than
-     * inspection alone: this host justifies parking with "a dropped message with
-     * no trace is the thing that makes a queue impossible to debug", and a trace
-     * you can read but not act on is only half of that.
-     */
+    /** Messages parked after exhausting `maxRetries` with no `deadLetterQueue`. */
     deadLetters: {
         list: (queue: string) => { attempts: number; body: unknown; id: string }[];
         /** Return a parked message to its queue with `attempts` reset. `false` when no message of a queue this host declared is parked under that id. */
@@ -444,11 +427,7 @@ export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueu
     const visibilityTimeoutMs = options.visibilityTimeoutMs ?? DEFAULTS.visibilityTimeoutMs;
     const clock = options.now ?? Date.now;
 
-    // Takes the ENCODED body, not the value: every producer path has to measure
-    // the bytes against the per-message ceiling before this point anyway, and
-    // the dead-letter re-enqueue below already holds the stored buffer — round
-    // -tripping that one back through `decodeBody`/`encodeBody` was work whose
-    // only possible effect was to re-serialize a payload differently.
+    // Takes the encoded body: callers have already measured it, and the dead-letter path holds the stored bytes.
     const enqueue = (queueName: string, encoded: Buffer, contentType: QueueContentType, delay: number, now: number): void => {
         insert.run(randomUUID(), queueName, encoded, contentType, now + delay, now);
     };
@@ -472,10 +451,7 @@ export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueu
         // Dead-letter once deliveries EXCEED `maxRetries`, because `maxRetries`
         // counts retries *after* the initial delivery — the same
         // `attempts > maxRetries` boundary `@lunora/queue`'s `dispatchQueueBatch`
-        // uses to set `deadLettered`. At `>=` the two disagreed: this host buried
-        // the message one delivery early, and every message it buried was
-        // captured `deadLettered: false`, so the Studio Queues panel could never
-        // show one.
+        // uses to set `deadLettered`.
         if (row.attempts > maxRetries) {
             const deadLetter = queue.definition.deadLetterQueue;
 
@@ -600,9 +576,7 @@ export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueu
         // is not delivered one at a time; a full batch goes immediately.
         if (pending < maxBatchSize) {
             const oldest = oldestPending.get(queue.name, now)?.enqueued_at;
-            // Clamped to the 0-60 the contract documents; `maxBatchSize` was
-            // already clamped and this was not, so a negative value silently
-            // turned every batch into a single-message delivery.
+            // 0-60 s, the range the contract documents.
             const timeoutMs = Math.min(Math.max(0, queue.definition.maxBatchTimeout ?? DEFAULTS.maxBatchTimeoutSeconds), 60) * 1000;
 
             if (oldest !== undefined && now - oldest < timeoutMs) {

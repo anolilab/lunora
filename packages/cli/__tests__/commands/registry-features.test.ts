@@ -69,7 +69,6 @@ describe("lunora add — shadcn-parity features", () => {
         const pkg = JSON.parse(readFileSync(join(workdir, "package.json"), "utf8")) as { devDependencies?: Record<string, string> };
 
         expect(pkg.devDependencies?.["@types/foo"]).toBe("^1.0.0");
-        // Not duplicated into dependencies.
         expect((pkg as { dependencies?: Record<string, string> }).dependencies?.["@types/foo"]).toBeUndefined();
     });
 
@@ -92,7 +91,6 @@ describe("lunora add — shadcn-parity features", () => {
         await addFoo();
         const after = readFileSync(join(workdir, ".dev.vars"), "utf8");
 
-        // No duplicate keys on a second add.
         expect(after.match(/FOO_PUBLIC=/gu)).toHaveLength(1);
         expect(after.match(/FOO_SECRET=/gu)).toHaveLength(1);
     });
@@ -113,7 +111,6 @@ describe("lunora add — shadcn-parity features", () => {
         const { lines } = await addFoo({ diff: true });
 
         expect(existsSync(destination())).toBe(false);
-        // The new file shows as an addition in the preview.
         expect(lines.join("\n")).toContain("+ lunora/foo/index.ts");
         expect(lines.join("\n")).toContain("preview only");
     });
@@ -141,7 +138,6 @@ describe("lunora add — shadcn-parity features", () => {
         await runRegistryViewCommand({ cwd: workdir, from: registryRoot, logger, names: ["foo"] });
 
         expect(lines.join("\n")).toContain("export const marker = 42;");
-        // Nothing was installed.
         expect(existsSync(destination())).toBe(false);
     });
 
@@ -279,7 +275,6 @@ describe("lunora add — shadcn-parity features", () => {
 
         expect(index.items.map((entry) => entry.name)).toStrictEqual(["foo"]);
 
-        // A clean check passes.
         const clean = await runBuildIndexCommand({ check: true, cwd: workdir, from: registryRoot, logger, names: [] });
 
         expect(clean.code).toBe(0);

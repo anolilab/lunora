@@ -1,11 +1,9 @@
 /**
  * The plan catalog — the ONE list of plans, prices and features.
  *
- * The pricing page (`src/routes/settings.billing.tsx`) renders it and
- * `lunora/server.ts` derives the payment entitlements from it, so a plan id,
- * price id or feature name cannot mean one thing to the page and another to
- * `ctx.payments.check`. Plain data and one pure function, with no imports, so the
- * browser bundle can take it without pulling in anything server-side.
+ * `lunora/server.ts` derives the payment entitlements from it, and the payment,
+ * SaaS and public API modules read it, so a plan id, price id or feature name
+ * cannot mean one thing to them and another to `ctx.payments.check`.
  *
  * Replace the `price_*` ids with your provider's.
  */

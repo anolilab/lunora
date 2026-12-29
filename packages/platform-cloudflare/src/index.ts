@@ -8,16 +8,8 @@
  * `@lunora/platform-<target>` package, so adding one is a sibling rather than a
  * refactor of `@lunora/do`.
  *
- * # Why this depends on nothing but the contracts
- *
- * An earlier version of this package sat *above* `@lunora/do` — it composed
- * adapters that lived there, and so depended on the very package it was meant
- * to make replaceable. That inverts the end-state, and with one host it also
- * had zero consumers, so it was dissolved. This version is the other way up:
- * the adapters live here, `@lunora/do` depends on this, and the only imports
- * are `@lunora/platform` plus Cloudflare's own types. That is what makes the
- * seam real rather than aspirational — `@lunora/do` can no longer reach a
- * provider API except through a contract.
+ * It imports only `@lunora/platform` and Cloudflare's types, so `@lunora/do`, which depends on this package,
+ * reaches the provider only through a contract.
  */
 
 export {

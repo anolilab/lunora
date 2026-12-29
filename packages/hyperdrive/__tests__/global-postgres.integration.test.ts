@@ -445,11 +445,8 @@ describe("hyperdrive global — Postgres (pglite) integration", () => {
         });
     });
 
-    // Regression: the `tableExists` catalog probe (which backs the aggregate/rank
-    // companion-existence checks) used to hand-build a `?`-placeholder string and
-    // bypass renderSql — invalid on Postgres ($N only). Any global table with an
-    // aggregate or rank index would throw on its first write/read. These exercise
-    // both probe call sites (counterTableExists + rankTableExists) on real PG.
+    // Postgres takes only `$N`, so the `tableExists` catalog probe must go through renderSql. Covers both
+    // call sites (counterTableExists + rankTableExists).
     describe("aggregate + rank companions (tableExists probe)", () => {
         const aggregateSchema: SchemaLike = {
             tables: {

@@ -1,15 +1,9 @@
 /**
  * Shared "which findings are ERROR-level" read for a {@link CodegenResult}.
  *
- * Every caller that gates a run on codegen's output — `lunora codegen`,
- * `lunora deploy`, and the bundler plugins' production builds — needs the same
- * deduplicated, sorted name list for its ERROR-level advisories and platform
- * diagnostics. Before this file existed each of the three computed it inline
- * with `[...new Set(...)].toSorted(...)`, and they had already drifted:
- * `codegen-plugin.ts`'s copy left the names unsorted. Presentation (message
- * wording, whether the two categories are folded into one combined message,
- * strict/CI opt-outs) stays each caller's own job — this only owns the
- * filter + dedup + sort so that part can't drift again.
+ * Owns the filter + dedup + sort of the ERROR-level advisory and platform
+ * diagnostic names for every caller that gates a run on codegen's output.
+ * Presentation (wording, combining the two, strict/CI opt-outs) stays with callers.
  */
 import type { Finding } from "@lunora/advisor";
 

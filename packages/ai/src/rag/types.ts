@@ -166,9 +166,8 @@ export interface RagContext {
      *
      * OPTIONAL, because it is never read when {@link RagConfig.store} is set,
      * and codegen only emits `ctx.vectors` for a schema that declares a vector
-     * index. Requiring it made "the store that needs no Vectorize" impossible
-     * to type-check in an app with no Vectorize index. Absent with no `store`
-     * configured throws a directed error when the RAG is bound.
+     * index. Absent with no `store` configured throws a directed error when the
+     * RAG is bound.
      */
     vectors?: RagVectors;
 }
@@ -442,8 +441,7 @@ export interface RagConfig {
      *
      * Omitting it resolves through `ai.embeddingModel(undefined)`, which falls
      * back to `createAi`'s `defaultEmbeddingModel` — NOT `defaultModel`, which
-     * this said before and which would be a language-model id in an
-     * embedding-model slot. On the generated `ctx.ai` that default comes from
+     * is a language-model id. On the generated `ctx.ai` that default comes from
      * `LUNORA_AI_DEFAULT_EMBEDDING_MODEL` in the Worker env; with neither set,
      * the first index/retrieve throws.
      */

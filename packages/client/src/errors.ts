@@ -2,14 +2,10 @@
  * Client-side helpers over the machine-readable `code` the worker attaches to a
  * failed RPC/batch/subscription.
  *
- * The set of codes is DERIVED from `@lunora/errors`' `ERROR_CATALOG` — the one
- * registry every `LunoraError` is minted against — rather than hand-copied. The
- * hand-copied list this replaced had drifted to 12 of the ~60 registered codes,
- * and `getErrorCode` narrows through the set, so each omission (`VALIDATION_ERROR`,
- * the code a failed args validator throws, among them) read back as `undefined`
- * with nothing to notice it. `@lunora/errors` is zero-dependency and already in
- * the client's runtime graph (`LunoraError` itself reads the catalog), so this
- * costs no extra bundle.
+ * The set of codes is DERIVED from `@lunora/errors`' `ERROR_CATALOG`, so
+ * `getErrorCode` narrows every registered code. `@lunora/errors` is
+ * zero-dependency and already in the client's runtime graph, so this costs no
+ * extra bundle.
  */
 import type { LunoraErrorCode } from "@lunora/errors";
 import { ERROR_CATALOG, LunoraError } from "@lunora/errors";
@@ -23,11 +19,8 @@ const KNOWN_ERROR_CODES = new Set<string>(Object.keys(ERROR_CATALOG));
  *
  * The distinction matters because a durable write must be re-queued rather than
  * dropped, and `code` cannot carry it: these arrive as `INTERNAL`, which is also
- * what a server that DID reach a verdict sends. It used to be a `Symbol` stamped
- * on with `Object.assign` and read back through a `Record<symbol, unknown>`
- * cast, so the one classifier that knew the convention was the only reader that
- * could ever see it. As a kind, every reader can: `error instanceof
- * TransportError`.
+ * what a server that DID reach a verdict sends. Hence its own kind, which every
+ * reader can test: `error instanceof TransportError`.
  *
  * Still `INTERNAL` on the wire, so nothing that switches on `code` changes.
  *

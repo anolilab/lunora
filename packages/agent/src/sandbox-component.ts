@@ -186,8 +186,7 @@ const renderExecResult = (result: { code: number; stderr: string; stdout: string
 
 /**
  * Send one HTTP request to the container and render the response as the string a
- * tool call returns. Split out of {@link runContainerOp} to keep that dispatcher
- * under the complexity ceiling once the failure path grew a body of its own.
+ * tool call returns.
  */
 const runContainerFetch = async (handle: SandboxContainerHandle, request: SandboxInvokeArgs): Promise<string> => {
     // One deadline over BOTH halves, for the reason `exec` has one: without it a
@@ -251,9 +250,8 @@ const runContainerOp = async (accessor: SandboxContainerAccessor, request: Sandb
     if (request.op === "exec") {
         // `ctx.containers.<name>.exec` owns the wire contract now (a typed POST
         // to `/__lunora/exec`), so this only has to render the result for the
-        // model. The exit code is part of that render: the previous version read
-        // the raw body back as output, so a command that failed — or a container
-        // with no exec route at all — was indistinguishable from success.
+        // model. The exit code is part of that render, so a command that failed (or
+        // a container with no exec route) is distinguishable from success.
         try {
             return renderExecResult(await handle.exec(request.command ?? "", { args: request.args ?? [], timeoutMs: SANDBOX_EXEC_TIMEOUT_MS }));
         } catch (error: unknown) {
@@ -390,9 +388,8 @@ const listFsEntries = async (bucket: R2BucketLike, key: string, base: string): P
  *
  * Deliberately NOT the bytes: a tool result is capped at `MAX_TOOL_OUTPUT_CHARS`
  * (4000) before it is written to the thread, and base64 of even a small PNG is
- * several times that — so the previous inline `{ data: toBase64(bytes) }` was
- * billed, truncated mid-string, and arrived as something the model could not
- * decode, parse, or ask about. A key names the whole object and costs ~40 chars.
+ * several times that, so the model would get a truncated, undecodable string. A
+ * key names the whole object and costs ~40 chars.
  */
 const storeRender = async (bucket: R2BucketLike, root: string, path: string, bytes: Uint8Array, mediaType: string): Promise<unknown> => {
     const key = resolveFsKey(root, path);

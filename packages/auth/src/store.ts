@@ -201,8 +201,8 @@ export interface AuthStore {
  * `and(andClause, orClause)`, and `@better-auth/prisma-adapter` emits
  * `{ AND: […], OR: […] }`, which Prisma also ANDs.
  *
- * This used to fold the list left-associatively instead, so `[A, B(OR), C(OR)]`
- * meant `A OR B OR C` — strictly BROADER than any of them. On a credential lookup
+ * Folding the list left-associatively would make `[A, B(OR), C(OR)]` mean
+ * `A OR B OR C` — strictly BROADER than the partition. On a credential lookup
  * that is an authentication bypass in shape: a row failing the primary condition
  * is still returned because a secondary one matched. `@better-auth/memory-adapter`
  * does fold left, but it is the only one and it re-evaluates `where[0]` inside the

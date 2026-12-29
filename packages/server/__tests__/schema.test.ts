@@ -20,13 +20,8 @@ describe("defineTable", () => {
     it("accepts a v.from() column, bare and nested under v.optional/array", () => {
         expect.assertions(4);
 
-        // `v.from()` used to be args-only, because codegen could not recover the
-        // wrapped schema's type and a column needs one. It can now (via
-        // `~standard.types.output`), and a column needs no SQL type of its own —
-        // a shard row is a JSON document, and a `.global()` table maps this to a
-        // JSON text column like `v.object`/`v.record`/`v.union`. Keeping the
-        // rejection meant maintaining the same shape twice, in two languages, for
-        // every project that also uses zod.
+        // A `v.from()` column needs no SQL type of its own: a shard row is a JSON document, and a `.global()`
+        // table maps it to a JSON text column.
         const fake = {
             "~standard": {
                 validate: (value: unknown) => {
@@ -131,10 +126,7 @@ describe("defineTable", () => {
     it("rejects chaining .shardBy() and .global() in either order", () => {
         expect.assertions(2);
 
-        // Both write the one `shardMode`, so the later call used to discard the
-        // earlier silently: the table landed on a tier the author never chose.
-        // The chain is the only place the collision is observable — by the time
-        // `defineSchema` runs, one of the two modes is simply gone.
+        // The chain is the only place this collision is observable: `defineSchema` sees one `shardMode`.
         expect(() => defineTable({ roomId: v.string() }).shardBy("roomId").global()).toThrow(/cannot be both \.shardBy\(key\) and \.global\(\)/u);
         expect(() => defineTable({ roomId: v.string() }).global().shardBy("roomId")).toThrow(/cannot be both \.shardBy\(key\) and \.global\(\)/u);
     });

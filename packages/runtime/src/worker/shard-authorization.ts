@@ -85,17 +85,10 @@ const assertShardAuthorized = async (
     }
 };
 
-/**
- * Run the per-shard / fan-out authorization gate for an RPC envelope. Throws
- * a 403 `LunoraError` when the caller is not authorized. Fan-out is a
- * privileged op: when `authorizeShard` is set but `authorizeFanOut` is not,
- * fan-out is default-denied rather than silently allowed.
- */
-// Fan-out authorization, extracted from `authorizeRpcEnvelope` to keep that
-// function's cognitive complexity within budget. Fan-out envelopes target
-// every live shard for the table (no client-named shardKey), so the per-shard
-// gate cannot authorize them — `authorizeFanOut` gates fan-out at the table
-// level; the reserved `__lunora_relation__:*` read is never admitted here.
+// Fan-out envelopes target every live shard for the table (no client-named
+// shardKey), so the per-shard gate cannot authorize them: `authorizeFanOut` gates
+// them at the table level. The reserved `__lunora_relation__:*` read is never
+// admitted here.
 const authorizeFanOutEnvelope = async (
     context: WorkerRuntimeContext,
     fanOut: FanOutTarget,
@@ -139,6 +132,12 @@ const authorizeFanOutEnvelope = async (
     context.guardUnauthenticatedShardAccess("fan-out");
 };
 
+/**
+ * Run the per-shard / fan-out authorization gate for an RPC envelope. Throws
+ * a 403 `LunoraError` when the caller is not authorized. Fan-out is a
+ * privileged op: when `authorizeShard` is set but `authorizeFanOut` is not,
+ * fan-out is default-denied rather than silently allowed.
+ */
 const authorizeRpcEnvelope = async (
     context: WorkerRuntimeContext,
     envelope: AuthorizableEnvelope,

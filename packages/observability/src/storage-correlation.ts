@@ -21,10 +21,9 @@
  * returned; `truncated` reports when either cap clipped the result so the studio
  * can say "showing the first N".
  *
- * The injection-safe helpers (table-existence check, double-quoting, and the
- * physical/`__doc__` column→expression resolver) are restated here rather than
- * imported so the module's SQL stays self-contained and its bound-parameter
- * discipline is auditable in one place — mirroring `introspect.ts`'s own.
+ * The table-existence check and the physical/`__doc__` column resolver are local
+ * (quoting comes from `shared/`), keeping the SQL and its bound parameters
+ * auditable in one place.
  */
 import type { SqlExec } from "@lunora/shard-engine";
 import { isInternalTableName } from "@lunora/shard-engine";

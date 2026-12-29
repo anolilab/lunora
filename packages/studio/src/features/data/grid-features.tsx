@@ -261,10 +261,7 @@ const ExportMenu = ({
 
 // ── Column visibility ──────────────────────────────────────────────────────────
 
-/**
- * One column row in the Columns menu. Extracted so each binds its toggle through
- * a stable `useCallback` closing over its column rather than a fresh inline arrow.
- */
+/** One column's checkbox row in the Columns menu. */
 const ColumnToggle = ({ column }: { readonly column: Column<GridTableFeatures, GridRow> }): ReactElement => {
     const onCheckedChange = (): void => {
         column.toggleVisibility();

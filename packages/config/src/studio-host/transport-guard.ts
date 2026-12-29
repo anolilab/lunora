@@ -6,23 +6,14 @@
  * surface, so this is the one place that decides whether a request is trusted
  * enough to receive either.
  *
- * Moved here (rather than left duplicated per host) because the two hosts
- * previously diverged on exactly this guard: the Vite host checked the socket
- * peer, the `Host` header, AND the absence of forwarding headers, while the
- * CLI host checked the `Host` header literal only — a relay reaching the CLI
- * host's loopback socket with `Host: localhost` was served the token-bearing
- * document. One shared implementation keeps that from happening again.
+ * One implementation for both hosts: a host that checks less serves the
+ * token-bearing document to a relay reaching its loopback socket.
  *
- * Two deliberate behaviour deltas from the CLI host's prior standalone guard,
- * both accepted rather than reconciled away:
- *
- * - **An absent `Host` header is now permitted** (the CLI used to reject it
- * outright). With the socket-peer check in front, an absent `Host` means an
- * HTTP/1.0 client — never a browser, and browsers are the only DNS-rebinding
- * vector this guard defends against, so there is nothing to rebind. Low
- * impact by construction, not an oversight.
+ * - **An absent `Host` header is permitted.** With the socket-peer check in
+ * front, an absent `Host` means an HTTP/1.0 client — never a browser, and
+ * browsers are the only DNS-rebinding vector this guard defends against.
  * - **A proxied request (`X-Forwarded-*`/`Forwarded`) from a loopback socket
- * is refused by default**, which the CLI host never checked at all. This is
+ * is refused by default.** This is
  * correct against an actual relay, but it also 403s every port-forwarded dev
  * environment that legitimately proxies from loopback — GitHub Codespaces,
  * devcontainers, Gitpod, Cloud Workstations, ngrok, and a Docker reverse

@@ -73,11 +73,8 @@ interface AccessAdminGateOptions extends AccessJwtFallbackOptions {
  * ```
  */
 const accessAdminGate = (options: AccessAdminGateOptions): ((request: Request, context?: ExecutionContextLike) => Promise<boolean>) => {
-    // `isAdmin` is the whole authorization boundary, and the type alone does not
-    // enforce it: JS callers and `as` casts reach here without one, and a missing
-    // one used to throw a bare TypeError *inside* the gate — which the runtime
-    // catches and degrades to "no grant". The Studio then silently fell back to
-    // the bearer with nothing logged. Fail at wiring time, by name, instead.
+    // `isAdmin` is the whole authorization boundary, and JS callers or `as` casts can omit it. The
+    // runtime catches a throw *inside* the gate and silently grants nothing, so fail at wiring time.
     if (typeof options.isAdmin !== "function") {
         throw new LunoraError(
             "INTERNAL",

@@ -11,17 +11,7 @@
  * `ShardDO`). The same `ShardDO` is re-exported to the Cloudflare worker
  * entrypoint via the project's root `worker.ts` wrapper (`wrangler.jsonc`'s
  * `main`), so one deploy carries both the SSR handler and the Durable Object class.
- *
- * This file is only ever bundled by Nitro; `h3`'s `defineEventHandler` is its
- * sole framework entry. We use a namespace import so the seam spans the h3
- * v1 → v2 break: v1 exposes `toWebRequest(event)`, while the v2 web-standards
- * rewrite removed it and carries the web `Request` directly as `event.req`. A
- * static `import { toWebRequest }` would throw at module-eval under v2 (missing
- * named export), so `resolveWebRequest` feature-detects it at runtime instead.
  */
-// A namespace import is required to feature-detect `toWebRequest` across the h3
-// v1 → v2 break (see `resolveWebRequest`); a static named import would throw at
-// module-eval under v2 (missing export).
 // eslint-disable-next-line import/no-namespace -- namespace import needed to feature-detect `toWebRequest` (h3 v1→v2 break)
 import * as h3 from "h3";
 

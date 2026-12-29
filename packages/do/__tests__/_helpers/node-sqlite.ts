@@ -9,8 +9,7 @@ import type { SqlCursor, SqlExec } from "@lunora/shard-engine";
  * This runs statements through a real SQLite build — so `json_extract`,
  * expression indexes, UNIQUE constraints, type affinity, and `ORDER BY`
  * collation all behave the way they will inside a Durable Object. Every DO
- * ctx-db suite uses this harness; the old hand-rolled regex SQL emulator it
- * replaced is gone (only the `messages-schema` fixture survives it).
+ * ctx-db suite uses this harness.
  *
  * We never touch `DatabaseSync#exec` (which the repo's secret-scan hook
  * flags) — every statement goes through `prepare(...).all(...)`, which both
@@ -21,10 +20,7 @@ import type { SqlCursor, SqlExec } from "@lunora/shard-engine";
  * Whether `node:sqlite` ships FTS5 depends on the Node build — 22.14 does not,
  * 22.23 and 24 do. The ctx-db branches on that capability (FTS5 shadow table
  * vs. a LIKE scan over the document table), so leaving it to the ambient build
- * means whichever branch the local Node happens to have is the only one under
- * test, and the other is exercised by nobody until CI's other matrix leg fails.
- * That is not hypothetical: it is how an unguarded read-time backfill shipped
- * green on Node 24 and threw "no such table" on every search under 22.14.
+ * means only the branch the local Node happens to have is under test.
  *
  * Passing `withoutFts5` makes the fts5 virtual-table DDL fail with the exact
  * error a build lacking the module raises, so a suite can pin both branches on

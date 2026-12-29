@@ -82,12 +82,7 @@ export interface BulkDrainResult {
 /**
  * Drain a bulk row op, looping while the shard reports `hasMore`.
  *
- * The cursor is owned here and never travels in `args`. It used to be seeded by
- * the caller putting `after: ""` into the args bag, which this loop's own
- * `{ ...args, after }` then overwrote with `undefined` on the first batch — so
- * the opening scan was unordered, and the arbitrary id it returned was used by
- * the next batch as a keyset boundary, silently skipping every matching row
- * below it. One owner, so the two cannot disagree.
+ * The cursor is owned here and never travels in `args`.
  *
  * Throws whatever `query` throws. No result is produced on that path, so a caller
  * that wants to report how much of a destructive op already landed counts inside

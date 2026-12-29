@@ -20,6 +20,7 @@
 // close the loop. The mirrors below (`RecordMailInput` / `CapturedMailRow`) are
 // therefore hand-maintained copies of mail's `SendPayload` / `CapturedMail`;
 // keep them in sync manually (the studio consumer imports mail's type directly).
+// Source of truth: `@lunora/mail`'s `types.ts` / `capture-transport.ts`.
 import type { SqlExec } from "./ctx-db";
 import { decodeJsonColumn, orNull } from "./do-exec";
 import runSql from "./run-sql";
@@ -45,15 +46,7 @@ const MAX_BODY_CHARS: number = 256 * 1024;
 const capBody = (value: string | undefined): string | undefined =>
     value !== undefined && value.length > MAX_BODY_CHARS ? `${value.slice(0, MAX_BODY_CHARS)}\n… [truncated by the dev mail catcher]` : value;
 
-/**
- * Fields recorded for one captured message — the rendered, validated payload.
- *
- * Hand-maintained mirror of `@lunora/mail`'s `SendPayload` (the captured-mail
- * wire type minus the sink-assigned `id`/`capturedAt`). The DO can't import
- * `@lunora/mail` (it would close a `mail → react → client → do` build cycle), so
- * the fields are restated here and kept in sync by hand. Source of truth:
- * `@lunora/mail`'s `types.ts` / `capture-transport.ts`.
- */
+/** Fields recorded for one captured message: mirror of `@lunora/mail`'s `SendPayload`, see the header. */
 interface RecordMailInput {
     bcc?: string[];
     cc?: string[];
@@ -66,14 +59,7 @@ interface RecordMailInput {
     to: string | string[];
 }
 
-/**
- * One captured message as served by `__lunora_admin__:getCapturedMail`.
- *
- * Hand-maintained mirror of `@lunora/mail`'s canonical `CapturedMail`
- * (`SendPayload` + `id` + `capturedAt`). Restated here because the DO can't
- * import `@lunora/mail` (build cycle); keep in sync by hand. Source of truth:
- * `@lunora/mail`'s `capture-transport.ts`.
- */
+/** One captured message as served by `__lunora_admin__:getCapturedMail`: mirror of `CapturedMail`, see the header. */
 interface CapturedMailRow {
     bcc?: string[];
     capturedAt: number;
@@ -214,16 +200,6 @@ const clearCapturedMail = (sql: SqlExec): { cleared: true } => {
 
     return { cleared: true };
 };
-
-/*
- * NOTE: `RecordMailInput` / `CapturedMailRow` mirror `@lunora/mail`'s
- * `SendPayload` / `CapturedMail` and must be kept in sync BY HAND — a build-time
- * structural guard would require importing those types from `@lunora/mail`,
- * which is impossible here (`do → mail` closes a `mail → react → client → do`
- * build cycle). The studio consumer imports the canonical types directly; only
- * this DO-side mirror is hand-maintained. Source of truth: `@lunora/mail`'s
- * `types.ts` / `capture-transport.ts`.
- */
 
 export { clearCapturedMail, ensureMailTable, MAIL_RETENTION, MAIL_TABLE, MAX_BODY_CHARS, readCapturedMail, recordCapturedMail };
 export type { CapturedMailRow, RecordMailInput };

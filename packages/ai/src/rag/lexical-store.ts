@@ -32,12 +32,6 @@ interface NamespaceState {
  * each chunk's source `metadata` is stored alongside it so `search` evaluates
  * the **same** metadata predicate the vector leg receives — including an
  * `rlsFilter` result. A hit the filter excludes never reaches fusion.
- *
- * That matters because the filter carries the tenant/RBAC scope: a lexical leg
- * that ignored it would leak excluded chunk text into the fused result no
- * matter what the vector leg returned. This store previously had no metadata to
- * check and so refused every filtered query, which made hybrid search and
- * metadata-based RLS mutually exclusive.
  * @experimental
  */
 const bm25LexicalStore = (): RagLexicalStore => {

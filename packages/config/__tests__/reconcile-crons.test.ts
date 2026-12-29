@@ -237,10 +237,7 @@ describe("reconcileWranglerCrons", () => {
     it("clears its own crons key without taking the app's other lunora settings with it", () => {
         expect.assertions(3);
 
-        // Clearing used to drop the whole `lunora` object whenever it held one key,
-        // without checking that the key was `crons` — so an app carrying any other
-        // Lunora setting lost it to the code whose whole purpose is not to delete
-        // user-owned config.
+        // User-owned config is never deleted: only the `crons` key is ours to clear.
         writeWrangler(workdir, '{\n    "triggers": { "crons": ["0 3 * * *"] }\n}\n');
         writeManifest(workdir, '{\n    "name": "app",\n    "lunora": { "registryUrl": "https://registry.example.test" }\n}\n');
 
@@ -257,13 +254,8 @@ describe("reconcileWranglerCrons", () => {
     it("still writes the config when the manifest holds a lunora value it cannot index", () => {
         expect.assertions(3);
 
-        // `readManifest` normalises a non-object `lunora` to `undefined`, but the
-        // TEXT still holds it, and `modify(text, ["lunora","crons"], …)` threw
-        // `Can not add index to parent of type string`. The throw ran BEFORE the
-        // wrangler write and both callers swallow it into one `warn`, so a deploy
-        // shipped a config with no crons and every scheduled function was silently
-        // dead. The foreign value is left alone rather than replaced — it is the
-        // app's, whatever it means.
+        // `readManifest` drops a non-object `lunora` but the TEXT still holds it, and `modify()` throws
+        // on a non-object parent: that must not stop the wrangler write. The value is the app's.
         writeWrangler(workdir, '{\n    "triggers": { "crons": ["0 3 * * *"] }\n}\n');
         writeManifest(workdir, '{\n    "name": "app",\n    "lunora": "not-an-object"\n}\n');
 
@@ -277,11 +269,8 @@ describe("reconcileWranglerCrons", () => {
     it("warns when the ownership record is not an array, instead of silently owning nothing", () => {
         expect.assertions(3);
 
-        // A merge conflict or a hand-edit leaves `lunora.crons` a non-array. It
-        // degrades to "we own nothing", so the cron this reconciler generated
-        // itself is reported back as hand-written and — by this module's design
-        // — is never cleared again. Degrading is the safe direction; degrading
-        // silently is how it becomes a permanent orphan.
+        // A non-array `lunora.crons` degrades to "we own nothing", orphaning generated crons,
+        // so it must warn.
         writeWrangler(workdir, '{\n    "triggers": { "crons": ["0 3 * * *"] }\n}\n');
         writeManifest(workdir, '{\n    "name": "app",\n    "lunora": { "crons": "0 3 * * *" }\n}\n');
 

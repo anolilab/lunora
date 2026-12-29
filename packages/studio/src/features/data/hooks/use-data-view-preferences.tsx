@@ -53,10 +53,7 @@ const useDataViewPreferences = ({
     // `selectedTable` is null before a table is chosen; key on "" so the lookup
     // is total and no pins are ever attributed to the wrong table.
     const pinKey = selectedTable ?? "";
-    // STORAGE wins, with the URL as the seed for a table nobody has pinned on
-    // this browser yet. The precedence was the other way round, which made every
-    // pin/unpin a no-op for the rest of the session whenever `?pins=` was
-    // present — the toggle wrote to storage that was never read again.
+    // STORAGE wins, with the URL as the seed for a table nobody has pinned yet.
     const stored = pinsByTable[pinKey];
     const pinnedColumns = stored === undefined ? new Set((initialPins ?? "").split(",").filter((name) => name !== "")) : new Set(stored);
 

@@ -36,18 +36,10 @@ const VIEW_KEYS: ReadonlyArray<ScheduleView> = ["jobs", "outbox", "history", "de
 const INSTANCE_VIEWS: ReadonlySet<ScheduleView> = new Set(["dead", "history", "jobs", "pools"]);
 
 /**
- * The studio's Schedule tab. Hosts complementary surfaces behind a segmented
- * toggle. **Scheduled jobs** is the dynamic, in-flight queue — functions enqueued
- * via `runAfter` / `runAt`, live-updating and cancellable. **Outbox** holds the
- * jobs a shard has not handed to the scheduler yet (retry or drop them). **History**
- * is how recent jobs ended (succeeded, failed, cancelled). **Dead letter** is the
- * recovery surface for jobs that exhausted their retries (retry or drop them).
- * **Pools** shows the workpool backlog / concurrency (`createWorkpool`). **Cron
- * triggers** is the static `cronJobs()` map compiled into the worker: fixed for
- * the deployment and read-only (Cloudflare exposes no runtime cron
- * introspection). Jobs is the default — it is the surface an operator acts on.
+ * The studio's Schedule tab, a segmented toggle over the scheduler surfaces. Jobs is the default. Cron
+ * triggers are the static, read-only `cronJobs()` map (Cloudflare has no runtime cron introspection).
+ * The views in `INSTANCE_VIEWS` follow the scheduler instance picker.
  */
-
 export const SchedulePanel = ({ initialShardKey, loadCronJobs, scheduledCancel, scheduledLoad }: SchedulePanelProps = {}): ReactElement => {
     const t = useT();
     const [view, setView] = useState<ScheduleView>("jobs");

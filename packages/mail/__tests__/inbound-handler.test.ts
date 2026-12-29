@@ -129,14 +129,8 @@ describe("createInboundEmailHandler", () => {
     it("rejects a dispatch failure with a controlled reason rather than rethrowing", async () => {
         expect.assertions(3);
 
-        // Default behaviour with NO `retain` sink configured: bounce, exactly as
-        // before the durable hand-off existed. This was briefly a rethrow, on the
-        // premise that throwing lets the platform redeliver. It does not:
-        // Cloudflare documents no inbound redelivery, the email lifecycle has no
-        // branch for a worker that threw, and an uncaught throw reaches the
-        // sender as an opaque `521 Upstream error`. Both outcomes are permanent,
-        // so the controlled one wins — and the reason must never carry internal
-        // error text, since it is reflected to an untrusted sender.
+        // No `retain`: bounce. Cloudflare has no inbound redelivery, so a throw is just an opaque permanent
+        // failure. The reason must never carry internal error text, since it reaches an untrusted sender.
         const message = fakeMessage();
         const handler = createInboundEmailHandler({
             dispatch: async () => {
@@ -153,11 +147,8 @@ describe("createInboundEmailHandler", () => {
     it("hands a failed dispatch to a durable `retain` sink and ACCEPTS the message instead of bouncing", async () => {
         expect.assertions(4);
 
-        // Regression: a transient dispatch failure (a two-second shard 502) used
-        // to permanently bounce a legitimate email. Cloudflare has no
-        // transient-reject API and no inbound redelivery, so the retry has to be
-        // absorbed in-worker: hand the message to something durable and ACCEPT
-        // the SMTP session, because the message is now owned rather than lost.
+        // Cloudflare has no transient-reject API and no inbound redelivery, so a transient shard fault is
+        // absorbed in-worker: hand the message to something durable and ACCEPT the SMTP session.
         const failure = new Error("shard 502");
         const retained: { email: InboundEmail; error: unknown }[] = [];
         const message = fakeMessage();
@@ -318,10 +309,7 @@ describe("createInboundEmailHandler", () => {
     it("calls a custom onError for a dispatch failure — for observability — then still rejects", async () => {
         expect.assertions(4);
 
-        // Regression: narrowing `onError` to parse/verify meant an app that wired
-        // error reporting into it saw NO dispatch failure at all — silent at build
-        // time, blind at runtime. The hook is observability only; the message is
-        // rejected with the generic reason regardless of what it does.
+        // `onError` is observability only here; the message is rejected with the generic reason regardless.
         const message = fakeMessage();
         const onError = vi.fn<() => void>();
         const failure = new Error("shard 502");
@@ -751,11 +739,8 @@ describe("dispatchToLunoraFunction", () => {
             parse: async () => fixture,
         });
 
-        // A shard fault IS transient, but this app wired no `retain` sink, and
-        // Cloudflare gives an inbound worker no way to say "try later" — both a
-        // throw and a `setReject` are permanent to the sender, so the handler
-        // picks the one whose reason it controls. Configure `retain` to absorb
-        // the retry in-worker instead; see the handler's note.
+        // No `retain` and no SMTP "try later": a throw and a `setReject` are both permanent, so the handler
+        // picks the one whose reason it controls.
         await expect(handler(message, { LUNORA_ADMIN_TOKEN: "secret" }, undefined)).resolves.toBeUndefined();
         expect(message.setReject).toHaveBeenCalledWith("message could not be processed");
         expect(message.setReject).not.toHaveBeenCalledWith(expect.stringContaining("returned an error"));

@@ -35,13 +35,6 @@ const deriveUserId = (claims: AccessClaims): string | undefined => nonEmpty(clai
  * fields to named keys, mints the mapped RLS `roles` claim, and carries the full
  * claim set under `access`. `exp` (epoch seconds) is forwarded so the runtime can
  * expire WebSocket sockets.
- *
- * `roles` is minted HERE, on the identity, rather than by a procedure middleware
- * lifting `groups` into `ctx.auth.roles`: a live shape runs no procedure, so no
- * middleware fires and a middleware-derived role set is simply absent there. RLS
- * reads the identity's `roles` claim on both paths, so minting it at the resolver
- * is what makes a role-gated policy resolve the same way for a query and for the
- * subscription mirroring it.
  */
 const toIdentity = (claims: AccessClaims, options?: CreateAccessResolverOptions): ResolvedAccessIdentity | null => {
     const userId = deriveUserId(claims);
@@ -125,13 +118,8 @@ const withLinkedUser =
  * ```
  */
 export const createAccessResolver = (options?: CreateAccessResolverOptions): ResolveIdentityFunction => {
-    // Validate the static config eagerly so a half-configured deployment (an unset
-    // CF_ACCESS_TEAM_DOMAIN / CF_ACCESS_AUD) fails fast here at wiring time
-    // instead of degrading to silent-anonymous — and thus RLS-denied — on every
-    // request with no signal. `undefined` means "no JWT fallback", which is a
-    // legal mode only when the caller named neither option.
     const jwtOptions = assertJwtFallbackOptions(options);
-    // Expired-but-genuine tokens are accepted: see the fallback below.
+    // `true` accepts expired-but-genuine tokens: see this function's docblock.
     const verifyRequest = jwtOptions === undefined ? undefined : requestVerifier(jwtOptions, true);
 
     const resolveVerified = async (request: Request, _env?: unknown, context?: ExecutionContextLike): Promise<ResolvedAccessIdentity | null> => {
@@ -141,22 +129,12 @@ export const createAccessResolver = (options?: CreateAccessResolverOptions): Res
         const platform = await readPlatformIdentity(context);
         const platformIdentity = platform === undefined ? ANONYMOUS : toIdentity(platform, options);
 
+        // Test ANONYMOUS, not nullish: `readPlatformIdentity` returns `{}` for an empty identity, which would
+        // suppress the JWT fallback (header never read, `onError` never fires).
         if (platformIdentity !== ANONYMOUS) {
             return platformIdentity;
         }
 
-        // It only wins when it actually YIELDS an identity. `readPlatformIdentity`
-        // returns an object for any non-null object the platform hands back — `{}`
-        // included — so falling through on nullish alone would let an identity
-        // carrying none of `sub` / `email` / `common_name` suppress the configured
-        // JWT fallback entirely: the `Cf-Access-Jwt-Assertion` is never read, the
-        // caller resolves anonymous, RLS denies, and `onError` never fires because
-        // no verification was attempted. Fail closed to anonymous, but only after
-        // both paths have had their turn.
-        // An expired-but-genuine token resolves WITH its past `exp`, so the runtime
-        // answers `TOKEN_EXPIRED` (a client refreshes and re-sends) rather than
-        // running the request anonymous, where the app's own check would read
-        // as a verdict on the call.
         const claims = await verifyRequest?.(request);
 
         return claims === undefined ? ANONYMOUS : toIdentity(claims, options);

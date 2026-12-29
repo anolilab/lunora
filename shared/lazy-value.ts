@@ -14,10 +14,6 @@
  * the next call retries — a cached failure would turn one transient fault into
  * a broken integration for the isolate's whole life. The eviction is
  * identity-checked for the reason `promise-memo.ts` gives.
- *
- * Like the other `shared/` helpers this is deliberately **not** a package:
- * consumers import it by relative path and the bundler inlines it. Keep it
- * genuinely zero-dependency.
  */
 const lazyValue = <T>(load: () => Promise<T> | T): (() => Promise<T>) => {
     let pending: Promise<T> | undefined;

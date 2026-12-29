@@ -22,10 +22,9 @@ const describeDecision = (decision: unknown): string => {
  * Run `policy.when` and accept only a decision the evaluators can read: `true`, `false`, `undefined`,
  * or a plain predicate object whose `AND`/`OR`/`NOT` are well formed.
  *
- * Anything else used to fall through to the predicate branch, where a Promise (an `async when`), a
- * `Date` or a `Map` has no own keys and reads as `{}`, which grants every row. A malformed group
- * compiled as allow-all in SQL but was denied by the row matcher. Both fail closed here, naming the
- * policy, so the author sees the mistake instead of an open table.
+ * Anything else fails closed, naming the policy: a Promise (an `async when`), `Date` or `Map` has no
+ * own keys and would read as `{}`, granting every row, and a malformed group would compile as
+ * allow-all in SQL while the row matcher denies it.
  */
 const decide = <Context>(policy: Policy<Context>, context: PolicyContext<Context>): PolicyDecision => {
     const decision: unknown = policy.when(context);

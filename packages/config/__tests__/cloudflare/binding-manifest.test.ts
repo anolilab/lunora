@@ -183,10 +183,9 @@ describe("buildBindingManifest", () => {
     it("models the assets binding, and reports per-environment overrides it does not", () => {
         expect.assertions(2);
 
-        // `assets` carries a real `env` binding and used to be dropped as a
-        // non-binding setting. `env.<name>` genuinely is not modelled — so it has
-        // to be reported, not silently ignored, or a config that declares all its
-        // real bindings under `env.production` yields a manifest describing none.
+        // `assets` carries a real `env` binding. `env.<name>` is not modelled, so it must be
+        // reported: a config declaring its bindings under `env.production` would otherwise
+        // yield a manifest describing none.
         const config = {
             assets: { binding: "ASSETS", directory: "./public" },
             env: { production: { d1_databases: [{ binding: "DB" }] } },

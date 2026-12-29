@@ -3,21 +3,11 @@
  * real `@cloudflare/playwright`, which is a devDependency here even though `src/`
  * never imports it.
  *
- * `createBrowser` takes the module through a `playwright` loader and types
- * `launch` / `connect` / `sessions` structurally, so the heavy optional peer
- * stays out of the startup graph and tests can pass plain doubles. The cost of
- * that decoupling is that nothing consumed the real signatures — which is exactly the
- * failure mode `AGENTS.md` names: "the canonical binding `*Like` types drifted
- * from the real ones because nothing consumed them".
- *
- * They had drifted, in four places, and the documented usage
- * (`createBrowser({ binding, launch })` — what users were then told to write)
- * did not type-check against ANY published version. The whole chain is asserted here, not just the three injected
- * functions, because the function mismatches were downstream of the return
- * types: `launch` returns `Browser`, whose `newContext()` returns
- * `BrowserContext`, whose `newPage()` returns `Page`. One wrong leaf failed all
- * six assertions, and fixing `PageLike` fixed `launch` and `connect` with it.
- * Asserting each layer separately is what makes the next failure legible.
+ * `createBrowser` takes the module through a `playwright` loader and types it
+ * structurally, so only this file consumes the real signatures. The whole chain
+ * is asserted, one layer at a time: function mismatches follow from the return
+ * types (`launch` to `Browser` to `BrowserContext` to `Page`), and per-layer
+ * assertions keep a failure legible.
  *
  * This does not replace the live-worker vetting the `@cloudflare/playwright` pin
  * documents — the protocol handshake with Browser Rendering needs a real binding

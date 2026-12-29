@@ -450,12 +450,8 @@ export const createCreemAdapter = (options: CreemAdapterOptions): PaymentAdapter
 
             const event = asRecord(JSON.parse(payload));
 
-            // Same multi-casing fallback as `eventType` below — Creem's `id` field name has drifted
-            // across SDK/webhook versions too. `?? ""` here is only to satisfy `mapEvent`'s `string`
-            // parameter (WebhookAction.eventId is non-optional) — it is NOT a "safe default": a blank
-            // id still flows through as `eventId: ""`, and `applyWebhookAction`'s central guard
-            // (sync.ts) is what actually rejects it before it can ever reach the dedupe store.
-            // `created_at` is epoch milliseconds — the unit of every event in Creem's webhook docs.
+            // Creem's `id` and `eventType` casing drifts across versions; `applyWebhookAction` rejects a blank id.
+            // `created_at` is epoch milliseconds in Creem's webhook docs.
             return {
                 ...mapEvent(readAny(event, "id", "event_id", "eventId") ?? "", readAny(event, "eventType", "type") ?? "", asRecord(event.object)),
                 occurredAt: readEpochMs(event, "created_at", "createdAt"),

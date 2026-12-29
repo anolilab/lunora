@@ -40,21 +40,13 @@
  *
  * ## Why the queue needs windows, not one list per dispatch
  *
- * One list per facade — which is what this was — makes "the dispatch ended" the
- * only thing the flush knows, and that is the wrong question for a queue a NESTED
- * transaction can write to. An action that composes `ctx.runMutation` shares its
- * `ctx`, so the sub-mutation's keys land in the action's list; when that
- * sub-mutation ROLLED BACK the action swallowed the error, returned, and its
- * flush deleted the objects anyway — with the rows that point at them still
- * there. That is precisely the loss this module exists to prevent, and the
- * deferred-schedule buffer next door already had the shape that prevents it.
- *
- * So a queue is a stack of windows over one flushable list: {@link
- * beginDeferredDeletes} opens a window around a transaction, the keys queued
- * while it is the innermost open one are ITS keys, and its settle either hands
- * them to the window that will commit on its behalf (or, with none, to the
- * flushable list) or drops them. Keys queued with no window open — an action's
- * own `deleteAfterCommit` — are flushable immediately, as before.
+ * A nested transaction shares its caller's `ctx` (`ctx.runMutation`), so when it rolls back and the
+ * caller swallows the error, its keys must be dropped; otherwise the flush deletes objects that rows
+ * still point at. So a queue is a stack of windows over one flushable list: {@link
+ * beginDeferredDeletes} opens a window around a transaction, the keys queued while it is the innermost
+ * open one are ITS keys, and its settle either hands them to the window that will commit on its behalf
+ * (or, with none, to the flushable list) or drops them. Keys queued with no window open (an action's
+ * own `deleteAfterCommit`) are flushable immediately.
  */
 
 /** One queued deletion: the bucket facade to call, and the key on it. */

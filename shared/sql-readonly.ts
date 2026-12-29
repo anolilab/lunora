@@ -21,14 +21,8 @@
  * browser half needs an offset to underline and the server half needs an error
  * code to serialize. Callers add their own error type.
  *
- * The boundary scanner it uses lives in `shared/sql-mask.ts`, along with the
- * line- and block-comment skippers this file's leading-token scan shares with it
- * — promoted out of
- * this file when a third consumer (the Studio's statement splitter) appeared,
- * exactly as the note that used to sit here instructed. It stays separate from
- * the studio's own `maskNonCode` in `features/sql/sql-context.ts`, which
- * deliberately treats `"…"` as code because it resolves identifiers rather than
- * finding statement boundaries.
+ * Boundary scanning and comment skipping come from `./sql-mask`, which is intentionally not Studio's `maskNonCode`
+ * (see that file).
  */
 
 import { maskSqlNonCode, skipBlockComment, skipLineComment } from "./sql-mask";

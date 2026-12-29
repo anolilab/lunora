@@ -14,11 +14,7 @@
 
 import type { LunoraErrorCode } from "./catalog";
 
-/**
- * Canonical Cloudflare support-docs pages for the two platform-error families.
- * Private module constants, referenced by the {@link CLOUDFLARE_PLATFORM_ERRORS}
- * table below.
- */
+/** Canonical Cloudflare support-docs pages for the 5xx and 1xxx platform-error families. */
 const CF_5XX_DOCS = "https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/";
 const CF_1XXX_DOCS = "https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/";
 
@@ -272,13 +268,7 @@ const ERROR_HINTS: Readonly<Partial<Record<LunoraErrorCode, ErrorHint>>> = {
 const getCatalogHint = (code: string): ErrorHint | undefined =>
     Object.hasOwn(ERROR_HINTS, code) ? (ERROR_HINTS as Record<string, ErrorHint>)[code] : undefined;
 
-/**
- * A message-matched solution for errors that reach a consumer without a `code`
- * — chiefly `@lunora/codegen` build errors, which are thrown as plain messages
- * into generated code (and flattened to `{ message }` by the Vite overlay), so
- * the message text is the only stable join key. Ordered most- to least-specific;
- * the first matching rule wins.
- */
+/** The solution a consumer renders for a message-matched error. */
 interface Solution {
     /** Markdown body shown under the header. */
     body: string;
@@ -295,9 +285,11 @@ interface SolutionRule extends Solution {
 }
 
 /**
- * Message-matched solutions (migrated verbatim from the former
- * `@lunora/codegen` solutions table). Re-exported by `@lunora/codegen` as
- * `LUNORA_SOLUTION_RULES` for backward compatibility.
+ * Message-matched solutions for errors that reach a consumer without a `code`
+ * — chiefly `@lunora/codegen` build errors, which are thrown as plain messages
+ * into generated code (and flattened to `{ message }` by the Vite overlay), so
+ * the message text is the only stable join key. Ordered most- to least-specific;
+ * the first matching rule wins.
  */
 const MESSAGE_SOLUTIONS: ReadonlyArray<SolutionRule> = [
     {

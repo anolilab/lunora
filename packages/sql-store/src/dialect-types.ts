@@ -50,8 +50,7 @@ export interface SqlExec {
      * elements (e.g. a purge-then-insert pair belongs in separate sequential
      * `queryRun`/`run` calls, not one `batch`).
      *
-     * Absent, the store core falls back to its historical sequential `run()`
-     * loop, so an exec that doesn't implement this keeps working unchanged.
+     * Absent, the store core calls `run()` once per statement, sequentially.
      *
      * D1's own binding batch (`env.DB.batch(statements)`, the D1 exec's
      * `batch`) executes the whole array atomically (all-or-nothing) in one
@@ -59,8 +58,8 @@ export interface SqlExec {
      * over the sequential fallback, not just a round-trip one. The Hyperdrive
      * `postgres`/`pg` adapters instead dispatch every statement concurrently
      * (`Promise.all`) over the same connection/pool rather than awaiting each
-     * in turn — still "at-least-once, non-atomic" like the fallback, but no
-     * longer serialized one full RTT at a time, and with no ordering between
+     * in turn — "at-least-once, non-atomic" like the fallback, without one full
+     * RTT per statement, and with no ordering between
      * elements. Safe only for statements whose effects don't depend on each
      * other (distinct-keyed rows), which is what every current caller batches.
      *
@@ -222,10 +221,7 @@ export interface SqlDialect {
      * search index is stored as an FTS5 shadow or as the portable inverted
      * companion.
      *
-     * A static property of the engine, so it is declared rather than probed:
-     * the previous `CREATE VIRTUAL TABLE` capability probe spent a round trip
-     * (and an error in the database's log) on every fresh connection to
-     * rediscover something the dialect already knows. Tests that want the
+     * A static property of the engine, so it is declared rather than probed. Tests that want the
      * portable layout override this instead of intercepting SQL strings.
      */
     supportsFts5: boolean;

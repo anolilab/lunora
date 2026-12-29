@@ -99,10 +99,7 @@ function subscription<F extends FunctionReference, S extends QuerySource = "netw
             return () => {};
         }
 
-        // `createQuerySubscription` owns the `"skip"` sentinel: on skip it fires
-        // `onReset` (clearing `data`) and returns a no-op teardown without opening
-        // a socket — so the reset path below is reachable, unlike a local early
-        // return that would make it dead code.
+        // `createQuerySubscription` owns the `"skip"` sentinel and fires `onReset`, which clears `data`.
         const open = (resolved: ArgsOf<F> | "skip"): Unsubscribe => {
             // Each emission starts from a clean slate: drop the value and error
             // the previous args produced before opening the new subscription.

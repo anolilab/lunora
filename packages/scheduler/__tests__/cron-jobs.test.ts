@@ -121,11 +121,7 @@ describe("cronJobs", () => {
     it("points a daily-shaped interval at crons.daily instead of restating the range", () => {
         expect.assertions(6);
 
-        // `{ hours: 24 }` is the ordinary Convex idiom for
-        // "once a day"; the old message only said "must be an integer in
-        // [1, 23]", so the natural next guess is `{ days: 1 }` — which the
-        // "exactly one of" message then rejected without naming the fix either.
-        // Both dead ends now name `crons.daily`.
+        // `{ hours: 24 }` is the ordinary Convex idiom for "once a day", and `{ days: 1 }` the next guess.
         const crons = cronJobs();
 
         expect(() => crons.interval("d", { hours: 24 }, fnRef("a.b"))).toThrow(/interval\.hours is capped at 23, got 24/u);
@@ -144,9 +140,7 @@ describe("cronJobs", () => {
     it("registers an hourly job at a chosen minute past the hour", () => {
         expect.assertions(2);
 
-        // Daily/weekly/monthly existed but hourly did not, so
-        // hourly jobs had to go through `interval({ hours: 1 })` — which also
-        // pins them to :00, where they stampede.
+        // `interval({ hours: 1 })` pins jobs to :00, where they stampede; `hourly` picks the minute.
         const crons = cronJobs();
 
         crons.hourly("sweep", { minuteUTC: 17 }, fnRef("presence.sweep"));
@@ -230,9 +224,7 @@ describe("cronJobs", () => {
     });
 });
 
-// cron-compile-parity: the scheduler compiler and codegen's static mirror
-// (@lunora/codegen src/cron-compile.ts) are both asserted against this one
-// shared matrix so a drift in either copy fails CI.
+// The compile contract is pinned against `cron-parity.json`.
 describe("cron-compile-parity", () => {
     it.each(parityCases)("compiles $kind $schedule to $expected", ({ expected, kind, schedule }) => {
         expect.assertions(1);

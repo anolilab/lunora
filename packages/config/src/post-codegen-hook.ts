@@ -10,12 +10,8 @@
  * unpatched output**, since a deploy pipeline has no reason to run the project's
  * codegen script first.
  *
- * This lives in `@lunora/config`, not in the CLI, because the CLI is not the only
- * thing that regenerates: `@lunora/vite`'s codegen plugin owns regeneration for
- * every Vite and meta-framework project, which is the more common shape. While
- * this was a CLI-local helper, those projects silently had no hook at all, and
- * each new caller had to know to invoke it. Both import it from here now, so the
- * next caller gets it by construction.
+ * This lives in `@lunora/config`, not in the CLI, because `@lunora/vite`'s codegen
+ * plugin also regenerates, and both import it from here.
  *
  * `postcodegen` is the package-manager-native name: npm, pnpm and bun all run
  * `postX` after `run X` automatically, so a project invoking `lunora codegen`
@@ -129,10 +125,6 @@ interface PostCodegenHookResult {
  * differs between them: whether it blocks. `deploy` and `prepare` must abort —
  * the whole point is not shipping output the project considers unfinished —
  * while a dev watch loop must not, since the next edit is the chance to fix it.
- *
- * Reporting used to be the caller's job, and all three copied the same
- * `logger.error(result.error)` line. That made "was this surfaced?" a convention
- * rather than a guarantee, and a fourth caller had no way to know it owed one.
  * @returns whether the hook ran, and its (already-logged) error message when it failed.
  */
 const runPostCodegenHook = async (options: {
@@ -177,10 +169,8 @@ const runPostCodegenHook = async (options: {
         result = await (options.spawner ?? defaultHookSpawner)({ args: exec.args, command: exec.command, cwd, stdoutToStderr: options.stdoutToStderr });
     } catch (error: unknown) {
         // A spawner REJECTS when the binary is missing or the process cannot be
-        // started at all — distinct from a non-zero exit. Only the latter was
-        // converted to an error, so a rejection escaped `runPrepareCommand`
-        // as an unhandled exception instead of the `code: 1` result the caller
-        // is written to expect.
+        // started at all — distinct from a non-zero exit. The caller expects a
+        // `code: 1` result for both, not a throw.
         return failed(`\`${POST_CODEGEN_SCRIPT}\` failed to start: ${error instanceof Error ? error.message : String(error)}`);
     }
 

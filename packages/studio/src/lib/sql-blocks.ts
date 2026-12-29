@@ -1,10 +1,3 @@
-/**
- * Read the fenced SQL out of an assistant reply.
- *
- * In `lib/` rather than beside the panel because it is a pure parser with
- * non-obvious behaviour, and it is the one path from a model reply into the SQL
- * editor — the piece most worth testing on its own.
- */
 /** Fence marker. A block opens and closes with three backticks at the start of a line. */
 const FENCE = "```";
 
@@ -36,7 +29,6 @@ const openingFence = (trimmed: string): "foreign" | "sql" | undefined => {
  * a model reply into the SQL editor. An unterminated block yields nothing,
  * because half a statement is not one.
  */
-
 const sqlBlocks = (reply: string): string[] => {
     const blocks: string[] = [];
     const lines = reply.split("\n");

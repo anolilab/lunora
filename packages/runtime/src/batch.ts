@@ -1,10 +1,4 @@
-/**
- * Worker-side helper for the batch RPC transport (plan 088). Extracted from
- * `create-worker.ts` as a pure, testable unit: validate the `calls[]` of a batch
- * and group them by target shard. The stateful fan-out (identity resolution,
- * authorization, per-shard forwarding) stays in `create-worker.ts`'s
- * `handleBatchRpc`, which closes over the worker options.
- */
+/** Validation and per-shard grouping for the batch RPC transport. */
 
 import type { BatchEntry } from "../../../shared/batch-wire";
 import { MAX_BATCH_ENTRIES } from "../../../shared/batch-wire";

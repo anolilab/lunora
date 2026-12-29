@@ -136,26 +136,15 @@ const UNTYPED_KINDS = new Set(["any", "from", "union"]);
  * go out marked and self-describing, so {@link sqliteDecode} reverses them by
  * the marker alone and needs no kind.
  *
- * A NUMBER is marked AND ordered: {@link UNTYPED_NUMBER_PREFIX} plus the
- * fixed-width `float64SqlKey`, whose byte order is numeric order. The marked
- * JSON this used to write (`$lunora.wire$42`) is exact for `=` but sorts `"10"`
- * before `"2"`, so `orderBy`, every range predicate, `MIN`/`MAX` and every page
- * cursor over an untyped column ran on text order and returned the wrong rows —
- * `where: { un: { gt: 5 } }` matched 1 of the 3 rows above it while the
- * identical read against the DO row store matched all 3. The same defect
- * `bigintSqlKey` exists for, in the one column kind that had been left on the
- * lossy form.
- *
- * A STRING is stored verbatim — that is what `contains`/`startsWith` run their
- * substring test against — with one exception: a string that itself begins with
- * {@link WIRE_PREFIX} is indistinguishable on disk from a marked value, and was
- * decoded as the payload it resembles rather than returned as itself. It goes
- * out with the marker doubled ({@link STRING_TAG}), which the decode strips back
- * off. Only these strings change form, so every other substring predicate and
- * equality filter sees the bytes it always saw.
- *
- * Bigints and composites are NOT handled here and keep the storage form they
- * already had.
+ * - NUMBER: {@link UNTYPED_NUMBER_PREFIX} plus the fixed-width `float64SqlKey`,
+ *   whose byte order is numeric order, so `orderBy`, range predicates,
+ *   `MIN`/`MAX` and page cursors work. Marked JSON would sort `"10"` before `"2"`.
+ * - STRING: verbatim, because `contains`/`startsWith` test the stored bytes. One
+ *   that itself begins with {@link WIRE_PREFIX} is indistinguishable from a
+ *   marked value, so it goes out with the marker doubled ({@link STRING_TAG}),
+ *   which the decode strips off.
+ * - BOOLEAN: {@link WIRE_PREFIX} plus its JSON.
+ * - Bigints and composites are NOT handled here.
  */
 const untypedStorageForm = (value: unknown, kind: string | undefined): string | undefined => {
     if (kind === undefined || !UNTYPED_KINDS.has(kind)) {
@@ -226,22 +215,12 @@ export const sqliteEncode = (value: unknown, kind?: string): unknown => {
         return new Uint8Array(value);
     }
 
-    // Wire-encode a composite so a nested `bigint`/bytes leaf survives. A bare
-    // `JSON.stringify` threw an untyped `TypeError` on `{ n: 1n }` (surfacing as
-    // an opaque 500) and silently flattened `{ b: <ArrayBuffer> }` to `{"b":{}}`
-    // — data destroyed with no error at all.
-    //
-    // Only a value that actually needs it is wire-encoded, and that form is
-    // marked with a leading `WIRE_PREFIX` so the reader can tell it apart from
-    // ordinary JSON with certainty rather than by sniffing the content. Without
-    // the marker, a row already holding the array `["$lunora.wire$","bigint","42"]`
-    // — legitimate app data, written before this path existed and so never passed
-    // through `encodeWire`'s `"arr"` escape — decodes as `42n`, and the next
-    // `patch`/`replace` persists that corruption. `encodeWire` escapes such an
-    // array on the way in, so only pre-existing rows are exposed; the marker
-    // closes them too.
-    //
-    // An ordinary document is untouched: no prefix, byte-identical to before.
+    // Wire-encode a composite that needs it, so a nested `bigint`/bytes leaf
+    // survives. That form is marked with a leading `WIRE_PREFIX` so the reader
+    // never sniffs content: a stored row may hold a lookalike app array such as
+    // `["$lunora.wire$","bigint","42"]` that never passed through `encodeWire`'s
+    // `"arr"` escape, and decoding it as `42n` would persist the corruption on
+    // the next `patch`/`replace`. An ordinary document stays unprefixed.
     try {
         return needsWireEncoding(value) ? WIRE_PREFIX + JSON.stringify(encodeWire(value)) : JSON.stringify(value);
     } catch (error: unknown) {
@@ -415,13 +394,7 @@ export const sqliteDecode = (raw: unknown, kind: string | undefined): unknown =>
                 return decodeJsonColumn(raw, tryJsonParse);
             }
 
-            // A bigint in an untyped column is stored as the same
-            // order-preserving key a declared `v.bigint()` one gets, because
-            // {@link sqliteEncode} keys off the RUNTIME type. Without this the
-            // column reads back as 40 characters of padding. The shape test is
-            // narrow, not exact: a stored string of the same 40-character shape
-            // decodes as a bigint too — see the CAVEAT above for why that trade
-            // is the right way round.
+            // An untyped-column bigint is stored as its order key; see the CAVEAT above.
             return decodeBigintSqlKey(raw) ?? raw;
         }
         case "array":

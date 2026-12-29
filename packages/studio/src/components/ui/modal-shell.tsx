@@ -18,7 +18,7 @@ interface ModalShellProps {
 }
 
 // The overlay owns its own stacking context — `z-[1000]` keeps a modal above the
-// in-flow `z-50` popover/dropdown/tooltip primitives, matching the prior inline value.
+// in-flow `z-50` popover/dropdown/tooltip primitives.
 const OVERLAY_BY_VARIANT: Record<ModalShellProps["variant"], string> = {
     dialog: "fixed inset-0 z-[1000] flex justify-center bg-black/20 pt-[10vh]",
     drawer: "fixed inset-0 z-[1000] flex justify-end bg-black/20",
@@ -33,8 +33,7 @@ const PANEL_BY_VARIANT: Record<ModalShellProps["variant"], string> = {
  * Shared overlay + dismiss shell for the studio's modals. Owns the fixed
  * backdrop, the layout (right-drawer vs centered-dialog), and the canonical
  * dismiss behaviour — backdrop click and Escape — so individual modals don't
- * re-implement it. Replaces the copy-pasted overlay/dismiss blocks that had
- * accreted across the data-grid cell dialog, row drawer, and auth modals.
+ * re-implement it.
  */
 export const ModalShell = ({ className, children, label, onClose, panelTestId, testId, variant }: ModalShellProps): ReactElement => {
     const onOverlayClick = (event: MouseEvent<HTMLDivElement>): void => {

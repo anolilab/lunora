@@ -58,10 +58,6 @@ const checkRowParity = (logger: Logger, sourceRows: ReadonlyMap<string, number>,
 /**
  * List unresolved storage references, capped so a wholly-unmigrated import does
  * not bury its own summary under one line per document.
- *
- * No dedup here any more: the report itself now holds one entry per DISTINCT
- * `(table, column, storageId)` (see `import-rows.ts`). Deduping only for display
- * is what made the counts printed beside this list disagree with it.
  */
 const listUnresolved = (
     logger: Logger,

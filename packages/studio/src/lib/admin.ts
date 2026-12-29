@@ -13,26 +13,11 @@
  * import + re-export that type below instead of hand-mirroring it.
  */
 
-// Canonical captured-mail wire type, owned by `@lunora/mail`. Type-only: erased
-// at build time, so no mail *runtime* enters the studio's browser bundle.
 import type { AdvisorProcedureDocument, Finding } from "@lunora/advisor";
 import type { CapturedMail } from "@lunora/mail";
-// Canonical registered-device wire type, owned by `@lunora/notify` (the
-// secret-stripped projection the `listPushSubscriptions` RPC returns). Type-only,
-// so no notify *runtime* enters the browser bundle — same allowed direction as
-// the `@lunora/mail` type import above.
 import type { PushSubscriptionDevice } from "@lunora/notify";
 
-/*
- * The chat transcript and result types come from the ENGINE rather than being
- * restated here.
- *
- * They were duplicated, and had already drifted: the local copy omitted
- * `toolCalls` and `partial`, so the studio silently dropped the two fields that
- * say what a turn actually did. A type-only import from `shared/` costs nothing
- * at runtime and makes that class of drift impossible — the studio already reads
- * other types from there the same way.
- */
+// Engine-owned chat types, imported (type-only) from `shared/` so they cannot drift.
 import type { AiOptInLevel } from "../../../../shared/ai-chat";
 import type { GenerateSqlDegradedReason } from "../../../../shared/ai-prompt";
 
@@ -217,19 +202,7 @@ export interface CapturedMailResult {
     entries: CapturedMail[];
 }
 
-/**
- * One captured outbound email as served by `__lunora_admin__:getCapturedMail`.
- * Persisted by `@lunora/mail`'s dev capture transport into the root-shard
- * mailbox and rendered by the studio Mail inbox. `html`/`text` are the rendered
- * bodies; `to`/`cc`/`bcc` are the original recipient lists; `capturedAt` is
- * epoch-ms.
- *
- * Re-exported verbatim from `@lunora/mail`, the canonical owner of the
- * captured-mail wire type (also imported at the top of this file for local use
- * in {@link CapturedMailResult}). This is NOT one of the hand-mirrored
- * `@lunora/do` shapes below — it shares the real source of truth, so a field
- * added in `@lunora/mail` flows here automatically.
- */
+// Re-exported from its canonical owner rather than hand-mirrored.
 export type { CapturedMail } from "@lunora/mail";
 
 /** Payload of a `__lunora_admin__:listPushSubscriptions` call — the registered devices, newest register/send touch first. */
@@ -1708,15 +1681,7 @@ export interface AiAvailableResult {
     level: AiOptInLevel;
 }
 
-/**
- * One registered `@lunora/notify` device subscription, re-exported verbatim from
- * `@lunora/notify` (its canonical owner) — the secret-stripped
- * {@link PushSubscriptionDevice} the `__lunora_admin__:listPushSubscriptions` RPC
- * returns (endpoint / kind / owner / timestamps + last-send status & error). The
- * Web Push encryption `keys` and the FCM `token` are dropped server-side and are
- * NOT part of this shape. Like `CapturedMail`, it shares the real source of truth,
- * so a field added in `@lunora/notify` flows here automatically.
- */
+// Owned by `@lunora/notify`. Secret-stripped: the Web Push `keys` and FCM `token` are dropped server-side.
 export type { PushSubscriptionDevice } from "@lunora/notify";
 
 /** One reverse edge: `table.column` holds a foreign key pointing at the browsed table. */
@@ -1975,10 +1940,6 @@ export interface ImportShardResult {
     /** Existing rows overwritten under `onConflict: "replace"`; absent from a shard built before replace imports. */
     replaced?: number;
 }
-
-/* -------------------------------------------------------------------------- */
-/* Cross-shard traffic feed (hot_shard advisor lint)                          */
-/* -------------------------------------------------------------------------- */
 
 /**
  * One shard's request total from the worker's `POST /_lunora/admin/shard-traffic`

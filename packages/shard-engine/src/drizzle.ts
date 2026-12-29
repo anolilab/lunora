@@ -4,10 +4,8 @@
  *
  * Each core builds composable {@link SQL} objects (via the `sql` template tag and
  * the `compileWhereSql` compiler) and renders them to `{ sql, params }`
- * here, per engine. Drizzle's dialects own the two things the old core hand-paid
- * for: identifier quoting (`"…"` on SQLite/Postgres, `` `…` `` on MySQL) and
- * placeholder style (`?` on SQLite/MySQL, `$1,$2,…` on Postgres). That deletes
- * the bespoke `quoteIdentifier` plus the `?`→`$N` / `"…"`→backtick exec rewrites.
+ * here, per engine. Drizzle's dialects own identifier quoting (`"…"` on SQLite/Postgres, `` `…` `` on
+ * MySQL) and placeholder style (`?` on SQLite/MySQL, `$1,$2,…` on Postgres).
  */
 import { LunoraError } from "@lunora/errors";
 import type { SQL } from "drizzle-orm";

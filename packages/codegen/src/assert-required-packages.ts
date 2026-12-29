@@ -67,12 +67,9 @@ interface RequiredPackageSignals {
  * `.global()` / `v.storage()` / cron declaration rather than a module specifier
  * in a file the user did not write.
  *
- * Every entry here has to track what `emit-app.ts` actually imports. The three
- * signal-driven ones were missing for exactly that reason: they are emitted off
- * signals with no implied dependency (a `v.storage()` column, a declared cron, a
- * hyperdrive-backed global table), so codegen exited 0 and the build died with
- * `Cannot find module` INSIDE `_generated/app.ts` — the failure this check
- * exists to prevent.
+ * Every entry here has to track what `emit-app.ts` actually imports. The
+ * signal-driven ones (`v.storage()` column, declared cron, hyperdrive-backed
+ * global table) imply no dependency by themselves, so nothing else catches them.
  *
  * None of these are umbrella-provided — `lunorash` re-exports only the base
  * packages (server, values, runtime, do, client), so an umbrella project still
@@ -132,17 +129,9 @@ const requiredPackagesFor = (schema: SchemaIR, signals: RequiredPackageSignals =
         });
     }
 
-    // The `ctx.*` arm, last so the schema-derived reasons above win the dedupe —
-    // they name the declaration that caused the import, which is more actionable
-    // than "you read this ctx property".
-    //
-    // `discover/feature-usage.ts` flips a capability on a bare `ctx.<prop>` read,
-    // with no import anywhere, and the emitters then write that capability's
-    // import into `_generated/`. Nothing above covers that, so `ctx.kv` /
-    // `ctx.ai` / `ctx.analytics` / … exited codegen 0 and died in `tsc` with
-    // `Cannot find module` inside a generated file — the exact class this module
-    // exists to prevent. Driven off the CAPABILITIES table so a capability added
-    // there cannot reintroduce the gap.
+    // The `ctx.*` arm, last so the schema-derived reasons above win the dedupe.
+    // A bare `ctx.<prop>` read makes the emitters import the capability's package,
+    // so this is driven off the CAPABILITIES table.
     for (const capability of usage === undefined ? [] : CAPABILITIES) {
         if (capability.requiredPackage !== undefined && usage?.[capability.key] === true) {
             required.push(

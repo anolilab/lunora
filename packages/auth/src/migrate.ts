@@ -94,11 +94,7 @@ const backfillThroughAdapter = async (options: LunoraAuthOptions): Promise<boole
  * migration has just fixed it.
  *
  * Reads `options.database`, not the proxy {@link withD1MigrationSupport} builds:
- * that is a different object and would invalidate nothing. Widened to `unknown`
- * for the same reason {@link assertMigratableDatabase} does it — better-auth's
- * `database` union has an adapter arm the linter reads as an error type. The type
- * guard is narrowing, not doubt: `assertMigratableDatabase` has already rejected a
- * falsy or function `database` by the time this runs.
+ * that is a different object and would invalidate nothing.
  */
 const invalidateAuthSchemaChecks = (options: LunoraAuthOptions): void => {
     const { database } = options as { database?: unknown };

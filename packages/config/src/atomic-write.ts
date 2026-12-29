@@ -1,10 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 
-/**
- * The sibling temp path a pid-suffixed write stages through. It lives in the
- * target's directory, so the rename never crosses devices (`EXDEV`).
- */
+/** The sibling temp path a pid-suffixed write stages through. */
 const temporaryPathFor = (path: string): string => `${path}.tmp-${String(process.pid)}`;
 
 /**

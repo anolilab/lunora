@@ -22,9 +22,8 @@ describe("assertNoNamespaceCollisions", () => {
     it("rejects two files whose non-identifier characters sanitize to the same namespace", () => {
         expect.assertions(1);
 
-        // `sanitizeNamespace` maps every non-identifier character to `_`, so both
-        // become `a_b` and `_generated/api.ts` declares the key twice — TS2300
-        // inside generated code, previously with nothing pointing at the cause.
+        // `sanitizeNamespace` maps every non-identifier character to `_`, so both become
+        // `a_b` and `_generated/api.ts` would declare the key twice (TS2300).
         expect(() => {
             assertNoNamespaceCollisions(["a-b", "a_b"]);
         }).toThrow(/both map to the api namespace "a_b"/);

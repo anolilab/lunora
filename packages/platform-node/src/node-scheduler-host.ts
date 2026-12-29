@@ -13,24 +13,15 @@
  * `better-sqlite3` connection as the rest of the shard, and **every pending
  * row is re-armed from the table** — at construction and by a recurring window
  * pass, each arming only the rows due within {@link ARM_WINDOW_MS}, so a large
- * backlog of far-off jobs costs no timers. That last part is what turns persistence into
- * durability. An earlier revision of this file persisted nothing and said so,
- * on the grounds that "persisting the job row without something to re-arm it
- * would be worse than this in-memory implementation" — correct as far as it
- * went, and the missing half was simply the re-arm.
+ * backlog of far-off jobs costs no timers. That re-arm is what turns persistence
+ * into durability.
  *
  * A job whose `scheduled_for` elapsed while nothing was running fires on the
  * next construction rather than being dropped: late, but delivered, which is
  * what at-least-once owes a caller.
  *
- * The contract's optional `deadLetter` member is declared again here. Plan 267
- * removed it, correctly: it is the documented at-least-once claim, and this
- * host's timer body used to delete a row rather than deliver it, so nothing
- * could ever exhaust a retry budget and "parked" was a state no job could
- * reach. Delivery now exists (`onDispatch`), failures increment `attempts`,
- * and a job that burns its budget lands in `state = 'dead'` — so the member
- * describes something real rather than being re-declared on the same evidence
- * that justified dropping it.
+ * The contract's optional `deadLetter` member is implemented: a job past its
+ * attempts budget lands in `state = 'dead'`.
  *
  * `cron` **is** implemented here, and this is the first host in the repo to
  * populate it. Its optionality on the contract is Cloudflare-shaped — crons
@@ -226,10 +217,9 @@ interface NodeSchedulerHostOptions {
      * job `succeeded`.
      *
      * Omitting it makes every delivery trivially succeed, which means a caller
-     * who forgets to pass one gets a scheduler that quietly drops work — the
-     * precise failure plan 267 caught. Supply one in anything real; the
-     * conformance host supplies one purely so the TCK can tell a delivery apart
-     * from an expired timer.
+     * who forgets to pass one gets a scheduler that quietly drops work. Supply
+     * one in anything real; the conformance host supplies one purely so the TCK
+     * can tell a delivery apart from an expired timer.
      *
      * `job.scheduledFor` is the due time (a cron tick's planned fire time).
      * Forwarding it as the dispatch body's `scheduledFor` is what lets the shard
@@ -1286,11 +1276,7 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
                 throw new LunoraError("INVALID_INPUT", "retry.forever is not supported by the Node scheduler host; set a finite retry.maxAttempts");
             }
 
-            // A UUID rather than a per-process counter: the counter restarted
-            // at 0 on every construction, and rows persist in
-            // `_lunora_scheduler_jobs` — so a second host over the same
-            // database re-minted `node-job-1` and blew the PRIMARY KEY on the
-            // INSERT. A UUID cannot collide with a persisted row.
+            // UUID: ids persist in the table, so a per-process counter would collide on a second host.
             const id = `node-job-${randomUUID()}`;
             let scheduledFor: number;
 

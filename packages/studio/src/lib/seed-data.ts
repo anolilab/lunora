@@ -103,14 +103,8 @@ const isRowList = (value: unknown): value is ReadonlyArray<Record<string, unknow
  * into an `ArrayBuffer` before the caller hands them to `importShard`, whose
  * per-column validators reject the JSON-narrowed forms. Identity for pure JSON.
  *
- * EVERY failure comes back as `{ kind: "error" }` rather than a rejection. The
- * only caller (`GenerateRowsDialog`) runs this inside a `try`/`finally` with no
- * `catch` and dispatches it through `fireAndForget`, which swallows a rejection
- * — so a throw here left the dialog silently doing nothing at all. Four paths
- * could throw: the transport itself (dev host down, route unmounted), a body
- * that is not JSON (an HTML 404 page), `decodeWire` on a malformed tag, and
- * `.join` on a non-array `tables`. A body of literal `null` parses fine and then
- * threw on the first property read.
+ * EVERY failure comes back as `{ kind: "error" }`, never a rejection: the caller
+ * dispatches through `fireAndForget`, which would swallow it silently.
  */
 const requestSeedRows = async (request: SeedRowsRequest): Promise<SeedRowsResult> => {
     let response: Response;

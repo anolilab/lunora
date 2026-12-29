@@ -101,9 +101,6 @@ const runResetCommand = async (options: ResetCommandOptions): Promise<ResetComma
     }
 
     if (!options.yes) {
-        // Named from `targets`, not hardcoded: both strings said ".wrangler/state"
-        // while `--all` also deletes `.lunora-cache`, so the operator confirmed
-        // less than the command was about to remove.
         const what = targets.map((target) => relative(cwd, target)).join(" and ");
         const isTty = process.stdin.isTTY;
 

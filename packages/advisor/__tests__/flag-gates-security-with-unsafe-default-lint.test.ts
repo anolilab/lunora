@@ -68,9 +68,7 @@ describe("flag_gates_security_with_unsafe_default", () => {
 
         expect(findings).toHaveLength(1);
         // Every key here names a PROTECTION being switched off, so the harm is
-        // that the protection is disabled — nothing is granted. (This assertion
-        // previously read "granting the guarded permission", which was the
-        // implementation's own inverted clause written back as an expectation.)
+        // that the protection is disabled — nothing is granted.
         expect(findings[0]?.detail).toContain("disabling the guarded protection");
     });
 

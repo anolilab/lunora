@@ -109,23 +109,11 @@ const registriesByClient = new WeakMap<LunoraClient, Map<string, CheckpointRegis
 
 /**
  * The identity each client's registries last advanced under. The server keys its
- * mutation watermark per identity (and `bindMutators` resets `clientSeq` on an
- * identity change to match), so a registry whose gates advanced under user A
- * would answer user B's `awaitMutationId(1)` immediately — dropping the overlay
- * before B's authoritative row synced. {@link getShardCheckpoints} checks this
- * lazily on every call and rewinds the client's registries in place (see
- * {@link registryResets}), mirroring `resetCounterForIdentity` in
- * `define-mutators.ts` (there is no identity-change event to subscribe to).
- *
- * The identity is whatever `client.currentIdentity()` reports, which is
- * deliberately the SAME key `confirmedMutationWatermark` buckets by. Without a
- * stable `subject` passed to `setAuthToken` that key is a token hash, so a plain
- * token refresh reads as an identity change and rewinds here — which is correct,
- * not incidental: the client's watermark cache and `bindMutators`' `clientSeq`
- * rewind on exactly the same signal, and a registry left ahead of a
- * freshly-zeroed sequence space would release every subsequent overlay
- * immediately. (An app that wants refreshes to be transparent passes `subject` —
- * the same guidance the watermark cache already carries.)
+ * mutation watermark per identity, so a registry advanced under user A would
+ * answer user B's `awaitMutationId` at once, dropping the overlay before B's row
+ * synced. This is `client.currentIdentity()`, the key `confirmedMutationWatermark`
+ * buckets by: without a stable `subject` on `setAuthToken` it is a token hash, so
+ * a token refresh rewinds here too, matching the watermark cache and `clientSeq`.
  */
 const identityByClient = new WeakMap<LunoraClient, string | null>();
 
@@ -149,21 +137,12 @@ const attachedRegistries = new WeakMap<CheckpointRegistry, number>();
 
 /**
  * Identity-switch reset hooks for registries built by
- * {@link createCheckpointRegistry}. Read by {@link getShardCheckpoints}'s sweep.
+ * {@link createCheckpointRegistry}. A switch must rewind a shard's watermark
+ * space WITHOUT swapping the registry object: callers capture `checkpoints` once
+ * and pass it to `bindMutators` explicitly, so a replaced instance would leave
+ * them on a retired gate resolved to `Infinity`, dropping overlays early.
  *
- * A switch must rewind a shard's watermark space WITHOUT swapping the registry
- * object: the documented wiring captures `checkpoints` once from
- * `lunoraCollectionOptions` and hands it to `bindMutators` as an EXPLICIT
- * registry (always honored, never re-derived), and codegen's
- * `<shape>Collection()` returns it the same way. Replacing the instance would
- * leave every one of those captures pointed at a retired gate — resolved to
- * `Infinity` by its teardown, so each post-switch `awaitMutationId` returns
- * already-settled and the overlay drops before the new identity's row syncs.
- * Resetting in place keeps every captured reference live (and keeps the shard's
- * {@link attachedRegistries} mark, so the first post-switch write is still gated).
- *
- * Package-internal, like {@link attachedRegistries}: an app resetting a live
- * registry by hand would silently un-gate whatever is in flight.
+ * Package-internal: resetting a live registry by hand would un-gate in-flight writes.
  */
 const registryResets = new WeakMap<CheckpointRegistry, () => void>();
 
@@ -466,10 +445,8 @@ export const releaseShardCheckpoints = (client: LunoraClient): void => {
     }
 
     for (const registry of byShard.values()) {
-        // Settle every parked waiter (the writes were already sent; the server is
-        // authoritative), then guarantee no armed fallback timer outlives the
-        // discarded registry — `resolve` disarms the timers it subsumes, but
-        // `dispose` makes the teardown explicit and independent of that side effect.
+        // `dispose` makes the timer teardown explicit instead of relying on
+        // `resolve` disarming the timers it subsumes.
         registry.resolve({ checkpoint: Number.POSITIVE_INFINITY, mutationId: Number.POSITIVE_INFINITY });
         registry.dispose();
     }
@@ -699,16 +676,9 @@ export const lunoraCollectionOptions = <TRow extends Row>(options: LunoraCollect
     let scopedShard: string | undefined;
     const currentShardKey = (): string | undefined => explicitShardKey ?? scopedShard;
     const currentCheckpoints = (): CheckpointRegistry => options.checkpoints ?? getShardCheckpoints(options.client, currentShardKey());
-    // Shared per-shard by default — a per-collection registry hangs any shard with
-    // more than one collection (see `getShardCheckpoints`). The sync callbacks
-    // re-resolve rather than close over a capture, because
-    // {@link releaseShardCheckpoints} drops the whole per-client map: a
-    // collection still mounted across that teardown must advance the registry a
-    // later {@link getShardCheckpoints} mints, not the disposed one it was built
-    // with (whose gates resolve to `Infinity`, so every overlay drops ungated).
-    // An identity switch is NOT such a case — {@link syncShardCheckpointIdentity}
-    // rewinds each registry IN PLACE precisely so captures stay valid; see
-    // {@link registryResets}.
+    // Sync callbacks re-resolve rather than capture: `releaseShardCheckpoints` drops
+    // the per-client map, and a still-mounted collection must advance the new
+    // registry, not the disposed one (whose gates resolve to `Infinity`).
     // The registry this collection is counted as feeding (see `attachedRegistries`).
     let attached: CheckpointRegistry | undefined;
 
@@ -765,35 +735,12 @@ export const lunoraCollectionOptions = <TRow extends Row>(options: LunoraCollect
     // starts (while `emit` is undefined) is applied once sync begins.
     let scopedArgs: Record<string, unknown> | undefined;
 
-    // The watermark from the MOST RECENT `onCheckpoint` call, for the `list`
-    // path — consumed (read, then cleared) by the very next `onRows` call,
-    // never accumulated or left sticky. Two failure modes a sticky/`Math.max`
-    // design hits, both closed by "consume once, per frame":
-    //
-    //  1. A frame-carried watermark of exactly `0` (every socket announces a
-    //     `clientId` unconditionally, and a fresh `__client_watermark` row
-    //     reads back `0`, not "no row" — see `readClientWatermark`/
-    //     `socketClientWatermark`) is a legitimately DEFINED number. `0 ?? X`
-    //     never evaluates `X` — a sticky `frameWatermark` pinned at `0` by the
-    //     very first frame would disable the compensator fallback FOREVER,
-    //     for every later write, because `0` reads as "already have an
-    //     authoritative answer" instead of "nothing confirmed yet".
-    //  2. A demoted leader's follower-mirror `onRows` (fed by the leader's
-    //     `subscription-data` cross-tab broadcast, which deliberately omits
-    //     `lastMutationId` — plan 266 S3's clientId-scoping) would otherwise
-    //     keep resolving against a STALE value left over from before
-    //     demotion, silently wrong, instead of falling back to this
-    //     follower's own `confirmedMutationWatermark` for its own
-    //     HTTP-RPC-issued writes.
-    //
-    // Both are fixed by scoping the watermark to the ONE `onRows` call it was
-    // reported for: `onCheckpoint` sets it — only when the frame says rows
-    // actually follow (`rowsFollow`, which a rowless `settled` frame does not
-    // set) — the matching `onRows` reads (falling back only when nothing arrived
-    // for THIS frame) and clears it, so a frame with no watermark of its own (an
-    // unstamped delta from an un-upgraded server, or a follower's data
-    // broadcast) always sees `undefined` and defers to the compensator — never a
-    // leftover value from an unrelated earlier frame.
+    // `list` path: the current frame's watermark. `onCheckpoint` sets it only when
+    // rows follow (`rowsFollow`), and the next `onRows` reads and clears it. Never
+    // keep it sticky or `Math.max` it: 0 is a valid watermark (a fresh
+    // `__client_watermark` row), so `??` would disable the fallback forever, and a
+    // demoted leader's follower-mirror rows carry no `lastMutationId`, so they
+    // must fall back to `confirmedMutationWatermark`, not a stale value.
     let pendingFrameWatermark: number | undefined;
 
     // Open the underlying sync source — a full-table `list` query subscription or
@@ -813,21 +760,10 @@ export const lunoraCollectionOptions = <TRow extends Row>(options: LunoraCollect
             emit?.(toMap(data as TRow[], getKey));
             onReady?.();
 
-            // The shape path resolves the registry from the poke `checkpoint`
-            // (wired below). The list path prefers `pendingFrameWatermark` —
-            // set by the `onCheckpoint` call THIS SAME frame fired
-            // immediately beforehand (a `data`/`delta` frame's own
-            // `lastMutationId`, the only checkpoint stamped `rowsFollow`;
-            // `onCheckpoint` always fires before `onRows` for such a frame —
-            // see `handleDataMessage`) — reflecting what THIS frame's rows
-            // actually are. Only when nothing arrived for THIS frame (an
-            // un-upgraded server's unstamped frame, or a follower's
-            // cross-tab data broadcast, which never carries one) does it
-            // fall back to the client's provisional server-confirmed
-            // custom-mutator watermark (the push-ack stream) — a
-            // `bindMutators` optimistic overlay then drops once its
-            // threshold is reached instead of `awaitMutationId` hanging
-            // forever after the write is accepted.
+            // The shape path resolves from the poke `checkpoint` (wired below). The list
+            // path prefers the watermark this frame's `onCheckpoint` stashed (it fires
+            // before `onRows`), else the client's `confirmedMutationWatermark`, so a
+            // `bindMutators` overlay still drops and `awaitMutationId` cannot hang.
             if (options.shape === undefined) {
                 resolveCheckpoints().resolve({ mutationId: pendingFrameWatermark ?? options.client.confirmedMutationWatermark(currentShardKey()) });
                 pendingFrameWatermark = undefined;
@@ -841,15 +777,9 @@ export const lunoraCollectionOptions = <TRow extends Row>(options: LunoraCollect
         // shape, so the handler is identical. Also records the watermark
         // `onRows`'s list-path compensator above consumes.
         const onCheckpoint = (watermark: { checkpoint?: number; mutationId?: number; rowsFollow?: boolean }): void => {
-            // `rowsFollow` gates the stash, not just `mutationId !== undefined`.
-            // A `settled` frame — and the cross-tab `subscription-settled` relay
-            // — fires a checkpoint with NO matching `onRows` (the server
-            // suppressed a data frame whose value didn't change), so stashing its
-            // watermark left the value sitting until an unrelated later frame
-            // carrying no `lastMutationId` of its own consumed it. The gate then
-            // resolved at that stale mark rather than falling back to the
-            // compensator, holding the optimistic overlay until the 3s bounded
-            // fallback fired and blamed a dropped shape poke.
+            // `rowsFollow` gates the stash: a `settled` frame (or its cross-tab relay)
+            // has no `onRows`, so its watermark would sit until an unrelated unstamped
+            // frame consumed it, holding the overlay until the bounded fallback fired.
             if (watermark.rowsFollow === true && watermark.mutationId !== undefined) {
                 pendingFrameWatermark = watermark.mutationId;
             }

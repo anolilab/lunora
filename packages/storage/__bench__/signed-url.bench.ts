@@ -23,11 +23,6 @@ const textEncoder = new TextEncoder();
 const importUncached = async (secret: string): Promise<CryptoKey> =>
     crypto.subtle.importKey("raw", textEncoder.encode(secret), { hash: "SHA-256", name: "HMAC" }, false, ["sign", "verify"]);
 
-// Reproduce verify's canonicalize inline for the uncached baseline so the only
-// difference vs the cached path is the key import. The decode itself comes from
-// `shared/base64` — the same function verify uses, so the bench cannot drift
-// from it (an earlier inline copy outlived the implementation it mirrored).
-
 // Async state the benches close over — seeded in beforeAll (see below).
 let signedUrl: string;
 let canonical: string;

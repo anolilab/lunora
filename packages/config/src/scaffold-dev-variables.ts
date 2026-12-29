@@ -583,9 +583,6 @@ const rewriteDevVariables = (path: string, rewrite: (existing: string) => string
         try {
             writeFileSync(temporaryPath, content, { encoding: "utf8", mode: 0o600 });
 
-            // Re-check the target's identity right before the swap: if it moved
-            // since our read, another writer won the race — discard our temp file
-            // and retry from a fresh read instead of clobbering their write.
             const beforeRenameFingerprint = fingerprintOf(path);
 
             if (!sameFingerprint(beforeFingerprint, beforeRenameFingerprint)) {
@@ -1083,19 +1080,7 @@ const ensureDevVariables = async (deps: EnsureDevVariablesDeps): Promise<EnsureD
     );
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Package-aware .dev.vars.example scaffolding
-// ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * The block of text that represents a single {@link SecretEntry} in a
- * `.dev.vars.example` file: a comment block (description + docs URL) followed
- * by the `KEY="…"` assignment holding its placeholder.
- *
- * Written through the dev-variables-format grammar so the format stays
- * consistent with every other reader/writer. The value is always a placeholder
- * — this function never writes a real secret.
- */
+/** One `.dev.vars.example` entry: description and docs comments, then `KEY="placeholder"`. */
 const secretEntryBlock = (entry: SecretEntry): string => {
     const lines: string[] = [`# ${entry.description}`, `# Docs: ${entry.docsUrl}`, `${entry.key}="${entry.placeholderValue}"`];
 
@@ -1150,7 +1135,6 @@ const ensureDevVariablesExample = (cwd: string, packageNames: ReadonlyArray<stri
     // `.dev.vars.example` is committed and public — no need for 0o600.
     atomicWrite(examplePath, `${existing}${separator}\n${block}\n`);
 
-    // Return the keys we actually added.
     return requiredSecrets(packageNames)
         .filter((entry) => !existingKeys.has(entry.key))
         .map((entry) => entry.key);
@@ -1185,11 +1169,10 @@ const planDevSecretsFill = (input: { existingContent: string; mintable?: Readonl
     const randomHex = input.randomHex ?? defaultRandomHex;
     const filledKeys: string[] = [];
 
-    // 1. Fill empty/placeholder secret-keyed values in place.
     const lines = fillSecretLines(input.existingContent, randomHex, filledKeys, input.mintable);
 
-    // 2. Append any missing core secret (a present-but-empty one is already
-    //    handled by the fill pass — every CORE_SECRETS key is secret-named).
+    // Append any missing core secret (a present-but-empty one is already
+    // handled by the fill pass — every CORE_SECRETS key is secret-named).
     const present = new Set(parseDevVariableEntries(input.existingContent).map((entry) => entry.key));
     const addedKeys: string[] = [];
     const additions: string[] = [];

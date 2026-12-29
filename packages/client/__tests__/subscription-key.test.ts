@@ -14,13 +14,9 @@ const makeState = (id: string, fn: string, args: Record<string, unknown>, shardK
     ({ args, argsKey: stableWireKey(args), fn: { __lunoraRef: fn }, id, shardKey }) as unknown as SubscriptionState;
 
 /**
- * `SubscriptionRegistry.key` routes `args` through the shared `stableWireKey`
- * encoder (`packages/wire/src/wire-key.ts`) so duplicate subscriptions collapse to one
- * server-side registration — byte-identical to the old `stableStringify` keys
- * for pure-JSON args, distinct stable tokens for wire-typed args. These tests
- * pin the now-shared semantics — key-order stability, `undefined`-field
- * skipping, and wire-typed distinctness — so they can't silently drift from
- * the encoder's contract (mirrors `@lunora/do`'s reactive-cache assertions).
+ * `SubscriptionRegistry.key` routes `args` through the shared `stableWireKey` encoder so duplicate
+ * subscriptions collapse to one server-side registration. These pin key-order stability, `undefined`-field
+ * skipping and wire-typed distinctness (mirrors `@lunora/do`'s reactive-cache assertions).
  */
 describe("subscriptionRegistry.key", () => {
     it("is insensitive to arg property insertion order", () => {
@@ -62,8 +58,6 @@ describe("subscriptionRegistry.key", () => {
     it("keeps the exact key format for pure-JSON args (no cache/dedup invalidation)", () => {
         expect.assertions(1);
 
-        // The registry moved from `stableStringify` to `stableWireKey`, which is
-        // byte-identical for pure JSON — pinned literally so a drift is loud.
         expect(SubscriptionRegistry.key("messages:list", { channel: "general", limit: 10 }, "s1")).toBe('messages:list::{"channel":"general","limit":10}::s1');
     });
 

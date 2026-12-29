@@ -45,15 +45,8 @@ const MAX_VIEWPORT_WIDTH = 3840;
 const MAX_VIEWPORT_HEIGHT = 4320;
 
 /**
- * The window Browser Rendering accepts for `keep_alive`, expressed in the
- * SECONDS this package's `launch({ keepAlive })` takes (the provider's own unit
- * is milliseconds: `keep_alive?: number // from 10_000ms to 600_000ms`).
- *
- * Outside it the launch is rejected by the provider, so a `keepAlive: 1` or
- * `keepAlive: 3600` reaches Cloudflare only to come back as an opaque launch
- * failure — after the caller has already been told, by this package's own
- * types, that any finite positive number of seconds holds the session open.
- * Checking it here names the bound that was actually violated.
+ * The `keep_alive` window Browser Rendering accepts (10_000-600_000 ms), in the SECONDS
+ * `launch({ keepAlive })` takes. Checked here so the error names the violated bound.
  */
 const MIN_KEEP_ALIVE_SECONDS = 10;
 const MAX_KEEP_ALIVE_SECONDS = 600;
@@ -301,13 +294,8 @@ const validateUrl = (url: string, allowPrivateTargets: boolean, allowedHosts: Re
         throw new LunoraError("BAD_REQUEST", "@lunora/browser: url must not embed credentials (strip the `user:pass@` userinfo)"); // gitleaks:allow -- illustrative error text, not a credential
     }
 
-    // PRESENCE, not length. An empty `allowedHosts` is a configured allowlist
-    // that permits nothing (fail closed), never "no allowlist" — the reading its
-    // name carries, and the one the sibling registry item's EMPTY
-    // `ALLOWED_RENDER_HOSTS` already ships. Keying on `length > 0` made
-    // `createBrowser({ allowedHosts: [] })` permit every host while reading as
-    // hardened to a reviewer and to the advisor's
-    // `browser_user_url_without_allowlist`, which suppresses on the key being set.
+    // Presence, not length: an empty `allowedHosts` permits nothing (fail closed). The advisor's
+    // `browser_user_url_without_allowlist` suppresses on the key being set.
     if (allowedHosts !== undefined) {
         const host = normalizeHost(parsed.hostname);
 
@@ -551,22 +539,13 @@ export const createBrowser = (options: LunoraBrowserOptions): Browser => {
      * mask the caller's original error with a close failure).
      */
     const withBrowser = async <T>(use: (browser: BrowserLike) => Promise<T>, requestedKeepAlive?: number): Promise<T> => {
-        // Only a FINITE, POSITIVE duration asks for a held-open session. `0` is
-        // the natural spelling of "do not keep alive", and what a `Number(...)`
-        // over an unset env var yields; `NaN` is what a failed parse of one
-        // yields. Treating either as a
-        // keep-alive request both sent a nonsense `keep_alive` AND skipped the
-        // always-close `finally`, leaking exactly the billed session that
-        // `finally` exists to prevent. The sibling numeric inputs are
-        // non-finite-safe the same way — see `resolveTimeout`, `clampDimension`.
+        // Only a finite, positive duration holds a session open: `0`/`NaN` (e.g.
+        // `Number(...)` over an unset env var) must take the always-close path, or
+        // the billed session leaks.
         const keepAlive = requestedKeepAlive !== undefined && Number.isFinite(requestedKeepAlive) && requestedKeepAlive > 0 ? requestedKeepAlive : undefined;
 
-        // A positive duration outside the provider's window is a DIFFERENT
-        // failure from the ambiguous values above: the caller did ask for a
-        // held-open session, and Browser Rendering will refuse the launch. Say
-        // which bound was missed rather than forwarding it and surfacing a
-        // provider error, and rather than silently degrading to the always-close
-        // path (which would hand back a session id that is already dead).
+        // Refuse an out-of-window duration here: forwarding it gives an opaque
+        // provider error, and silently closing would return a dead session id.
         if (keepAlive !== undefined && (keepAlive < MIN_KEEP_ALIVE_SECONDS || keepAlive > MAX_KEEP_ALIVE_SECONDS)) {
             throw new LunoraError(
                 "BAD_REQUEST",

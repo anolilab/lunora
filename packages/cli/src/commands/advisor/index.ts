@@ -29,15 +29,8 @@ const advisorCommand: Command = {
         OUTPUT_FORMAT_OPTION,
         { description: "Exit non-zero when the global score is below this value (0-100)", name: "min-score", type: String },
         { description: `Where to write the map (default ${DEFAULT_MAP_PATH})`, name: "out", type: String },
-        // BOTH halves are declared, like `codegen`'s `--strict-advisories` pair.
-        // cerebro only registers a `--no-X` flag for an option literally named
-        // `no-X` (declaring just `write` is why `--no-write` was once rejected as
-        // unknown, #285), but a `no-*`-ONLY declaration makes it synthesize the
-        // positive form by cloning this description verbatim — so `--help` listed
-        // `--write` under the negation's wording. Both are exposed under the one
-        // positive camelCase key (`write`); neither sets a `defaultValue`, so it
-        // stays `undefined` until the user picks a side and the handler's
-        // `!== false` read treats that as "write it".
+        // Both halves are declared: cerebro only registers `--no-X` for an option literally named `no-X`. Neither sets a
+        // `defaultValue`, so `write` stays `undefined` and the handler's `!== false` read writes the map.
         { description: "Write the map artifact to disk (the default)", name: "write", type: Boolean },
         { description: "Don't write the map artifact to disk — report only", name: "no-write", type: Boolean },
     ],

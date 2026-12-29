@@ -487,8 +487,6 @@ const mergeSubscriptionEvent = (existing: Subscription, action: WebhookAction, n
     };
 };
 
-/** Subscription states that grant entitlements (mirrors `entitlements.ts`). */
-
 /**
  * Older than the last applied event, or the same instant and re-entitling. Stripe stamps whole
  * seconds and carries no sequence, so a tie cannot be ordered: other equal-time events still apply
@@ -762,11 +760,8 @@ const applyWebhookAction = async (
         return { applied: false, reason: "unhandled" };
     }
 
-    // A blank/whitespace event id must never reach the dedupe store: `markEventProcessed` would
-    // claim the same key (e.g. `creem:""`) once and permanently, so every SUBSEQUENT event with a
-    // missing id — from any adapter, present or future — would be misclassified "duplicate" and
-    // dropped with no state change. Throwing here returns non-2xx, so the provider retries instead
-    // of the webhook silently going dark.
+    // A blank event id must never reach the dedupe store: it would claim one key (e.g. `creem:""`) permanently and
+    // drop every later id-less event as a duplicate. Throwing returns non-2xx, so the provider retries.
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `WebhookAction.eventId` is typed `string`, but an adapter reading a missing field defensively could still hand this an `undefined` at runtime
     if (!action.eventId?.trim()) {
         throw new LunoraPaymentError("WEBHOOK_EVENT_ID_MISSING", `webhook event id is missing or blank for provider "${action.provider}"`);
@@ -794,23 +789,17 @@ const applyWebhookAction = async (
         attributed = await attributedAction(store, action, referenceSource);
         result = await applyClaimedAction(store, attributed, observer, singleSubscriptionPerReference);
     } catch (error) {
+        // The claim is taken before apply, so release it and rethrow (non-2xx), or the retry dedupes to a lost effect.
+        // Only the caller that won the atomic claim reaches this.
         await store.releaseWebhookEvent(action.provider, action.eventId, claimToken);
 
         throw error;
     }
 
     if (result.reason === "orphaned") {
-        // The row this event patches doesn't exist yet (out-of-order delivery). Release the claim so
-        // the provider's retry re-processes it after the create event lands — otherwise the id is
-        // burned and the update is lost.
-        //
-        // BOUNDED, because the row may never appear: a subscription created before the integration
-        // existed, a store/tenant reset, or a completed-but-unpaid checkout whose
-        // `customer.subscription.created` never arrives. Retrying such an event forever makes the
-        // provider hammer the endpoint until it disables it (Stripe gives up after ~3 days), taking
-        // every other event down with it. A companion marker in the same claim store records that the
-        // event has already had its retry; the second sighting keeps the claim and acknowledges, so
-        // the event stops rather than the endpoint. The observer sees `reason: "unhandled"` for it.
+        // Out-of-order delivery: release the claim once so the retry lands after the create event. BOUNDED by a marker,
+        // because the row may never appear and endless retries make the provider disable the endpoint (Stripe: ~3 days);
+        // the second sighting keeps the claim and acknowledges as `unhandled`.
         const retryable = await store.markEventProcessed(action.provider, `${ORPHAN_RETRY_MARKER}${action.eventId}`, ORPHAN_RETRY_CLAIM_TYPE);
 
         if (retryable) {

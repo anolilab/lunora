@@ -42,14 +42,10 @@ const toErrorResponse = (error: unknown): Response => {
 };
 
 /**
- * Transport-level error for the worker entry. A thin ergonomic wrapper over the
- * shared `@lunora/errors` `LunoraError` that keeps the runtime's historical
- * `(message, { code, status })` signature — the runtime mints these with
- * dispatch-specific codes (`METHOD_NOT_ALLOWED`, `*_NOT_CONFIGURED`, …) and an
- * explicit status, so they don't need a central catalog entry. Because it is a
- * real `LunoraError`, it carries the unified wire shape and is recognized by
- * `isLunoraError` everywhere. Anything thrown that isn't a `LunoraError`
- * is mapped to a generic 500 with code `INTERNAL`.
+ * Transport-level error for the worker entry: the shared `@lunora/errors` `LunoraError` with a
+ * `(message, { code, status })` signature. The runtime mints these with dispatch-specific codes
+ * (`METHOD_NOT_ALLOWED`, `*_NOT_CONFIGURED`, …) and an explicit status, so they need no central
+ * catalog entry.
  */
 class LunoraError extends BaseLunoraError {
     public constructor(

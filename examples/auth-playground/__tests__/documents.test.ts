@@ -3,10 +3,7 @@
  *
  * The property under test is the one the example exists to demonstrate: a
  * document's owner is whoever the session says it is, and nothing a caller
- * sends can change that or reach across it. The earlier shape also stored an
- * `organizationId` taken straight from `args` — a column shaped like a tenant
- * boundary that the server never verified — so the isolation assertions below
- * pin the boundary that is actually enforceable.
+ * sends can change that or reach across it.
  */
 import { lunoraTest } from "@lunora/testing";
 import { afterEach, beforeEach, expect, it } from "vitest";

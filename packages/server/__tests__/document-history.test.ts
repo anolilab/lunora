@@ -600,9 +600,7 @@ describe("defineDocumentHistory — snapshot size cap", () => {
         vi.useRealTimers();
     });
 
-    // The full-encode measurement the recorder used before it learned to decide from
-    // the string length: the exact UTF-8 byte count of what would be stored. Every
-    // outcome below is checked against it, so the shortcut cannot drift from it.
+    // Exact UTF-8 size of the stored snapshot, the oracle the cheap length bounds are checked against.
     const storedBytes = (doc: Record<string, unknown>): number => new TextEncoder().encode(JSON.stringify(encodeWire(doc))).length;
 
     const recordDoc = async (maxSnapshotBytes: number, doc: Record<string, unknown>) => {

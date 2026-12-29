@@ -2,36 +2,14 @@
  * Present a {@link NodeShard} in the shape `ShardDO` expects of a
  * `DurableObjectState`, so the real shard class can run on this host.
  *
- * # Why this exists, and why it is the wrong shape long-term
+ * `@lunora/do`'s `ShardDO` constructor takes a `DurableObjectState` and builds its
+ * own adapters from it, so it cannot be handed the `@lunora/platform` contracts
+ * this host already implements. This module projects those contracts back into
+ * that shape; it can go once `ShardDO` accepts them directly.
  *
- * `@lunora/do`'s `ShardDO` is the shard request handler — the thing a resolved
- * stub's `fetch` has to reach for an app to actually serve a query. Its
- * constructor takes a `state` and builds the Cloudflare adapters from it
- * itself (`createShardHost(state)`, `createSocketHost(state)`), so it cannot be
- * handed the `@lunora/platform` contracts a host already implements. The
- * platform seam stops one layer below where it needs to be.
- *
- * That leaves two options: fork `ShardDO`, or adapt in the other direction —
- * project this host's contracts back into the `DurableObjectState` shape
- * `ShardDO` will re-adapt into contracts. This module is the second, and it is
- * deliberately the smaller mistake: it is ~100 lines that disappear the day
- * `ShardDO` accepts a `ShardPlatform`, whereas a fork is 8,700 lines that
- * diverge forever.
- *
- * It is honest about being a bridge rather than a destination. Recorded as a
- * finding in `plans/234-node-host-findings.md`; the fix belongs in
- * `@lunora/do`, not here.
- *
- * # What makes it viable
- *
- * `ShardDOState` is fully structural, and almost every member is optional —
- * only `acceptWebSocket`, `getWebSockets` and `storage.sql` are required,
- * because the class is already driven by plain-object doubles in its own unit
- * suite. Every member below is backed by a real implementation rather than a
- * stub: SQL and transactions by `better-sqlite3`, alarms by the durable
- * `_lunora_alarm` row, the key-value surface by `_lunora_kv`, and sockets by
- * the persisted registry. Nothing here is a no-op that would let a request
- * appear to succeed while doing nothing.
+ * `ShardDOState` is structural, and only `acceptWebSocket`, `getWebSockets` and
+ * `storage.sql` are required. Every member below is backed by a real
+ * implementation, so nothing appears to succeed while doing nothing.
  */
 
 import type { NodeShardKvListOptions } from "./node-kv-store";
@@ -88,9 +66,7 @@ export interface NodeShardState {
  * each before use. Omitting them takes the documented degraded path — the same
  * one local `wrangler dev` takes — whereas supplying a stub that resolves would
  * report a point-in-time restore that never happened.
- */
-
-/**
+ *
  * `onBlockConcurrency` sees each `blockConcurrencyWhile` promise as it starts, so a caller can tell when the work an object's
  * constructor gated behind it has finished (see `createNodeDurableObjectFactory`).
  */
@@ -176,8 +152,6 @@ export const bindShardSockets = (shard: ShardSocketHooks, inbound: Pick<NodeShar
 
     inbound.onMessage((socket, data) => {
         // A handler error must not take the process down, and the Cloudflare runtime logs the same failure for a Durable Object.
-        // The executor runs synchronously, so the hook is still called now; a synchronous throw from it becomes a rejection
-        // and reaches the same log line as an async failure.
         deliverMessage(socket, data).catch((error: unknown) => {
             // eslint-disable-next-line no-console -- the frame is dropped, so the failure is only visible here
             console.error("[lunora] webSocketMessage threw:", error);

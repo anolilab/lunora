@@ -124,14 +124,6 @@ const buildWorkflowsAdminRoutes = (
         assertAdmin(request);
         const client = resolveWorkflowsClient(env);
 
-        // The instance list is the one workflows endpoint the studio fetches
-        // automatically on mount, so an unconfigured worker would log a 501 to
-        // the console on every visit. Mirror the OpenAPI/OpenRPC introspection
-        // routes instead: return a 200 `configured: false` sentinel (an empty
-        // page) so the studio renders its "set credentials" state without the
-        // browser surfacing a failed request. The detail/status endpoints keep
-        // throwing `WORKFLOWS_NOT_CONFIGURED` — they're only reachable once
-        // instances exist, so they never fire while unconfigured.
         if (!client) {
             return Response.json({ configured: false, instances: [], page: 1, perPage: 0, totalCount: 0 });
         }

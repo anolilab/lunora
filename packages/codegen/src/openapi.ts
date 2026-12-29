@@ -301,7 +301,7 @@ interface OpenApiEmitInput {
     httpRoutes: ReadonlyArray<HttpRouteIR>;
     /** The app's modules, passed only once it declares one; an operation in a module folder is tagged with the module instead of its file namespace. */
     modules?: ReadonlyArray<ModuleIR>;
-    /** `info.version`; defaults to `"0.0.0"` with a TODO when the project version is unknown. */
+    /** `info.version`; defaults to `"0.0.0"`. */
     version?: string;
 }
 

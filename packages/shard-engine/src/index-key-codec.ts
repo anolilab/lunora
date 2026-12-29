@@ -24,9 +24,8 @@
  * alphabet puts `/` (0x2F) below `A` (0x41), so `[0xFF]` encodes to `"/w=="` and
  * sorts BELOW `[0x00]`'s `"AA=="`. Equality and prefix narrowing are unaffected
  * (the mapping is injective), but a range or `ORDER BY` over a `v.bytes()`
- * column is ordered by base64 text rather than by bytes. Not a regression —
- * bytes could not be stored at all before — and not fixed here, because an
- * order-preserving binary encoding is a stored-format change.
+ * column is ordered by base64 text rather than by bytes. Fixing that needs an
+ * order-preserving binary encoding, which is a stored-format change.
  *
  * Ordering contract (matches SQLite's `NULL < INTEGER/REAL < TEXT`):
  *

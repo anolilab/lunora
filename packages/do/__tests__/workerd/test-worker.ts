@@ -5,12 +5,6 @@
  * The pool boots this worker inside a real `workerd` process. Our tests then
  * use `cloudflare:test`'s `env`, `runInDurableObject`, and `runDurableObjectAlarm`
  * helpers to drive the DOs declared below.
- *
- * The previous revision installed a `toShardState` adapter that flipped the
- * legacy `state.serializeAttachment(ws, value)` shape onto the runtime-native
- * `ws.serializeAttachment(value)` API. Now that `ShardDO` itself calls the
- * runtime API directly the adapter is gone and `DurableObjectState` is
- * passed straight through — structurally compatible with `ShardDOState`.
  */
 import { LunoraError } from "@lunora/errors";
 import { readRequestLog } from "@lunora/observability";

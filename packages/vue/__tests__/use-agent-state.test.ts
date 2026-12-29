@@ -27,9 +27,7 @@ const buildApi = (): UseAgentStateApi =>
 describe(useAgentState, () => {
     // `useAgentState` is built on `useSubscription`, which gates its
     // subscription on a browser `window` (SSR guard); the vitest env is
-    // `node` (no `window`), so define one for these client-path tests. The
-    // dedicated SSR test below removes it to exercise the guard, mirroring
-    // `@lunora/vue`'s `use-presence.test.ts`.
+    // `node` (no `window`), so define one for these client-path tests.
     beforeEach(() => {
         Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
     });

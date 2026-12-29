@@ -279,18 +279,8 @@ const useAssistantChat = ({
     const ask = assistant.pendingAsk;
 
     useEffect(() => {
-        /*
-         * `pending` is part of the condition, not just of `send`'s early return.
-         *
-         * `pending` is per-hook, not per-session: one turn in flight blocks every
-         * session's send. Clearing the ask first and letting `send` bail meant a
-         * question asked while another was thinking vanished — the operator landed
-         * on a blank session with nothing sent, no answer and no error. Holding the
-         * ask until the model is free means this effect simply re-runs when
-         * `pending` clears, and the question goes out then.
-         */
-        // `unavailable` holds it too: while the availability probe is in flight the
-        // deployment may have no AI binding, so the question waits for the answer.
+        // `pending` (per hook, so any turn blocks every send) and `unavailable` (the availability probe is
+        // in flight) hold the ask until `send` can run. Taking it first would drop the question.
         if (ask === undefined || ask.sessionId !== sessionId || pending || unavailable) {
             return;
         }

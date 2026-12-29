@@ -2,21 +2,11 @@
  * Drift detection between the tables better-auth writes and the tables the
  * database actually holds.
  *
- * ## The failure this replaces
- *
- * `lunoraD1Adapter` builds its SQL from better-auth's own field list, and the
- * tables it writes into are created somewhere else entirely — by `ensureMigrated`
- * / `compileMigrationsSql`, or by `authTables(options)` in the app's own
- * `lunora/schema.ts` + `lunora migrate`. Nothing compared the two halves, so a
- * plugin added to `options.plugins` without the matching table, or a column
- * transcribed under another framework's name (`account.providerAccountId` is
- * NextAuth's spelling of better-auth's `accountId`), surfaced only as `no such
- * table: apikey` / `no column named accountId` inside a 500 with an empty body.
- *
- * The timing is what made it expensive: better-auth's durable rate limiter writes
- * a row **before** the handler runs, so the first failing write is the first
- * request of a session — `get-session` included — and the app merely looks "not
- * signed in" while all four auth tables sit at 0 rows.
+ * `lunoraD1Adapter` builds its SQL from better-auth's own field list, the tables are created
+ * elsewhere (`ensureMigrated` / `compileMigrationsSql`, or `authTables(options)` plus
+ * `lunora migrate`), and nothing else compares the two. The timing matters: the durable rate
+ * limiter writes a row before the handler runs, so a missing table or column first fails on
+ * an ordinary `get-session` and surfaces as a 500 with an empty body.
  *
  * ## Why the live database is the authority
  *

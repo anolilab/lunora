@@ -29,20 +29,9 @@ const makeSqlJs = (): SqliteAdapter => createSqlJsAdapter(new SQL.Database());
 const makeBetterSqlite3 = (): SqliteAdapter => createBetterSqlite3Adapter(new Database(":memory:"));
 
 /**
- * The official `@sqlite.org/sqlite-wasm` bundle cannot initialise in plain Node
- * (`self is not defined` outside a browser/worker global), so the wasm adapter
- * runs against a structural double instead.
- *
- * REPLICA-01 STOP: this fixture matches the DOCUMENTED real `oo1.DB` wire
- * shape — `exec({ returnValue: "resultRows", rowMode: "object" })` returns
- * rows directly (`Record<string, unknown>[]`, NOT sql.js's
- * `{ columns, values }[]`) — but it is backed by a REAL sql.js engine underneath (every statement is still
- * parsed/executed by real SQLite), with a thin re-shaping layer translating
- * sql.js's native result shape into the oo1 shape. This closes the adapter's
- * API-SHAPE gap the bug was about, but — since the real driver could not be
- * installed/initialised in this Node test environment — it is NOT a
- * substitute for an integration test against the actual
- * `@sqlite.org/sqlite-wasm` package.
+ * A structural double of the `oo1.DB` wire shape: `exec({ returnValue: "resultRows", rowMode: "object" })` returns row
+ * objects, not sql.js's `{ columns, values }[]`. A real sql.js engine runs every statement underneath. This is not a test
+ * of the real `@sqlite.org/sqlite-wasm` module (`loadEngines` in `_helpers/storage-fixtures` loads that one).
  */
 const makeSqliteWasm = (): SqliteAdapter => {
     const engine = new SQL.Database();

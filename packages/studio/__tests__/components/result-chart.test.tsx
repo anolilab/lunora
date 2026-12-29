@@ -29,8 +29,6 @@ describe("sqlResultChart", () => {
 
         render(<SqlResultChart axes={{ kind, x: "day", y: ["total"] }} result={RESULT} />);
 
-        // The whole point of inferring a kind: a suggestion of "line" that came
-        // back as bars is a suggestion silently dropped.
         expect(screen.getByTestId("sql-chart").dataset["chartKind"]).toBe(kind);
     });
 
@@ -49,8 +47,6 @@ describe("sqlResultChart", () => {
 
         render(<SqlResultChart kind={kind} result={RESULT} />);
 
-        // The picker's whole job. With no `axes` the heuristic supplies the
-        // columns, and before this the shape was hard-wired to "bar".
         expect(screen.getByTestId("sql-chart").dataset["chartKind"]).toBe(kind);
     });
 

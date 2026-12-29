@@ -7,7 +7,7 @@
 
 import { lit, Sql } from "./sql";
 
-/** Matches a plain SQL identifier (letters, digits, underscore, `$`; not starting with a digit). */
+/** A plain SQL identifier. Wider than `shared/bare-identifier`: R2 SQL names may hold a `$`. */
 const IDENTIFIER = /^[A-Z_][\w$]*$/i;
 
 /** Reject anything that isn't a plain SQL identifier, so an alias can never inject. */

@@ -5,23 +5,9 @@ import type { RowChange } from "../src/table-diff";
 import { backlog, baseRows, makeDiff, nestedInsertDiff, ROW_COUNT, seedRows } from "./apply-diff.shared";
 
 /*
- * `applyDiff` is the client-side replication hot path: every poke from the
- * server lands here, and catch-up replay pushes the whole backlog through
- * `applyDiffs` in one go. Three costs dominate and each gets its own bench:
- *
- *  1. Map copying. `applyDiff` shallow-copies the row map so the caller's
- *     reference stays intact. `applyDiffs` used to re-copy per diff (N+1 copies
- *     for N diffs) despite documenting the opposite.
- *  2. Insert-id derivation. Inserts whose `data` carries no `id` hash the diff
- *     identity + canonical `data`, so the id survives replay. That hash runs
- *     per id-less insert, so it is benched separately from the cheap
- *     id-carrying insert path.
- *  3. Canonicalization. The hash input is a canonical (sorted-key) encoding of
- *     `data`, so nesting depth and key count matter — hence the flat/nested split.
- *
- * This file measures ABSOLUTE cost; `apply-diff-hotpath.bench.ts` carries the
- * old-vs-new contrast. Both draw fixtures from `apply-diff.shared.ts` so the
- * two files cannot drift into measuring different inputs under the same title.
+ * `applyDiff` is the client-side replication hot path. Three costs dominate and each gets its own bench: map copying
+ * (`applyDiffs` copies once per backlog), derived-id hashing for id-less inserts, and the canonical encoding of their
+ * `data` (hence the flat/nested split).
  */
 
 // ---- Fixtures ------------------------------------------------------------

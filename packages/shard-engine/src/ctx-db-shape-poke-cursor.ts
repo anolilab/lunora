@@ -2,31 +2,20 @@
  * The `__shape_poke_cursor` table: the durable per-socket poke baseline for
  * op-log-backed shape subscriptions (plan 326).
  *
- * `shapeMemos` on `ShardDO` — the `__cdc_log` cursor each shape's view has
- * been poked through — was originally an in-memory-only `WeakMap`. A
- * hibernation eviction (the steady state for an idle shape socket, since the
- * keepalive deliberately lets idle sockets hibernate) silently clears it, so
- * the first write after every wake fell back to a literal `0` instead of the
- * true baseline: `buildShapeDiff` then re-scans the ENTIRE retained
- * `__cdc_log` for that table and re-runs a membership probe over every
- * touched row, no matter how long the log has grown — a real,
- * worsening-over-time cost cliff, not a one-time cold start.
+ * `shapeMemos` on `ShardDO` holds the `__cdc_log` cursor each shape's view has
+ * been poked through. It is persisted here because hibernation clears memory, and
+ * a fallback to `0` makes `buildShapeDiff` re-scan the entire retained log for
+ * the table on the first write after every wake.
  *
- * These rows now serve a second purpose: they are the shape-subscriber input to
- * the op-log retention floor ({@link minShapePokeCursor}), which is what lets
- * `ShardDO`'s sweep bound the log's growth without ever compacting a range a
+ * The rows are also the shape-subscriber input to the op-log retention floor
+ * ({@link minShapePokeCursor}), so `ShardDO`'s sweep never compacts a range a
  * live subscription has not been poked through.
  *
- * Persisting the baseline here makes it survive hibernation exactly like
- * `__global_shape_snapshot` does for `.global()`-table shapes: keyed by
- * `(connection_id, sub_id)`, written alongside the in-memory memo on every
- * delivered poke, read back on a cold-memo miss before falling further back
- * to the attachment's subscribe-time `sinceSeq` and finally `0`. The
- * direction matters — a baseline that is too HIGH silently drops rows, so
- * every fallback in that chain only ever degrades downward.
- *
- * Extracted as a cohesive unit (it touches the store only through `SqlExec`),
- * modelled line for line on `ctx-db-global-shape-snapshot.ts`.
+ * Keyed by `(connection_id, sub_id)`, written alongside the in-memory memo on
+ * every delivered poke, and read back on a cold-memo miss before falling further
+ * back to the attachment's subscribe-time `sinceSeq` and finally `0`. A baseline
+ * that is too HIGH silently drops rows, so every fallback in that chain only
+ * ever degrades downward.
  */
 
 import { sql as dsql } from "drizzle-orm";

@@ -14,11 +14,7 @@ describe("emitApp — ShardDOConfig knobs reachable from the builder", () => {
     it("emits an `.observability()` method that reaches createShardDO", () => {
         expect.assertions(3);
 
-        // The DO half of observability. Without it every in-handler `ctx.log`
-        // line, `ctx.trace` span and `ctx.metrics` measurement stayed in the
-        // shard's local ring buffer and reached no collector, while the worker's
-        // own `onRpc` events shipped — so telemetry looked wired and was half
-        // missing.
+        // Without it the shard's logs, spans and metrics reach no collector.
         const output = emitApp(baseOptions);
 
         expect(output).toContain('public observability(selector: NonNullable<ShardConfig["observability"]>): this {');
@@ -49,9 +45,7 @@ describe("emitApp — ShardDOConfig knobs reachable from the builder", () => {
     it("declares the ShardConfig alias the always-on methods type against, with no capability enabled", () => {
         expect.assertions(1);
 
-        // The alias used to be emitted only when a long-tail capability method
-        // was, so the three always-on methods above would reference a type that
-        // is not there for a plain app.
+        // The always-on methods type against it, so a plain app needs it too.
         expect(emitApp(baseOptions)).toContain("type ShardConfig = NonNullable<Parameters<typeof createShardDO>[0]>;");
     });
     /* eslint-enable no-secrets/no-secrets -- re-enable after the emitted-type assertions above */

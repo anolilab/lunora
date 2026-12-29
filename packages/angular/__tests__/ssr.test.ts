@@ -129,11 +129,7 @@ describe("ssr platform gating", () => {
     });
 
     it("paginatedQuery reports a reactive `skip` as skipped on the server platform", () => {
-        // No core is attached during SSR, so `skipped` fell back to `false` while
-        // `status` fell back to "LoadingFirstPage" — and `isLoading` is
-        // `!skipped && status === "LoadingFirstPage"`, so a getter resolving to
-        // "skip" showed a spinner that never resolves. The fallback now reads the
-        // getter, the same source the attached path would have used.
+        // With no core (SSR), `skipped` must read the getter, or `"skip"` shows a never-resolving spinner.
         const fake = createFakeClient();
 
         const skipGetter = () => "skip" as const;
@@ -172,10 +168,7 @@ describe("ssr platform gating", () => {
     it("flag/flags open no subscription on the server platform and hold their defaults", () => {
         const fake = createFakeClient();
 
-        // Regression: `flag`/`flags` were the only reactive primitives without the
-        // platform gate. With the default same-origin client the relative
-        // `/_lunora/ws` throws and is swallowed, so the flag never resolves; with an
-        // explicit absolute `url` it opens a real server-side socket every render.
+        // Without the platform gate an absolute `url` opens a real socket on every server render.
         const injector = makeInjector(fake, "server");
         const dark = runInInjectionContext(injector, () => flag("dark-mode", false));
         const set = runInInjectionContext(injector, () => flags({ "new-editor": false, "page-size": 10 }));

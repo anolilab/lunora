@@ -263,11 +263,8 @@ describe("shardDO global-shape poll tier", () => {
     });
 
     /**
-     * Defect #1 — a `.global()` shape re-seeds in FULL on every (re)subscribe, at
-     * the same epoch and with no `baseCheckpoint`, so neither client-side guard
-     * fires. The seed is inserts-only, so unless it says `reset` on the wire a
-     * reconnecting tab merges it into what it still holds and keeps rendering
-     * rows that were deleted while it was away — for the life of the tab.
+     * A `.global()` re-seed is inserts-only, at the same epoch with no `baseCheckpoint`, so without `reset` a reconnecting
+     * tab keeps rows deleted while it was away.
      */
     it("flags the seed as a reset but never the poll-tick diff", async () => {
         expect.assertions(2);
@@ -333,25 +330,17 @@ describe("shardDO global-shape poll tier", () => {
         const ws = createFakeWebSocket();
         sockets.push(ws);
 
-        // Under the ROW cap but past the CHARACTER cap: few rows, very wide ones.
-        // That is the shape whose report was swallowed — `writeGlobalShapeSnapshot`
-        // refuses it on its very FIRST durable write, so the availability flag the
-        // log used to be gated on had never been set true, and the message naming
-        // the subscription surfaced only if a later hibernation eviction happened
-        // to flip it.
+        // Under the row cap but past the character cap (few, very wide rows), so the first durable write refuses it.
         shard.rows = Array.from({ length: 12 }, (_, index) => {
             return { doc: { _id: `w${String(index)}`, blob: "x".repeat(100_000) }, id: `w${String(index)}` };
         });
 
-        // A durable connection id is what makes the persist attempt happen at all
-        // — `saveGlobalSnapshot` no-ops without one, which is the in-memory-only
-        // harness mode.
+        // Without a connection id `saveGlobalSnapshot` no-ops and nothing is persisted.
         ws.attachment = { connectionId: "conn-1", subs: {} };
 
         await subscribeShape(shard, ws);
 
-        // The subscription itself still succeeds — the in-memory baseline carries
-        // it, which is exactly why the failed persist was invisible.
+        // The subscription itself still succeeds on the in-memory baseline.
         expect(frameTypes(ws)).toContain("pokeStart");
 
         // `logs` is private and there is no public drain on this surface — the

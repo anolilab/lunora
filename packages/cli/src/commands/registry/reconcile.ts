@@ -46,8 +46,7 @@ const PATH_SEPARATOR_RE = /[\\/]/u;
  * the last segment, so a linked `dir` in `from: "dir/name"` would otherwise be
  * read through.
  *
- * Exported so `registry view` reads item files through the same guard — a
- * pasted copy of it drifted from this one once already.
+ * Exported so `registry view` reads item files through the same guard.
  */
 const readItemFile = (itemDirectory: string, file: RegistryFile, useUmbrella: boolean, itemKey: string): string => {
     const parents = file.from.split(PATH_SEPARATOR_RE).slice(0, -1);
@@ -78,9 +77,8 @@ const readItemFile = (itemDirectory: string, file: RegistryFile, useUmbrella: bo
  * The `lunora/schema.ts` written when the project has none yet.
  *
  * A DEFAULT export, not a named one: codegen emits `import schema from
- * "../schema.js"` into `shard.ts` unconditionally, so a named-only stub made
- * every scaffolded project fail `tsc` with TS2613 until someone changed the
- * export by hand. Every template and example already uses the default form.
+ * "../schema.js"` into `shard.ts` unconditionally, so a named-only stub fails
+ * `tsc` with TS2613.
  *
  * `insertSchemaExtension` resolves the chain from the `defineSchema(...)` call
  * rather than a variable binding, so it splices into either shape.
@@ -272,13 +270,8 @@ const reconcileFile = (
 };
 
 /**
- * Conventional worker-entry locations probed when wrangler `main` doesn't
- * resolve. Mirrors `.vis/templates/_helpers/wire-worker-entry.ts` (the
- * scaffolder's own candidate order) and, past that, the additional
- * `src/server/index.tsx` candidate `@lunora/config`'s (binding-inference)
- * `resolveWorkerEntry` also probes — kept in sync by hand since sharing a
- * single exported constant would mean changing `@lunora/config`'s resolver
- * surface, which is out of scope here.
+ * Worker-entry locations probed when wrangler `main` doesn't resolve. Kept in sync by hand with
+ * `.vis/templates/_helpers/wire-worker-entry.ts` and `@lunora/config`'s `resolveWorkerEntry`.
  */
 const WORKER_ENTRY_FALLBACKS = ["src/server.ts", "src/server/index.ts", "src/server/index.tsx", "src/index.ts", "src/worker.ts"];
 
@@ -505,8 +498,6 @@ const reconcileItems = (
     const depsAdded: string[] = [];
     const bindingsApplied: string[] = [];
 
-    // The whole-file reconcile lock (records last-written hashes for the 3-way
-    // upgrade check). Read once, mutated as files are reconciled, persisted below.
     // Resolved before the first file is written, so a refused specifier leaves the
     // project unchanged. Callers that already resolved it hand it in.
     const familySpecifiers =
@@ -520,6 +511,7 @@ const reconcileItems = (
 
     assertPlanWritable(items, cwd, reconcileOptions.diff === true);
 
+    // Last-written hashes for the 3-way upgrade check: read once, mutated per file, persisted below.
     const lock = readLock(cwd);
 
     // Route base-package deps + imports through the `lunorash` umbrella when the
@@ -533,12 +525,8 @@ const reconcileItems = (
     // Sequential by design: reconciling lunora/schema.ts is read-modify-write,
     // so two items extending the schema must not interleave their edits.
     //
-    // `finally`, not a trailing statement: a throw part-way down the plan
-    // (an unreadable source file, a symlinked item) still leaves every file
-    // written before it on disk. Discarding the lock there recorded no
-    // provenance for them, so the next run saw an untracked file it "didn't
-    // add" and refused — permanently, short of `--overwrite` (which discards
-    // local edits) or hand-editing the lock.
+    // `finally` so files written before a throw keep their provenance; without it the next run refuses them as
+    // files it did not add.
     try {
         for (const { directory, manifest } of items) {
             // Before the files, so an item that fails part-way can still be removed.

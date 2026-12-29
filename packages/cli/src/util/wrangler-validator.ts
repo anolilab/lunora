@@ -1,12 +1,4 @@
-/**
- * Thin shim around `@lunora/config`'s shared wrangler validator.
- *
- * Kept for backward compatibility — preserves the
- * `{ problems, wranglerPath }` shape and the
- * `validateWrangler({ projectRoot, schemaDir })` callsite used by
- * `lunora deploy` (and historically by tests). New code should import
- * directly from `@lunora/config`.
- */
+/** Re-exports `@lunora/config`'s wrangler validator under the names the CLI uses. */
 export type {
     WranglerProjectValidationOptions as WranglerValidationOptions,
     WranglerValidationReport,

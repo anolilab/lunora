@@ -66,8 +66,7 @@ const useQuery = <F extends FunctionReference, S extends QuerySource = "network"
 
     // The queryKey is consumed structurally everywhere: TanStack hashes it and
     // the subscription effect keys off `subscriptionKey` (a content hash), so a
-    // fresh array reference each render is fine. React Compiler auto-memoizes
-    // this derivation; no manual `useMemo` is needed.
+    // fresh array reference each render is fine.
     const queryKey = lunoraQueryKeyFromArgsKey(function_.__lunoraRef, argsKey, shardKey);
 
     // Hydration gate — when `hydrateOnStart` is active the durable read cache

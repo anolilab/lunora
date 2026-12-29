@@ -104,9 +104,7 @@ const createEngineHost: EngineHostFactory = () => {
         //
         // Keyed on the handle OBJECT, not on an id: the Cloudflare host returns
         // the transport socket as the handle, so the object the suite holds is
-        // the same one the runtime hands to `webSocketMessage`. A wrapping host
-        // would still work here — one handle per socket is the contract either
-        // way — but object keying is what proves the identity did not split.
+        // the same one the runtime hands to `webSocketMessage`.
         sockets: {
             ...sockets,
             accept: (socket, attachment, tags) => {

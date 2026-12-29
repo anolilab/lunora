@@ -25,18 +25,10 @@
  * shardKey per table), so a single instance is sufficient up to tens of
  * thousands of distinct shard keys.
  *
- * That last claim is only true because each shard key is its OWN storage key.
- * The whole `table → [keys]` map used to be persisted as a single JSON value,
- * which put a hard ceiling on the registry at the per-value storage limit —
- * 2 MB on a SQLite-backed Durable Object, 128 KiB on a KV-backed one — around
- * 50k UUID-shaped keys, or 3k on the older backend. That is INSIDE the workload
- * this DO exists for ("one shard per user-created channel/organisation/project"),
- * and the failure was silent: the `put` threw inside `blockConcurrencyWhile`
- * after the in-memory set had already been mutated, so the registry answered
- * `/list` with a key it had not persisted and every later register threw too.
- * One key per `(table, shardKey)` has no such ceiling, writes a single small
- * value per registration instead of rewriting the whole snapshot, and lets the
- * in-memory mutation wait until the write has actually landed.
+ * That capacity depends on each `(table, shardKey)` being its OWN storage key: a
+ * single value holding the whole map would hit the per-value storage limit (2 MB
+ * on SQLite-backed Durable Objects, 128 KiB on KV-backed ones). The in-memory
+ * map mutates only after the `put` has landed.
  *
  * Wire shape: HTTP only, never RPC.
  *
@@ -487,11 +479,6 @@ interface ShardRegistryRpc {
 }
 
 /**
- * Whether a registry binding is a Durable Object namespace, which this worker signs
- * into directly, rather than the RPC surface of the worker that hosts the registry.
- */
-
-/**
  * Whether a binding is a service binding's RPC surface for the registry: the methods the host's
  * `ShardRegistryEntrypoint` defines. Anything without them is neither a namespace nor a registry.
  */
@@ -502,8 +489,11 @@ const isRegistryRpc = (binding: unknown): binding is ShardRegistryRpc => {
     return typeof rpc?.register === "function" && typeof rpc.unregister === "function";
 };
 
-// An RPC stub is a proxy that can answer any property, so `idFromName` alone does not prove a namespace: the
-// registry's RPC methods are checked first.
+/**
+ * Whether a registry binding is a Durable Object namespace, which this worker signs into directly, rather than the
+ * RPC surface of the worker that hosts the registry. An RPC stub is a proxy that can answer any property, so
+ * `idFromName` alone does not prove a namespace: the registry's RPC methods are checked first.
+ */
 const isRegistryNamespace = (binding: unknown): boolean =>
     !isRegistryRpc(binding) && typeof binding === "object" && binding !== null && "idFromName" in binding && typeof binding.idFromName === "function";
 

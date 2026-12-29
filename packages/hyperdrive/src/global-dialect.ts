@@ -115,14 +115,10 @@ const collated = (type: string): string => `${type} COLLATE ${MYSQL_COLLATION}`;
  * MySQL storage type for a validator `kind`. Shared by `columnType` and the
  * index-prefix decision below.
  *
- * `unique` bounds a character column so InnoDB can index it in FULL. The
- * alternative is what shipped: `LONGTEXT` cannot be indexed without a key
- * prefix, `indexKeyPrefix` supplies 191, and the synthesized `.unique()` index
- * then enforces uniqueness of the first 191 characters — two distinct
- * 200-character emails sharing that prefix raised ER_DUP_ENTRY and surfaced as
- * "unique constraint violation", on MySQL only. 768 × 4 bytes under utf8mb4 is
- * exactly InnoDB's 3072-byte single-column key limit, so a `.unique()` string
- * indexes whole; a longer value is a loud write error, not a wrong conflict.
+ * `unique` bounds a character column so InnoDB can index it in FULL: a `LONGTEXT`
+ * index needs a 191-char key prefix, which would enforce uniqueness of that prefix
+ * only. 768 × 4 bytes under utf8mb4 is exactly InnoDB's 3072-byte single-column
+ * key limit, so a longer value is a loud write error, not a wrong conflict.
  *
  * **Pre-existing tables keep the type they were created with** — same caveat as
  * {@link MYSQL_COLLATION}: `CREATE TABLE IF NOT EXISTS` does not reshape one, so
@@ -241,13 +237,6 @@ export const postgresDialect: SqlDialect = {
 
     /**
      * Postgres full text, opted into per index with `strategy: "native"`.
-     *
-     * The `simple` configuration is deliberate on three counts: it applies no
-     * stemming or stopword list of its own (Lunora's analyzer already did that,
-     * and a second pass would disagree with every other backend), it makes
-     * `to_tsvector`/`to_tsquery` IMMUTABLE rather than STABLE — which is what
-     * lets Hyperdrive cache the read — and it keeps the stored vector a pure
-     * function of the tokens we hand it.
      *
      * The final term gets `:*` so a native index prefix-matches as-you-type,
      * matching what the portable path does with `LIKE`.

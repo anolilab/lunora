@@ -101,14 +101,8 @@ const firstItem = (object: Record<string, unknown>): Record<string, unknown> => 
 const firstPriceId = (object: Record<string, unknown>): string | undefined => readString(asRecord(firstItem(object).price), "id");
 
 /**
- * The price ids on the embedded item page, in Stripe's item order.
- *
- * A Stripe subscription is a LIST of items: a base plan alongside an add-on or a metered price is
- * ordinary, and the customer is paying for all of them. Keeping only `items.data[0]` denied every
- * non-first price — `check({ priceId })` said no and a plan keyed on it never resolved.
- *
- * This reads one PAGE. Pair it with {@link itemsComplete} before reporting the result as the whole
- * set; `getSubscriptionStatus` fetches the rest when it isn't.
+ * The price ids on the embedded item page, in Stripe's item order: every item is billed, not just the first.
+ * One page only, so check {@link itemsComplete} before reporting it as the whole set.
  */
 const pagePriceIds = (object: Record<string, unknown>): string[] => {
     const ids: string[] = [];
@@ -125,17 +119,9 @@ const pagePriceIds = (object: Record<string, unknown>): string[] => {
 };
 
 /**
- * Whether `items` is the complete set rather than the first page of a longer one.
- *
- * `Subscription.items` is an `ApiList`, not a plain array: Stripe's list default is 10 per page
- * (`PaginationParams.limit`) and it sets `has_more` when there are more. So a subscription with
- * enough items embeds only its first page.
- *
- * An INCOMPLETE page must never be reported as the price set. `sync.ts` applies a reported set as a
- * wholesale replacement, so handing it a truncated one would delete the prices past the first page
- * from a row that already had them — turning this fix into the same entitlement loss it closes, just
- * at a higher item count. Every caller that cannot paginate (the webhook mapper, and the
- * cancel/resume/update responses) therefore reports no set at all and leaves the stored one standing.
+ * Whether `items` is the complete set: Stripe embeds only the first page (10 by default) and sets `has_more`.
+ * An incomplete page must never be reported as the price set, because `sync.ts` replaces the stored set
+ * wholesale. A caller that cannot paginate reports no set.
  */
 const itemsComplete = (object: Record<string, unknown>): boolean => readBoolean(asRecord(object.items), "has_more") !== true;
 
@@ -185,10 +171,7 @@ const subscriptionFromStripe = (input: unknown): Subscription => {
         id: readString(subscription, "id") ?? "",
         // Always the first item, which the first page always carries — truncation cannot move it.
         priceId: firstPriceId(subscription) ?? "",
-        // Carry the whole set, not just the primary: `resolveEntitlements` tests membership here, so
-        // an add-on or metered item is only granted when it is reported. Absent when the embedded
-        // list is only the first page — `getSubscriptionStatus` is the one caller that can fetch
-        // the rest, and it fills this in.
+        // `resolveEntitlements` tests membership here. Absent for a first-page-only list; `getSubscriptionStatus` fills it in.
         priceIds: completePriceIds(subscription),
         provider: "stripe",
         quantity: firstQuantity(subscription) ?? 1,
@@ -199,14 +182,7 @@ const subscriptionFromStripe = (input: unknown): Subscription => {
     };
 };
 
-/**
- * One delivered event, in the shape every case mapper below takes.
- *
- * `base` is the identity every mapped action carries and spreads in; `object` is the event's data
- * object and `currency` the currency read off it. One named argument rather than three positional
- * ones, so every case lifted out of `mapEvent` — the checkout session below, the dispute after it,
- * the next — takes the same shape instead of repeating its own preamble.
- */
+/** One delivered event: `base` is the identity every mapped action spreads in, `object` the event's data object, `currency` its currency. */
 interface StripeEvent {
     base: Pick<WebhookAction, "eventId" | "provider" | "raw">;
     currency: string;
@@ -382,10 +358,7 @@ const mapEvent = (eventId: string, eventType: string, object: Record<string, unk
                 currentPeriodStart: periodMs(object, "current_period_start"),
                 customerId: readString(object, "customer"),
                 priceId: firstPriceId(object),
-                // Absent when the event embeds only the first page of a longer item list: a webhook
-                // cannot paginate, and a partial set would DELETE the prices past page one from the
-                // stored row (`sync.ts` replaces wholesale). The stored set stands until the next
-                // reconcile sweep, which can fetch the rest.
+                // A webhook cannot paginate, so a first-page-only list reports no set (see `itemsComplete`).
                 priceIds: completePriceIds(object),
                 quantity: firstQuantity(object),
                 checkoutToken: checkoutTokenFromMetadata(object),
@@ -460,8 +433,6 @@ const isStaleTimestamp = (error: unknown): boolean => error instanceof Error && 
 
 export const createStripeAdapter = (options: StripeAdapterOptions): PaymentAdapter => {
     const { webhookSecret } = options;
-    // Use the loaded client as the real `Stripe` internally so every call below is checked against
-    // the SDK (drift-proof), while the public `client` param stays the lean structural shim.
     const loadClient = lazyValue(async () => (await options.client()) as unknown as Stripe);
 
     return {
@@ -620,7 +591,6 @@ export const createStripeAdapter = (options: StripeAdapterOptions): PaymentAdapt
 
             const object = asRecord(asRecord(event.data).object);
 
-            // `event.created` is Unix seconds.
             return { ...mapEvent(event.id, event.type, object), occurredAt: secondsToMs(readNumber(asRecord(event), "created")) };
         },
 

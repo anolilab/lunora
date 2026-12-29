@@ -61,25 +61,9 @@ const EMBEDDED_PREFIXED_TOKEN_LONG = /\b(?:AKIA|AIza)[\w./+-]+|Bearer\s+[\w./+-]
  * leaks verbatim. We redact only the password segment, keeping scheme/user/host
  * for diagnostics.
  *
- * Anchored on the literal `://`, and the scheme is not matched at all.
- *
- * Matching it was the whole problem. An unbounded `[\w.+-]*` before `://` is
- * quadratic — `\b` limits which offsets are tried, but a payload of alternating
- * word/non-word characters (`.a.a.a…`) opens a boundary at every other position,
- * and at each one the run reached the end of the string before failing to find
- * `://`. This function is documented as safe to call on request bodies and thrown
- * errors, so that input is attacker-controlled: a 128KB body cost 4.8 SECONDS.
- *
- * Length-bounding the scheme fixed the cost and introduced a quieter bug — a
- * credential whose scheme exceeded the bound stopped being redacted at all,
- * failing OPEN on the one thing this function exists to prevent. That is the same
- * trap the user and password runs are deliberately left unbounded to avoid.
- *
- * Anchoring on `://` removes both. The scheme is only ever echoed back into the
- * replacement, never validated, so there is nothing to gain by matching it: the
- * engine finds candidates from a literal substring instead of scanning from every
- * word boundary. Measured on the same 128KB payload: 4.8s unbounded, 6ms bounded,
- * **0ms** here — and a 40-character scheme redacts correctly.
+ * Anchored on the literal `://`, and the scheme is not matched at all: it is only
+ * echoed back. Matching it unbounded is quadratic on attacker-controlled input,
+ * and bounding it fails open on a credential with a longer scheme.
  *
  * The user run is `*`, not `+`: `redis://:password@host` and `amqps://:pw@broker`
  * are ordinary usernameless credential URLs, and requiring a username left their

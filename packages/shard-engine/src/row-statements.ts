@@ -8,19 +8,6 @@
  * parameters. So the text is rendered once per table and thereafter only
  * re-bound.
  *
- * ## Why this module exists
- *
- * These were drizzle `sql` templates built and rendered inside the write path.
- * Profiling a DO insert+CDC workload over real SQLite (with statement caching
- * in the harness, matching what workerd does) put drizzle's build+render at
- * **21.9%** of the write path against **20.1%** for all of shard-engine's own
- * logic — because each write re-derived one of six constant strings through the
- * template machinery, the chunk walk, and the identifier escaper.
- *
- * It is also the more legible form. A reader of `patch` now sees
- * `UPDATE <t> SET __doc__ = ? WHERE id = ? AND __doc__ = ?` as text, rather
- * than reconstructing it from an interpolated template.
- *
  * ## The one rule
  *
  * These strings must stay byte-identical to what the drizzle templates
@@ -150,12 +137,8 @@ const rowProbeSql = (tables: ReadonlyArray<string>): string => {
 };
 
 /**
- * The probe binds the same `id` once per branch, in branch order.
- *
- * Takes the table list rather than a count so the result is typed `string[]` by
- * construction: `Array.from({ length }).fill(id)` (what the repo lint rule steers
- * toward) yields `unknown[]`, and the `Array.from({ length }, () => id)` form the
- * type checker prefers is what that rule rejects.
+ * The probe binds `id` once per branch. Takes the table list, not a count, so the result is typed `string[]`:
+ * the `Array.from` forms are rejected by either the type checker or the repo lint rule.
  */
 const rowProbeParams = (id: string, tables: ReadonlyArray<string>): string[] => tables.map(() => id);
 

@@ -67,7 +67,6 @@ const options = (env: { AUTH_SECRET: string }): LunoraAuthOptions => {
                 sendInvitationEmail: (data) => {
                     console.log(`[auth] org invite to ${data.email} for "${data.organization.name}" (invitation ${data.id})`);
 
-                    // The contract is async; this dev-only delivery has nothing to await.
                     return Promise.resolve();
                 },
             }),
@@ -80,7 +79,6 @@ const options = (env: { AUTH_SECRET: string }): LunoraAuthOptions => {
                     sendOTP: ({ otp, user }) => {
                         console.log(`[auth] 2FA OTP for ${user.email}: ${otp}`);
 
-                        // The contract is async; this dev-only delivery has nothing to await.
                         return Promise.resolve();
                     },
                 },

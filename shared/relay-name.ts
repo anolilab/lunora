@@ -14,9 +14,7 @@
  * Reserved: only the runtime mints relay names, and `assertShardAuthorized` in
  * `@lunora/runtime` — the one gate every client-originated shard key crosses —
  * refuses a key containing this infix or `::replica::`. That enforcement is what
- * makes the reservation true; it was once asserted here and enforced only on the
- * replica path, so a WS upgrade could name `<other-shard>::relay::0` and reach a
- * DO that then read its own name as another shard's relay.
+ * makes the reservation true.
  */
 const RELAY_NAME_INFIX = "::relay::";
 

@@ -102,17 +102,6 @@ interface GuardableSchema {
 type TableOfId = (id: string, expectedTable?: string) => Promise<string | undefined> | string | undefined;
 
 /**
- * Batched sibling of {@link TableOfId} for `deleteMany`/`patchMany`: resolve
- * the owning table of MANY ids in one call instead of one {@link TableOfId}
- * call per id. Optional — a caller (e.g. the D1/`.global()` twin) that has no
- * batch-probe primitive simply omits it, and {@link guardWriter}'s batch
- * methods fall back to the existing per-id loop unchanged. The returned map
- * carries only RESOLVED ids; an id absent from it is treated exactly like a
- * {@link TableOfId} `undefined` — unresolved, so it leaks nothing and passes
- * through.
- */
-
-/**
  * Structural surface the guard wraps — method syntax (bivariant params) so the
  * concrete `DatabaseWriterLike` of either dialect satisfies it. The guard reads
  * only the table-targeting methods; everything else is copied through verbatim.

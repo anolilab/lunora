@@ -10,10 +10,6 @@ import type { AggregateMetrics, ShardMetricsResult } from "./metrics-aggregate";
 /**
  * The cross-shard rollup: totals over every reachable shard, then the per-shard
  * table — an unreachable shard spans its columns with its error instead.
- *
- * Its own component because it answers a different question from the
- * single-shard readout beside it, over a different data shape, and only exists
- * once the operator has run a fan-out.
  */
 const MetricsAggregateView = ({
     aggregate,

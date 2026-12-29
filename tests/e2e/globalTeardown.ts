@@ -10,11 +10,10 @@ import { DEV_VARS_PATH } from "./globalSetup";
  *
  * The child is a process TREE (pnpm → node → vite → workerd), spawned
  * `detached` so its pid doubles as the process-group id. Signalling the child
- * alone used to orphan workerd, which kept :5173 bound and broke the NEXT
- * run's boot — the group kill takes the whole tree down. SIGTERM first so
- * Miniflare can flush; SIGKILL the group after a grace period so a hung child
- * can't block CI. We wait on the real `exit` event rather than the old
- * `proc.killed` heuristic (`killed` only records that a signal was SENT).
+ * alone orphans workerd, which keeps the port bound and breaks the next run's
+ * boot, so signal the whole group. SIGTERM first so Miniflare can flush, SIGKILL
+ * after a grace period so a hung child can't block CI. Wait on the real `exit`
+ * event: `proc.killed` only records that a signal was sent.
  */
 const waitForExit = async (proc: ChildProcess, timeoutMs: number): Promise<boolean> => {
     if (proc.exitCode !== null || proc.signalCode !== null) {

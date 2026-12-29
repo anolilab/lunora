@@ -43,11 +43,6 @@ const classifySpec = (spec: unknown): SpecFetchState<OpenApiDocument> => {
  * themed to the studio. The spec comes from an inline
  * {@link ApiReferencePanelProps.spec} prop, or — by default — the worker's
  * admin-gated `GET /_lunora/admin/openapi` endpoint fetched through the client.
- *
- * This replaced the embedded Scalar reference (a Vue app in React): Scalar's
- * portal/overlay layers repeatedly intercepted clicks and froze the tab, and it
- * shipped a multi-megabyte bundle. The native view is overlay-free and reuses
- * the studio's own primitives.
  */
 const ApiReferencePanel = ({ spec: inlineSpec }: ApiReferencePanelProps): ReactElement => {
     const t = useT();

@@ -14,7 +14,7 @@ import { callSiteScopeOf } from "./attribution";
  * `ctx.authApi.<method>` form; (2) a bare `authApi` identifier — the
  * destructured `const { authApi } = ctx` case. We require the inner receiver
  * to be named `authApi` rather than requiring the outermost receiver to be
- * `ctx`, per the plan STOP note: under-report rather than flag unrelated code.
+ * `ctx`: under-report rather than flag unrelated code.
  */
 const isAuthApiCall = (call: CallExpression): boolean => {
     const callee = call.getExpression();
@@ -25,12 +25,10 @@ const isAuthApiCall = (call: CallExpression): boolean => {
 
     const receiver = callee.getExpression();
 
-    // Shape 1: <something>.authApi.<method>(...)
     if (Node.isPropertyAccessExpression(receiver)) {
         return receiver.getName() === "authApi";
     }
 
-    // Shape 2: authApi.<method>(...) — destructured `const { authApi } = ctx`
     return Node.isIdentifier(receiver) && receiver.getText() === "authApi";
 };
 
@@ -38,7 +36,7 @@ const isAuthApiCall = (call: CallExpression): boolean => {
  * Determine whether the first argument to a `ctx.authApi.*` call includes a
  * `headers` property.
  *
- * Conservative rule (per plan STOP note on spreads): when the argument is an
+ * Conservative rule: when the argument is an
  * object literal, we check for a literal `headers` property assignment or
  * shorthand. A spread element (`{ ...base }`) is treated as `hasHeaders: true`
  * — we cannot statically prove it is absent. When the argument is not an object
@@ -64,7 +62,6 @@ const hasHeadersProp = (call: CallExpression): boolean => {
             return true;
         }
 
-        // A spread element like `{ ...base }` — we can't prove headers is absent.
         if (Node.isSpreadAssignment(property)) {
             return true;
         }

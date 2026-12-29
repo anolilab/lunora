@@ -325,12 +325,8 @@ type ImportSource =
 /**
  * The sources `--from` accepts.
  *
- * Only the two that cannot be detected. A Convex snapshot announces itself (a
- * directory of `<table>/documents.jsonl`, or a `.zip` of one) and anything else
- * is NDJSON, so naming those would advertise a control this does not implement:
- * `--from ndjson` against a Convex export would have to either refuse it or
- * silently import it as Convex, and the second is what an unhonoured flag
- * actually did.
+ * Only the two that cannot be detected; the others are auto-detected. `--from ndjson` against a Convex export would have
+ * to either refuse it or silently import it as Convex.
  */
 const IMPORT_SOURCE_NAMES = ["firebase", "supabase"] as const;
 
@@ -434,12 +430,8 @@ const rejectUnverifiableStorage = async (
     const storageTable = tables.find((entry) => entry.table === CONVEX_STORAGE_TABLE);
 
     if (storageTable === undefined) {
-        // No `_storage` at all means the export was taken WITHOUT
-        // `--include-file-storage`. That is the likeliest operator mistake,
-        // and it used to sail straight through: with no storage table the
-        // guard below never fired, no warning was printed, and every
-        // `{ $storage }` reference imported verbatim as a nested object that
-        // resolves to nothing — under a green "verify" line and exit 0.
+        // No `_storage` means the export lacked `--include-file-storage`: every `{ $storage }` reference would import as a
+        // nested object resolving to nothing.
         options.logger.error(
             "--verify cannot check file references: this export has no `_storage` table, so it was taken without `--include-file-storage`. Re-export with that flag and pass --with-storage, or drop --verify.",
         );
@@ -492,15 +484,7 @@ const resolveImportSource = async (options: ImportSourceOptions, cwd: string): P
         return { kind: "invalid" };
     }
 
-    // `--verify` over an export that HAS blobs, without migrating them, can only
-    // ever report row parity — and would then print a clean bill of health over
-    // documents whose every file reference still points at a Convex id that
-    // resolves to nothing. Verifying half the migration and calling it verified
-    // is worse than not verifying.
-    //
-    // The check reads the metadata rather than trusting the directory's presence:
-    // `--include-file-storage` on an app with no files still emits an empty
-    // `_storage/`, and blocking `--verify` over nothing would be noise.
+    // Reads the metadata: `--include-file-storage` on an app with no files still emits an empty `_storage/`.
     if (options.verify === true && options.withStorage !== true && (await rejectUnverifiableStorage(snapshot, tables, options))) {
         return { kind: "invalid" };
     }

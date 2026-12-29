@@ -17,40 +17,15 @@
  * optional chain because it is absent on older runtimes — where the honest
  * answer is "not Cloudflare", which is also the safe one.
  *
- * There must be exactly ONE definition rather than byte-similar inline copies
- * that can drift: `@lunora/auth` gated its IP-header policy on this while
- * `@lunora/runtime` trusted the header unconditionally, so one deployment
- * enforced its sign-in limit per client and its REST limit not at all. What each
- * package then DOES with the answer is its own policy and stays in that package
- * — `@lunora/runtime`'s `trustedClientIp` and `@lunora/auth`'s `trustedProxies`
- * handling already differ, and a shared helper that picked one would hand the
- * other a policy it never chose.
+ * There must be exactly ONE definition. What each package then DOES with the
+ * answer is its own policy and stays in that package: `@lunora/runtime`'s
+ * `trustedClientIp` and `@lunora/auth`'s `trustedProxies` handling differ.
  *
- * ## Why here and not `@lunora/platform`
+ * Not in `@lunora/platform`: that index is published API, so exporting a sniff at
+ * an undocumented workerd detail buys a compatibility obligation, and the package
+ * is declarative (types and capability metadata), not live host detection.
  *
- * That package is the real alternative, and a good one: it is the zero-dependency
- * leaf every other `@lunora/*` package may import without cycles, it already
- * re-exports a `shared/` file (`ExecutionContextLike`), and it owns
- * `PlatformCapabilities` — the other "which host is this" question. The
- * dependency edge is not the objection; `@lunora/auth` → `@lunora/platform` would
- * be fine. Two things are:
- *
- * 1. Platform's index is **published, permanently-supported API**. This is a
- * one-line sniff at an undocumented workerd detail (`navigator.userAgent`), and
- * its value is being cheap to change the day workerd identifies itself
- * differently. Exporting it buys a compatibility obligation for a string compare.
- * 2. Platform is deliberately declarative — "types and capability metadata only,
- * near-zero runtime code". A static per-target matrix that codegen reads is a
- * different thing from live host detection at request time, and merging the two
- * invites a future reader to ask the matrix what host they are on.
- *
- * `shared/constant-time-equal.ts` and `shared/hmac-url.ts` are the precedent for
- * a security primitive living here. The cost of the choice, stated so it is not
- * a surprise: the vis build cache does not invalidate on `shared/` edits, so a
- * change here needs an explicit rebuild before consumers' `dist/` carries it.
- *
- * Keep it genuinely zero-dependency or inlining breaks, and consumers must drop
- * `outDir`/`rootDir` from their `tsconfig.json` (a set `rootDir` raises TS6059
- * for this out-of-package file under `tsc --noEmit`).
+ * The vis build cache does not invalidate on `shared/` edits, so a change here
+ * needs an explicit rebuild before consumers' `dist/` carries it.
  */
 export const onCloudflareEdge = (): boolean => (globalThis as { navigator?: { userAgent?: string } }).navigator?.userAgent === "Cloudflare-Workers";

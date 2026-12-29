@@ -82,7 +82,7 @@ interface Validator<T = unknown, I = T> extends StandardSchemaV1<I, T> {
      * `message` (default: `"value matching refinement"`). Multiple `.check()`
      * calls chain — every predicate must return true.
      *
-     * The second argument may be a plain message string (legacy form) or a
+     * The second argument may be a plain message string or a
      * {@link CheckOptions} object that additionally carries a JSON Schema
      * `schema` fragment (e.g. `{ minLength: 1 }`) reflected by `toJsonSchema`.
      *
@@ -90,13 +90,8 @@ interface Validator<T = unknown, I = T> extends StandardSchemaV1<I, T> {
      * standalone — so it can encode invariants like
      * `v.number().check(n => n >= 0)`.
      *
-     * For the common length/format/range cases, prefer the named shortcuts
-     * (`v.string().min(1)`, `.max(n)`, `.length(n)`, `.pattern(re)`, `.email()`,
-     * `.url()`; `v.number().min(n)`, `.max(n)`, `.int()`, `.positive()`;
-     * `v.array(...).min(n)`, `.max(n)`) — each is sugar over this same
-     * `.check(predicate, { schema })` path, so the predicate and the JSON Schema
-     * keyword are set together and can never drift apart. `.check()` remains the
-     * escape hatch for anything the shortcuts don't cover, e.g.
+     * Prefer the named shortcuts (`.min()`, `.email()`, `.int()`, …) where one
+     * fits; `.check()` is the escape hatch for the rest, e.g.
      * `v.string().check(s => s.length > 0, { message: "non-empty", schema: { minLength: 1 } })`.
      */
     check: (predicate: (value: T) => boolean, options?: CheckOptions | string) => Validator<T, I>;
@@ -644,13 +639,6 @@ const createValidator = <T>(
 
         return createValidator<null | T>(kind, nullableParser, { ...meta, column: { ...column, notNull: false } });
     };
-    // `.check()` composes a refinement on top of the existing parser. The
-    // returned validator keeps the same kind + column meta so column modifiers
-    // chained either before or after a check still apply. The optional second
-    // argument is either a bare message string (legacy form) or a
-    // {@link CheckOptions} object additionally carrying a JSON Schema `schema`
-    // fragment, which is accumulated into `_meta.constraints` (later checks win
-    // on conflicting keys) so `toJsonSchema` can reflect it.
     validator.check = (predicate, options) => {
         const message = typeof options === "string" ? options : options?.message;
         const fragment = typeof options === "string" ? undefined : options?.schema;
@@ -668,9 +656,6 @@ const createValidator = <T>(
 
         return createValidator<T>(kind, refinedParser, mergeConstraints(meta, fragment));
     };
-    // `.meta()` carries pure metadata (description + JSON Schema fragment) with
-    // no parsing effect, so the parser is reused unchanged. A `description` is
-    // folded into the same `constraints` bag toJsonSchema shallow-merges.
     validator.meta = (options) => {
         const fragment: JsonSchemaFragment | undefined =
             options.description === undefined ? options.schema : { description: options.description, ...options.schema };
@@ -678,13 +663,8 @@ const createValidator = <T>(
         return createValidator<T>(kind, parser, mergeConstraints(meta, fragment));
     };
 
-    // Kind-specific ergonomic refinements (`.min()`/`.email()`/`.int()`/…). Each
-    // is sugar over the SAME `validator.check(predicate, { schema })` path just
-    // defined above, so runtime predicate and JSON-Schema keyword can never
-    // drift apart. Attached here (inside `createValidator`, gated on `kind`)
-    // rather than on the public factories so they survive `.check()`'s
-    // recursive `createValidator` call and stay available for further chaining
-    // (`.min(1).email()`), since `kind` is threaded through every rebuild.
+    // Shortcuts attach here, gated on `kind`, not on the public factories, so they
+    // survive `.check()`/`.meta()` rebuilds and keep chaining (`.min(1).email()`).
     switch (kind) {
         case "array": {
             const self = validator as unknown as InternalArrayColumnValidator<unknown>;
@@ -1031,15 +1011,9 @@ const array = <V extends Validator>(inner: V): ArrayColumnValidator<Infer<V>, In
                 }
 
                 const { length } = value;
-                // Built by `push` onto an empty literal rather than preallocated
-                // with `Array.from({ length })`. `Array.from` over a bare
-                // array-like has no fast path in V8 — it walks the length-only
-                // object through the generic iteration protocol, which measured
-                // ~27x slower than either alternative and made parsing a 32-item
-                // array several times slower than the naive loop it replaced
-                // (see `__bench__/parse-hotpath.bench.ts`). `push` also keeps the
-                // result PACKED, which `new Array(length)` would not — a holey
-                // array stays slower for every downstream consumer that iterates it.
+                // `push`, not `Array.from({ length })` (no V8 fast path) or
+                // `new Array(length)` (holey for every consumer); see
+                // `__bench__/parse-hotpath.bench.ts`.
                 const out: Infer<V>[] = [];
                 const { path } = context;
 
@@ -1105,16 +1079,9 @@ const objectValidator = <S extends ObjectShape>(shape: S, stripUnknown?: boolean
         return { child, isOptional: child.kind === "optional", key } as const;
     });
 
-    // A declared `__proto__` field can't be written back with a plain `out[key] =
-    // …` assignment below — `__proto__` is an accessor on `Object.prototype`, so
-    // the assignment would invoke its setter (reparenting `out`, or no-op'ing for
-    // a non-object value) instead of creating a data property, silently dropping
-    // the field. Building `out` as a null-proto object would dodge that, but it
-    // would also change the prototype of EVERY parsed object (not just ones with
-    // this field) — a schema this rare isn't worth that blast radius (it would
-    // desync `@lunora/codegen`'s AOT-compiled fast path, which emits plain object
-    // literals, from this interpreted oracle). Reject it here instead, at
-    // construction time, same tier as `v.union`'s empty-members guard above.
+    // `out[key] = …` with `__proto__` hits the `Object.prototype` accessor and drops
+    // the field. A null-proto `out` would desync from `@lunora/codegen`'s AOT path,
+    // which emits plain object literals, so reject the name at construction.
     if (entries.some(({ key }) => key === "__proto__")) {
         throw new LunoraError("INTERNAL", 'v.object: "__proto__" cannot be a declared field name — it collides with the Object.prototype accessor');
     }
@@ -1645,14 +1612,8 @@ const from = <S extends StandardSchemaV1>(schema: S): ColumnValidator<InferStand
                     });
                 }
 
-                // At this point `result` is a sync StandardSchemaV1.Result (Promise
-                // was rejected above). A spec-compliant validator always returns a
-                // result object, but `v.from` is a runtime boundary: a non-object
-                // result (null / primitive) is a protocol violation that must surface
-                // as a clear ValidationError rather than a silent `undefined` `.value`
-                // read. The declared `validate` return type promises a result object,
-                // but this is a runtime boundary, so guard via a loose cast (mirroring
-                // the `then` probe above) rather than trusting the static type.
+                // Runtime boundary despite the declared type: a non-object result must
+                // throw here, not read as an `undefined` `.value`.
                 const looseResult = result as unknown;
 
                 if (looseResult === null || typeof looseResult !== "object") {
@@ -1666,18 +1627,9 @@ const from = <S extends StandardSchemaV1>(schema: S): ColumnValidator<InferStand
 
                 const syncResult: StandardSchemaV1.Result<InferStandardOutput<S>> = result;
 
-                // `issues` is the spec's own discriminant — declared `readonly issues?:
-                // undefined` on the success arm and required on the failure arm — so
-                // this narrows the union on its own. An absent key and a present-but-
-                // undefined one both read as `undefined`, which is why no `in` probe is
-                // needed to tell them apart.
-                //
-                // ANY defined `issues` is a failure, empty array included. The spec's
-                // rule is that a FALSY `issues` means success, and `[]` is truthy, so a
-                // validator returning `{ issues: [] }` is reporting failure — badly, but
-                // reporting it. Letting an empty array through would fall to the success
-                // path and return a `FailureResult`'s absent `value`, handing the caller
-                // `undefined` as though it had validated.
+                // ANY defined `issues` is a failure, `[]` included: the spec counts only a
+                // falsy `issues` as success, and the success path would hand back the
+                // absent `value` as though it had validated.
                 if (syncResult.issues !== undefined) {
                     const first = syncResult.issues[0];
                     // A third-party issue message may quote the value it rejected; under
@@ -1714,8 +1666,7 @@ const from = <S extends StandardSchemaV1>(schema: S): ColumnValidator<InferStand
  * For tooling that must know whether a value is validated by an external
  * Standard Schema rather than a concrete `v.*` type — a seeder that cannot
  * invent a conforming value, a JSON Schema exporter that has nothing to
- * describe. `defineTable` no longer calls it: a `v.from()` column is allowed
- * and stores JSON, see {@link from}.
+ * describe.
  */
 const isOrWrapsFromValidator = (validator: Validator): boolean => {
     if (validator.kind === "from") {

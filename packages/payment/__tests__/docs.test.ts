@@ -52,7 +52,7 @@ describe("payment docs", () => {
 
         const source = readFileSync(join(import.meta.dirname, "..", "src", "create-payment.ts"), "utf8");
         const body = /interface LunoraPayment \{(?<members>[\s\S]*?)\n\}/u.exec(source)?.groups?.members ?? "";
-        // Method members only: `name: (args) => …`. The two readonly properties (`adapter`, `store`)
+        // Method members only: `name: (args) => …`. The readonly properties (`provider`, `store`)
         // are not calls and are documented in their own sections.
         const methods = [...body.matchAll(/^ {4}(?<name>\w+): \(/gmu)].flatMap((match) => match.groups?.name ?? []);
 

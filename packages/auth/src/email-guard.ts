@@ -117,13 +117,8 @@ interface EmailGateMiddlewareOptions<Context> extends EmailGateConfig {
     onClassify?: (classification: EmailClassification, context: Context) => void;
 }
 
-// The list packages lazy-load from `node:fs` by default, which is unavailable on
-// workerd. Inject the statically-importable lists via each package's `setDomains`
-// escape hatch so the classification path is pure-data/edge-safe. The lists are
-// pulled through a dynamic `import()` — never a static one — so the ~3 MB of data
-// is only evaluated on the first gated check, not when this module (or the
-// `@lunora/auth` barrel) is imported; the load is memoized, so it happens at most
-// once. The package barrels themselves are side-effect free to import.
+// The lists are pulled through a dynamic `import()`, never a static one, so their ~3 MB is evaluated on the
+// first gated check, not when this module or the `@lunora/auth` barrel is imported.
 
 /** A dynamically-imported list module (`export default string[]`), read off the namespace's `default`. */
 const listFromModule = (module: unknown): ReadonlyArray<string> => {

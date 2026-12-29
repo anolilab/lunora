@@ -1,21 +1,7 @@
 /**
- * The reactive cache and the `internal` visibility gate.
- *
- * That gate lives INSIDE the emitted `handleRpc` — the callback a cache hit
- * exists to skip. Classifying cacheability on `kind` alone let an `internalQuery`
- * route through `runCachedQuery` like any other query, and on a hit
- * `ReactiveCache` returns the stored result without invoking the callback, so the
- * gate never ran. Nothing about the trusted-dispatch flag reached the key either.
- *
- * A server-side dispatch (cron, an `httpRouter` route, `createShardClient`, the
- * mail inbound dispatcher) arrives with `x-lunora-system: 1`, primes the entry,
- * and an anonymous client POSTing the same path and args was handed it.
- *
- * Two independent defences now, tested separately because either alone closes it
- * and neither should be allowed to rot behind the other. First, an internal
- * function is not cacheable at all (`isCacheableQuery`). Second, the
- * trusted-dispatch flag is part of the caller context the key is built from, so a
- * client could not read a system dispatch's entry even if it were.
+ * The `internal` visibility gate lives inside `handleRpc`, which a cache hit skips, so a system dispatch's entry must never
+ * reach a client. Two independent defences, tested separately: an internal function is not cacheable (`isCacheableQuery`),
+ * and the trusted-dispatch flag is part of the cache key.
  */
 import { LunoraError } from "@lunora/errors";
 import { describe, expect, it, vi } from "vitest";
@@ -61,12 +47,12 @@ class VisibilityShard extends ShardDO {
 }
 
 /**
- * The same shard with the OLD, kind-only classification restored, so an internal
- * function reaches the cache again. What must still refuse the client here is the
- * key: the trusted-dispatch flag is part of the caller context it is built from.
+ * The same shard with a kind-only classification, so an internal function reaches
+ * the cache. This isolates the key: its trusted-dispatch flag must still refuse
+ * the client.
  */
 class KindOnlyVisibilityShard extends VisibilityShard {
-    // eslint-disable-next-line class-methods-use-this -- deliberately the pre-fix classification; the key is what is under test.
+    // eslint-disable-next-line class-methods-use-this -- deliberately kind-only; the key is what is under test.
     protected override isCacheableQuery(functionPath: string): boolean {
         return REGISTRY[functionPath]?.kind === "query";
     }

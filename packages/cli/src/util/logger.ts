@@ -75,11 +75,7 @@ let jsonForced = false;
  * the override is off stdout already, so `loggerForFormat` has nothing to
  * divert (see `isProcessStreamLogger`).
  *
- * Set by `runCli({ logger })` and by in-process command tests. Without it a
- * command's output went to the real stdout/stderr no matter what the caller
- * injected: it interleaved with the test reporter's own progress display, and
- * no assertion could see it — which is why the `mcp` wiring tests could only
- * check an exit code and documented the gap as if it were by design.
+ * Set by `runCli({ logger })` and by in-process command tests.
  *
  * Module-level for the same reason {@link sharedPail} is: the logger is
  * resolved per call, deep inside command bodies and their helpers, with no

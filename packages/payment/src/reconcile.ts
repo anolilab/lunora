@@ -149,14 +149,8 @@ const refundStateAbove = (state: PaymentState, refundedAmount: Money, snapshot: 
  * the row from the `by_reference` index and the default authorizer). So never move the refunded total
  * backward, never regress a refund state, never move a stored owner, and never name one from a snapshot.
  *
- * The state guard is a LADDER, not a single `captured` special case. A status read can report a
- * refund state that lags the row rather than only a pre-refund one: `orderToSession` (Polar) and
- * `checkoutToSession` (Creem) both map a `partially_refunded` status while filling `refundedAmount`
- * only for a fully `refunded` one — so a locally `refunded` row reconciles against
- * `{ state: "partially_refunded", refundedAmount: 0 }`. The total is `max`-ed and stays full while
- * the state slid back a rung, leaving a row whose refunded total equals its captured total under a
- * "partially refunded" label. `check` and every remainder calculation read that row, and
- * `partially_refunded` is not terminal where `refunded` is.
+ * The state guard is a LADDER, not a single `captured` special case: Polar and Creem report `partially_refunded`
+ * with no refunded amount, which must not slide a fully `refunded` row back a rung (it is terminal, the other is not).
  *
  * A provider snapshot's refunded total counts refunds only, and no snapshot reports a lost dispute,
  * so the stored dispute total is added to it before the comparison and carried onto the result.
@@ -478,7 +472,7 @@ const sweepUnreportedUsage = async (
             const failedAt = Date.now();
             const retryAt = failedAt + Math.min(Math.max(failedAt - event.createdAt, USAGE_RETRY_MIN_MS), USAGE_RETRY_MAX_MS);
 
-            // A failed deferral only means the row stays due next tick, which is the old behaviour.
+            // A failed deferral leaves the row due next tick.
             // eslint-disable-next-line no-await-in-loop -- see above
             await store.deferUsageReport(adapter.identifier, event.idempotencyKey, retryAt).catch(() => {});
             notifyObserver(observer, {

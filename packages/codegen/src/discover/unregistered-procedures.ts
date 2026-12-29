@@ -15,13 +15,8 @@ import { exportedVariableDeclarationsOf, exportNamesOfDeclaration, isAddressable
  * how the value was produced — which is the whole point: the syntactic scan can
  * be fooled by a factory, a resolved type cannot.
  *
- * Every kind here is discovered the same way and drops the same way: each
- * discoverer walks exported variable declarations and `continue`s past anything
- * whose initializer is not literally its own `define*` call, so a factory, an
- * alias, or a separate `export { … }` is skipped in silence
- * (`mutators.ts:153`, `shapes.ts:146`, `workflows.ts:208`, `queues.ts:131`,
- * `agents.ts:144`, `containers.ts:281`, `migrations.ts:132`). #651 reported it
- * for procedures; it was never only procedures.
+ * Every discoverer silently skips an export whose initializer is not literally its
+ * own `define*` call (a factory, an alias, a separate `export { … }`).
  *
  * A row may be added ONLY once the kind's identity reaches
  * {@link Registrations}, or every healthy export of it is reported as dropped.
@@ -83,9 +78,6 @@ const REGISTRATION_BY_TYPE_NAME = new Map<string, { call: string; file?: string;
         "RegisteredWhisperAuthorizer",
         {
             call: "onWhisper(handler)",
-            // The one entry here whose silent failure is a SECURITY failure rather
-            // than a dead feature: an undiscovered authorizer leaves the manifest
-            // empty, and an empty manifest means allow-all.
             note: "A dropped authorizer has no caller to fail — the whisper topics it was meant to gate silently stay open to every socket on the shard.",
             // Fails open, so its finding is an ERROR that blocks `vite build` and deploy rather than a warning.
             security: true,
@@ -323,16 +315,9 @@ const findingFor = (relativePath: string, exportName: string, registration: Regi
  * Report exported bindings that ARE procedures by type but never made it into
  * `api.ts`.
  *
- * Three separate investigations traced back to the same
- * defect. `export default someProcedure` (now registered), `export const x =
- * factory(...)`, and `defineWorkflow(config)` all produced a function that
- * exists at runtime and is absent from the generated API — with codegen exiting
- * 0 and saying nothing. Each time the error surfaced somewhere else entirely
- * ("Property 'x' does not exist"), often in another package, and read as "you
- * named something wrong" rather than "your function was dropped".
- *
- * This is a type-level check rather than a syntactic one, so it cannot be
- * fooled by the very indirection that causes the bug.
+ * Otherwise codegen exits 0 and the drop only surfaces later, as a missing
+ * property somewhere else. The check is type-level, so a factory, alias or
+ * separate export cannot hide one.
  */
 const namedExportFindings = (source: SourceFile, relativePath: string, registrations: Registrations): Finding[] => {
     const findings: Finding[] = [];

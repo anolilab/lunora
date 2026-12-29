@@ -5,10 +5,6 @@
  * boundary and for errors rebuilt from the wire (which decode to a plain `Error`
  * carrying the copied own props). The transport mappers therefore key off the
  * structural shape — a string `code` plus a numeric `status` — via {@link isLunoraError}.
- * This single predicate replaces the former scattered `name === "LunoraError"` /
- * `name === "ConflictError"` allow-lists, which is what fixes the latent gap
- * where `NotFoundError`/`NotUniqueError`/`RlsRequiredError` (whose names were in
- * no matcher) were redacted to a generic 500.
  */
 import type { ErrorHint } from "./hints";
 
@@ -28,7 +24,7 @@ export interface LunoraErrorLike extends Error {
  * True when `error` carries the Lunora transport shape (string `code` + numeric
  * `status` + the `VisulimaError` brand). The `type` brand is what distinguishes
  * a real `LunoraError` (or its wire-decoded twin) from a foreign error that
- * happens to carry `code`/`status` — see plan 119 for the full rationale.
+ * happens to carry `code`/`status`.
  */
 export const isLunoraError = (error: unknown): error is LunoraErrorLike => {
     if (!(error instanceof Error)) {

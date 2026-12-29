@@ -20,10 +20,7 @@ const introspectCommand: Command = {
         { description: "Database connection string (default: $DATABASE_URL)", name: "url", type: String },
         { description: "Postgres schema (default `public`) or MySQL database name", name: "schema", type: String },
         { description: "Comma-separated table allow-list (default: every base table)", name: "tables", type: String },
-        // BOTH halves declared. cerebro only resolves `--no-X` for an option
-        // literally named `no-X`, so a plain positive `procedures` left the
-        // documented `--no-procedures` (in this command's own description AND its
-        // examples table) aborting with "unknown option".
+        // Both halves declared: cerebro only resolves `--no-X` for an option literally named `no-X`.
         { description: "Also emit list/get procedure modules per table (the default)", name: "procedures", type: Boolean },
         { description: "Emit only the schema — skip the per-table list/get procedure modules", name: "no-procedures", type: Boolean },
         { description: "Overwrite files that already exist", name: "force", type: Boolean },

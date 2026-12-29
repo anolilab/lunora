@@ -7,8 +7,7 @@
  * tagged `"remote": true` in the config is proxied to the deployed resource
  * during `wrangler dev`, keeping local iteration speed and breakpoint
  * debugging. We therefore lean entirely on the platform's remote-binding mode
- * rather than hand-rolling HTTP proxy shims (the approach VOID-TEARDOWN §4.5
- * sketches predates wrangler's native support).
+ * rather than hand-rolling HTTP proxy shims.
  *
  * Two halves live here, both pure/file-system-local and unit-testable.
  *
@@ -18,7 +17,7 @@
  * `"remote": true` qualify (D1, KV, R2, Vectorize, Queue producers, Services,
  * AI, AI Search); Durable Objects are never remoted, because a Lunora shard's
  * authoritative state is its DO SQLite and CF has no remote-DO mode — shards run
- * locally while their data deps point at production (the PLAN5 §5.3 boundary).
+ * locally while their data deps point at production.
  *
  * {@link materializeDevWranglerConfig} writes a sibling temp config with
  * `"remote": true` injected onto each eligible binding, comment-preservingly, so

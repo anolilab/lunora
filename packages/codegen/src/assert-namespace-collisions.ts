@@ -10,9 +10,7 @@ import { sanitizeNamespace } from "./paths";
  * emitters group by FILE path, not by namespace, so both groups are rendered and
  * `_generated/api.ts` gets a duplicate `a_b` key. That surfaces as TS2300
  * ("Duplicate identifier") inside generated code the user did not write, and the
- * runtime dispatch key `a_b:<fn>` is ambiguous besides. Every other collision
- * class in codegen (workflow/agent names, the reserved `agents:` and
- * `sandbox:invoke` paths) has a pinpointed diagnostic; this one had none.
+ * runtime dispatch key `a_b:<fn>` is ambiguous besides.
  *
  * The `/index` collapse is part of the same namespace function, so
  * `lunora/foo/index.ts` and `lunora/foo.ts` are caught here too — both are
@@ -21,10 +19,8 @@ import { sanitizeNamespace } from "./paths";
  * Called once per emitted namespace SPACE, not once per run: `api.*` (functions
  * + mutators) and `httpStreams.*` (`.stream()` routes) are separate objects, so
  * a function file and a route file may share a namespace without colliding —
- * but two route files may not. Checking the streaming routes was missing
- * entirely, and `renderHttpStreamsRef` groups them by the same `sanitizeNamespace`,
- * so `feed-a.ts` + `feed_a.ts` emitted the key twice into both the
- * `HttpStreamsRef` interface (TS2300) and its object literal (TS1117).
+ * but two route files may not: `renderHttpStreamsRef` would emit the key twice into both
+ * the `HttpStreamsRef` interface (TS2300) and its object literal (TS1117).
  * @param filePaths every file path contributing to one namespace space (relative to the lunora dir, no extension).
  * @param surface which emitted namespace space is being checked — names the failure in the diagnostic.
  * @throws when two distinct paths sanitize to one namespace.

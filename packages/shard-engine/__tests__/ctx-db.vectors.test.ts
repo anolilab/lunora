@@ -121,8 +121,6 @@ describe("createShardCtxDb + createVectorSyncHook (composed write path)", () => 
     it("reads a dot-separated source path out of a nested object", async () => {
         expect.assertions(1);
 
-        // `.vectorize("properties.name", …)` used to read a flat `row["properties.name"]`,
-        // which is always undefined — the index silently embedded nothing.
         const nestedSchema: VectorSchemaLike = {
             tables: {
                 notes: { vectorIndexes: [{ embed, field: "properties.name", name: "notes-nested" }] },

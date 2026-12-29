@@ -265,15 +265,8 @@ describe("index_references_unknown_field", () => {
     it("flags an index on a column the table does not declare", () => {
         expect.assertions(2);
 
-        // Built directly rather than through `defineSchema` + `fromServerSchema`:
-        // `validateIndexFields` (packages/server/src/schema.ts) now rejects this
-        // exact shape at construction time, so `defineSchema` can never hand back
-        // a `Schema` with an index over an undeclared column. But the codegen
-        // feeder (`packages/codegen/src/advisor.ts`'s `toAdvisorSchema`) builds
-        // `AdvisorSchema` straight from its own AST-derived `SchemaIR` and never
-        // imports `@lunora/server` — a schema.ts typo is discoverable there
-        // *before* the module is ever executed, so this lint stays reachable from
-        // that path and needs a fixture that bypasses `defineSchema` entirely.
+        // Built by hand: `defineSchema` rejects an index on an undeclared column, but the codegen
+        // feeder builds `AdvisorSchema` without it, so the lint stays reachable.
         const schema: AdvisorSchema = {
             tables: [
                 {
@@ -536,10 +529,7 @@ describe("runAdvisor with the full static set", () => {
     it("aggregates findings from every lint, correctness first", () => {
         expect.assertions(2);
 
-        // Built directly rather than through `defineSchema` — see the comment in
-        // `index_references_unknown_field` above: `byGhost`'s unknown field would
-        // now throw at construction time, but the codegen feeder never goes
-        // through `defineSchema`, so this fixture mirrors that IR shape by hand.
+        // Built by hand, as in `index_references_unknown_field`: `byGhost` names an unknown field.
         const schema: AdvisorSchema = {
             tables: [
                 {

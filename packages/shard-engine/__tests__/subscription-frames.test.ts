@@ -51,15 +51,9 @@ describe("subscriptionFrames — frame layout", () => {
     it("stamps the watermark on every frame of a multi-delta batch but the cursor only on the last", () => {
         expect.assertions(4);
 
-        // A client's checkpoint gate reads whichever frame it happens to observe,
-        // so a batch whose later frames lack the watermark starves it (plan 266
-        // finding d). Every frame carries it, not just the last.
-        //
-        // The resume cursor is the opposite (defect #2). A delta run has no
-        // `pokeStart`/`pokeEnd` envelope, so the client applies it frame by frame:
-        // a cursor on every frame let a socket that died after frame 1 leave the
-        // client ACKing the whole checkpoint. Its next `sinceSeq` then resolved as
-        // "already current" and the half-applied list was never re-snapshotted.
+        // A client's checkpoint gate reads whichever frame it observes, so every frame carries the watermark.
+        // A delta run has no poke envelope, so the resume cursor goes on the last frame only: a socket that
+        // dies mid-run must not ACK the whole checkpoint.
         const previous = Array.from({ length: 20 }, (_, index) => row(`r${String(index)}`));
         const next = previous.map((existing, index) => (index < 3 ? row(`r${String(index)}`, { edited: true }) : existing));
         const frames = framesFor(previous, next, { cursorSuffix: `,"cursor":42,"epoch":"e1"`, lastMutationId: 7 });
@@ -94,9 +88,8 @@ describe("subscriptionFrames — delta vs snapshot", () => {
     it("takes the snapshot when every row changed, even though the diff is expressible", () => {
         expect.assertions(2);
 
-        // The row-count rule this replaced allowed exactly this: 20 deltas for a
-        // 20-row result is "no more deltas than rows". But each frame re-pays the
-        // envelope the snapshot pays once, so the deltas are the larger payload.
+        // Each delta frame re-pays the envelope the snapshot pays once, so 20 deltas for a
+        // 20-row result are the larger payload.
         const previous = Array.from({ length: 20 }, (_, index) => row(`r${String(index)}`));
         const next = previous.map((existing) => {
             return { ...existing, edited: true };

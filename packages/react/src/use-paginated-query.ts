@@ -26,8 +26,7 @@ type PageItemOf<F> = ReturnOf<F> extends { page: (infer T)[] } ? T : unknown;
  * FIXED `(lower, upper]` range whose upper bound is the next page's lower bound.
  * Because boundaries are shared stable cursors, inserting or deleting a row in
  * the middle of the list grows/shrinks the affected page in place without
- * duplicating or skipping rows across page boundaries — the bug the legacy
- * "first N after the previous page's last row" model suffered under live edits.
+ * duplicating or skipping rows across page boundaries.
  *
  * `loadMore` appends the next page off the open-ended tail's `continueCursor`;
  * it is a no-op unless `status === "CanLoadMore"`. Background split/join
@@ -35,8 +34,7 @@ type PageItemOf<F> = ReturnOf<F> extends { page: (infer T)[] } ? T : unknown;
  * `use-paginated-core.ts`).
  *
  * Changing `fn`, the base `args`, `initialNumItems`, or `shardKey` resets the
- * feed to its first page. The public return shape (`results` / `status` /
- * `loadMore`) is unchanged from the legacy keyset implementation.
+ * feed to its first page.
  *
  * There is no total-row count here, and deliberately not: `paginate()` never
  * counts the tail, which is what keeps a page O(page) rather than O(table). For

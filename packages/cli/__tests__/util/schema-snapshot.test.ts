@@ -25,15 +25,9 @@ const schema = (shape: Record<string, ValidatorIR>): SchemaIR => {
 };
 
 /**
- * `migrate generate` must emit the same DDL the runtime auto-provisioner would
- * create for the same table — `@lunora/d1`'s dialect promises the two are
- * byte-identical, and a mismatch means a table created from the migration file
- * rejects a value the same table created at runtime accepts.
- *
- * The runtime rule (`ctx-db-migrations.ts`) is `NOT NULL` iff the column is
- * `notNull` AND not `v.optional(...)`; `.nullable()` clears `notNull`. The CLI
- * looked only at `v.optional`, so a `.nullable()` column emitted `NOT NULL` and
- * the migrated table refused the null the column exists to accept.
+ * `migrate generate` must emit the same DDL the runtime auto-provisioner creates:
+ * `NOT NULL` iff the column is `notNull` and not `v.optional(...)`, and
+ * `.nullable()` clears `notNull`.
  */
 describe("schemaIrToSnapshot", () => {
     it("marks a `.nullable()` column nullable, so no NOT NULL is emitted", () => {

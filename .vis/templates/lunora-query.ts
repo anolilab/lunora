@@ -1,8 +1,7 @@
 /**
  * `vis generate lunora-query` — scaffold a new Lunora query function.
  *
- * Replacement for the deleted `lunora new query &lt;name>` command. Writes
- * `lunora/&lt;camelCaseName>.ts` relative to --to (defaults to working dir).
+ * Writes `lunora/&lt;camelCaseName>.ts` relative to --to (defaults to working dir).
  */
 import { createTemplate } from "@visulima/vis/generate";
 

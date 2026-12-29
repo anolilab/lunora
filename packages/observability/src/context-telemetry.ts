@@ -2,17 +2,9 @@
  * The `ctx.trace` and `ctx.metrics` factories, and the pure builder for a
  * dispatch's synthetic root span.
  *
- * Split out of `shard-do.ts` for the reason `parseLogArgs`/`isLogFields` and
- * `resolveTraceAnchor`/`toErrorType` were: that file is ~8.3k lines, and none of
- * this needs the shard instance. What it *does* need — the trace anchor, the
- * shard key, the acting user, and somewhere to put a finished record — is a
- * small, explicit dependency set, so it is injected rather than reached for
- * through `this`. That makes both factories directly unit-testable without
- * standing up a Durable Object.
- *
- * The injected `record` callbacks are where the buffering and sink dispatch live
- * (`ShardDO.recordSpan` / `recordMetric`); this module decides only *what* a
- * span or measurement is, never where it goes.
+ * Nothing here needs a shard instance: the trace anchor, shard key, acting user and `record`
+ * callback are injected, so both factories are testable without a Durable Object. The callbacks
+ * own buffering and sink dispatch; this module decides only *what* a span or measurement is.
  */
 import { evaluationAttributes } from "../../../shared/evaluation-attributes";
 import type { ErrorEncoding, LogFields } from "../../../shared/log-fields";
@@ -86,9 +78,8 @@ const MAX_SPAN_ATTRIBUTES = 128;
  * EVERY path that puts attributes on an exported span goes through this or
  * {@link boundedAttributes} — the post-hoc `setAttribute`/`recordEvaluation`
  * writers, the START attributes of `ctx.trace(name, fn, bag)`, and the per-item
- * bags on `addEvent`/`addLink`. The last three used to skip it, which meant a
- * handler that forwarded request args as span attributes let a client mint
- * unbounded keys through a door the bound did not cover.
+ * bags on `addEvent`/`addLink`. Request args forwarded as attributes would otherwise let a client
+ * mint unbounded keys.
  */
 const assignBoundedAttributes = (attributes: Record<string, LogFields[string]>, fields: LogFields | undefined): void => {
     if (fields === undefined) {
@@ -167,9 +158,6 @@ const resolveSpanOptions = (options: LogFields | SpanOptions | undefined): SpanO
     return isSpanOptions(options) ? options : { attributes: options };
 };
 
-// Both re-exported straight from their source module (also imported above for
-// local use in `MetricsDeps`/`TracerDeps` etc.) — `export…from` keeps the
-// single source of truth per `unicorn/prefer-export-from`.
 export type { MetricEvent, MetricKind } from "../../../shared/metric-event";
 export type { SpanContextIds, SpanEvent, SpanEventPoint, SpanHandle, SpanKind, SpanLink, SpanOptions } from "../../../shared/span-event";
 
@@ -420,39 +408,13 @@ export const createSpanCollector = (ids: SpanContextIds, captureRaw = false, sco
  * during* the writing mutation's flush — so reading that shared field at span
  * time would file the re-run's spans under the mutation's trace.
  *
- * **Cloudflare custom-spans bridge (opt-in, EXPERIMENTAL).** When
- * `deps.fuseHostSpans` is `true` and `deps.resolveHostTracing` yields
- * a working `tracing.enterSpan` (`cloudflare:workers`, GA 2026-06-16), each span
- * body runs inside a CF custom span so our span nests under CF's native
- * binding/fetch/handler trace tree on the hosted path, and the finished span's
- * key attributes are mirrored onto it (gated on `span.isTraced`). Two deliberate
- * boundaries hold.
- *
- * **No double-export by default, and never a replacement.** The bridge only ADDS a
- * CF-side span; the recorded {@link SpanEvent} handed to `record` (our
- * `SpanBuffer`/`otlpSink`) is byte-for-byte the same as without the bridge and
- * stays the source of truth. It is off unless explicitly enabled precisely
- * because, once on, a deployment that ALSO ships our `otlpSink` to a collector
- * AND lets CF export its trace tree emits the same logical span down two
- * pipelines — an intentional, documented trade the operator opts into, not a
- * default.
- *
- * **DO async-context caveat (EXPERIMENTAL, partially workerd-validated).**
- * `tracing.enterSpan` is now confirmed to EXIST and RUN inside a real Durable
- * Object under `@cloudflare/vitest-plugin` (see
- * `__tests__/workerd/context-telemetry-cf-bridge.workerd.test.ts`): it resolves
- * from `cloudflare:workers`, its callback executes and returns the body value
- * without throwing, `span.isTraced` is a real boolean, and — the key additive
- * guarantee — our recorded {@link SpanEvent} tree (parent/child via the threaded
- * `parentSpanId`) is byte-for-byte identical with the bridge on vs off. What that
- * harness CANNOT prove is CF's own *exported* parent-linking: with no trace head
- * attached the run is unsampled (`isTraced === false`), so CF records nothing and
- * its span tree is not introspectable. So `enterSpan`'s ambient-span parent-linking
- * inside a DO stays unverified upstream, and this remains capability-probed: an
- * absent/undefined `tracing`, a missing `enterSpan`, or an off-CF/unsampled run all
- * resolve to `undefined`/no-op — exact prior behavior. If CF's ambient-span linkage
- * misbehaves in a DO, the worst case is a mis-parented CF span; our own recorded
- * waterfall is unaffected.
+ * **Cloudflare custom-spans bridge (opt-in, EXPERIMENTAL).** With `deps.fuseHostSpans` and a
+ * `deps.resolveHostTracing` that yields `tracing.enterSpan`, each span body also runs inside a CF
+ * custom span, which gets the key attributes mirrored onto it. The bridge only ADDS that span: the
+ * {@link SpanEvent} handed to `record` is unchanged. It is off by default because a deployment
+ * that ships `otlpSink` AND CF's trace export would emit each span twice. A missing `tracing` or
+ * `enterSpan` is a no-op. CF's parent-linking inside a Durable Object is unverified; the worst case
+ * is a mis-parented CF span.
  */
 export const createTracer = (deps: TracerDeps): ContextTracer => {
     const { anchor, captureRaw = false, fuseHostSpans, functionPath, record, resolveHostTracing, scope = NO_SENSITIVE_SCOPE, shardKey, userId } = deps;
@@ -745,9 +707,7 @@ export const createTracedFetch = (deps: TracedFetchDeps, base: ContextFetch): Co
             request.headers.set("traceparent", buildTraceparent(anchor.traceId, spanId, anchor.sampled ?? true));
         }
 
-        // No separate `ok` flag: it is exactly `error === undefined` on every path
-        // (a non-2xx response sets `error` just as a thrown failure does), and a
-        // seeded `let ok = true` was a dead write CodeQL rightly flagged.
+        // No separate `ok` flag: it is `error === undefined` on every path, non-2xx responses included.
         let error: SpanEvent["error"];
         let status: number | undefined;
         // Held until the span is recorded, as in `createTracer`: the response can

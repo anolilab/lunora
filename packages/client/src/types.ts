@@ -942,9 +942,9 @@ export interface ClientUnsubscribeMessage {
 export interface ClientConnectMessage {
     /**
      * Wire behaviours this client can handle that an older one cannot, so the
-     * server can use them without breaking clients that can't. Currently just
-     * `"pageDelta"`; see `shared/page-result.ts` for what it promises and why it
-     * must be announced rather than assumed. Omitting it is always safe.
+     * server can use them without breaking clients that can't. The client sends
+     * its `CLIENT_CAPABILITIES`; see `shared/page-result.ts` for why one must be
+     * announced rather than assumed. Omitting it is always safe.
      */
     caps?: ReadonlyArray<string>;
 
@@ -1702,13 +1702,6 @@ export interface FunctionDescriptor {
     path: string;
 }
 
-/**
- * One code-defined cron trigger, as returned by the worker's
- * `GET /_lunora/admin/cron-jobs` endpoint: the `cron` expression that fires it,
- * the `<file>:<function>` path it invokes, its human `name`, and any bound
- * `args` / `shardKey`. Static for the deployment (Cloudflare exposes no runtime
- * cron introspection), so the studio renders these read-only.
- */
 // The admin wire-shape types `CronJobInfo` (cron-triggers tab), `VectorIndexSummary`
 // + `VectorQueryMatch` (vector browser), and the KV browser types are owned by the
 // runtime contract (`@lunora/runtime`, which defines the `/_lunora/admin/*` endpoints)

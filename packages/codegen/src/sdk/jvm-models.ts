@@ -342,7 +342,7 @@ const fieldsFor = (
             name: uniqueName(fieldName(wireKey), taken),
             nullable: !optional && isNullable(schema),
             optional,
-            // eslint-disable-next-line @typescript-eslint/no-use-before-define -- see above
+            // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutually recursive with typeFor
             type: typeFor(schema, `${owner}${toPascalCase(wireKey)}`, depth + 1, declarations),
             wireKey,
         };
@@ -702,19 +702,13 @@ const javaEnumFile = (model: JvmEnum): string =>
     ].join("\n");
 
 /**
- * The readers and writers the generated Java models call.
- *
- * Its own file because Java allows one top-level class per file, and inlining these
- * would repeat them once per model. Package-private: an implementation detail of
- * `lunoraapi.models`, not part of the SDK surface.
- */
-
-/**
  * The readers and writers the generated Java models can call, one per member.
  *
  * Kept as named blocks rather than one text so {@link javaHelperFile} can emit only
  * the members a document's models actually reference. A generated SDK carrying
  * readers for shapes its schema does not contain is dead code a consumer reads past.
+ * They go in their own package-private file, since Java allows one top-level class per
+ * file and inlining them would repeat them in every model.
  */
 const JAVA_HELPER_MEMBERS: ReadonlyArray<{ lines: ReadonlyArray<string>; name: string }> = [
     {
@@ -966,7 +960,7 @@ const kotlinEncode = (type: JvmType, source: string, depth: number): string => {
  * the wire key, with `[]`/`{}` appended for an element of one.
  */
 const kotlinRequired = (type: JvmType, source: string, depth: number, label: string): string =>
-    // eslint-disable-next-line @typescript-eslint/no-use-before-define -- see above
+    // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutually recursive with kotlinDecode
     `wireNeed(${kotlinDecode(type, source, depth, label)}, "${kotlinLiteral(label)}")`;
 
 /** A Kotlin expression reading `source` (a nullable `WireValue`) as a nullable `type`. */
@@ -1091,8 +1085,6 @@ const kotlinEnumDeclaration = (model: JvmEnum): ReadonlyArray<string> => [
     `    }`,
     `}`,
 ];
-
-/** The readers the generated Kotlin models call. File-private, since it is one file. */
 
 /**
  * The file-private readers the generated Kotlin models can call, one per function.

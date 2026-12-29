@@ -8,10 +8,7 @@ import allOffOptions from "./emit-app-options";
 const baseOptions = { ...allOffOptions, hasStorage: true };
 
 describe("emitApp — storage bucket factory", () => {
-    // The DO resolver and the studio admin deriver both build one `Storage` per
-    // bucket. They used to carry a copy each of the factory and its `bucketName`
-    // rationale — 13 duplicated lines in every user's `_generated/app.ts`, free to
-    // drift apart unnoticed. One `makeStorage` method serves both.
+    // One `makeStorage` serves both the DO resolver and the studio admin deriver.
     it("emits the bucket factory exactly once", () => {
         expect.assertions(2);
 
@@ -48,11 +45,8 @@ describe("emitApp — storage bucket factory", () => {
         expect(output).toContain("options.storage = (rawEnv: unknown, origin?: string) => this.resolveStorage(rawEnv as Env, origin);");
     });
 
-    // The studio's "copy URL" and the importer's large-blob PUT go through
-    // `storageSignedUrl`. It used to exist only when a `publicBaseUrl` was
-    // declared, so an app relying on the origin fallback above lost both. The
-    // admin route hands over the origin its request reached the worker on, and
-    // the signer uses it when no base is declared; only the secret gates it.
+    // The studio's "copy URL" and the importer's large-blob PUT go through `storageSignedUrl`, so it must
+    // exist without a declared `publicBaseUrl` (signing against the admin request's origin); only the secret gates it.
     it("signs studio URLs against the admin request origin when no publicBaseUrl is declared", () => {
         expect.assertions(3);
 

@@ -4,17 +4,8 @@ import { describe, expect, it } from "vitest";
 import discoverSchema from "../../src/discover/schema";
 import { emitDataModel, emitDrizzleSchema, emitShard } from "../../src/emit";
 
-/**
- * Discovery of the two table modes this branch added: `.commitOrdered()` and
- * `.memory()`.
- *
- * Both are chain calls with no arguments, which makes them the easy kind to lose:
- * an unrecognised method is skipped silently, so the flag comes out `false`, the
- * feature is simply absent, and nothing anywhere errors. `_commitSeq` would stop
- * being stamped and a memory table would quietly become durable — with no
- * failing type, no runtime throw, and no diagnostic. These tests are the guard
- * against that, which is why they assert discovery AND the emitted consequence.
- */
+// An unrecognised no-argument chain call is skipped silently, so `.commitOrdered()` and `.memory()`
+// are asserted both in discovery and in the emitted consequence.
 const projectWith = (schemaSource: string): { project: Project; schemaPath: string } => {
     const project = new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: true });
     const schemaPath = "/virtual/lunora/schema.ts";

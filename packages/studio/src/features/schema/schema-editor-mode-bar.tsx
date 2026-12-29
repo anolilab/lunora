@@ -16,15 +16,7 @@ interface SchemaEditorModeBarProps {
     readonly onDestructive: () => void;
 }
 
-/**
- * The overlay's mode strip: which kind of edit is being composed.
- *
- * Its own component because it is a closed set of choices whose only state is
- * "which one is active" — the four buttons differ solely in label, testid, and
- * handler, so keeping them inline made the parent's markup four near-identical
- * twenty-line blocks. Every edit but "Add table" needs an existing table, hence
- * the shared `hasTables` gate.
- */
+/** The overlay's mode strip: which kind of edit is being composed. Every edit but "Add table" needs an existing table (`hasTables`). */
 const SchemaEditorModeBar = ({ hasTables, mode, onAddColumn, onAddIndex, onAddTable, onDestructive }: SchemaEditorModeBarProps): ReactElement => {
     const t = useT();
 

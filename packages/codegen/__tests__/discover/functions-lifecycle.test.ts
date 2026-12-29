@@ -9,8 +9,7 @@ import discoverFunctions from "../../src/discover/functions";
 import { emitFunctions } from "../../src/emit";
 
 /**
- * Discovery of the two lifecycle factories this branch added: `onShardInit` and
- * `onQueryChange`.
+ * Discovery of the `onShardInit` and `onQueryChange` lifecycle factories.
  *
  * A factory the discoverer does not recognise still registers as *something* —
  * it just never lands in `LUNORA_LIFECYCLE_HOOKS`, so the shard has an empty

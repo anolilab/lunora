@@ -8,12 +8,7 @@ import { serveRelationFanout } from "../src/relation-fanout";
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 
-/**
- * Unit cover for the reverse cross-backend relation per-shard reader. This is the
- * body of the codegen-emitted `ShardDO.runRelationFanoutRead` override, extracted
- * into `@lunora/do` precisely so the guard branches and the read/count dispatch
- * are testable without compiling generated output.
- */
+/** `serveRelationFanout` is the body of the codegen-emitted `ShardDO.runRelationFanoutRead` override. */
 const schema: SchemaLike = {
     tables: {
         // `.global()` table — must be rejected (it lives in D1, not a shard).

@@ -98,7 +98,6 @@ const publisherFor = (bindings: ReadonlyArray<QueueBindingLike>, loadSchema: Que
         },
         publishBatch: async (messages: Iterable<MessageSendRequestLike>, options?: QueueSendBatchOptions): Promise<void> => {
             const batch = prepareBatch(messages, options, "publishBatch");
-            // Not `await loadSchema?.()`: that yields even without a loader, deferring the binding call a microtask.
             const schema = loadSchema === undefined ? undefined : await loadSchema();
 
             if (schema !== undefined) {

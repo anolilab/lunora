@@ -2,19 +2,9 @@
  * The outbound half of an inbound trigger: capture where a message came from,
  * then answer in the same thread.
  *
- * Inbound is fully built (`./inbound` for email, `./channels` for
- * Slack/GitHub/Discord) and hands every mapper a verified, parsed event. What
- * this module adds is the small amount of channel knowledge needed to turn that
- * event into an {@link AgentReplyRef} and, for email, to send a correctly
- * threaded reply back.
- *
- * Only email ships a send helper. Slack, GitHub, and Discord need an OUTBOUND
- * credential (a bot token, an installation token) and the framework has no
- * store for one — `AgentInboundChannel.secret` is for verifying inbound
- * signatures, not for authenticating outbound calls. So for those channels
- * `onReply` receives `env` and the app makes the provider call with its own
- * token. Inventing a credential store to hide three fetch calls would be the
- * wrong trade.
+ * Only email ships a send helper. Slack, GitHub and Discord need an outbound credential and the framework has no store for
+ * one (`AgentInboundChannel.secret` only verifies inbound signatures), so there `onReply` receives `env` and the app makes
+ * the provider call with its own token.
  */
 import type { Mailer } from "@lunora/mail";
 import type { InboundEmail } from "@lunora/mail/inbound";

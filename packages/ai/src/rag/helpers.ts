@@ -92,11 +92,6 @@ const EXTENSION_MIME_MAP: Record<string, string> = {
 /**
  * Guess a MIME type from a file extension. Lowercases and strips a leading `.`
  * from `extension`; returns `"application/octet-stream"` for unknown extensions.
- *
- * Covers the broad set of extensions users are likely to encounter in a web /
- * document-processing context — images, video, audio, office docs, PDF, text,
- * archives, and source code. Follows the same approach as Convex's
- * `guessMimeType` helper.
  * @experimental
  */
 const guessMimeTypeFromExtension = (extension: string): string => {

@@ -1331,7 +1331,6 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
                 }
             }
 
-            // `names` is already sorted; mapping it preserves the order.
             return names.map((featureId) => {
                 const limit = entitlements.limit(featureId);
 

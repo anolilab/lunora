@@ -336,7 +336,7 @@ describe("wireCodec round-trips", () => {
 
         // Decode reads the props object at depth+1 and each field at depth+2.
         // 62 array levels under a prop put the leaf at 64 (the cap); 63 put it
-        // at 65 — which the encoder used to accept at 64 and decode then refused.
+        // at 65, past it.
         const nested = (levels: number): unknown => {
             let value: unknown = 1;
 
@@ -351,11 +351,8 @@ describe("wireCodec round-trips", () => {
         expect(() => encodeWire(Object.assign(new Error("deep"), { data: nested(63) }))).toThrow(RangeError);
     });
 
-    // The decode side has always preserved a literal `__proto__` field (as an own
-    // data property, via `defineProperty`). The encode side did not: a plain
-    // `result[key] = …` fires the prototype SETTER for that key, so the field
-    // vanished. A document read with `JSON.parse` — which makes `__proto__` an
-    // OWN key — therefore lost it on every re-encode, silently.
+    // A plain `result[key] = …` fires the prototype SETTER for `__proto__`, so encode must
+    // define it as an own property: `JSON.parse` makes it an OWN key that would otherwise vanish.
     it("round-trips a literal __proto__ field instead of dropping it on encode", () => {
         expect.assertions(4);
 
@@ -378,11 +375,8 @@ describe("wireCodec round-trips", () => {
         expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
     });
 
-    // Same defect, one branch over: the ERROR encode branch built its props object
-    // with a plain `properties[key] = …`, so an error carrying a literal `__proto__`
-    // own prop (which `decodeWire` faithfully produces) re-encoded as `{}` — and the
-    // props object itself came back with a wire-chosen prototype, which `JSON.stringify`
-    // hides. The decode side and the plain-object encode branch both already guarded it.
+    // The ERROR encode branch needs the same guard: a plain assign drops a literal `__proto__`
+    // prop and gives the props object a wire-chosen prototype, which `JSON.stringify` hides.
     it("round-trips a literal __proto__ prop on an error instead of dropping it on encode", () => {
         expect.assertions(4);
 

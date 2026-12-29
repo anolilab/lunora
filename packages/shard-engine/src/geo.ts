@@ -238,9 +238,7 @@ const precisionForRadius = (radiusMeters: number, lat: number): number | undefin
 // Each entry is [even-length row, odd-length row]. The odd-length east/west rows
 // are DELIBERATELY the even-length north/south rows (a real geohash-js property:
 // axes swap between even and odd lengths) — do NOT "re-align" them to match the
-// even east/west rows. They were previously (incorrectly) duplicated from the even
-// east/west rows, which made `adjacent(..., "east"|"west")` move north/south at odd
-// lengths and silently dropped E/W proximity candidates (fixed).
+// even east/west rows.
 const NEIGHBOURS = {
     // eslint-disable-next-line no-secrets/no-secrets -- geohash algorithm constant, not a credential
     east: ["bc01fg45238967deuvhjyznpkmstqrwx", "p0r21436x8zb9dcf5h7kjnmqesgutwvy"],

@@ -373,9 +373,7 @@ describe("createBrowser SSRF sub-resource guard (finding #7)", () => {
         expect.assertions(3);
 
         // The documented internal-dashboard config: render an internal host
-        // reached over a Tunnel, pinned to an allowlist. The sub-resource guard
-        // used to run `isPrivateHost` ungated, aborting every asset from the SAME
-        // allowlisted host, so the render came back unstyled with no error.
+        // reached over a Tunnel, pinned to an allowlist.
         const launch = fakeLaunch();
 
         await createBrowser({
@@ -845,9 +843,7 @@ describe("session reuse", () => {
         // `keepAlive: 0` is the natural spelling of "do not keep alive", and what
         // a `Number(...)` over an unset env var yields, so it must take the
         // always-close path rather than skipping the `finally`
-        // AND sending `keep_alive: 0`/`NaN` — that leaks a billed session. The
-        // sibling numeric inputs (`timeoutMs`, `viewport`) already reject
-        // non-finite values; this one did not.
+        // AND sending `keep_alive: 0`/`NaN` — that leaks a billed session.
         const harness = makeSessionHarness();
         const browser = createBrowser({
             binding,

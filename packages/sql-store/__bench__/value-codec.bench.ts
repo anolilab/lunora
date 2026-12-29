@@ -25,8 +25,6 @@ import { sqliteDecode, sqliteEncode } from "../src/value-codec";
  * `packages/errors/__bench__/to-error-body.bench.ts`.
  */
 
-// ---- Fixtures ------------------------------------------------------------
-
 const col = (kind: string): ValidatorLike => {
     return { _meta: { column: { notNull: true } }, kind };
 };
@@ -84,8 +82,6 @@ const singleRow = storedRow(0);
 // a bench body would fold fixture construction into the `sqliteEncode` timing.
 const encodeObject = { nested: { a: 1, b: [1, 2, 3] }, source: "bench" };
 const encodeBytes = new Uint8Array([1, 2, 3, 4]);
-
-// ---- Benches -------------------------------------------------------------
 
 describe("decodeGlobalRow", () => {
     test("single row — 10 columns", async ({ bench }) => {

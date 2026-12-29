@@ -61,9 +61,6 @@ const effectiveRestScope = (policy: RestCachePolicy, request: Request, context?:
  * Build the cache headers for one exchange, or `undefined` when the exchange
  * isn't cacheable at all (non-`GET`, or a non-2xx result — an error body must
  * never be stored as if it were the resource).
- *
- * The effective scope is `policy.scope` narrowed by {@link effectiveRestScope};
- * `"public"` survives only for a genuinely anonymous request.
  */
 const restCacheHeaders = (policy: RestCachePolicy, request: Request, status: number, context?: ExecutionContextLike): Record<string, string> | undefined => {
     if (request.method !== "GET" || status < 200 || status > 299) {

@@ -15,10 +15,6 @@ type Handler<TArgs, TResult> = (invocation: { args: TArgs; ctx: unknown }) => Pr
 /** Load an item through a computed specifier, so this package's `tsc` never sees its aliased imports. */
 const load = async <T>(...segments: string[]): Promise<T> => (await import(pathToFileURL(join(root, ...segments)).href)) as T;
 
-/**
- * An in-memory `ctx.db` over named tables with the unique indexes the kit
- * declares. A duplicate on a unique index throws, as the real engine does.
- */
 /** A row predicate: every bound field equals its value. */
 const equalsAll =
     (bound: Row) =>
@@ -77,6 +73,10 @@ interface FakeDatabase {
 const reduceGroup = (grouped: Row[], agg: { field?: string; op: string }): number =>
     agg.op === "count" ? grouped.length : grouped.reduce((total, row) => total + Number(row[agg.field!]), 0);
 
+/**
+ * An in-memory `ctx.db` over named tables with the unique indexes the kit
+ * declares. A duplicate on a unique index throws, as the real engine does.
+ */
 const createDatabase = (unique: Record<string, string[][]>): FakeDatabase => {
     const tables = new Map<string, Row[]>();
     let counter = 0;

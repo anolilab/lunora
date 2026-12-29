@@ -20,9 +20,7 @@ const PUBLIC_A_RECORD: DohAnswer = { data: "93.184.216.34", type: 1 };
  * under test is the only thing deciding; pass `answersByType` to drive a specific
  * verdict (`{ 1: [...], 28: [...] }`, keyed by record type).
  *
- * Shared by both browser suites — they previously each pasted the same stub, and
- * the file-scope copy needed extra lint suppressions the describe-scoped one did
- * not. Restore with `vi.unstubAllGlobals()`.
+ * Restore with `vi.unstubAllGlobals()`.
  */
 const stubDohFetch = (answersByType?: Record<number, DohAnswer[]>): ReturnType<typeof vi.fn<(input: string) => Promise<Response>>> => {
     const defaultAnswers: Record<number, DohAnswer[]> = { 1: [PUBLIC_A_RECORD], 28: [] };

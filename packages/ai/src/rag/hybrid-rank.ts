@@ -44,10 +44,6 @@ interface HybridRankOptions {
  * dampens the influence of high ranks. A leg declared `weight: "proximity"`
  * scales its term by the chunk's own score — see {@link FusionWeight}.
  *
- * Legs are a LIST rather than one parameter per search method: what a leg needs
- * to declare is its scoring rule, not its position, and a positional graph slot
- * forced callers with no lexical leg to write `hybridRank(vector, [], graph)`.
- *
  * **The returned chunks carry the fused score in `score`**, multiplied by the
  * chunk's `importance` so source weighting still applies. Writing it back is
  * what makes the fusion survive: a caller that re-sorts by `score` — as

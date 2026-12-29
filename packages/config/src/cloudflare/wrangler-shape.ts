@@ -11,9 +11,7 @@ interface DurableObjectBinding {
 /**
  * One `migrations[]` record as READ BACK from a hand-edited `wrangler.jsonc` —
  * so every list may hold a `null` (a trailing comma in a JSONC array parses to
- * one). The nullability is in the type on purpose: it was absent, the replay
- * below trusted it, and a stray `null` threw a raw `TypeError` out of a step
- * that runs on every dev-server start.
+ * one).
  */
 interface MigrationEntry {
     deleted_classes?: ReadonlyArray<string | null | undefined>;

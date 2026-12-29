@@ -16,36 +16,8 @@ type ShardNamespaceParts = {
     jurisdiction?: (jurisdiction: DurableObjectJurisdiction) => ShardNamespaceLike;
 };
 
-/**
- * Adapt a Cloudflare-shaped {@link ShardNamespaceLike} to the provider-neutral
- * {@link ShardDirectory} contract.
- *
- * The two are near-identical — the only real skew is the method name
- * (`idFromName` vs the contract's `idForName`). Mapping here rather than
- * renaming the namespace keeps `ShardNamespaceLike` matching the runtime's
- * `DurableObjectNamespace` binding, while routing every resolution through the
- * one contract `@lunora/platform` defines. A namespace that exposes `getByName`
- * lands on the direct branch; one that doesn't lands on the two-step
- * `idForName` + `get` branch — the same preference the contract's own
- * `resolveShard` encodes.
- *
- * Memoized per namespace: bindings are long-lived (one per worker, or one per
- * jurisdiction view of one), while `resolveShard` runs on the per-request
- * routing path. Building a fresh object and three closures on every resolution
- * to describe an object that never changes is pure allocation churn. Keyed
- * weakly so a discarded namespace — a one-off jurisdiction view — does not
- * outlive its binding.
- */
+// Memoized because `resolveShard` runs per request and bindings are long-lived; weak keys let a one-off jurisdiction view be collected.
 const directoryCache = new WeakMap<object, ShardDirectory>();
-
-/**
- * Read whichever id-derivation spelling the namespace supplies.
- *
- * Throws rather than returning the name unchanged when neither exists: a
- * namespace with no `getByName` and no way to derive an id cannot resolve a
- * shard at all, and silently substituting the raw name would route every key to
- * whatever object that string happens to address.
- */
 
 /**
  * Wrap a region in the Cloudflare options bag, or `undefined` when there is
@@ -67,12 +39,24 @@ const toGetOptions = (locationHint?: RegionHint): ShardGetOptions | undefined =>
  */
 const isCloudflareBinding = (input: ShardNamespaceInput): input is ShardNamespaceLike => typeof (input as ShardNamespaceLike).idFromName === "function";
 
+/**
+ * Adapt a Cloudflare-shaped {@link ShardNamespaceLike} to the provider-neutral
+ * {@link ShardDirectory} contract.
+ *
+ * The two are near-identical — the only real skew is the method name
+ * (`idFromName` vs the contract's `idForName`). Mapping here rather than
+ * renaming the namespace keeps `ShardNamespaceLike` matching the runtime's
+ * `DurableObjectNamespace` binding, while routing every resolution through the
+ * one contract `@lunora/platform` defines. A namespace that exposes `getByName`
+ * lands on the direct branch; one that doesn't lands on the two-step
+ * `idForName` + `get` branch — the same preference the contract's own
+ * `resolveShard` encodes.
+ */
 const toDirectory = (input: ShardNamespaceInput): ShardDirectory => {
     // A `ShardDirectory` is already the contract — adapting it would allocate a
     // fresh object and three closures to re-derive `idForName` from `idForName`.
     // Returning it also means everything below is a Cloudflare binding, where
-    // `get` and `idFromName` are required, which is what removes the cast and
-    // the all-optional projection this function used to need.
+    // `get` and `idFromName` are required.
     if (!isCloudflareBinding(input)) {
         return input;
     }

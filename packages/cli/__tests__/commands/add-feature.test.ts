@@ -121,10 +121,7 @@ describe("runAddFeature", () => {
     it("asks before applying items from a custom --from registry root", async () => {
         expect.assertions(3);
 
-        // `--from` points at a registry the user named, exactly like `--source`:
-        // the item's files, deps and wrangler bindings are whatever that root
-        // ships. `lunora add` used to auto-confirm the apply whenever `--source`
-        // was unset, so the `--from` half wrote them silently.
+        // `--from` is a user-named registry like `--source`: that root decides the files, deps and wrangler bindings.
         const prompts: string[] = [];
         const result = await runAddFeature({
             confirm: async (message: string) => {

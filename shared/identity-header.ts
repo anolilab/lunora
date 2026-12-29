@@ -3,14 +3,10 @@
  * forwards to a shard as verified caller identity.
  *
  * HTTP header values are WebIDL `ByteString`s: `new Request(...)`/`Headers`
- * throws a `TypeError` for any code unit above 255. The worker used to set
- * `x-lunora-identity` to raw `JSON.stringify(claims)` and `x-lunora-userid` to
- * the raw id string, so a `resolveIdentity` returning any claim (or id) with a
- * non-Latin-1 character — a CJK/Cyrillic/Arabic name, an emoji, an IDN — made
- * the `Request` construction throw before the shard was ever reached, turning
- * into an opaque INTERNAL 500 for every RPC/batch/fan-out/REST/dispatch call
- * for that user. Latin-1-only text (including accented Latin letters) survives
- * unencoded, which is why local testing with ASCII-ish names misses this.
+ * throws a `TypeError` for any code unit above 255. So claims or ids holding a
+ * non-Latin-1 character (a CJK/Cyrillic/Arabic name, an emoji, an IDN) must be
+ * encoded, or constructing the `Request` fails before the shard is reached.
+ * Latin-1-only text survives unencoded, so testing with ASCII-ish names misses it.
  *
  * `encodeIdentityHeader` UTF-8-encodes the claims JSON and base64url-encodes
  * the bytes, so the header value is always plain ASCII (every code unit <=
@@ -35,17 +31,8 @@
  *
  * Every decode fails soft to `undefined` on malformed input — no `raw[0] ===
  * "{"` legacy JSON, no valid base64url, or a decoded-but-non-object JSON value
- * — mirroring `parseIdentityHeader`'s pre-existing posture in
- * `packages/do/src/admin-rpc-args.ts` (a garbled/absent identity header
- * degrades the caller to anonymous rather than throwing).
- *
- * Deliberately **not** a package: consumers (`@lunora/runtime`,
- * `@lunora/dispatch`, `@lunora/do`, `@lunora/agent`) import this file by
- * relative path and the bundler (packem/rollup) inlines it — no runtime
- * dependency edge between otherwise-unrelated packages. Keep it genuinely
- * zero-dependency (only relative/built-in imports) or inlining breaks.
- * Consumers must drop `outDir`/`rootDir` from their `tsconfig.json` (a set
- * `rootDir` raises TS6059 for this out-of-package file under `tsc --noEmit`).
+ * — so a garbled or absent identity header degrades the caller to anonymous
+ * rather than throwing.
  */
 import { fromBase64Url, toBase64Url } from "./base64";
 
@@ -85,7 +72,7 @@ const encodeIdentityHeader = (claims: Record<string, unknown>): string => encode
  * Sniffs legacy unencoded values (`raw[0] === "{"`) and parses them as JSON
  * directly; otherwise base64url-decodes -> UTF-8 -> `JSON.parse`s. Any
  * failure, or a successfully parsed non-object (array/primitive), -> `undefined`
- * — fail-soft, matching `parseIdentityHeader`'s pre-existing behavior.
+ * — fail-soft: the shard still serves a request whose identity claims did not round-trip.
  */
 const decodeIdentityHeader = (raw: null | string | undefined): Record<string, unknown> | undefined => {
     if (!raw) {

@@ -243,7 +243,7 @@ describe("createPipelineLogReader", () => {
         await reader.query({ cursor: { seen: ["abc"], ts: 100 } });
 
         expect(capture.statement).toContain("ts <= 100");
-        // The old exclusive `< 100` predicate is exactly the row-loss bug this fixes.
+        // An exclusive `< 100` predicate would drop rows tied on the boundary millisecond.
         expect(capture.statement).not.toContain("ts < 100");
     });
 

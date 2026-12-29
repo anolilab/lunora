@@ -24,14 +24,6 @@
  * better-auth's own compiled DDL so drift fails a test rather than reaching a database.
  * Requested upstream as better-auth/better-auth#10559; when a renderer is exported, the
  * mirror below should be deleted in favour of calling it.
- *
- * That matters most for **uniqueness**. better-auth does not express `unique: true`
- * as a column constraint — it emits a separate `CREATE UNIQUE INDEX`. A
- * materialiser that only walks `fields` and writes columns therefore produces
- * tables that *look* right and silently permit duplicate emails, duplicate session
- * tokens, and (with `@better-auth/scim` loaded) duplicate external ids across all
- * twelve of its unique fields. Indexes are not decoration here; they are the
- * constraint.
  */
 import { getAuthTablesWithResolvedIndexes, getDatabaseFieldIndexName } from "@better-auth/core/db/internal";
 

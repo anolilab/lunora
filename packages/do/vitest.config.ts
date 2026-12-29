@@ -43,24 +43,10 @@ const coverage = {
 };
 
 /**
- * Two-project Vitest config:
+ * The `mocks` project (plain Node) always runs. The `workerd*` projects run only with
+ * `LUNORA_WORKERD_TESTS=1`, because booting workerd needs localhost-loopback access, which sandboxes block:
  *
- *  - `mocks`   — legacy mock-state suite. Runs in plain Node, no Miniflare.
- *               Always enabled.
- *  - `workerd` — real workerd + Miniflare suite via `@cloudflare/vitest-plugin`.
- *               Boots `__tests__/workerd/test-worker.ts` against the wrangler
- *               config in `__tests__/workerd/wrangler.jsonc`. Exercises the
- *               WebSocket Hibernation API, real `state.acceptWebSocket()`,
- *               `serializeAttachment` round-trip, and SQLite-in-DO storage.
- *
- *               Gated by `LUNORA_WORKERD_TESTS=1` because the pool-workers
- *               integration requires unrestricted localhost-loopback access
- *               between workerd and the test host. Sandboxed CI environments
- *               (including the harness this PR was authored in) block that
- *               connection and the runtime can't boot. On a developer
- *               workstation set the env variable to run the suite:
- *
- *                   LUNORA_WORKERD_TESTS=1 pnpm --filter @lunora/do test
+ *     LUNORA_WORKERD_TESTS=1 pnpm --filter @lunora/do test
  */
 const runWorkerd = process.env.LUNORA_WORKERD_TESTS === "1";
 

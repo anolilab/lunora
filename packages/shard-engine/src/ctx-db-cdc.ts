@@ -2,11 +2,8 @@
  * Change-data-capture for the DO store: the append-only `__cdc_log` changelog,
  * the single-row `__cdc_meta` epoch, and CDC replay against a live writer.
  *
- * Extracted from `ctx-db.ts` as a cohesive unit — it touches the store only
- * through `SqlExec` (log/meta) and `DatabaseWriterLike` (replay). The changelog
- * backs streaming export + delta-resume subscriptions; the epoch detects a
- * forked timeline; replay drives point-in-time recovery. `ctx-db.ts` re-exports
- * these so existing import sites (shard-do, the index barrel, tests) are unchanged.
+ * The changelog backs streaming export + delta-resume subscriptions; the epoch
+ * detects a forked timeline; replay drives point-in-time recovery.
  */
 
 import { LunoraError } from "@lunora/errors";
@@ -195,15 +192,11 @@ const tableInClause = (tables: ReadonlySet<string>): SQL =>
  * in the page — this is the whole-log reader, used by the streaming
  * export/resume and archive-sweep callers.
  *
- * There is deliberately no table filter. One was carried here for the shape/poke
- * path, which reads per table — but that path goes through
- * {@link readCdcChangeKeys}, which takes a single `table` and returns keys
- * without post-images, so nothing ever passed the set. Restoring it is not one
- * predicate: `tableInClause` binds a parameter per name against workerd's cap of
- * 100, and chunking an ORDERED, LIMIT-ed page is not the loop
- * {@link cdcTouchesTables} gets away with — the chunks would have to be merged
- * back into commit order and the cursor re-derived from the merge, or the page
- * silently truncates at whichever chunk filled `limit` first.
+ * There is deliberately no table filter: the per-table shape/poke path uses
+ * {@link readCdcChangeKeys}. Adding one binds a parameter per name against
+ * workerd's cap of 100, and chunks of an ORDERED, LIMIT-ed page must be merged
+ * back into commit order with the cursor re-derived, or the page silently
+ * truncates at whichever chunk filled `limit` first.
  */
 const readCdcChanges = (sql: SqlExec, options: { limit?: number; sinceSeq?: number } = {}): { changes: CdcChange[]; cursor: number } => {
     const sinceSeq = options.sinceSeq ?? 0;
@@ -268,6 +261,16 @@ const cdcTouchesTables = (sql: SqlExec, sinceSeq: number, tables: ReadonlySet<st
     return false;
 };
 
+const localTableCache = new WeakMap<object, Set<string>>();
+
+/** Every physical table in this DO's SQLite. */
+const readLocalTables = (sql: SqlExec): Set<string> =>
+    new Set(
+        runDrizzle<{ name: string }>(sql, dsql`SELECT name FROM sqlite_master WHERE type = 'table'`)
+            .toArray()
+            .map((row) => row.name),
+    );
+
 /**
  * Can the changelog speak for EVERY entry in a subscription's read-set?
  *
@@ -294,7 +297,7 @@ const cdcTouchesTables = (sql: SqlExec, sinceSeq: number, tables: ReadonlySet<st
  * instead of silently serving stale data.
  *
  * **One local table is nevertheless unvouchable, and it is the one exception to
- * the paragraph above.** "Exists in this DO's SQLite" was meant as a proxy for
+ * the paragraph above.** "Exists in this DO's SQLite" stands in for
  * "is a table `recordCdc` appends for", and a `.memory()` table breaks the two
  * apart: migrations create it like any other (only its rows are cleared on
  * eviction), so it is in `sqlite_master` — but `recordCdc` deliberately skips it,
@@ -319,16 +322,6 @@ const cdcTouchesTables = (sql: SqlExec, sinceSeq: number, tables: ReadonlySet<st
  * parameter per dependency would walk into workerd's 100-bound-parameter cap on
  * a wide read-set.
  */
-const localTableCache = new WeakMap<object, Set<string>>();
-
-/** Every physical table in this DO's SQLite. */
-const readLocalTables = (sql: SqlExec): Set<string> =>
-    new Set(
-        runDrizzle<{ name: string }>(sql, dsql`SELECT name FROM sqlite_master WHERE type = 'table'`)
-            .toArray()
-            .map((row) => row.name),
-    );
-
 const cdcCanVouchFor = (sql: SqlExec, deps: ReadonlySet<string>): boolean => {
     if (deps.size === 0) {
         return false;
@@ -384,38 +377,6 @@ interface CdcChangeKey {
 }
 
 /**
- * The distinct row keys `table` saw change in `(sinceSeq, upTo]`, each carrying
- * the latest op that hit it — the metadata half of the two-stage shape diff.
- *
- * Stage two ({@link import("./ctx-db-shapes").selectShapeMembers}) intersects
- * these ids with the shape's predicate and reads the surviving documents from
- * the table itself, so nothing here needs a post-image: selecting `doc` would
- * decode every changed row in the range to keep only the ones the predicate
- * admits, which for a catch-up over a large range is most of the work and all of
- * the memory.
- *
- * `MAX(seq)` with bare `id`/`op` columns is SQLite's documented single-aggregate
- * behaviour — the bare columns come from the row that supplied the max — and
- * collapses multiple ops on one row to the newest, exactly as the read-then-
- * overwrite drain it replaces did. (`COUNT(*)` rides along without disturbing
- * that: the rule needs exactly one `min()`/`max()` in the query, not exactly one
- * aggregate.) `seq <= upTo` bounds the read at the checkpoint the poke will be
- * stamped with; the drain it replaces bounded only its loop, so its final page
- * could pull rows past `upTo` into the diff.
- *
- * **A collapsed group never reports `insert`.** {@link import("./shape-diff").buildShapeDiff}
- * skips a non-member whose op is `insert`, on the sound ground that a row which
- * never matched the predicate was never replicated, so a `delete` for it would
- * spam every subscriber on the table. That ground only holds for a key whose
- * insert is the ONLY op in the window. A hard `delete` followed by a re-insert of
- * the same `_id` inside one poke window collapses to `insert` here — and that key
- * HAD been replicated, so skipping it leaves the pre-delete row on the client
- * forever. A multi-op group is reported as `update` instead: for a member it is
- * the more accurate client-facing kind anyway (the client may already hold the
- * key), and for a non-member it is what earns the `delete` the client needs.
- */
-
-/**
  * The post-image of `id` in `table` as of `atOrBeforeSeq` — the row as a client
  * holding that CDC cursor last saw it, or `undefined` when the changelog cannot
  * answer (the row predates the caller's cursor, the entry was trimmed, or CDC is
@@ -443,6 +404,35 @@ const readCdcDocAtOrBefore = (sql: SqlExec, table: string, id: string, atOrBefor
     return doc === null || doc === undefined ? undefined : decodeDocJson(doc);
 };
 
+/**
+ * The distinct row keys `table` saw change in `(sinceSeq, upTo]`, each carrying
+ * the latest op that hit it — the metadata half of the two-stage shape diff.
+ *
+ * Stage two ({@link import("./ctx-db-shapes").selectShapeMembers}) intersects
+ * these ids with the shape's predicate and reads the surviving documents from
+ * the table itself, so nothing here needs a post-image: selecting `doc` would
+ * decode every changed row in the range to keep only the ones the predicate
+ * admits, which for a catch-up over a large range is most of the work and all of
+ * the memory.
+ *
+ * `MAX(seq)` with bare `id`/`op` columns is SQLite's documented single-aggregate
+ * behaviour — the bare columns come from the row that supplied the max — and
+ * collapses multiple ops on one row to the newest. (`COUNT(*)` rides along
+ * without disturbing that: the rule needs exactly one `min()`/`max()` in the
+ * query, not exactly one aggregate.) `seq <= upTo` bounds the read at the
+ * checkpoint the poke will be stamped with, so no later row reaches the diff.
+ *
+ * **A collapsed group never reports `insert`.** {@link import("./shape-diff").buildShapeDiff}
+ * skips a non-member whose op is `insert`, on the sound ground that a row which
+ * never matched the predicate was never replicated, so a `delete` for it would
+ * spam every subscriber on the table. That ground only holds for a key whose
+ * insert is the ONLY op in the window. A hard `delete` followed by a re-insert of
+ * the same `_id` inside one poke window collapses to `insert` here — and that key
+ * HAD been replicated, so skipping it leaves the pre-delete row on the client
+ * forever. A multi-op group is reported as `update` instead: for a member it is
+ * the more accurate client-facing kind anyway (the client may already hold the
+ * key), and for a non-member it is what earns the `delete` the client needs.
+ */
 const readCdcChangeKeys = (sql: SqlExec, table: string, sinceSeq: number, upTo: number): CdcChangeKey[] => {
     // `maxSeq`, not a second `seq`: aliasing the aggregate to the name of the
     // column it aggregates leaves `ORDER BY seq` resolvable two ways, and which

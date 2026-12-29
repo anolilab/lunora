@@ -18,19 +18,9 @@ import type { AsyncStorageLike, LunoraClientOptions } from "@lunora/client";
 export type AuthHeadersFactory = () => Record<string, string> | undefined;
 
 /**
- * Options for `createLunoraClient` — the React Native / Expo counterpart to
- * constructing a `LunoraClient` directly. It is `LunoraClientOptions` with two
- * React-Native-shaped conveniences layered on. `storage` wires the
- * AsyncStorage-backed offline-queue persistence for you (the browser default
- * auto-probes IndexedDB, which React Native lacks, so without this the queue
- * stays in memory and is lost on reload). `getAuthHeaders` is a generic escape
- * hatch for a custom credential header on both the HTTP RPC path and the
- * WebSocket upgrade; for better-auth sessions prefer a bearer token
- * (`expoBearerToken` + the client's `setAuthToken`).
- *
- * The `persistence`, `fetch`, and `WebSocket` fields of `LunoraClientOptions`
- * are still accepted and take precedence when you need full control; the two
- * conveniences are sugar over exactly those seams.
+ * `LunoraClientOptions` plus `storage` and `getAuthHeaders`, the options of
+ * `createLunoraClient`. An explicit `persistence`, `queryCache`, `fetch` or
+ * `WebSocket` takes precedence over what they derive.
  * @experimental
  */
 export interface CreateLunoraClientOptions extends LunoraClientOptions {

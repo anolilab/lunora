@@ -67,12 +67,6 @@ describe(planBackfillPass, () => {
     });
 });
 
-/**
- * The one place this policy is decided. Both engines persist a `covered` flag and
- * both used to ask this question in their own words, in their own comment, under
- * their own near-identical test suite; the engine suites now pin only how each
- * spells the resulting SQL.
- */
 describe(searchCoverageSurvives, () => {
     const profile = "en-v2:body";
 

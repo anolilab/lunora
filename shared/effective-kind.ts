@@ -25,7 +25,6 @@
  *
  * The inner validator is stashed on `_meta.inner` by `@lunora/values`'
  * `createValidator`; a literal's permitted value on `_meta.value`.
- * @returns the unwrapped kind, or `undefined` when the validator declares none
  */
 
 /**
@@ -42,16 +41,9 @@ interface KindedValidator {
 /**
  * The storage kind of a `v.literal(x)` column: the kind of `x`.
  *
- * A literal permits exactly ONE value, so its type is that value's type and
- * nothing else. `"literal"` describes the constraint instead, and every consumer
- * of this module wants the type — so a literal fell to each one's `default`
- * branch and was handled as an opaque JSON/TEXT column. On the `.global()` plane
- * that meant a `v.literal(1)` column provisioned TEXT with no encode/decode
- * pairing: SQLite's TEXT affinity rewrote the bound number as the text `"1.0"`,
- * the read had no kind to reverse it with, and the row then failed its own
- * validator on the next `patch` (`expected literal 1, received "1.0"`).
- * `v.literal(true)` landed as `"1.0"` the same way, and `v.literal(7n)` read back
- * as 40 characters of `bigintSqlKey` padding.
+ * A literal permits exactly ONE value, so its type is that value's type.
+ * `"literal"` names the constraint instead, and left unmapped it falls to a TEXT
+ * column, where SQLite's TEXT affinity rewrites a bound number `1` as `"1.0"`.
  *
  * `null` maps to `"null"` — the kind `v.null()` carries — so the one value a
  * `v.literal(null)` column can hold is described by the same kind wherever it

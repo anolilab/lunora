@@ -1,9 +1,6 @@
 import type { ReactElement } from "react";
 
-// Geometry of the recharts bar sparkline this replaces, so the stat cards look
-// unchanged: a 112×32 box (`w-28 h-8`), recharts' default 5px plot margin, a 1px
-// gap either side of each bar, and the 3px the old custom bar shape trimmed off
-// every bar's bottom edge.
+// Geometry in viewBox units: a 112×32 box (`w-28 h-8`), 5px plot margin, 1px gap either side of a bar, 3px trimmed off its bottom.
 const WIDTH = 112;
 const HEIGHT = 32;
 const MARGIN = 5;
@@ -38,11 +35,7 @@ export const sparklineBars = (data: ReadonlyArray<number>): SparklineBar[] => {
 };
 
 /**
- * A compact monochrome bar sparkline drawn from a numeric series (oldest →
- * newest), as plain SVG. The stat cards were the only reason Home fetched
- * `recharts` (plus `motion` and the evilcharts wrapper, ~185 KiB gzipped) for a
- * chart with no axes, tooltip or animation; a handful of `<rect>`s draw the same.
- * Decorative, like the chart it replaces: the card prints the value beside it.
+ * Decorative bar sparkline (oldest → newest) as plain SVG; the card prints the value beside it.
  */
 export const Sparkline = ({ data }: { readonly data: ReadonlyArray<number> }): ReactElement => (
     <svg aria-hidden="true" className="h-8 w-28 fill-foreground" data-testid="home-sparkline" viewBox="0 0 112 32">

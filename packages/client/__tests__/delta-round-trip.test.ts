@@ -17,9 +17,8 @@ const typesOf = (frames: string[]): string[] => frames.map((frame) => (JSON.pars
  * Tested against the two halves together, not each alone, because they can each
  * be self-consistent and still disagree — and when they do the server advances
  * its diff baseline to the value it BELIEVES the client now holds, so the
- * divergence persists silently until a reconnect. `applyDelta` is imported from
- * `@lunora/client` on purpose: this asserts against the real merge rather than a
- * re-implementation that could drift with it.
+ * divergence persists silently until a reconnect. This uses the real `applyDelta`
+ * rather than a re-implementation that could drift with it.
  */
 describe("subscriptionFrames — server/client round-trip", () => {
     /** Apply the chosen frames the way a real client does, and return the value it lands on. */

@@ -150,9 +150,8 @@ const lazyAccessFacade = (readIdentity: () => Record<string, unknown> | null | u
  * so reads stay safe without a null check, and authorization decisions still
  * fail closed.
  *
- * It does not gate the request; pair it with `rls(...)` (or
- * `rls(...)`) when you need enforcement. It only surfaces
- * the identity for branching inside a handler.
+ * It does not gate the request; pair it with `rls(...)` when you need enforcement.
+ * It only surfaces the identity for branching inside a handler.
  *
  * ```ts
  * export const whoAmI = query

@@ -482,17 +482,8 @@ const decodeBigint = (frame: ReadonlyArray<unknown>): bigint => {
 };
 
 const decodeDate = (frame: ReadonlyArray<unknown>, next: Recurse): Date => {
-    // A conforming encoder always emits an epoch-ms NUMBER in the
-    // payload slot. The arity check alone was not that guard: it
-    // stopped `[TAG,"date"]` (which decoded `undefined` into an
-    // Invalid Date and re-encoded as `[TAG,"date",[TAG,"nan"]]`)
-    // while `[TAG,"date",null]` still coerced to epoch 0 and
-    // `[TAG,"date","abc"]` to an Invalid Date — inventing a
-    // timestamp out of a malformed frame either way, which is the
-    // silent corruption this codec exists to refuse. Every non-JS
-    // port already rejects a non-number epoch; this makes the
-    // reference agree rather than asking eight languages to
-    // reproduce `new Date(null)`.
+    // The epoch must be a number: `new Date(null)` is epoch 0 and `new Date("abc")`
+    // an Invalid Date, both inventing a timestamp from a malformed frame.
     const epoch = next(frame[2]);
 
     if (typeof epoch !== "number") {
@@ -522,39 +513,20 @@ const decodeMap = (frame: ReadonlyArray<unknown>, next: Recurse): Map<unknown, u
 };
 
 const decodeUrl = (frame: ReadonlyArray<unknown>): URL => {
-    // `new URL` ToString-coerces, so an asserted non-string href
-    // was accepted whenever its coercion happened to parse:
-    // `[TAG,"url",["http://x/"]]` decoded to a real URL and
-    // re-encoded as the string form. Every port refuses a
-    // non-string href; so does this one.
+    // `new URL` ToString-coerces (`["http://x/"]` would parse), so a non-string is refused.
     const href = frame[2];
 
     if (typeof href !== "string") {
         throw new TypeError("wire-codec: malformed url — href must be a string");
     }
 
-    // `new URL` also refuses an href that does not PARSE, which
-    // is the one decode divergence where this side was the
-    // strict one: all eight ports stored the string verbatim and
-    // accepted `"not a url"` — a frame that kills a JS peer's
-    // subscription and is waved through everywhere else. The
-    // fail-loud rule wins, so the ports gained the check rather
-    // than this side losing it. They are held to the floor of it
-    // (an href must be absolute — a scheme, then the rest) since
-    // no language parser reproduces WHATWG in the deep end.
+    // `new URL` also refuses an href that does not parse. Every port must refuse
+    // at least a non-absolute one; none can reproduce all of WHATWG.
     return new URL(href);
 };
 
 const decodeError = (frame: ReadonlyArray<unknown>, next: Recurse): Error => {
-    // Type-CHECK both label slots, like every other slot here.
-    // These were the last two that were not, and the leniency
-    // split nine implementations three ways on one malformed
-    // frame: six ports substituted `""` (accepting the frame
-    // while erasing the error's identity), two carried the
-    // non-string through verbatim, and this one ToString-coerced
-    // the message via `new Error(5)` while passing the name
-    // straight into `error.name`. A slot that must hold a string
-    // and does not is a malformed frame.
+    // Both label slots must be strings: `new Error(5)` would ToString-coerce.
     const name = frame[2];
     const message = frame[3];
 

@@ -4,21 +4,6 @@ import { copycat, setHashKey } from "./copycat";
 import type { OverrideContext } from "./plan";
 import { seedPlan } from "./plan";
 
-/**
- * A typed, schema-aware seed client — the ergonomic DX layer over {@link seedPlan}.
- *
- * Where `seedPlan` generates every table at once, the client lets you author one
- * table at a time, with autocomplete on each table's columns and live foreign-key
- * connection to whatever was seeded earlier this run. Pass your generated
- * `InsertModel` type as the type argument — or let `lunora/_generated/seed.ts`
- * do that for you — for full type inference on each table's columns.
- *
- * The client is deterministic (same `seed` ⇒ same rows and ids) and pure unless a
- * `persist` hook is supplied, in which case each generated batch is also written
- * through it (the test harness, an admin import, …). Because every row carries an
- * explicit `_id`, the returned ids are known whether or not anything is persisted.
- */
-
 /** Picks a concrete count: a fixed number, or a deterministic value within `[min, max]`. */
 type CountHelper = (countOrRange: number | readonly [number, number]) => number;
 
@@ -144,7 +129,12 @@ const buildOverrides = <Row>(
  * Create a typed seed client for `schema`. Each table is a method; call it with a
  * count, a range, or explicit partial rows, and its foreign keys connect to rows
  * seeded earlier this run. State accumulates on `$store`/`$ids` and clears with
- * `$reset()`.
+ * `$reset()`. Pass your generated `InsertModel` as the type argument (or let
+ * `lunora/_generated/seed.ts` do so) to type each table's columns.
+ *
+ * Deterministic (same `seed` ⇒ same rows and ids) and pure unless a `persist`
+ * hook is supplied, which also writes each batch through it. Every row carries an
+ * explicit `_id`, so returned ids are known whether or not anything is persisted.
  * @example
  * const seed = createSeedClient<InsertModel>(schema, { seed: 1 });
  * const { users } = await seed.users(5);
@@ -237,12 +227,7 @@ const createSeedClient = <InsertModel = Record<string, Record<string, unknown>>>
         $reset: (): void => {
             generation += 1;
 
-            // Clear all three run-state maps in place (the getters expose these
-            // exact references, so they can't be reassigned). Deleting keys keeps
-            // the maps empty rather than retaining zero-length entries; either would
-            // be correct now that `seedPlan` treats a parent as covered by
-            // `existingIds` only when it has a *non-empty* id array (an empty array
-            // is not covered), so a reset can never suppress parent auto-generation.
+            // Cleared in place: the `$ids`/`$store` getters hand out these exact references.
             for (const key of Object.keys(store)) {
                 // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- clearing dynamic run-state keys
                 delete store[key];

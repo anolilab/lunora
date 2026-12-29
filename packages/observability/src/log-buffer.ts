@@ -1,13 +1,6 @@
 import type { ContextLogLevel } from "../../../shared/log-event";
 
-/**
- * Severity of a buffered log entry — the full seven-tier `ctx.log` ramp
- * (`trace`→`fatal`), not a console-shaped subset. The buffer used to fold the
- * ramp onto four tiers, which made `trace` and `fatal` lines indistinguishable
- * from `debug` and `error` in the Studio Logs panel; it now stores the level the
- * caller actually logged at. Container-lifecycle entries only ever use
- * `info`/`error`, which remain part of the union.
- */
+/** The full seven-tier `ctx.log` ramp (`trace`→`fatal`). */
 type LogLevel = ContextLogLevel;
 
 /**
@@ -43,17 +36,9 @@ interface LogEntry {
 const DEFAULT_CAPACITY = 500;
 
 /**
- * Normalize a caller-supplied ring capacity to a usable integer. Shared with
- * `span-buffer.ts`, which imposes the identical bound on the identical ring.
- *
- * `> 0` alone was not enough, in both directions. A fractional capacity passed
- * that test and then truncated to ZERO, so the ring evicted every entry it was
- * handed and capture was silently off. `Infinity` passed it too and truncates to
- * itself, removing the memory bound the ring exists to impose — on a buffer that
- * lives for the life of a Durable Object.
- *
- * Anything not a finite value of at least 1 therefore falls back to the default
- * rather than being coerced into a degenerate ring.
+ * A usable ring capacity, also for `span-buffer.ts`. Anything but a finite value of at least 1
+ * falls back: `Infinity` would unbound the ring, and a fraction would truncate to 0 and drop
+ * every entry.
  */
 const normalizeCapacity = (capacity: number, fallback: number = DEFAULT_CAPACITY): number =>
     Number.isFinite(capacity) && capacity >= 1 ? Math.trunc(capacity) : fallback;

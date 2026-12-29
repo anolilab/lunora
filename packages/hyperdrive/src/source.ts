@@ -1,19 +1,7 @@
 /**
- * Read-side helpers for the external-source ingest bridge (plan 077).
- *
- * The bridge is two steps, split across Lunora's action/mutation boundary: an
- * **action** reads the tenant slice from Hyperdrive via `ctx.sql` (action-only,
- * non-deterministic), projects each external row to a Lunora document, and hands
- * the documents to a **mutation** that materializes them into the DO's SQLite
- * (`materializeExternalRows` from `@lunora/shard-engine`) — after which `defineShape` carries
- * the slice to clients unchanged.
- *
- * This module owns the read+project half. `pullSourceRows` runs the parameterised
- * tenant query and maps every row; `projectSourceRow` is the per-row mapping (the
- * external primary key becomes `_id`, plus an optional `map` transform). The write
- * half (diff + apply) lives in `@lunora/shard-engine`. The declarative `.source()` table
- * modifier (Phase 2) automates this whole loop on a poll alarm; this is the manual,
- * blessed pattern that unblocks the use case today.
+ * Read half of the external-source ingest bridge: an action reads rows through `ctx.sql` and projects them to
+ * documents, then a mutation materializes them into the DO's SQLite (`materializeExternalRows` in
+ * `@lunora/shard-engine`, which owns the diff + apply).
  */
 
 import { liftSourceId } from "@lunora/shard-engine";

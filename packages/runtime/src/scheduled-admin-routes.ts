@@ -1,6 +1,5 @@
 /**
- * The `/_lunora/admin/scheduled*` route cluster, extracted from `create-worker.ts`
- * (mirrors `./auth-admin-routes`). These back the studio's scheduled-jobs view:
+ * The `/_lunora/admin/scheduled*` route cluster. These back the studio's scheduled-jobs view:
  * list the pending jobs, read the SchedulerDO workpool status (the SLO view's
  * per-pool `{ queued, inFlight, maxConcurrency }` + app-wide totals), list the
  * dead-letter records, subscribe to the live job list over a WebSocket, and
@@ -8,11 +7,6 @@
  * route on one scheduler instance: the one `?instance=` names, else the primary.
  * An app with an instance per shard may have thousands, so the routes never read
  * them all; `/instances` lists their names and the operator picks one.
- *
- * Every handler is closure-free of the worker's internals — it reaches the
- * admin-token gate and the scheduler-namespace requirement
- * through the injected {@link ScheduledAdminRouteDeps}, so this module imports no
- * runtime values from `create-worker`.
  */
 import { readLooseJsonBody } from "./body-readers";
 import { LunoraError } from "./errors";

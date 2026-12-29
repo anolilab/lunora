@@ -591,8 +591,7 @@ const logWould = (logger: Logger, action: string): void => {
  * `--source` laid out differently, a template renamed upstream): giget strips
  * every entry outside the subdir and resolves without an error, so the
  * directory walk finds nothing. The local `--from` path reaches it via an
- * existing-but-empty `<type>/`. Both used to print "Project initialized!" and
- * "scaffolded 0 files" over an empty project directory and exit 0.
+ * existing-but-empty `<type>/`.
  *
  * The non-zero code routes it through {@link resetPartialScaffold}, so the
  * empty target is removed and a retry with the right ref is not met with
@@ -607,12 +606,8 @@ const failEmptyScaffold = (logger: Logger, target: string, source: string): Init
 /**
  * The checklist header shown once every scaffold TASK has finished.
  *
- * Deliberately a statement of what the tasks did, not a verdict on the run: the
- * checklist flips to it the moment the copy task completes, which is BEFORE the
- * empty-scaffold check below can fail the command. Claiming "Project
- * initialized!" here printed a success over a run that then reported an error
- * and exited 1. The one success line is {@link logScaffoldSuccess}, and it runs
- * only after that check passes.
+ * Must not claim success: the empty-scaffold check runs after the copy task and
+ * can still fail the command. The success line is {@link logScaffoldSuccess}.
  */
 const SCAFFOLD_TASKS_DONE = "Template files copied.";
 
@@ -1225,16 +1220,8 @@ const scaffoldLunoraDirectory = (cwd: string, logger: Logger): InitCommandResult
  * their server entry, so `init --here` writes no `lunora()` Vite plugin for them
  * — and must not tell them to install `@lunora/vite` either.
  *
- * Gated on the framework ALONE: this used to sit behind "and no Vite config
- * exists", which SvelteKit and Nuxt always have — so the skip never fired for
- * them and a bare `lunora()` was patched in regardless, without the
- * `{ cloudflare: false, validateWrangler: false }` options the class-B templates
- * pass it.
- *
- * Named because two places have to agree on it: the patcher below and the next-
- * steps install line. They did not — the patch wrote `@lunora/vite` into the
- * config for every other framework while the printed install command omitted it,
- * so following the instructions verbatim produced an unresolvable import.
+ * Gated on the framework alone, whether or not a Vite config exists. The patcher
+ * and the next-steps install line both use it, so they cannot disagree.
  */
 const wiresLunoraThroughServerEntry = (framework: DetectedFramework): boolean => framework === "sveltekit" || framework === "nuxt" || framework === "astro";
 
@@ -1253,10 +1240,7 @@ const printFrameworkNextSteps = (detection: FrameworkDetection, manager: Package
     logger.info("");
     logger.info(`detected framework: ${framework} (class ${frameworkClass})`);
     logger.info("next steps:");
-    // `@lunora/vite` is listed whenever this run patched (or wrote) a Vite config
-    // naming it — otherwise the very first instruction produced a config with an
-    // unresolvable import. Only the create-vite overlay path used to add the dep,
-    // and `--here` is not that path.
+    // `@lunora/vite` is listed whenever the patched Vite config imports it.
     const packages = [adapter, "@lunora/client", "@lunora/runtime", "@lunora/server"];
 
     if (!wiresLunoraThroughServerEntry(framework)) {
@@ -1497,11 +1481,8 @@ const maybeOfferExtras = async (options: InitCommandOptions, projectDirectory: s
         resolveAuthUiItem: () => {
             const dependencies = readProjectDependencies(projectDirectory);
 
-            // The same gate `lunora add auth-ui` applies, and for the same reason:
-            // every auth-UI port renders DOM, so there is no item that fits an Expo
-            // project. `undefined` is the refusal the offer acts on — this used to
-            // fall through to the React payload and copy ~85 DOM files into a Metro
-            // bundle while `lunora add` in the very same project refused.
+            // Same gate as `lunora add auth-ui`: every auth-UI port renders DOM, so no item
+            // fits an Expo project. `undefined` is the refusal the offer acts on.
             if (isReactNativeProject(dependencies)) {
                 return undefined;
             }
@@ -1715,11 +1696,8 @@ const scaffoldTemplatePath = async (
  * detected package manager is pnpm gets the build-script allowlist on disk the
  * moment its files are written.
  *
- * It used to be written inside `maybeOfferInstall`, after `confirm()` returned
- * true — so `--yes`, a non-TTY (CI, an agent), and "No" at the prompt all
- * scaffolded a project whose `pnpm install` exits 1 with
- * `ERR_PNPM_IGNORED_BUILDS`. That is the command the next steps printed three
- * lines further down, and the one the getting-started docs give.
+ * Writing it only on an accepted install offer would leave `--yes`, a non-TTY or
+ * a "No" with a project whose `pnpm install` exits 1 (`ERR_PNPM_IGNORED_BUILDS`).
  *
  * Skipped inside a monorepo, deliberately. The new package is not a workspace
  * member yet, so its install has to run from the workspace ROOT — whose own
@@ -2020,21 +1998,15 @@ const runInitCommand = async (options: InitCommandOptions): Promise<InitCommandR
             // scaffold interrupted mid-write (which throws before reaching here).
             cleanup.target = undefined;
 
-            // An explicit `--add` that could not be applied fails the command:
-            // the result used to be discarded, so a script asking for a feature
-            // got an error line and exit 0.
+            // An explicit `--add` that could not be applied fails the command.
             if (!(await runPostScaffold(options, result, cwd))) {
                 result = { ...result, code: 1 };
             }
         } else if (result.code !== 0) {
-            // A scaffold that FAILED (a failed overlay apply, an empty template)
-            // left its partial writes behind, and the retry — with the cause
-            // fixed — was then refused with "target directory not empty". Same
-            // reset the Ctrl-C path uses: a directory we created is removed, a
-            // pre-existing empty one is emptied back out. A failure raised
-            // before `recordTarget` (bad name, non-empty target) never recorded
-            // a target, so this is a no-op there and cannot delete the user's
-            // own directory.
+            // A failed scaffold must not leave partial writes that make the retry fail with
+            // "target directory not empty". A failure raised before `recordTarget` (bad
+            // name, non-empty target) tracks nothing, so this cannot delete the user's own
+            // directory.
             resetPartialScaffold(cleanup, options.logger);
         }
     } catch (error) {
@@ -2048,11 +2020,8 @@ const runInitCommand = async (options: InitCommandOptions): Promise<InitCommandR
             return { code: 130, files: [], target: "" };
         }
 
-        // The scaffold threw mid-write — `copyTemplate` writes sequentially, so
-        // an fs failure (ENOSPC, EMFILE, an unreadable template file) lands
-        // after earlier files are already on disk. That partial target used to
-        // survive the rethrow, and the retry — with the cause fixed — was
-        // refused with "target directory not empty".
+        // The scaffold threw mid-write: `copyTemplate` writes sequentially, so an fs
+        // failure lands after earlier files are on disk and would block the retry.
         //
         // Safe to run unconditionally: `complete` clears `cleanup.target` the
         // moment the copy finishes, so a throw from anything after it (the
@@ -2092,11 +2061,8 @@ const resolveCiProvider = (raw: string | undefined, logger: Logger): CiProvider 
  *
  * The four overlay framework names (`react` / `vue` / `solid` / `svelte`) are
  * documented `-t` values, so they route to the overlay path rather than being
- * looked up as bespoke templates that do not exist. Anything else is an ERROR:
- * silently dropping an unrecognised value (what this did) left
- * `resolveScaffoldChoice` falling through to `DEFAULT_FRAMEWORK = "react"`, so
- * `lunora init -t vue` and `lunora init -t nextjs` both scaffolded React without
- * a word — while the sibling paths (`--ci` warns, `--vite` errors) do say so.
+ * looked up as bespoke templates that do not exist. Anything else is an error,
+ * never a silent fall back to the default framework.
  */
 const resolveTemplateFlag = (raw: string | undefined): { error: string } | { templateType?: Template; vite?: string } => {
     if (raw === undefined) {

@@ -1,5 +1,5 @@
 /**
- * One-shot index backfill for the DO store, extracted from `ctx-db.ts`.
+ * One-shot index backfill for the DO store.
  *
  * `backfillAggregateIndexes` / `backfillRankIndexes` build the aggregate
  * counter and rank companion tables up-front, for hosts that prefer to pay the
@@ -7,10 +7,6 @@
  * marker-aware ensure as the lazy path (`ctx-db-companions`), so a companion
  * already built from its current definition is left alone, one built from
  * another definition is rebuilt, and the lazy path trusts what they built.
- *
- * These touch the store only through `SqlExec`; `ctx-db.ts` re-exports the two
- * public entry points so existing import sites (the index barrel, tests) are
- * unchanged.
  */
 
 // eslint-disable-next-line import/no-extraneous-dependencies -- @lunora/search-core is a devDependency on purpose: packem inlines it into this bundle, so it is not a published runtime dep
@@ -262,12 +258,6 @@ const drainUnmappedFtsPages = (sql: SqlExec, tableName: string, index: SearchInd
  */
 const searchIndexCoversTable = (sql: SqlExec, tableName: string, index: SearchIndexDefinitionLike): boolean => {
     const companion = ftsTableName(tableName, index.name);
-    // `searchIndexProfile`, not the analyzer's profile alone: the analyzer knows
-    // only the language, so re-pointing an index at a different column left every
-    // stored row analysed from the abandoned one with nothing detecting it —
-    // searching the newly declared column returned nothing while the old one
-    // still matched. Shared with the sql-store plane so the two cannot disagree
-    // about when a rebuild is owed.
     const profile = searchIndexProfile(index);
 
     // The finished case first, and on its own: it is every read of a healthy

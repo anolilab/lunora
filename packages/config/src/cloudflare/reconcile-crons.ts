@@ -105,15 +105,11 @@ const recordManagedCrons = (manifest: Manifest, managed: ReadonlyArray<string>):
  * not generate is the user's, is kept, and is reported in
  * {@link ReconcileResult.preserved}.
  *
- * Codegen now scans the worker entry for both, so the STATIC case arrives in
- * `cronTriggers` like any declared cron — kept because it is generated, and
- * cleared when the entry stops declaring it. What it cannot resolve is the
- * dynamic case, and that case is supported: `.extend((env) => ({ backupCron:
- * env.NIGHTLY_CRON }))` is the documented escape hatch, and its value exists
- * only at runtime. That residue — plus a computed `crons` key, a spread options
- * object, and anything a project put in `triggers.crons` for its own reasons —
- * is what the preserve rule below is for. It is not redundant with discovery; it
- * is the half discovery provably cannot reach.
+ * A STATIC `backupCron` / `crons` in the worker entry is discovered by codegen and
+ * arrives in `cronTriggers`, so it is cleared when the entry stops declaring it.
+ * The preserve rule covers what discovery cannot resolve: a dynamic value
+ * (`.extend((env) => ({ backupCron: env.NIGHTLY_CRON }))`), a computed `crons`
+ * key, a spread options object, and hand-written `triggers.crons` entries.
  *
  * Ownership is recorded in the project's `package.json` under `lunora.crons`,
  * which is why a REMOVED generated cron still gets cleared (it is in the record
@@ -132,10 +128,8 @@ const recordManagedCrons = (manifest: Manifest, managed: ReadonlyArray<string>):
  * in the wrangler config — wrangler reports unknown fields ("Unexpected fields
  * found in top-level field") on every command.
  *
- * READ AND WRITTEN AT ONE ADDRESS. A comment has to be found textually on the way
- * in and positioned structurally on the way out, and those are not the same
- * place: a stale duplicate higher in the file was read as the record and deleted
- * the user's backup trigger.
+ * It is read and written at one structural address: a textual lookup on read could
+ * pick up a stale duplicate and delete a user's trigger.
  *
  * The wrangler config is rewritten only when an entry actually moves, so
  * {@link ReconcileResult.changed} means what a `synced N cron trigger(s)` log
@@ -178,10 +172,8 @@ const reconcileWranglerCrons = (projectRoot: string, cronTriggers: ReadonlyArray
     const preserved = existing.filter((entry) => !generated.includes(entry) && !managed.includes(entry));
     const next = [...generated, ...preserved];
 
-    // Ownership is recorded AFTER the config is written, never before. This used
-    // to run first, so a manifest `modify` that threw took the wrangler write down
-    // with it: both callers swallow the throw into one `warn` line, and the deploy
-    // shipped `triggers.crons: []` with every scheduled function silently dead.
+    // Record ownership AFTER the config is written: both callers swallow a throw, so a failing
+    // manifest write must not take the wrangler write down with it (scheduled functions would die).
     const record = (): void => {
         if (manifest !== undefined) {
             recordManagedCrons(manifest, generated);

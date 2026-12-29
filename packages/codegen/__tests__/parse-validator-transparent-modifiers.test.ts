@@ -139,11 +139,7 @@ describe("transparent .check()/.meta() modifiers in codegen", () => {
     it("follows a SHORTHAND arg to the const it names, like the longhand spelling", () => {
         expect.assertions(2);
 
-        // A shorthand property is its own initializer, so the identifier the
-        // parser sees is the property NAME — whose symbol is the property, not
-        // the const. Resolution stopped there and the arg degraded to `unknown`
-        // in the public api surface, while `bounded: bounded` resolved fine.
-        // `object-shorthand` autofixes the working spelling into the broken one.
+        // A shorthand property's own symbol is the property, not the const, so resolution needs the shorthand-value symbol.
         writeFunction(
             "lib/validators.ts",
             `

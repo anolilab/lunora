@@ -6,12 +6,6 @@
  * rather than a third responsibility bolted onto one of them: it is *progress*,
  * the one piece of search state that is written as the index is built rather
  * than decided when it is read.
- *
- * The policy below is shared because when each engine owned a copy they
- * immediately disagreed about exactly the two cases that matter — whether a row
- * with no recorded profile may be resumed (it may not; nothing says what
- * analyzed it) and whether a never-started index is worth wiping (it is not;
- * there is nothing in it).
  */
 
 import { createSearchAnalyzer } from "./analyzer";
@@ -105,11 +99,9 @@ export interface BackfillPass {
 
 /**
  * Decide a backfill pass from recorded progress. Pure, and shared, because this
- * is a *policy* rather than an engine detail — and when each backend owned a
- * copy they immediately disagreed about the two cases that matter: whether a
- * row with no recorded profile may be resumed (it may not — nothing says what
- * analyzed it), and whether a never-started index is worth wiping (it is not,
- * there is nothing in it).
+ * is a *policy* rather than an engine detail: a row with no recorded profile may
+ * not be resumed (nothing says what analyzed it), and a never-started index is
+ * not wiped (there is nothing in it).
  *
  * Not search-specific: the shard's vector backfill plans its passes with it
  * too, with a profile of the vector index config in place of the analyzer's.
@@ -156,11 +148,8 @@ export const planBackfillPass = (state: BackfillState, profile: string): Backfil
  * a visible, one-time, operator-closable refusal instead of matches over a
  * column nothing can confirm.
  *
- * Shared for the same reason as {@link planBackfillPass}: one policy, and
- * the two engines that read it disagreed the last time each owned a copy.
  * `recorded` is `unknown` because the engines' drivers disagree about how a NULL
- * text column comes back, and that disagreement is exactly how they would start
- * answering this differently.
+ * text column comes back.
  */
 export const searchCoverageSurvives = (recorded: unknown, profile: string): boolean =>
     typeof recorded === "string" && searchIndexField(recorded) === searchIndexField(profile);

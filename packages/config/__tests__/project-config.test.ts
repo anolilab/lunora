@@ -189,19 +189,8 @@ describe("target registries", () => {
     // reintroducing the silent fallback with the guard fully in place. That
     // direction must never happen, so it stays asserted below.
     //
-    // A target with a matrix but no driver is different: it says codegen can
-    // gate capabilities for a host the CLI cannot deploy to yet. `node` was
-    // exactly that while its capability matrix landed ahead of its driver; both
-    // registries list it now, so they happen to agree again — but agreement is a
-    // coincidence of timing, not the invariant. "Codegen-gateable" and
-    // "deployable" are different questions, and the next host answers the first
-    // the moment its matrix lands.
-    //
-    // This used to assert strict equality on the theory that the two id
-    // spaces were one concept and would always agree — true only because both
-    // held exactly `cloudflare` and nothing had tested the claim. Restoring the
-    // strict form would just turn that normal intermediate state back into a
-    // test failure.
+    // A matrix with no driver is fine: "codegen-gateable" and "deployable" are different
+    // questions, so do not tighten this to equality.
     it("never has a deploy driver for a target codegen cannot gate", () => {
         expect.assertions(1);
 

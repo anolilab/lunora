@@ -7,12 +7,7 @@ export { hydratePreloaded } from "./hydrate-preloaded";
  * Thin, idiomatic glue over the framework-neutral `@lunora/client` (which owns
  * the WebSocket transport, subscription registry, offline queue, and
  * delta-merge — zero React, zero Vue). This package re-expresses that contract
- * as Vue composables:
- *
- * - `createLunora` / `provideLunora` / `useLunora` — provide/inject the client.
- * - `useQuery` — a live `ref` that opens a WS subscription and updates on deltas (reactive args re-subscribe).
- * - `useMutation` — an optimistic mutation handle (refs + awaitable `mutate`).
- * - `hydratePreloaded` — seed a `ref` synchronously from an SSR `Preloaded` token (no loading flash), then attach the live subscription.
+ * as Vue composables.
  *
  * Server-side preload helpers live in the socket-free `@lunora/vue/server`
  * entry (`createServerClient`, `preloadQuery`). Nuxt's single-worker

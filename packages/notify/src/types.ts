@@ -117,8 +117,8 @@ export interface SubscriptionFilter {
      * store, so a large audience never materializes wholesale in the isolate.
      * A non-positive/absent value means "no cap"; a fractional value is truncated.
      *
-     * For `list`/admin reads this bounds the returned page as before. For
-     * `broadcast`, this is now an OVERALL cap on the total number of
+     * For `list`/admin reads this bounds the returned page. For
+     * `broadcast`, this is an OVERALL cap on the total number of
      * subscriptions reached across every internally-walked page (still
      * deliberately left unset by default — it must reach every matched
      * device); the PER-PAGE batch size is a separate, independent knob (see

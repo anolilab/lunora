@@ -189,7 +189,6 @@ const usePresence = <H extends HeartbeatReference, L extends ListPresentReferenc
                 unsubscribe?.();
 
                 // The old room stops listing this session now, instead of when its last heartbeat ages out — unless
-
                 // another mounted view still shows the same session there.
                 if (releaseRow() && leave !== undefined) {
                     const write = async () => client.mutation(leave, { roomId: room, sessionId }, { onlineOnly: true, shardKey });

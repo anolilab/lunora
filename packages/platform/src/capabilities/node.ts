@@ -1,38 +1,7 @@
 import type { PlatformCapabilities } from "./types";
 
 /**
- * The Node capability matrix — `@lunora/platform-node`'s honest self-rating
- * (plan 234).
- *
- * `@lunora/platform-node` implements every contract in this package
- * (`ShardHost`, `SocketHost`, `ShardDirectory`, `ShardKvStore`,
- * `SchedulerHost`) over `better-sqlite3` and an in-process registry, plus the
- * `.global()` table backend via `@lunora/sql-store`. It began as a spike to run
- * the conformance TCK against a second host; the durability gaps that spike
- * surfaced — alarms and scheduler jobs that were persisted but never re-armed,
- * socket attachments that lived only in memory — are closed, and each is now
- * pinned by a restart test rather than only by a simulated recycle.
- *
- * `scheduler` and `shardAlarms` were rated `"unsupported"` under plan 267, on
- * the grounds that the host stored and timed both while its timer body only
- * cleared bookkeeping — nothing dispatched the scheduled function or woke the
- * alarm. That rating was correct for the code it described, and the code is
- * what changed: both now dispatch (through `onDispatch` / `onAlarm`) and both
- * re-arm from their durable rows on construction, so `"emulated"` — built on
- * lower-level primitives and *working* — is now the honest reading.
- *
- * What remains genuinely absent is everything a single Node process cannot
- * distribute: placement across nodes, failover, and most Cloudflare-specific
- * product bindings (Vectorize, Workers AI, Containers, Browser Rendering,
- * Analytics Engine). Workflows, object storage and
- * queues are the three that CAN be emulated locally — `defineWorkflow` handlers
- * compile onto the `@visulima/workflow` engine, R2 becomes a filesystem bucket,
- * and Queues becomes a durable table with the same batch/ack/retry/dead-letter
- * semantics — so those three are rated `"emulated"`; the rest of the Cloudflare
- * products most `ctx.*` surfaces are built on are rated `"unsupported"` here
- * rather than left undeclared — see `gateAgainstMatrix` in `@lunora/codegen`,
- * whose fail-closed gate (plan 229) treats an undeclared feature as unsupported
- * anyway, but under a different diagnostic name than an honest, explicit rating.
+ * The Node capability matrix — `@lunora/platform-node`'s honest self-rating.
  *
  * Almost nothing here is rated `"native"`, and that is the matrix's own
  * definition doing its job rather than a hedge: `native` means the platform

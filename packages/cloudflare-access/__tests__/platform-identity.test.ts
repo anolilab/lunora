@@ -55,11 +55,6 @@ describe("createAccessResolver — platform identity (Worker-scoped Access)", ()
 
         const resolve = createAccessResolver();
 
-        // `userId` is the ownership key RLS and `serverDefault` stamp rows with, so
-        // a deployment switching from a hostname-scoped application to a
-        // Worker-scoped policy must keep resolving each user to the same id.
-        // Preferring `user_uuid` (which only this path emits) would re-key every
-        // user on that switch and orphan their rows behind RLS.
         const bySub = await resolve(request(), undefined, contextWith({ email: "user@acme.test", sub: "user-1", user_uuid: "uuid-9" }));
         const byEmail = await resolve(request(), undefined, contextWith({ email: "user@acme.test", sub: "", user_uuid: "uuid-9" }));
         const byCommonName = await resolve(request(), undefined, contextWith({ common_name: "ci-bot", sub: "" }));

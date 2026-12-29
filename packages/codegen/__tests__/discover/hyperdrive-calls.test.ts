@@ -55,10 +55,7 @@ let workdir: string;
 let project: Project;
 
 /**
- * The feeder behind `hyperdrive_outside_action`. The lint shipped with none:
- * it returns `[]` unless `context.hyperdriveCalls` is set and nothing set it, so
- * the only guardrail against non-deterministic external SQL inside a reactive
- * handler was inert.
+ * The feeder behind the `hyperdrive_outside_action` lint.
  */
 describe("discoverHyperdriveCalls", () => {
     beforeEach(() => {

@@ -53,11 +53,9 @@ interface ShardConnection {
      *
      * A WebSocket credential is pinned in the upgrade URL and cannot be rotated
      * in place, so a `setAuthToken` that switches users leaves this socket
-     * authenticated as the PREVIOUS one — it would keep delivering that user's
-     * rows until something closed it, which for a long time was nothing on a
-     * client without `crossTabSync`. `evictPreviousIdentitySession` is that
-     * something now; this stamp still matters for the frames that land in the
-     * gap before the close, and for a socket the close could not reach.
+     * authenticated as the PREVIOUS one until `evictPreviousIdentitySession`
+     * closes it. Frames can land in the gap before the close, or on a socket the
+     * close could not reach.
      * Reading the live fingerprint when such a frame lands stamps the
      * previous user's data with the new user's identity; the durable read cache
      * (on by default in browsers) then hydrates it into the new session on the

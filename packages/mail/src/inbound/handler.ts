@@ -197,59 +197,6 @@ const rejectOnError = <TEnv = Record<string, unknown>>(error: unknown, context: 
 };
 
 /**
- * Build the `email(message, env, ctx)` handler. It (a) refuses a message over
- * `maxRawBytes`, (b) parses `message.raw` via `parse`, (c) runs the optional
- * `verify` gate, then (d) calls `dispatch(parsed, { message, env, ctx })`.
- *
- * The two failure classes are routed differently:
- *
- * - size / `parse` / `verify` (including a falsy `verify`) → `onError` (default: a
- * generic `message.setReject`). A malformed or unauthenticated message fails
- * the same way on every redelivery, so bouncing it is the honest answer.
- * - `dispatch` (or its transport) → a custom `onError` is called for
- * observability, then the message is handed to `retain` if one is configured
- * (SMTP ACCEPTs — the retry is now owned elsewhere) and otherwise bounced with
- * the same generic reason. A `retain` that throws bounces too.
- *
- * WHY THE RETRY IS ABSORBED IN-WORKER RATHER THAN SIGNALLED OVER SMTP — there is
- * no transient-reject API and no inbound redelivery to appeal to:
- *
- * - `setReject` is documented as a PERMANENT SMTP error
- * (https://developers.cloudflare.com/email-routing/email-workers/runtime-api/),
- * with no "try later" variant.
- * - Cloudflare does not document what an uncaught throw from `email()` does. The
- * full Email Routing and Email Service docs corpora
- * (`developers.cloudflare.com/email-routing/llms-full.txt`,
- * `.../email-service/llms-full.txt`) say nothing about an unhandled exception,
- * and describe NO redelivery mechanism for inbound Email Workers at all. The
- * documented lifecycle
- * (https://developers.cloudflare.com/email-service/concepts/email-lifecycle/)
- * lists exactly three worker outcomes — `forward()`, `reply()`, `setReject()` —
- * with no branch for "the worker threw". (Its 4xx-retry prose is about OUTBOUND
- * delivery to the destination MTA, not about invoking the worker.)
- * - The behaviour reported in practice is a PERMANENT in-session rejection:
- * `521 5.3.0 Upstream error`, i.e. the same permanence as `setReject` but with
- * an opaque reason instead of ours. See
- * https://community.cloudflare.com/t/is-it-possible-to-return-a-transient-failure-from-an-email-worker/599938
- * ("If the email function raises an exception, a permanent failure is returned
- * to the client after the DATA command") — a question Cloudflare never answered
- * — and https://community.cloudflare.com/t/email-worker-upstream-error/457228.
- * Email Routing also states it forwards upstream SMTP errors back to the sender
- * in-session rather than generating a bounce later
- * (https://developers.cloudflare.com/email-service/reference/postmaster/#smtp-errors).
- *
- * So every SMTP-visible outcome is permanent, and the only way not to lose a
- * legitimate message to a two-second shard 502 is to accept it and take durable
- * ownership: that is `retain`. It stays opt-in — with no `retain`, a dispatch
- * failure bounces exactly as before.
- *
- * A dispatch that KNOWS one of its own failures is permanent should call
- * `context.message.setReject(...)` and return normally rather than throw, so it
- * bounces without being handed to `retain` (see `@lunora/agent`'s inbound
- * handler for both cases).
- */
-
-/**
  * Whether a `verify` hook's answer admits the message — deny by default.
  *
  * `true` and `undefined` are the two documented "proceed" answers (`undefined` so
@@ -279,6 +226,34 @@ const assertWithinSizeLimit = (message: ForwardableEmailMessageLike, maxRawBytes
     }
 };
 
+/**
+ * Build the `email(message, env, ctx)` handler: size check, `parse`, optional
+ * `verify`, then `dispatch`. {@link InboundEmailHandlerOptions} says how each
+ * failure is routed.
+ *
+ * A retry of a failed dispatch is absorbed in-worker (`retain`), not signalled over SMTP:
+ * there is no transient-reject API and no inbound redelivery.
+ *
+ * - `setReject` is documented as a PERMANENT SMTP error
+ * (https://developers.cloudflare.com/email-routing/email-workers/runtime-api/).
+ * - Cloudflare does not document what an uncaught throw from `email()` does, and
+ * describes no redelivery for inbound Email Workers. The documented lifecycle
+ * (https://developers.cloudflare.com/email-service/concepts/email-lifecycle/)
+ * has three worker outcomes (`forward()`, `reply()`, `setReject()`); its
+ * 4xx-retry prose is about outbound delivery.
+ * - In practice a throw is a permanent `521 5.3.0 Upstream error`
+ * (https://community.cloudflare.com/t/is-it-possible-to-return-a-transient-failure-from-an-email-worker/599938,
+ * https://community.cloudflare.com/t/email-worker-upstream-error/457228), and
+ * Email Routing returns upstream SMTP errors to the sender in-session
+ * (https://developers.cloudflare.com/email-service/reference/postmaster/#smtp-errors).
+ *
+ * So the only way not to lose a legitimate message to a transient shard fault is
+ * to accept it and take durable ownership. `retain` stays opt-in.
+ *
+ * A dispatch that knows its failure is permanent should call
+ * `context.message.setReject(...)` and return rather than throw, so the message
+ * bounces without reaching `retain` (see `@lunora/agent`'s inbound handler).
+ */
 const createInboundEmailHandler = <TEnv = Record<string, unknown>>(options: InboundEmailHandlerOptions<TEnv>): InboundEmailHandler<TEnv> => {
     const onError = options.onError ?? rejectOnError;
     const maxRawBytes = options.maxRawBytes ?? DEFAULT_MAX_RAW_BYTES;
@@ -315,13 +290,7 @@ const createInboundEmailHandler = <TEnv = Record<string, unknown>>(options: Inbo
         try {
             await options.dispatch(parsed, context);
         } catch (error) {
-            // A custom `onError` is the app's only observability hook on this
-            // path — narrowing it to parse/verify meant an app that wired error
-            // reporting into it saw no dispatch failure at all. It is called for
-            // the side effect only; the outcome below is decided by `retain`.
-            // The BUILT-IN default (`rejectOnError`) is deliberately skipped
-            // here: it calls `setReject`, which would bounce a message `retain`
-            // is about to accept.
+            // Not the built-in `rejectOnError`: its `setReject` would bounce a message `retain` accepts.
             if (options.onError) {
                 try {
                     await options.onError(error, context);
@@ -332,11 +301,6 @@ const createInboundEmailHandler = <TEnv = Record<string, unknown>>(options: Inbo
                 }
             }
 
-            // Absorb the retry in-worker when the app supplied somewhere durable
-            // to put the message: accept the SMTP session, because the message is
-            // owned rather than lost. Cloudflare offers no transient-reject path
-            // and no inbound redelivery (see the note above), so this is the only
-            // outcome that survives a two-second shard 502.
             if (options.retain) {
                 try {
                     await options.retain(parsed, context, error);
@@ -350,9 +314,6 @@ const createInboundEmailHandler = <TEnv = Record<string, unknown>>(options: Inbo
                 }
             }
 
-            // No durable sink (or it failed): both SMTP outcomes are permanent,
-            // so pick the one whose reason we control — generic to the sender,
-            // detailed in the server log.
             rejectOnError(error, context);
         }
     };

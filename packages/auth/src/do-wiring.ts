@@ -1,13 +1,6 @@
 /**
  * The worker half of DO-backed auth: what `authHandler` and `resolveIdentity` become
  * when the auth tables live inside a Durable Object.
- *
- * ## Why this is a package function and not codegen output
- *
- * It used to be emitted inline by `@lunora/codegen` as a template string. Logic in a
- * template literal cannot be unit-tested — it is only ever typechecked after
- * generation, so a wrong header name or a mis-built URL compiles cleanly and fails in
- * production. Here it is ordinary code with ordinary tests, and codegen emits a call.
  */
 import { LunoraError } from "@lunora/errors";
 
@@ -135,10 +128,7 @@ export interface DoAuthWiring {
     /**
      * Forwards `/api/auth/*` to the object; `undefined` for anything else.
      *
-     * The base path is fixed. It was configurable on both halves of DO-backed auth
-     * and settable on neither: codegen's `AuthDeclaration` has no field for it, so
-     * the emitted `createDoAuthWiring(...)` never passed one and an `AuthDO`
-     * subclass that set its own served nothing.
+     * The base path is fixed.
      */
     authHandler: (request: Request) => Promise<Response | undefined>;
 

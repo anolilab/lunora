@@ -72,9 +72,7 @@ describe("resolveClient", () => {
 
     // Every tool reaches admin-gated `/_lunora/admin/*` routes — introspection,
     // the `assertRunnable` allowlist precheck, and the observability reads — so a
-    // tokenless server has no working surface at all. It used to construct fine
-    // and advertise a read-only tool list that 403s on first use, while the five
-    // privileged tools were hidden by a `token.length > 0` proxy for adminness.
+    // tokenless server has no working surface at all.
     it("refuses a url with no token instead of advertising tools that can only 403", async () => {
         expect.assertions(2);
 
@@ -137,9 +135,8 @@ describe("createLunoraMcpServer request handlers", () => {
         expect(result.tools.some((tool) => tool.name.startsWith("lunora_get_") && tool.name !== "lunora_get_function_schema")).toBe(false);
     });
 
-    // The admin bearer is what EVERY tool needs, so deriving the privileged
-    // reads from it put production log lines and grouped error messages on the
-    // default surface of every server. They are their own opt-in now.
+    // The admin bearer is what EVERY tool needs, so it must not enable the
+    // observability reads: they are their own opt-in.
     it("listTools omits the observability tools when only a token is configured", async () => {
         expect.assertions(1);
 

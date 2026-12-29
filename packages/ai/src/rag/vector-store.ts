@@ -1,19 +1,9 @@
 /**
  * The pluggable vector-store seam.
  *
- * `defineRag` was written against Vectorize's semantics directly: its `topK`
- * ceilings, its 10 KiB per-vector metadata budget, and its 1536-dimension
- * limit were constants in the retrieval code. That made every RAG index a
- * Cloudflare index, and it is why `@lunora/platform-node` rates `vectorStore`
- * as `unsupported`.
- *
- * A store now declares its own limits and `defineRag` reads them, so a backend
- * without those constraints is not held to them: a pgvector index has no
- * dimension ceiling and no metadata budget, and should not inherit Vectorize's.
- *
- * The default is unchanged — a bound context with no `store` configured is
- * wrapped in {@link vectorizeStore}, which declares exactly the limits that
- * were previously hard-coded.
+ * A store declares its own limits and `defineRag` reads them, so a backend is
+ * not held to Vectorize's. With no `store` configured, the bound context is
+ * wrapped in {@link vectorizeStore}, which declares Vectorize's limits.
  * @experimental
  */
 import type { RagVectorMatches, RagVectorQueryInput, RagVectorRecord, RagVectors, RagVectorUpsertInput } from "./types";

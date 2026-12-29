@@ -190,26 +190,12 @@ export const GlobalDataBrowser = ({
         applyFilters(filtersRef.current.filter((_, position) => position !== index));
     };
 
-    // Reconcile the `initialTable` the Table editor hands us via the URL into the
-    // selection: a cross-tier `v.id` ref jump, a deep link, or browser back/forward.
-    // It defers to `selectTable`, which sets `selectedTable` (so the sidebar
-    // highlight and pagination track the displayed table) and resets the view — the
-    // page query then refetches off that state change. Setting `selectedTable`
-    // directly here would skip the filter/facet/offset reset. Applied once per
-    // distinct value (ref claimed up front), so a
-    // page-size change or a value this component itself just selected doesn't re-run.
+    // Reconcile the URL's `initialTable` (ref jump, deep link, back/forward) through `selectTable`, not
+    // `setSelectedTable`, which would skip the filter/facet/offset reset. Applied once per distinct value.
     //
-    // NB: structurally identical to the shard hook's URL-reconcile effect
-    // (`use-data-browser`); both defer via `queueMicrotask` so the select's setStates
-    // don't run synchronously in the effect. Kept inline rather than shared because
-    // each browser's `selectTable` differs (the shard one also resets sort/filter/
-    // staged state and is shard-keyed); only this ~6-line wiring would be common.
-    //
-    // `selectTable` is read via a ref so the effect fires on `initialTable` changes
-    // ALONE. Its identity churns with the host's per-render `onSelectTable`, and
-    // depending on it re-ran the effect in the window between a user click (which
-    // claims `appliedInitialTable` optimistically) and the async URL commit — the
-    // stale `initialTable` then reverted the selection to the previous table.
+    // `selectTable` is read via a ref so the effect fires on `initialTable` changes ALONE: its identity
+    // churns every render, and re-running between a click and the async URL commit would revert the
+    // selection to the stale `initialTable`.
     const selectTableRef = useRef(selectTable);
 
     // Keep the ref pointing at the latest `selectTable` from an effect, not

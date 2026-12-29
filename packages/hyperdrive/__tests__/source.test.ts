@@ -4,8 +4,8 @@ import type { SqlClient } from "../src";
 import { projectSourceRow, pullSourceRows } from "../src";
 
 /**
- * Read-side projection for the external-source ingest bridge (plan 077): external
- * rows → Lunora documents with `_id`, and the `pullSourceRows` query+project call.
+ * Read-side projection for the external-source ingest bridge: external rows → Lunora documents with `_id`,
+ * and the `pullSourceRows` query+project call.
  */
 
 describe("projectSourceRow", () => {

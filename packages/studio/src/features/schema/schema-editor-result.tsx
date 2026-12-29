@@ -4,16 +4,7 @@ import { Button } from "../../components/ui/button";
 import { useT } from "../../i18n/i18n-context";
 import type { SchemaEditResult } from "../../lib/schema-edit";
 
-/**
- * What happened to the last schema edit: a failure message, the
- * needs-a-migration verdict with its jump to the Migrations page, or codegen's
- * diagnostics on an otherwise-applied edit.
- *
- * Its own component because it is the one part of the overlay that renders the
- * OUTCOME rather than collecting input — the forms above it all read and write
- * draft state, this reads only `result`. Rendering nothing when there is no
- * result keeps the caller free of a wrapper condition.
- */
+/** The last schema edit's outcome: failure, needs-a-migration verdict, or codegen diagnostics. Renders nothing without a result. */
 const SchemaEditorResult = ({
     onOpenMigrations,
     result,

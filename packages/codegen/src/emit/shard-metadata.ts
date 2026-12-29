@@ -1,19 +1,7 @@
 import type { KeyedRelationIR, SchemaIR, ValidatorIR } from "../ir";
 import { isOptionalOnInsert, unwrapOptional } from "./shared";
 
-/**
- * Emit `_generated/shard.ts` — a `createShardDO(config)` factory returning a
- * concrete `ShardDO` subclass. Dispatch runs through `LUNORA_FUNCTIONS` from
- * `./functions.js`; the live schema is imported from `../schema.js`.
- *
- * The file stays dependency-light: it always imports `@lunora/do`, and only
- * imports `@lunora/bindings/vectors` when the schema declares at least one
- * vector index AND the target platform rates a vector store as something other
- * than `unsupported` (`hasVectors`) — the same pairing `emitServer` makes.
- * `scheduler`/`storage` arrive via optional config thunks (so the generated
- * file never hard-imports `@lunora/scheduler` / `@lunora/storage`); when a
- * thunk is omitted an error stub is wired in its place.
- */
+/** Builds the per-table metadata maps `_generated/shard.ts` hands to the base `ShardDO`. */
 
 /**
  * Foreign-key map per table for the data browser: `{ table: { field: target } }`

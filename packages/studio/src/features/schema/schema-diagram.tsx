@@ -214,19 +214,11 @@ const MINIMAP_MIN_TABLES = 12;
 /**
  * Re-fit the viewport whenever the canvas is re-seeded.
  *
- * The `fitView` PROP only fits on mount. These nodes are re-seeded by an effect
- * every time their source changes — and the big one is asynchronous: columns are
- * probed after the first paint, so the mount-time fit measured empty
- * header-only nodes and never ran again. The result was the whole graph stranded
- * to one side at the wrong zoom, which is what this fixes.
- *
- * Keyed on `seedKey` AND `useNodesInitialized`: the latter drops to false while
- * React Flow measures a new node set and flips back to true once it has real
- * dimensions, so the fit always runs against measured nodes rather than racing
- * them. Must be a CHILD of `ReactFlow` — these hooks need its provider.
- *
- * Re-fitting discards a manual pan, which is consistent: the re-seed it follows
- * already discards manual drags.
+ * The `fitView` PROP only fits on mount, and these nodes are re-seeded later
+ * (columns are probed after first paint). Keyed on `seedKey` AND
+ * `useNodesInitialized` so the fit runs against measured nodes. Must be a CHILD
+ * of `ReactFlow` (the hooks need its provider). Re-fitting discards a manual pan,
+ * as the re-seed already discards manual drags.
  */
 const FitOnSeed = ({ containerRef, seedKey }: { readonly containerRef: React.RefObject<HTMLElement | null>; readonly seedKey: string }): null => {
     const initialized = useNodesInitialized();
@@ -240,12 +232,9 @@ const FitOnSeed = ({ containerRef, seedKey }: { readonly containerRef: React.Ref
         // `duration: 0` — a fit is a correction, not a transition; animating it
         // reads as the graph drifting on its own.
         const fit = (): void => {
-            // `maxZoom` above 1 on purpose. React Flow refuses to scale UP past
-            // 1:1 by default, so a small schema fitted to a large canvas sat as a
-            // postage stamp in the middle of it — which is what this looked like
-            // even once the fit itself was correct. Capped at 1.6 so a two-table
-            // schema does not render as billboard text. The padding is a string:
-            // React Flow 13 reads a bare number as pixels.
+            // `maxZoom` above 1 on purpose: React Flow will not scale a small schema
+            // past 1:1 by default; capped at 1.6 so two tables are not billboard
+            // text. String padding: React Flow 13 reads a bare number as pixels.
             fireAndForget(fitView({ duration: 0, maxZoom: 1.6, padding: "14%" }));
         };
 
@@ -257,12 +246,8 @@ const FitOnSeed = ({ containerRef, seedKey }: { readonly containerRef: React.Ref
             return undefined;
         }
 
-        // `fitView` solves for the container size AT CALL TIME, so a single fit
-        // when the nodes are measured is not enough: this canvas lives in a flex
-        // column that is still settling on that frame, and the graph ended up
-        // fitted to a box a third of the final size and offset to one side.
-        // Re-fitting on resize also covers the sidebar collapsing and the window
-        // changing, which previously left the graph stranded in the same way.
+        // `fitView` solves for the container size AT CALL TIME, and this flex column
+        // is still settling (and later resizes with the sidebar or window).
         const observer = new ResizeObserver(() => {
             fit();
         });
@@ -297,7 +282,7 @@ export const SchemaDiagram = ({ columnsError, fill = false, nodeClasses, tables,
     // The tables actually drawn: kept by the active tier toggles and matching the
     // find-table query (case-insensitive substring). Edges to a filtered-out table
     // drop automatically, since `buildEdges` only sees the visible set.
-    // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- identity is behaviour: the re-seed effects below key on it, and this component bails out of the compiler anyway (see the try/finally above)
+    // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- identity is behaviour: the re-seed effects below key on it
     const visibleTables = useMemo<DiagramTable[]>(() => {
         const needle = query.trim().toLowerCase();
 
@@ -312,7 +297,7 @@ export const SchemaDiagram = ({ columnsError, fill = false, nodeClasses, tables,
         () => buildNodes(visibleTables, columnsError ?? false, nodeClasses ?? EMPTY_NODE_CLASSES),
         [visibleTables, columnsError, nodeClasses],
     );
-    // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- identity is behaviour: the re-seed effects below key on it, and this component bails out of the compiler anyway (see the try/finally above)
+    // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- identity is behaviour: the re-seed effects below key on it
     const seededEdges = useMemo(() => buildEdges(visibleTables), [visibleTables]);
     // Identifies the current seed by VALUE, so the re-fit fires when the graph
     // actually changes rather than on every render.
@@ -416,18 +401,12 @@ export const SchemaDiagram = ({ columnsError, fill = false, nodeClasses, tables,
                             </div>
                         </div>
                     </Panel>
-                    {/* Bottom-CENTRE, not bottom-left. React Flow docks its zoom
-                        controls bottom-left by default, so the legend sat on top
-                        of them: the fit-view button's dashed-square icon showed
-                        through just left of "Shard-local" (reading as a broken
-                        glyph), and the +/− buttons crowded the legend's edge. */}
+                    {/* Bottom-centre: React Flow docks its zoom controls bottom-left. */}
                     <Panel position="bottom-center">
                         <Legend />
                     </Panel>
                     <Controls showInteractive={false} />
-                    {/* Only once the graph outgrows the viewport. Below that it
-                        was an unstyled white block covering the legend, to
-                        navigate seven nodes you could already see. */}
+                    {/* Only once the graph outgrows the viewport. */}
                     {visibleTables.length > MINIMAP_MIN_TABLES && (
                         <MiniMap
                             className="!border !border-border !bg-card"

@@ -7,20 +7,9 @@ import { createD1CtxDb } from "../src/d1-ctx-db";
 import { createD1Exec } from "./_helpers/node-sqlite-d1";
 
 /**
- * What provisioning does to a `.global()` table that already exists.
- *
- * `CREATE TABLE IF NOT EXISTS` leaves one exactly as it is, so adding a field to
- * a shipped schema used to provision nothing: every `insert` died with the
- * driver's own `table p has no column named slug` — untyped, never naming
- * `lunora migrate` — while reads and unrelated patches kept working, so the
- * deploy looked half-healthy. Both sibling migrations in `@lunora/sql-store`
- * already reshape their own tables; only the user-facing one was left out.
- *
- * The second half is the `v.bigint()` storage-format change. Decimal text sorts
- * `"9"` after `"10"`, so it was replaced by an order-preserving key — and a table
- * holding both forms is WORSE than one holding only the old one, because an
- * equality filter binds the key and no longer matches a legacy row. Converting
- * the stragglers is what keeps the change from being a silent read break.
+ * Provisioning reshapes a `.global()` table that already exists (`CREATE TABLE IF NOT EXISTS` alone would leave a new
+ * field without its column), and converts legacy decimal-text `v.bigint()` values to the order-preserving key. A table
+ * holding both forms would not match legacy rows on equality, because the filter binds the key.
  */
 const col = (kind: string, notNull = true): ValidatorLike => {
     return { _meta: { column: { notNull } }, kind };
@@ -181,9 +170,8 @@ describe("d1 ctx-db reshapes an existing .global() table", () => {
         // The probe cannot use an index (`LENGTH` over the column), so it is a
         // full scan of the table — and `ensureMigrated` runs once per ctx-db,
         // which on a Hyperdrive binding is once per request. Paying it forever on
-        // a table that will never match again is the cost this closes; the rows
-        // it CANNOT convert used to keep matching, so every cold start paged
-        // through them from the top.
+        // a table that will never match again is the cost this closes, including
+        // for the rows it CANNOT convert.
         expect(first.statements.filter((statement) => statement.includes("LENGTH(")).length).toBeGreaterThan(0);
 
         const second = recordingExec();

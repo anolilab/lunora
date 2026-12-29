@@ -130,9 +130,7 @@ export const liveQuery = <F extends FunctionReference>(
         registerCleanup(unsubscribe);
     };
 
-    // Skip the socket during SSR: on the Angular server platform the value stays
-    // at its `undefined` seed, matching the "opens its WebSocket lazily in the
-    // browser" contract. The browser render re-runs this and attaches.
+    // No socket during SSR: the value stays at its `undefined` seed.
     // Only a reactive call runs in `options.injector` (its effect does); a static one uses the ambient context.
     if (shouldOpenSubscription(fromInjectionContext, typeof args === "function" ? options.injector : undefined)) {
         if (typeof args === "function") {
@@ -142,14 +140,8 @@ export const liveQuery = <F extends FunctionReference>(
             // `createQuery` uses for the same reason.
             const resolveArgs = args as () => ArgsOf<F> | "skip";
 
-            // Reactive form: the effect's cleanup callback tears the previous
-            // subscription down BEFORE the next run opens the new one — the same
-            // ordering guarantee Solid's `onCleanup` and Vue's `watch` cleanup
-            // give.
             attachReactiveArgs(resolveArgs, { destroyRef, injector: options.injector }, open);
         } else {
-            // Static form: resolves once, never re-runs — no `effect()`, so no DI
-            // requirement beyond what this function already needed.
             open(args, (unsubscribe) => destroyRef.onDestroy(unsubscribe));
         }
     }

@@ -1,12 +1,6 @@
 /**
- * The NDJSON import pipeline, extracted from `create-worker.ts`. Drains the
- * inbound import body line-by-line under the shared body-size cap, validates and
- * buckets each row into per-shard batches / the global-rows list / a per-row
- * error list, then fans the buckets out to the coordinator (shard-local) and the
- * `importGlobals` callback (global plane). `streamingImport` is the sole public
- * entry; everything else is its internal machinery. The pipeline is parameterised
- * by `WorkerOptions`, so it imports only that type (erased at build) from
- * `create-worker` — no runtime values cross the edge.
+ * The NDJSON import pipeline: buckets the request body into per-shard batches,
+ * global rows and per-row errors, then fans them out.
  */
 import { exportEndRows } from "../../../shared/export-end";
 import type { AuthorizeImport } from "./auth-table-gate";
@@ -162,10 +156,7 @@ interface BucketedImport {
      * Non-blank NDJSON lines read from the body — the denominator a caller
      * compares the inserted total against.
      *
-     * Counted HERE, as each line is consumed, rather than reconstructed
-     * afterwards from the three buckets: `errors` is handed to the caller by
-     * reference and appended to during fan-out, so a post-hoc sum counts every
-     * failed row twice — once in its bucket and again as an error.
+     * Counted as each line is consumed, because `errors` is appended to by reference during fan-out.
      */
     received: number;
 
@@ -223,8 +214,7 @@ const bucketImportStream = async (
     const end: { declaredRows: number | undefined; trailingAfterEnd: boolean } = { declaredRows: undefined, trailingAfterEnd: false };
     // Physical 1-based source line index. Incremented for EVERY line handled,
     // including blank ones, so `error.line` / `startLine` always point at the
-    // user's actual source line. Counting only non-blank lines (the old bug)
-    // mis-attributed errors whenever the NDJSON had a leading/interior blank line.
+    // user's actual source line.
     let physicalLine = 0;
 
     if (!request.body) {
@@ -390,11 +380,7 @@ interface ImportTotals {
 /**
  * The shards that did not complete, as reported by `rollUpImport`.
  *
- * A dead shard is recorded ONLY in `failed` / `shards[].error` — it contributes
- * nothing to `errors`, `inserted` or `conflicts`, which is exactly why folding
- * only those three made a 3-shard import that lost one shard to
- * `perShardTimeoutMs` answer `200 { errors: [], conflicts: 0 }` with a third of
- * the dataset missing: structurally indistinguishable from a clean run.
+ * A dead shard is recorded only in `failed` / `shards[].error`, never in `errors`, `inserted` or `conflicts`.
  */
 const shardFailures = (shards: ReadonlyArray<{ error?: { message: string; timedOut: boolean }; shardKey: string }>): ImportShardFailure[] =>
     shards.flatMap((shard) => (shard.error ? [{ message: shard.error.message, shardKey: shard.shardKey, timedOut: shard.error.timedOut }] : []));
@@ -588,13 +574,8 @@ const streamingImport = async (
     const totals: ImportTotals = { conflicts: 0, deleted: 0, errors, failed: [], inserted: {}, replaced: 0 };
     const warnings: string[] = [];
 
-    // A worker with no `resolveTableSharding` cannot tell a `.global()` table
-    // from a shard-local one, so every row routes to the default shard. That is
-    // the right default for a single-shard app and silent misplacement for a
-    // sharded one — and it also suppresses the `GLOBAL_NOT_CONFIGURED` error
-    // below, because no row is ever classified global. Two missing options
-    // cancelling out each other's diagnostics is why this read as a 200 with
-    // nothing written and nothing wrong.
+    // With no `resolveTableSharding` no row is ever classified global, which also
+    // suppresses the `GLOBAL_NOT_CONFIGURED` error.
     if (options.resolveTableSharding === undefined && perShard.size > 0) {
         warnings.push(UNSHARDED_WARNING);
     }
@@ -634,18 +615,8 @@ const streamingImport = async (
         await auditPlane(recordAudit, warnings, "importSections", sections, {});
     }
 
-    // `received` is the honest denominator, counted as each line was read (see
-    // `BucketedImport.received`). Without it the response asserted success by
-    // omission: `errors: []` and `conflicts: 0` together read as "nothing went
-    // wrong", and an empty `inserted` map is also exactly what a legitimately
-    // empty batch returns — so a bulk import that was structurally unable to
-    // write was indistinguishable from one that had nothing to do, and a
-    // migration script could report "imported 4.2M rows" against an empty
-    // database. A caller compares `received` against the inserted total.
-    //
-    // `failed` is the other half of that honesty: a non-empty array means an
-    // unknown slice of the batch never reached storage, so `inserted` is a floor
-    // rather than a result. The endpoint answers 207 in that case.
+    // `received` is the denominator counted per line. A non-empty `failed` means `inserted`
+    // is a floor, and the endpoint answers 207.
     return {
         conflicts: totals.conflicts,
         deleted: totals.deleted,

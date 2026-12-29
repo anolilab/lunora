@@ -35,18 +35,15 @@ const isNativeRuntime = (): boolean => typeof document === "undefined";
  * React Native **does** have a cookie jar — its `fetch` is backed by the
  * platform HTTP stack (`NSURLSession` / `OkHttp`), which owns a shared,
  * persistent cookie store — so a `Set-Cookie` from a better-auth sign-in is kept
- * and re-attached to later requests automatically. The package's own docs used
- * to assert the opposite, and the bearer design leaned on it: "there is no jar,
- * therefore no `Cookie` header, therefore the runtime's CSRF guard never sees
- * one".
+ * and re-attached to later requests automatically.
  *
- * It does see one. The guard rejects an unsafe, cookie-bearing request whose
+ * The runtime's CSRF guard sees that cookie. The guard rejects an unsafe, cookie-bearing request whose
  * `Origin` is missing or untrusted, and a native request sends no `Origin` — so
  * every state-changing RPC 403s with `FORBIDDEN_ORIGIN` for as long as the jar
  * holds that cookie. `security.csrf.trustedOrigins` cannot fix it: the trust list
  * is only consulted for an `Origin` that was actually received, and a missing one
- * is rejected outright. It is also intermittent — it depends on whether the jar
- * happens to hold the session cookie that launch — which is what let it hide.
+ * is rejected outright. The failure is intermittent: it depends on whether the
+ * jar happens to hold the session cookie that launch.
  *
  * `credentials: "omit"` is the fix, and it costs nothing on native: the session
  * is a bearer there (`setAuthToken`), so the cookie was never the
@@ -157,9 +154,8 @@ export const withAuthWebSocket = (WebSocketImpl: typeof WebSocket, getAuthHeader
  * Everything on `LunoraClientOptions` is still accepted and passed through; an
  * explicit `persistence`, `queryCache`, `fetch`, or `WebSocket` replaces the
  * transport derived from `storage`. A `getAuthHeaders` factory is layered over a
- * caller-supplied `fetch` rather than ignored — the previous behaviour dropped
- * the credential on HTTP while still injecting it on the WS upgrade. `persistence`
- * and `queryCache` override independently — `storage` backs both, so opting out
+ * caller-supplied `fetch` too, so HTTP and the WS upgrade carry the same
+ * credential. `persistence` and `queryCache` override independently — `storage` backs both, so opting out
  * of one leaves the other wired. See the package README
  * for a full setup example.
  * @experimental
@@ -188,9 +184,7 @@ export const createLunoraClient = (options: CreateLunoraClientOptions): LunoraCl
     const baseFetch = rest.fetch ?? (derivedFetch && isNativeRuntime() ? withoutAmbientCookies(derivedFetch) : derivedFetch);
 
     // Layered over whichever base survived above, including a caller-supplied
-    // `fetch`. Previously the factory was ignored entirely when the caller passed
-    // its own transport, which dropped the credential on HTTP while still
-    // injecting it on the WS upgrade — the two halves disagreed.
+    // `fetch`, so HTTP and the WS upgrade carry the same credential.
     const authedFetch = getAuthHeaders && baseFetch ? withAuthHeaders(baseFetch, getAuthHeaders) : baseFetch;
 
     // On native the session bearer rides the upgrade's `Authorization` header —

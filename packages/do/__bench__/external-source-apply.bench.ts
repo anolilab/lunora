@@ -5,10 +5,9 @@ import { beforeAll, describe, test } from "vitest";
 import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 
 /**
- * Plan 077 Phase 0 gate (design shipped in PR #80 `d5cf9151e`; §9 in git history): the cost of the
- * **apply** step of the external-source materialize loop — landing a batch of
- * pulled rows into the DO's SQLite through `applyCdcChanges`, the single legitimate
- * ingress for external data (design §1, Fact B).
+ * The cost of the **apply** step of the external-source materialize loop:
+ * landing a batch of pulled rows into the DO's SQLite through `applyCdcChanges`,
+ * the single legitimate ingress for external data.
  *
  * This prices the per-tick **write budget**: how many changed rows a single DO
  * isolate can materialize per tick. It is the dominant cost (the read+diff is

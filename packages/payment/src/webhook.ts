@@ -79,15 +79,9 @@ export const assertWebhookSecret = (secret: string): void => {
 };
 
 /**
- * Constant-time string comparison to avoid leaking byte positions via timing.
- *
- * Re-exported from `shared/constant-time-equal` rather than defined here. The
- * copy that used to live at this spot returned early on a length mismatch, so
- * an attacker learned the expected signature's LENGTH from the response time —
- * the exact divergence that shared file was created to stop, and which it
- * records having already fixed once in the relay hub. It also compared by code
- * POINT, making timing depend on surrogate boundaries; the canonical one
- * compares per UTF-16 code unit.
+ * Constant-time string comparison, re-exported from `shared/constant-time-equal`: it never returns
+ * early on a length mismatch (which would leak the expected signature's length) and compares per
+ * UTF-16 code unit.
  */
 export const constantTimeEqual: (a: string, b: string) => boolean = sharedConstantTimeEqual;
 

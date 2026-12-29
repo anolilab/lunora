@@ -42,12 +42,6 @@ interface DeploySummaryInputs {
  * Render the post-deploy summary. Best-effort: any failure reading config is
  * swallowed so a cosmetic summary never turns a successful deploy into a
  * non-zero exit.
- *
- * No "migrations: applied" line: it was rendered from the `--migrate` FLAG, not
- * from the outcome, so it claimed migrations had been applied when discovery had
- * thrown and the run warned "skipping", and when the project declared none. The
- * migration path already logs each id it applies, and says so when there is
- * nothing to apply — an accurate line already exists a few lines above.
  */
 const renderDeploySummary = (inputs: DeploySummaryInputs): void => {
     const { cwd, env, logger, mintedSecretsFile } = inputs;

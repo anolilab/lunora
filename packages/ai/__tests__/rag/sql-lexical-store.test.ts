@@ -227,13 +227,8 @@ describe("sqlLexicalStore", () => {
 
         await lexical.index([chunk("de#0", "Schlüsselrotation im Betrieb"), chunk("ja#0", "鍵のローテーション"), chunk("ru#0", "ротация ключей")], {});
 
-        // `/[a-z0-9]+/` tokenised every one of these to NOTHING, both stores
-        // skip token-less chunks, and hybrid retrieval then quietly degraded to
-        // vector-only with nothing logged.
         await expect(lexical.search("Schlüsselrotation", { topK: 5 })).resolves.toHaveLength(1);
-        // CJK is not segmented — an unbroken run is one token, so it matches
-        // the run, not a substring of it. Still indexed, where it used to be
-        // dropped entirely.
+        // CJK is not segmented: an unbroken run is one token, so it matches the run, not a substring.
         await expect(lexical.search("鍵のローテーション", { topK: 5 })).resolves.toHaveLength(1);
         await expect(lexical.search("ключей", { topK: 5 })).resolves.toHaveLength(1);
 
@@ -276,10 +271,7 @@ describe("sqlLexicalStore", () => {
             },
         });
 
-        // Every document carries the query term, so the posting scan matches
-        // all 40. Selecting the body on the join read all 40 into the isolate
-        // to rank them and then threw 37 away — the cost scaling with the
-        // corpus rather than with `topK`.
+        // Every document carries the query term, so all 40 match: only the `topK` bodies may be read.
         await lexical.index(
             Array.from({ length: 40 }, (_, index) => chunk(`d${String(index)}#0`, `storm cloud number ${String(index)}`)),
             {},

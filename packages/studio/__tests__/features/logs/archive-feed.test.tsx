@@ -17,7 +17,7 @@ const ROW = (overrides: Partial<PipelineLogRow> = {}): PipelineLogRow => {
     };
 };
 
-/** A mock whose `queryLogArchive` returns `page` (or a fresh page per call from `pages`). */
+/** A mock whose `queryLogArchive` returns `page`. */
 const createClient = (page: PipelineLogPage): MockClientHooks =>
     createMockClient({
         queryLogArchive: (): PipelineLogPage => page,

@@ -2,12 +2,6 @@
  * Compile-time proof that `ctx.run(fn, args)` inside a workflow is checked
  * against THAT function's args.
  *
- * It was not: the mirrored `FunctionReference` carried a `_args` phantom codegen
- * has never emitted, and `ArgsOf` read it through an optional property — which
- * every object type satisfies — so the inferred args were `unknown`. Malformed
- * args then landed in a durable step's memoized input and were retried, byte for
- * byte, until the retry budget was gone.
- *
  * The `@ts-expect-error` lines below are the assertion: `lint:types` fails here
  * if the inference ever degrades again (an unused `@ts-expect-error` is itself an
  * error). Nothing in this file runs — the callback exists only to be typed.

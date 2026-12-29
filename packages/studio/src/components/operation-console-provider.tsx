@@ -17,13 +17,7 @@ interface OperationConsoleValue {
     readonly open: boolean;
     readonly openConsole: (options?: OpenConsoleOptions) => void;
 
-    /**
-     * Which operations the drawer lists. Owned HERE rather than seeded into the
-     * drawer's local state: the drawer only remounts when `open` flips, so a
-     * seeded copy silently ignored `openConsole({ errorsOnly: true })` whenever
-     * the drawer was already open — the button did nothing, which is worse than
-     * not offering it.
-     */
+    /** Owned here, not in the drawer, so `openConsole` can change it while the drawer is already open. */
     readonly setShown: (shown: ConsoleShown) => void;
     readonly shown: ConsoleShown;
     readonly toggle: () => void;
@@ -71,8 +65,7 @@ export const OperationConsoleProvider = ({ children }: { readonly children: Reac
      * none of them closes over the current state. `StudioLayoutShell`'s
      * keydown effect depends on `toggle`; folding the actions into a `[state]`
      * memo would give it a new identity on every open/close and tear down and
-     * re-register the window listener each time. Every setter is an updater
-     * function, so none of them needs to close over the current state.
+     * re-register the window listener each time.
      */
     const [actions] = useState<Omit<OperationConsoleValue, "focusSeq" | "open" | "shown">>(() => {
         return {

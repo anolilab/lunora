@@ -9,27 +9,19 @@
  *     packages/cli/skills/<name>  <-  .agents/skills/<name>  <-  .claude/skills/<name>
  *                                 <-  plugins/lunora/skills/<name>
  *
- * Every hop is a symlink, and every one is tracked in git — which is exactly why
- * they rot invisibly. The `cirrus` -> `lunora` rename renamed the link NAMES
- * but not their TARGETS, leaving 11 of 14 skills dangling in both mirrors for
- * over a month: `git status` stays clean, nothing typechecks a symlink, and the
- * published tarball is unaffected, so no existing gate noticed.
+ * Every hop is a symlink tracked in git, so they rot invisibly: a dangling link
+ * leaves `git status` clean, nothing typechecks it, and the published tarball is
+ * unaffected.
  *
  * This guard fails on the four ways the mirrors drift:
  *
- * 1. A dangling link (the rename failure mode).
- * 2. A missing link — a skill was added to `packages/cli/skills/` but never
- *    mirrored (`lunora-setup-hyperdrive-global` shipped unmirrored this way).
- * 3. A real directory where a symlink belongs. This is the nastiest case: the
- *    copy keeps resolving, so agents load it happily while it drifts from the
- *    source. The mirrored `lunora-setup-hyperdrive` copies were a full minor
- *    version behind, teaching the dead `action({ args, handler })` object API
- *    long after the codebase moved to the chainable `action.input(...)` builder.
+ * 1. A dangling link (e.g. a rename that moved link names but not targets).
+ * 2. A missing link — a skill in `packages/cli/skills/` that was never mirrored.
+ * 3. A real directory where a symlink belongs. The nastiest case: the copy keeps
+ *    resolving, so agents load it while it drifts from the source.
  * 4. A stale leftover — a skill deleted from the source whose mirrors survive.
- *    The source-driven checks above can't see these, so each mirror is also
- *    swept for links into its source area that no longer resolve to a skill.
- *    This caught two pre-existing casualties of the same rename,
- *    `.claude/skills/{migrate-to-vinext,vercel-react-best-practices}`.
+ *    The source-driven checks can't see these, so each mirror is also swept for
+ *    links into its source area that no longer resolve to a skill.
  *
  * Run on every `pnpm install` via the root `postinstall` script.
  */

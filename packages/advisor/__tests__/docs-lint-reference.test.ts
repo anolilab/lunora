@@ -1,12 +1,6 @@
 /**
- * The docs page carries a reference table per lint. It drifted: nineteen shipped
- * lints — including one that fires in the Studio's Advisors view — had no entry
- * at all, so the page understated the surface while reading as exhaustive.
- *
- * A table maintained by hand drifts again on the next lint, so this asserts it
- * instead: every registered lint must appear as a row naming it AND its level,
- * and every lint row in the page must name a lint that exists. Adding a lint
- * without a row (or changing a level without touching the page) fails here.
+ * The docs page carries a reference table per lint. Every registered lint needs a row naming it
+ * and its level, and every row must name a lint that exists.
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";

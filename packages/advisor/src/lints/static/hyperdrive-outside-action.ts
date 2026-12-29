@@ -15,10 +15,6 @@ import type { Lint } from "../../types";
  * in `action(...)` handlers; using it in a query/mutation is the same class of
  * bug as `fetch`/`Date.now`.
  *
- * This is the enforcement teeth behind the action-only rule — runtime
- * enforcement is still absent (see `MEMORY.md` "Query/mutation determinism not
- * enforced"), so the lint is the guardrail.
- *
  * This lint runs when the codegen feeder has supplied access evidence
  * (`context.hyperdriveCalls` present); a runtime caller with no evidence flags
  * nothing rather than raising false alarms. The feeder records accesses only
@@ -34,7 +30,6 @@ const hyperdriveOutsideAction: Lint = {
     remediation:
         "Move the `ctx.sql` access into an `action(...)` (the only context where it is typed), where external I/O is allowed. If a query/mutation needs the data, have the action read it via `ctx.sql` and write a projection into a `defineSchema` DO/D1 table — that write is tracked by live queries, whereas the external DB is not.",
     run: (context) => {
-        // No access evidence supplied → nothing to assert (mirrors nondeterministic_query_mutation).
         if (context.hyperdriveCalls === undefined) {
             return [];
         }

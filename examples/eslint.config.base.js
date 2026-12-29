@@ -30,7 +30,7 @@ const createExampleConfig = ({ ignores = [], overrides = [] } = {}) =>
             ignores: [
                 "**/dist/**",
                 "**/node_modules/**",
-                // Codegen output, committed but not hand-written.
+                // Codegen output (gitignored, rebuilt by `vis run codegen`).
                 "**/_generated/**",
                 "**/.lunora-schema.json",
                 "**/.wrangler/**",

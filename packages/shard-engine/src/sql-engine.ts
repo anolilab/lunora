@@ -11,10 +11,6 @@
  * These are platform facts, not tuning knobs: over any of them the statement
  * fails to prepare with `SQLITE_ERROR` rather than merely running slower. D1
  * runs the same build, so they bind on both engines this repo ships against.
- *
- * Written down once because they were previously re-derived by hand in five
- * places — a `Math.floor(100 / 3)` here, a literal `50` there — with nothing
- * tying them back to the limit they came from.
  * @see https://github.com/cloudflare/workerd/blob/main/src/workerd/util/sqlite.c%2B%2B
  */
 const WORKERD_SQLITE_LIMITS = {

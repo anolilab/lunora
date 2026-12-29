@@ -28,15 +28,8 @@ const d1Drizzle = (client: D1Client): DrizzleD1Database => {
         return cached;
     }
 
-    // Structural cast: `D1DatabaseLike` projects exactly the methods
-    // `drizzle-orm/d1` introspects (`prepare`, `batch`). The runtime
-    // binding ships the full D1 shape; tests pass doubles that match the
-    // projection.
-    //
-    // Cast to drizzle's own `AnyD1Database` rather than to
-    // `@cloudflare/workers-types`' `D1Database`: the cast only has to satisfy
-    // the driver's parameter, and naming the provider type here was this
-    // package's last Cloudflare import (plan 114 §5.1's ambient-types scrub).
+    // Structural cast: `D1DatabaseLike` projects only the `prepare` / `batch` drizzle calls.
+    // `AnyD1Database` is drizzle's own type, so this avoids importing `@cloudflare/workers-types`.
     const handle = drizzleD1(client.raw as unknown as AnyD1Database, { logger: false });
 
     handles.set(client, handle);

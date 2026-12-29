@@ -1,4 +1,4 @@
-/** SQL keywords upper-cased by {@link formatSql}; longest-first so multi-word clauses match before their prefix. */
+/** SQL keywords upper-cased by {@link formatSql}. */
 const SQL_KEYWORDS: ReadonlyArray<string> = [
     "ORDER BY",
     "GROUP BY",
@@ -114,7 +114,7 @@ const formatSql = (sql: string): string => {
     // Collapse all whitespace (including newlines) to single spaces, then trim.
     let out = withPlaceholders.replaceAll(/\s+/gu, " ").trim();
 
-    // Upper-case keywords as whole words (longest-first via the source ordering).
+    // Upper-case keywords as whole words.
     for (const { pattern, replacement } of KEYWORD_PATTERNS) {
         out = out.replaceAll(pattern, replacement);
     }

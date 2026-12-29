@@ -45,8 +45,6 @@ describe("defineNotify", () => {
 
         const webPush = { vapidPrivateKey: "d", vapidPublicKey: "p", vapidSubject: "s" };
 
-        // `Math.max(1, NaN)` is NaN, which would page a broadcast zero rows
-        // forever — reject where the app can see it instead.
         expect(() => defineNotify({ broadcastPageSize: Number.NaN, webPush })).toThrow(/`broadcastPageSize` must be a positive integer/u);
         expect(() => defineNotify({ broadcastPageSize: 0, webPush })).toThrow(/`broadcastPageSize` must be a positive integer/u);
         expect(() => defineNotify({ concurrency: -1, webPush })).toThrow(/`concurrency` must be a positive integer/u);

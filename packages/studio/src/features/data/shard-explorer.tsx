@@ -76,10 +76,7 @@ const ShardExplorer = ({ onFetchTables, onSelect }: ShardExplorerProps): ReactEl
     const [loading, setLoading] = useState<boolean>(false);
     const [error, setError] = useState<string | undefined>(undefined);
 
-    // Monotonically-increasing request counter used to discard stale responses.
-    // When the operator clicks shard A then B in quick succession, the fetch for A
-    // may resolve after B's; incrementing the counter on each pick and comparing
-    // inside the async closure ensures only the latest response wins.
+    // Latest pick wins: a slower fetch for an earlier shard must not overwrite it.
     const requestIdRef = useRef<number>(0);
 
     const toggleOpen = (): void => {
@@ -99,7 +96,6 @@ const ShardExplorer = ({ onFetchTables, onSelect }: ShardExplorerProps): ReactEl
         try {
             const result = await onFetchTables(shardKey);
 
-            // Discard if a newer pick superseded this one while it was in flight.
             if (requestIdRef.current === myRequestId) {
                 setTables(result?.slice(0, MAX_SUMMARY_TABLES));
             }

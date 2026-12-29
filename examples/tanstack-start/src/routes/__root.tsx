@@ -47,11 +47,3 @@ export const Route = createRootRouteWithContext<RouterContext>()({
         };
     },
 });
-
-/**
- * Both providers take the objects the router already built, so the client the
- * loaders queried with is the same one the components subscribe through — and
- * the TanStack cache the loader filled is the cache `useQuery` reads. That
- * sharing is what makes the server-rendered markup survive hydration without a
- * second fetch.
- */

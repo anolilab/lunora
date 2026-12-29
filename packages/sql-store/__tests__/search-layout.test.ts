@@ -15,13 +15,6 @@ import renderFor from "./_helpers/render-for";
 /**
  * The storage layouts a `.global()` search index can take, tested directly.
  *
- * These used to be reachable only through the two downstream adapters, which
- * meant the layout seam itself — the three-way resolution, the DDL each layout
- * emits, the rendering that differs per engine — was covered incidentally by
- * whichever backend a suite happened to stand up. Anything an adapter didn't
- * exercise (a MySQL key prefix, a second engine implementing the native
- * contract, the caps and the chunking) was covered by nobody.
- *
  * Everything runs against a real `node:sqlite`, except the per-engine rendering
  * checks, which use a recording exec because the point *is* the emitted SQL.
  */

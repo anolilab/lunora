@@ -41,14 +41,9 @@ const TIEBREAK_FIELD = "id";
  * Which way the implicit `id` tiebreak sorts: the same way the last real sort
  * key does.
  *
- * It used to be pinned `asc`. That made a descending read emit
- * `_creationTime DESC, id ASC` — two directions in one ORDER BY, which no
- * single-direction index can satisfy. SQLite answered it with
- * `USE TEMP B-TREE FOR LAST TERM OF ORDER BY`, sorting each tie group instead
- * of walking the index backwards, and a descending page measured 1.4-2.0x
- * slower than the aligned form. The DO builds every declared index as
- * `(<fields>, _creationTime, id)`, so following the last key's direction is
- * exactly what lets that index be read forwards OR backwards.
+ * One direction across the whole ORDER BY is required: a mixed-direction one cannot use a single-direction
+ * index (SQLite sorts each tie group instead). The DO builds every declared index as
+ * `(<fields>, _creationTime, id)`, so it can then be read forwards or backwards.
  *
  * {@link buildSeek} and every ORDER BY builder MUST use this one rule. A cursor
  * seek that disagrees with its own ORDER BY about tie direction skips or repeats
@@ -369,22 +364,9 @@ const fromBase64 = (encoded: string): string => {
  * `~` is deliberately outside the base64 alphabet, so a legacy (unprefixed)
  * cursor can never be mistaken for a prefixed one whatever its payload.
  *
- * Bumped `~2` -> `~3` when the sort key list changed shape twice over: every
- * `orderBy` now carries `_creationTime` before the `id` tiebreak (see
- * {@link normalizeOrderKeys}), and a `.withIndex()` read drops the fields its
- * range pins with `.eq()` (see `unpinnedIndexFields`). The second is what makes
- * the bump mandatory rather than tidy: a `.withIndex(q => q.eq(f, v)).paginate()`
- * cursor was `[v, id]` and is now `[creationTime, id]` — SAME LENGTH, so the
- * arity check in {@link buildSeek} cannot catch it, and the old payload would be
- * seeked as a `_creationTime` pivot with a channel id in it. Silently, and
- * shaped like a correct page.
- *
- * Bumped `~3` -> `~4` when {@link normalizeOrderKeys} learned to drop an
- * equality-pinned `orderBy` key and to skip the `_creationTime` splice over a
- * unique index. Both make the key list SHORTER, and {@link buildSeek} only
- * refuses a cursor with too FEW values — a longer legacy payload is accepted and
- * its leading value read as the wrong column's pivot. Mandatory for the same
- * reason as last time: silent, and shaped like a correct page.
+ * Bump the prefix whenever the key-list shape or the tiebreak meaning changes: {@link buildSeek}'s arity
+ * check only refuses a cursor with too few values, so a same-length or longer legacy one is read with a
+ * value as the wrong column's pivot, silently and shaped like a correct page.
  */
 const CURSOR_PREFIX = "~4";
 
@@ -488,10 +470,6 @@ const decodeCursor = (cursor: string): unknown[] => {
  * Hence a non-null row is on the wanted side of a NULL pivot exactly when
  * `nullsFirst === wantLater`, and NULL rows are on the wanted side of a non-null
  * pivot exactly when it is not.
- *
- * `undefined` is the same pivot as `null`: a column absent from a document reads
- * back as SQL NULL, and {@link encodeCursor} takes the ordered field verbatim, so
- * an absent one arrives here as `undefined`.
  */
 const pivotCondition = (column: OrderKey, value: unknown, wantLater: boolean, inclusive: boolean): WhereInput => {
     const { field } = column;

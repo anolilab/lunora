@@ -580,8 +580,6 @@ describe("ctx-db constraints", () => {
             // Put the column into the state `onDelete: "set null"` and a D1 read produce.
             await writer.patch("notes", "n1", { note: null });
 
-            // The patch below touches only `title`; before the fix the untouched `note`
-            // rode along in the merged document and failed validation.
             await writer.patch("notes", "n1", { title: "second" });
 
             await expect(writer.get("notes", "n1")).resolves.toMatchObject({ title: "second" });

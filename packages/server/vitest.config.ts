@@ -3,13 +3,8 @@ import { defineConfig } from "vitest/config";
 
 import { getVitestConfig } from "../../tools/get-vitest-config";
 
-/**
- * The shared config, plus — under `LUNORA_WORKERD_TESTS=1` (see
- * `packages/do/vitest.config.ts` for why the gate exists) — a `workerd` project
- * that binds `ctx.services` to real sibling Workers (`__tests__/workerd/`).
- * The ungated path is the shared helper unchanged, so coverage and its
- * thresholds still apply to every Node run.
- */
+// `LUNORA_WORKERD_TESTS=1` adds the `workerd` project (`__tests__/workerd/`); see
+// `packages/do/vitest.config.ts` for why the gate exists.
 const runWorkerd = process.env.LUNORA_WORKERD_TESTS === "1";
 
 export default runWorkerd

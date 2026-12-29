@@ -173,14 +173,10 @@ const TIMESTAMP_WINDOW_MS = 180 * 24 * 60 * 60 * 1000;
  * The interval a numeric column actually draws from: its declared bounds, with
  * the default range supplying only the side the column left open.
  *
- * A ONE-SIDED bound that falls outside the default window SLIDES that window
- * rather than crossing it. Completing the missing side with the raw default
- * produced `min: 0, max: -1` for `v.bigint().max(-1)` and `min: 1_000_001, max:
- * 1_000_000` for `v.bigint().min(1_000_001)` — empty intervals no generator can
- * draw from, and the `.unique()` twin read the same pair as a capacity of zero
- * and refused the column outright. A one-sided bound that still overlaps the
- * default window leaves it alone, so `v.number().max(5)` keeps drawing a rating
- * from `[0, 5]` instead of from a window slid a thousand below zero.
+ * A one-sided bound that falls outside the default window SLIDES that window
+ * rather than crossing it (which would leave an empty interval). One that still
+ * overlaps the window leaves it alone, so `v.number().max(5)` keeps drawing a
+ * rating from `[0, 5]`.
  *
  * Two declared bounds that cross are the schema's own contradiction, and are
  * refused with the column named rather than passed on as a raw generator error.

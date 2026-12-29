@@ -6,11 +6,6 @@ import { useShortcuts } from "../lib/shortcuts";
  * Bind Ctrl+<key> to a toggle for the operation console — ` unless the operator
  * has rebound it in Settings.
  *
- * Its own hook because the guard list is the whole point and it deserves to be
- * read on its own: the console is a developer affordance layered over pages that
- * are mostly text inputs, so the shortcut has to be inert everywhere the operator
- * could plausibly be typing.
- *
  * A `undefined` toggle (the console provider is not mounted) binds nothing.
  */
 const useConsoleShortcut = (toggleConsole: (() => void) | undefined): void => {

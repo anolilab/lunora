@@ -7,14 +7,7 @@
  */
 import type { CapturedMail } from "../../lib/admin";
 
-/**
- * Matches the first `http(s)` URL in a body, stopping at whitespace, quotes, or
- * angle/closing brackets. Intentionally mirrors `@lunora/mail`'s `extractLink`
- * pattern (same char class) but is duplicated here rather than imported: the
- * studio bundle stays decoupled from the `@lunora/mail` runtime (it shares only
- * plain strings/types with the server, never the package). Non-global because
- * the panel only needs the first link.
- */
+// Same char class as `@lunora/mail`'s `extractLink`, copied so the studio bundle does not depend on it.
 const LINK_PATTERN = /https?:\/\/[^\s"'<>)]+/i;
 
 /** First `http(s)` URL in `text`, or `undefined` when none — used to deep-link from a captured message. */

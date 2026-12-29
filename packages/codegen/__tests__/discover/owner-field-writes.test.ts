@@ -213,10 +213,7 @@ export const createPost = defineMutator({ owner: "userId", server: async (ctx, a
         expect(discover(`export const create = mutation(async ({ ctx, args }) => { ${body} });`, "safe.ts")).toHaveLength(0);
     });
 
-    // #957: the owner-scope check compared the TEXT `args`, so a closure inside
-    // the impl declaring its own `args` laundered any value into an
-    // "owner-scoped" write. `applyOwnerScope` verified the impl's parameter, not
-    // the closure's.
+    // `args` is verified by symbol, not spelling: a closure's own `args` is not the impl's.
     describe("resolves the verified `args` by symbol, not by spelling", () => {
         it("reports a write laundered through a nested closure's own `args` parameter", () => {
             expect.assertions(4);
@@ -535,8 +532,7 @@ export const createPost = defineMutator({ owner: "userId", server: impl });`,
             expect(rowAt(discover(source), markerLine(source, "write"))).toMatchObject({ ownerScoped: true });
         });
 
-        // A higher-order wrapper could hand the impl different arguments than the
-        // verified ones, so this stays fail-closed (alpha owner-scoped it).
+        // A wrapper can hand the impl other arguments than the verified ones, so fail closed.
         it("reports the write of a `server` impl passed through a wrapper", () => {
             expect.assertions(2);
 

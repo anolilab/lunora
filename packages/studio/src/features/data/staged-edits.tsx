@@ -65,29 +65,17 @@ const useStagedEdits = (): StagedEditsModel => {
                 return previous;
             }
 
-            // Only the cells whose staged value is still the one that was
-            // written leave the buffer. The grid stays editable while a commit
-            // is in flight and `commitStaged` iterates a snapshot, so dropping
-            // the whole row entry silently discarded any edit made since —
-            // an edit the writer never saw.
-            //
-            // Membership first, then the value: a column ABSENT from `committed`
-            // was never written, and `committed[column]` reads `undefined` for
-            // it — indistinguishable by value alone from a cell written as
-            // `undefined`. Comparing values only threw away a cell staged as
-            // `undefined` after the snapshot was taken, which is exactly the
-            // edit this filter exists to keep.
+            // Drop only the written cells: the grid stays editable while a commit is in
+            // flight. Test membership before value, or a cell staged as `undefined` after
+            // the snapshot reads as equal to a column that was never written.
             const pending = Object.fromEntries(Object.entries(row).filter(([column, value]) => !(column in committed) || !Object.is(value, committed[column])));
 
             if (Object.keys(pending).length === 0) {
                 return Object.fromEntries(Object.entries(previous).filter(([id]) => id !== rowId));
             }
 
-            // Overwrite in place. Deleting the key and re-adding it moved the row
-            // to the END of the buffer, and insertion order is what `commitStaged`
-            // iterates and the diff panel renders — so a partly-committed row
-            // jumped to the bottom of a list the operator was reading, and the
-            // retry ran out of the order the writes were made in.
+            // Overwrite in place: delete-and-re-add would move the row to the end, and
+            // insertion order is what `commitStaged` iterates and the diff panel renders.
             return { ...previous, [rowId]: pending };
         });
     };

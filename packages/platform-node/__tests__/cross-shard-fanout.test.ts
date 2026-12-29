@@ -7,13 +7,9 @@ import { createNodeShardRegistry } from "../src/node-shard-registry";
  * `crossShardFanout` end-to-end on the Node target, driven by the **real**
  * `@lunora/runtime` query coordinator rather than a stand-in.
  *
- * This is the evidence behind the capability rating. The coordinator reaches
- * shards through exactly two seams — `registry.listShardKeys(table)` to decide
- * who to ask, and `resolveShard(namespace, key).fetch(...)` to ask them — and
- * both were unimplementable while the Node directory resolved to a stub that
- * echoed the shard key. Declaring the capability on the strength of "the types
- * line up" is the failure mode plan 267 caught in the scheduler; this asserts
- * rows actually come back from more than one database.
+ * The coordinator reaches shards through two seams:
+ * `registry.listShardKeys(table)` decides who to ask, and
+ * `resolveShard(namespace, key).fetch(...)` asks them.
  */
 describe("cross-shard fan-out over the node registry", () => {
     /** Stand up N shards, each holding one row, behind a real RPC handler. */

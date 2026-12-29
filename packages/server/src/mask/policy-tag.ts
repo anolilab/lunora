@@ -1,34 +1,13 @@
 /**
- * Tag the `mask()` middleware with the per-table masked-column NAMES it
- * carries so the procedure builder can surface them on the registered
- * function (`fn.maskedTables`) without re-running the chain, and so a
- * project-wide registry can be built from every registered function's tags.
+ * Tag the `mask()` middleware with the per-table masked-column NAMES it carries,
+ * so the procedure builder can surface them as `fn.maskedTables` without
+ * re-running the chain.
  *
- * Mirrors `../rls/policy-tag.ts` one-for-one — see that file's docblock for
- * the shared rationale (a non-enumerable, `Symbol.for`-keyed property so it
- * never leaks into a spread/serialization of the middleware, and two
- * independently-bundled copies of `@lunora/server` still agree on the key).
+ * As in `../rls/policy-tag.ts`, the tag is a non-enumerable, `Symbol.for`-keyed
+ * property: it never leaks into a spread or serialization of the middleware, and
+ * two independently bundled copies of `@lunora/server` agree on the key.
  *
- * Unlike RLS's tag (which carries live `when` policy closures), a mask tag
- * carries ONLY column NAMES — never the masking strategies/closures. A reader
- * of the tag (the registry below, or a future consumer) can only ever ask "is
- * column X of table Y masked", never what the mask does to it or for whom —
- * the same narrow surface `MaskColumnMetadataIR` exposes to the codegen
- * studio preview.
- *
- * `buildMaskRegistry` (below) is the project-wide counterpart of
- * `fn.maskedTables`: it unions every registered function's tagged columns per
- * table into one registry. It exists for parity with RLS's runtime registry
- * (`buildRlsReadRegistry`) and to carry Phase 2 (masking replicated shape
- * rows — not yet built). Phase 1's fail-closed shape/mask collision check
- * does NOT read this registry at runtime: it runs at `@lunora/codegen` build
- * time instead (`packages/codegen/src/run-codegen.ts`'s
- * `assertNoMaskedShapeTable`), because `mask(policies)` calls are almost
- * always a statically-readable object literal — the same static evidence
- * codegen already parses for the `mask_uncovered_pii_column` advisor lint and
- * the studio mask preview (`discoverMaskMetadata`) — so the collision can be
- * rejected before a single Durable Object ships, with no new registry
- * threaded into the generated `resolveShape` override or its wire protocol.
+ * The tag carries column names only, never masking strategies or closures.
  */
 
 /** Per-table masked column NAMES a single `.use(mask(...))` step carries — never the strategies. */

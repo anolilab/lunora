@@ -57,11 +57,7 @@ interface CommandRowProps {
     readonly onSelect: (item: CommandItem) => void;
 }
 
-/**
- * One palette row. Extracted so its click/hover handlers bind through stable
- * `useCallback`s (closing over the row's item + index) rather than minting fresh
- * inline closures per render — the list re-renders on every keystroke.
- */
+/** One palette row. */
 const CommandRow = ({ active, index, item, onActivate, onSelect }: CommandRowProps): ReactElement => {
     const onClick = (): void => {
         onSelect(item);
@@ -126,11 +122,8 @@ const CommandPalette = ({ items }: CommandPaletteProps): ReactElement => {
                 return;
             }
 
-            // The same bail the console shortcut has, and now needed for the same
-            // reason: while the key was hardcoded to `k` this was safe, because ⌘K
-            // is not an editing shortcut. Rebindable, it is — an operator who binds
-            // the palette to `a` would otherwise lose ⌘A everywhere in the studio,
-            // including inside the SQL editor and every row-editor field.
+            // The key is rebindable, so without this bail a binding such as `a` steals ⌘A from the SQL editor
+            // and every input.
             const { target } = event;
 
             if (target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName))) {

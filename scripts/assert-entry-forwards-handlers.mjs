@@ -8,16 +8,10 @@
  * with no `scheduled`, and a queue consumer that returns without throwing
  * IMPLICITLY ACKS the batch. Both are silent.
  *
- * This replaces an in-script check that passed vacuously in three separate ways,
- * each of which is now a hard failure rather than a silent skip:
- *
- * 1. It looked for `.onEmail(` under `lunora/` only, but the builder call lives
- *    in the WORKER ENTRY — so the email arm could never fire for any template.
- * 2. It decided an app had crons by testing whether `lunora/crons.ts` exists,
- *    while codegen discovers `cronJobs()` by identifier in any `lunora/**` file.
- * 3. It walked for a hand-built `export default {…}`, so the entries it could not
- *    read as one — a `virtual:` specifier resolved by the Vite plugin, or a
- *    `export { default } from "…"` re-export — were skipped rather than reported.
+ * The delegate is matched by SHAPE, not by name: an entry may bind the composed worker to any
+ * identifier. Ceiling: the forward has to name that binding (`worker.scheduled(…)`), so forwarding
+ * through an expression (`(await ensureWorker(env)).scheduled(…)`) is reported as a drop. It errs
+ * toward refusal; bind the worker to a name to satisfy it.
  *
  * Usage: node scripts/assert-entry-forwards-handlers.mjs <scaffold-dir>
  * Exits 1 with an explanation when an entry drops a declared handler, or when

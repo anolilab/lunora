@@ -41,11 +41,6 @@ import { executorFor, materialiseAuthSchema } from "./helpers/sqlite-auth-db";
  * the two negative ones fail outright. Setting it restores the production code path, the
  * only one worth asserting on.
  *
- * Which is also the property that keeps this suite honest: it asserts in **both**
- * directions, so it cannot quietly decay into a vacuous pass. An accept-everything
- * regression breaks the negative cases; a reject-everything regression breaks the
- * positive ones.
- *
  * ## Why the environment is stubbed
  *
  * `getBaseURL` consults `BETTER_AUTH_URL` and its framework-prefixed variants *before*

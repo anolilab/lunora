@@ -50,9 +50,6 @@ describe("shardDO /rpc-batch", () => {
             ]),
         );
 
-        // `Response.json()` is `unknown` under tsc (workers-types) so this cast is
-        // required to type-check; eslint's project service resolves it as `any` and
-        // wrongly reports the assertion "unnecessary" — hence the disable.
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- tsc sees Response.json() as `unknown`; the cast is load-bearing for lint:types
         const body = (await response.json()) as { results: { body: { result?: { echoed?: string } }; id: number }[] };
 

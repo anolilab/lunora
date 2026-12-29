@@ -5,14 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createSqlExec } from "../src/node-sqlite";
 
-/**
- * End-to-end check that the per-table facade's composed methods
- * (`upsert`/`upsertMany`/`exists` + `insert({ skipDuplicates })`) work over the
- * REAL `@lunora/do` writer and a REAL SQLite UNIQUE index — not a mock. This is
- * what proves the `skipDuplicates` path actually recognises the `ConflictError`
- * the engine throws on a unique breach, and that `upsert` finds-then-patches a
- * genuinely-persisted row.
- */
+/** Runs over the real engine writer and a real UNIQUE index, not a mock. */
 const schema: SchemaLike = {
     tables: {
         users: {
@@ -52,9 +45,7 @@ describe("facade over the real writer — upsert / exists / skipDuplicates", () 
         const id = await users.insert({ email: "a@b.c", name: "Ada" });
 
         expect(typeof id).toBe("string");
-        // A second insert of the same email breaches the UNIQUE index → swallowed.
         await expect(users.insert({ email: "a@b.c", name: "Ada II" }, { skipDuplicates: true })).resolves.toBeNull();
-        // Without skipDuplicates the same breach throws.
         await expect(users.insert({ email: "a@b.c", name: "Ada III" })).rejects.toMatchObject({ code: "CONFLICT", kind: "unique" });
     });
 
@@ -85,7 +76,6 @@ describe("facade over the real writer — upsert / exists / skipDuplicates", () 
         const row = await users.get(created.id);
 
         expect(row).toMatchObject({ email: "a@b.c", name: "Ada Lovelace" });
-        // Exactly one row exists — upsert updated in place rather than inserting a duplicate.
         await expect(users.count()).resolves.toBe(1);
     });
 
@@ -280,8 +270,7 @@ describe("facade over a .global() table — by-id surface", () => {
 
         const third = (await profiles.insert({ userId: "u3", value: "three" })) as string;
 
-        // The reported count must match what was removed — the batch form used
-        // to report `{ deleted: 1 }` for a row it never touched.
+        // The reported count must match what was removed.
         await expect(profiles.deleteMany([third])).resolves.toStrictEqual({ deleted: 1 });
         expect(globalDb.rows.has(third)).toBe(false);
     });

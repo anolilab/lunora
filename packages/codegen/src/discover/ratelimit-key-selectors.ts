@@ -52,12 +52,8 @@ const isArgsBagReceiver = (identifier: Identifier): boolean => {
  * Every reference to the selector's own parameter inside its body, matched by
  * SYMBOL rather than by spelling.
  *
- * A nested callback is free to reuse the name — `(ctx) => ctx.args.email +
- * rows.map((ctx) => ctx.id).join("")` declares two different `ctx` bindings —
- * and a spelling match credits the inner one's uses to the outer selector. That
- * made a genuinely spoofable key read as context-scoped: the nested parameter's
- * own declaration is a `ctx` that is not an `.args` receiver, so
- * {@link readsTrustedContext} said yes and the finding was dropped.
+ * A nested callback can reuse the name (`(ctx) => ctx.args.email + rows.map((ctx) => ctx.id).join("")`
+ * declares two `ctx` bindings), and a spelling match would credit the inner one's uses to the selector.
  */
 const parameterReferencesIn = (body: TsNode, parameter: Identifier): Identifier[] => {
     const symbol = parameter.getSymbol();
@@ -95,10 +91,6 @@ const isSelectorArgumentDerived = (body: TsNode, parameter: Identifier | undefin
  * True when the selector reads a server-trusted value off its context — any use
  * of the parameter EXCEPT as the `<param>.args` bag, which is the caller's own
  * payload and is exactly what this lint hunts.
- *
- * Without that carve-out `ctx.args.email` was doubly silenced: not arg-derived
- * (a property name, not a value reference) *and* ctx-scoped (it mentions
- * `ctx`), so the only spelling a user can write could never be flagged.
  */
 const readsTrustedContext = (body: TsNode, parameter: Identifier | undefined): boolean => {
     if (parameter === undefined) {

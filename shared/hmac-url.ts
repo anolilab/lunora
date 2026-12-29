@@ -17,13 +17,6 @@
  * and decode the inbound signature themselves — `verifyCanonical` takes already
  * base64url-decoded bytes so each caller can map a malformed signature to its
  * own "malformed" (vs "bad_signature") diagnostic before calling in.
- *
- * Like `shared/constant-time-equal.ts`, this is deliberately **not** a package:
- * consumers import it by relative path and the bundler (packem/rollup) inlines
- * it — no runtime dependency edge. Keep it genuinely zero-dependency
- * (relative/built-in imports only) or inlining breaks. Consumers must drop
- * `outDir`/`rootDir` from their `tsconfig.json` (a set `rootDir` raises TS6059
- * for this out-of-package file under `tsc --noEmit`).
  */
 import { fromBase64Url, toBase64Url } from "./base64";
 import { importHmacKey } from "./hmac-key";
@@ -33,7 +26,6 @@ const textEncoder = new TextEncoder();
 /** Upper bound on a signed-URL TTL — 7 days, matching common CDN/object-store ceilings. */
 const MAX_SIGNED_URL_TTL_SECONDS: number = 7 * 24 * 60 * 60;
 
-// Hoisted to module scope so the literal isn't recompiled on every call.
 const SCHEME_PREFIX_RE = /^[a-z][a-z0-9+\-.]*:\/\//i;
 
 // Matches any C0 control character (codes 0-31 inclusive), which covers CR and

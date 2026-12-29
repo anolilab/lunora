@@ -1,12 +1,4 @@
-/**
- * How the metrics surfaces render a duration, a hit rate, a USD amount and a token count.
- *
- * Its own module so the formatting is testable without a render — these are pure
- * branch tables, and asserting `999μs` vs `1.0ms` through a component was the
- * reason those boundaries went unchecked. Only the single-shard readout imports it
- * today; the rollup's hit rate arrives already reduced to a fraction, so it does
- * not share `hitRate`'s hits/misses inputs.
- */
+/** How the metrics surfaces render a duration, a hit rate, a USD amount and a token count. */
 
 /** A span of wall-clock time (uptime, age) as `1h 2m`, `3m 4s`, or `5s`. */
 const formatElapsed = (ms: number): string => {

@@ -50,13 +50,8 @@ const readLocalDevServerUrl = (cwd: string): { foreign: string } | { url: string
  * Where an admin command should send its request when the user passed no
  * `--url`.
  *
- * The historical default was wrangler's `localhost:8787`, which is wrong for
- * every Vite-based project: those listen on 5173 and *bump to the next free
- * port* when it is taken, so the right port is not knowable in advance. The
- * running dev server already records its resolved URL in `.lunora/dev.json`
- * (the same record `lunora dev status`/`lunora dev stop` and the MCP server read, and the same
- * one that makes a second `lunora dev` idempotent), so read it instead of
- * guessing — a live record beats a hardcoded port every time.
+ * Vite listens on 5173 and bumps to the next free port when it is taken, so the port is not knowable in advance: the
+ * URL a running dev server records in `.lunora/dev.json` comes first, wrangler's port only without one.
  *
  * A record naming another host (see {@link readLocalDevServerUrl}) is refused,
  * not replaced by wrangler's port, which could be a different worker than the

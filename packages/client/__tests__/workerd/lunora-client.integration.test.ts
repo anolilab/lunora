@@ -49,10 +49,7 @@ class SelfWebSocket {
 
     private pendingSends: string[] = [];
 
-    // The client subscribes through the standard `socket.addEventListener(type, fn)`
-    // API, so the polyfill must expose it. (It previously exposed only `on*` handler
-    // props, which the client no longer uses — the source of the
-    // "socket.addEventListener is not a function" failure.)
+    // The client subscribes through `socket.addEventListener(type, fn)`, so the polyfill must expose it.
     private readonly listeners: Record<string, Set<(event: unknown) => void>> = {};
 
     public constructor(url: string) {

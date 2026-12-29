@@ -35,7 +35,7 @@ const DESTRUCTURED = `
     });
 `;
 
-/** Not exported — should be dropped. */
+/** A helper no export calls. */
 const NOT_EXPORTED = `
     import { httpAction } from "@lunora/server";
 

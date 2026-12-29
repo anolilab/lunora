@@ -3,12 +3,7 @@ import { posix } from "node:path";
 import type { ImportDeclaration, SourceFile, Symbol as TsSymbol, Type } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
-/**
- * The one user-land module a generated file DOES import from. `emitApi` /
- * `emitFunctions` emit `import type { Doc, Id } from "./dataModel.js"` for
- * whichever of the two a rendered body references (see `referencedDataModelImports`),
- * so a bare `Doc`/`Id` reference resolves there and must be printed, not expanded.
- */
+/** Path segment marking a generated file. */
 const GENERATED_DIRECTORY_SEGMENT = "/_generated/";
 
 /**
@@ -79,20 +74,10 @@ const ambientModuleSpecifier = (declaration: Node): string | undefined => {
 /**
  * Per-module export lookup, memoised.
  *
- * `getExport` reads the module symbol's OWN export table, which does not list an
- * `export * from "…"` re-export — and a star re-export is exactly how the
- * umbrella republishes `@lunora/server`, so for the commonest spelling the cheap
- * lookup always misses. `getExportSymbols` asks the checker instead and sees
- * through it, at the cost of materialising every export of the module.
- *
- * That is why this is cached rather than merely guarded. The caller's
- * already-imported check does not bound it: a namespace import (`import * as t`)
- * makes the check unconditionally true, so without a cache every candidate name
- * would rebuild `lunorash/server`'s whole export table, inside a per-property
- * recursion, once per inference pass.
- *
- * Keyed on the module's compiler symbol, which is replaced wholesale when a file
- * is re-parsed — so a stale entry cannot outlive the program it was read from.
+ * `getExport` misses `export * from "…"` re-exports (how the umbrella republishes
+ * `@lunora/server`), so fall back to the costly `getExportSymbols`. A namespace import makes the
+ * caller's already-imported check always true, hence the cache. Keyed on the compiler symbol,
+ * which a re-parse replaces, so an entry cannot outlive its program.
  */
 const MODULE_EXPORT_CACHE = new WeakMap<object, Map<string, TsSymbol | undefined>>();
 
@@ -192,41 +177,17 @@ const EMITTED_EXTENSIONS = new Map([
 ]);
 
 /**
- * Name the module a handler imported from by the file it RESOLVED to, carrying
- * the extension that file is emitted as.
+ * Name the module a handler imported from by the file it RESOLVED to, with the extension that
+ * file is emitted as.
  *
- * The qualifier `_generated/` gets is the user's own import text, and several
- * spellings of it resolve where they were written and nowhere else — each a
- * TS2307/TS5097 in a file nobody wrote and nothing can repair from outside:
- * `paths` does not apply to a relative specifier, and no ambient declaration
- * satisfies a qualified `import("…").T`.
+ * `emit/qualifiers.ts` only appends `.js` to an extensionless relative qualifier, and generated
+ * files are consumed under NodeNext. That is wrong for a directory import (`index.ts`), a
+ * `.mts`/`.cts` file (emitted `.mjs`/`.cjs`) and a written `.ts` extension, which is illegal
+ * without `allowImportingTsExtensions`. So the specifier is rebuilt from the resolved path, not
+ * edited as text.
  *
- * `emit/qualifiers.ts` rebases a relative qualifier out of `_generated/` and appends `.js`
- * when it carries no extension, because the generated files are consumed under
- * NodeNext where the extension is mandatory. That single suffix is right for
- * exactly one case — a `.ts` file named without an extension — and wrong for the
- * rest.
- *
- * A DIRECTORY (`./agent/client` → `agent/client/index.ts`) has no extension to
- * substitute, so `../agent/client.js` resolves to nothing. A `.mts`/`.cts` file
- * is emitted as `.mjs`/`.cjs`, and substitution does not cross families, so
- * `.js` misses it. A TS extension the app wrote itself (`./lib/types.ts`, legal
- * under `allowImportingTsExtensions`) is kept verbatim and is illegal everywhere
- * that flag is off — including a dedicated strict config for generated output,
- * the pattern this repo itself ships.
- *
- * None of those are questions to ask the written STRING, which is why this
- * rebuilds the specifier from the resolved path instead of editing the text.
- * Every shape a heuristic gets wrong — a directory named `index`, a directory
- * reached as `./feature/index`, one resolved through its own `package.json`
- * `types` to a file that is not called `index` at all, a dotted directory name
- * that reads as an extension — is simply the path the checker already found,
- * expressed from the handler's own directory.
- *
- * Left exactly as written: a package specifier (correct from any directory
- * already), an unresolved or ambient import, and a file in no family we emit —
- * a `.json` module, whose extension is part of its name rather than something
- * substitution restores.
+ * Left as written: a package specifier, an unresolved or ambient import, and a file in no family
+ * we emit (a `.json` module's extension is part of its name).
  */
 const emittedSpecifierFor = (handlerFile: SourceFile, importDeclaration: ImportDeclaration): string | undefined => {
     const written = importDeclaration.getModuleSpecifierValue();
@@ -255,26 +216,11 @@ const emittedSpecifierFor = (handlerFile: SourceFile, importDeclaration: ImportD
  * resolves to `declaration` — the literal string the user wrote, never a
  * resolved path. `undefined` when the module does not import it.
  *
- * This answers both questions the printing rule needs: whether the checker will
- * print the name BARE at `node` (it will, exactly when the module imports it),
- * and — since a bare name does not resolve from `_generated/` — which specifier
- * to qualify it with instead. `emit/qualifiers.ts` takes it from there: a relative
- * qualifier is rebased out of the source directory, an `@lunora/*` one is mapped
- * onto the umbrella, and a bare package specifier is already correct from any
- * directory.
+ * Resolved through the alias chain, not by comparing source files: an umbrella re-export means
+ * the file an import resolves to is rarely the one that declares the type.
  *
- * Resolved through the checker's ALIAS CHAIN, not by comparing source files.
- * `lunorash/server` re-exports `@lunora/server`, which re-exports its own
- * `types.d.ts`, so the file an import declaration resolves to is almost never
- * the file the interface is DECLARED in — and comparing the two answered "not
- * imported" for every umbrella type, which is the commonest spelling there is.
- *
- * Deliberately NOT `type.getText(node).includes("import(")`: that renders the
- * WHOLE type, type arguments and all, so an imported `Wrapper` wrapping an
- * out-of-scope `Bar` renders text containing `import(` and the wrapper is
- * wrongly cleared — printed bare into `_generated/` as a TS2304, one generic
- * deep. Asking the module directly is depth-independent, because the recursion
- * visits each type on its own.
+ * Do not use `type.getText(node).includes("import(")`: it renders type arguments too, so an
+ * imported wrapper around an out-of-scope type would print bare (TS2304).
  */
 const importSpecifierFor = (handlerFile: SourceFile, declaration: Node, name: string): QualifiedImport | undefined => {
     const ambientSpecifier = ambientModuleSpecifier(declaration);
@@ -298,19 +244,9 @@ const importSpecifierFor = (handlerFile: SourceFile, declaration: Node, name: st
 /**
  * Whether `specifier` is one the emitted file cannot resolve.
  *
- * A `tsconfig` `paths` alias (`~/lib/types`, `@/types`) resolves under the
- * AUTHORING project's own config and nowhere else — not from a sibling package
- * that imports `_generated/api.ts`, and not under a dedicated strict config for
- * generated output, which is the pattern this repo itself ships
- * (`apps/playground/tsconfig.generated.json` declares no `paths`). None of
- * `emit/qualifiers.ts`'s three rebasers touch it, so the alias would be written out
- * verbatim and fail to resolve exactly where `relocateUserRelativeImports`
- * exists to stop that happening.
- *
- * Matched against the project's CONFIGURED patterns rather than guessed from the
- * shape of the string, because an alias can be spelled anything. Declining sends
- * the type back to structural expansion, which is what it got before qualifying
- * existed.
+ * A `tsconfig` `paths` alias resolves only under the authoring project's own config, not under
+ * whatever compiles `_generated/`. Matched against the configured patterns, since an alias can be
+ * spelled anything.
  */
 const isUnresolvableSpecifier = (specifier: string, node: Node): boolean =>
     Object.keys(node.getProject().getCompilerOptions().paths ?? {}).some((pattern) => {
@@ -374,27 +310,11 @@ const isExportedFromItsModule = (declaration: Node): boolean =>
     ambientModuleSpecifier(declaration) !== undefined || (Node.isExportable(declaration) && declaration.isExported());
 
 /**
- * Whether `printed` actually spells `name` as an identifier of its own, rather
- * than as a fragment of a longer one (`Shape` inside `ObjectShapeType`).
+ * Whether `printed` spells `name` as a whole identifier, i.e. the text carries a name that may
+ * not resolve from `_generated/`. An alias the checker inlined prints no name and needs no rename.
  *
- * The question a rename answers is "does the emitted TEXT carry a name that does
- * not resolve from `_generated/`?", and only the checker can say. It does not
- * always print an alias it was handed: for one it has already INLINED it prints
- * the structure instead (`{ … } & { … }`), which is self-contained and needs no
- * renaming at all.
- *
- * The name is escaped before it becomes a pattern: `$` is a legal identifier
- * character AND a regex anchor, so an unescaped `QueryPage$1` would match
- * nothing and read as "already inlined" — the exact bare name #781 exists to
- * catch, waved through.
- *
- * Errs in the safe direction only. A false positive — the name matched inside a
- * string literal type, say — merely restores the pre-#810 answer, `expand`,
- * which costs precision and never correctness. A false NEGATIVE is the dangerous
- * one, since it prints a name that does not resolve. The pattern's `\w` is
- * ASCII-only, so a non-ASCII identifier character beside the name does not count
- * as part of it: `Shapeé` matches `Shape` — another false positive, same safe
- * direction.
+ * `name` is escaped because `$` is both a legal identifier character and a regex anchor. A false
+ * positive only costs precision (expand); a false negative prints a name that does not resolve.
  */
 const mentionsBareName = (printed: string, name: string): boolean =>
     new RegExp(String.raw`(?<![$\w])${name.replaceAll(/[$()*+.?[\\\]^{|}]/gu, String.raw`\$&`)}(?![$\w])`, "u").test(printed);
@@ -412,21 +332,8 @@ const mentionsBareName = (printed: string, name: string): boolean =>
 const classifyDeclaration = (declaration: Node, node: Node, handlerFilePath: string, printedText: () => string): NameRendering => {
     const declarationFile = declaration.getSourceFile();
 
-    // A GLOBAL declaration prints bare AND resolves bare from anywhere — `Date`,
-    // `Uint8Array`, the whole `lib.*.d.ts` surface, an app's own ambient
-    // `declare global`.
-    //
-    // Skipping every `.d.ts`/`node_modules` file instead was wrong by a wide
-    // margin: a MODULE-scoped declaration there is no more reachable from
-    // `_generated/` than a user's own interface is. A handler importing
-    // `PaginationResult` from `lunorash/server` — or any package type at all —
-    // had the name written into `api.ts` unimported, a TS2304 in generated
-    // output while `lunora codegen` exited 0 (issue #509).
-    //
-    // Script-mode files are ALMOST exactly the globals, and the exception is why
-    // this is two tests rather than one: a script-mode `.d.ts` may still carry
-    // `declare module "spec" { … }` blocks, whose members are module-scoped and
-    // need an import like any other (issue #511).
+    // A global prints bare and resolves anywhere. A module-scoped one in `.d.ts`/`node_modules`
+    // does not, nor does a `declare module "spec"` member of a script-mode file.
     if (declarationFile.getSymbol() === undefined && ambientModuleSpecifier(declaration) === undefined) {
         return VERBATIM;
     }
@@ -437,14 +344,8 @@ const classifyDeclaration = (declaration: Node, node: Node, handlerFilePath: str
 
     const declarationPath = declarationFile.getFilePath();
 
-    // `Doc`/`Id` and friends: the generated files import these by name, so the
-    // bare rendering is correct there. Expanding them instead would discard a
-    // branded `Id` (not an expandable object) and fall all the way back to
-    // `unknown` — measured as every `Doc`/`Id`-shaped return type in the example
-    // apps collapsing at once. Keyed on the declaration PATH, never on the name:
-    // a user's own `Doc`/`Id` is a different type, and exempting it by name let
-    // `referencedDataModelImports` bind it to the generated one — a wrong type
-    // with no compile error anywhere.
+    // The generated files import `Doc`/`Id`, and expanding a branded `Id` would end in `unknown`.
+    // Keyed on the path, never the name: a user's own `Doc`/`Id` is a different type.
     if (declarationPath.includes(GENERATED_DIRECTORY_SEGMENT)) {
         return VERBATIM;
     }
@@ -465,22 +366,10 @@ const classifyDeclaration = (declaration: Node, node: Node, handlerFilePath: str
 
     const qualified = importSpecifierFor(node.getSourceFile(), named, named.getName());
 
-    // Not imported here either. The checker CAN print it as its own `import("…")`
-    // qualifier — but only when the declaring module actually exports it, because
-    // that qualifier is spelled as an export access. A declaration its module keeps
-    // to itself has no such spelling, so the checker falls back to the bare name,
-    // which resolves nowhere from `_generated/` (TS2304, in both `api.ts` and
-    // `functions.ts`). Expand it instead: its structure, or `unknown`.
-    //
-    // Unless the checker did not print the name at all. An alias it has already
-    // INLINED reaches the output as its structure, which is self-contained and
-    // wants no renaming — and renaming it anyway is not free: the expander
-    // reproduces plain object types, so an alias resolving to an INTERSECTION
-    // (`v.object(...)`'s `ObjectShapeType`, hence every `Infer<v.object(…)>`)
-    // could not be rendered at all and the whole return type erased to `unknown`
-    // (issue #810). Asking the printed text restores the original rule — rename
-    // what the checker printed unqualified — rather than "expand everything
-    // unexported".
+    // Not imported here either. The checker can print its own `import("…")` qualifier only
+    // when the declaring module exports it; otherwise it prints the bare name (TS2304), so expand.
+    // An alias the checker already inlined needs no rename, and expanding it would erase
+    // intersections (`Infer<v.object(…)>`) to `unknown`.
     if (qualified === undefined) {
         return isExportedFromItsModule(named) || !mentionsBareName(printedText(), named.getName()) ? VERBATIM : EXPAND;
     }

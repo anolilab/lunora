@@ -16,17 +16,11 @@ import { lunoraTest } from "../src/index";
  *
  * `listPresent` re-sends every member's `data` to every room subscriber on each
  * heartbeat, so the item has to bound the record as a whole — keys, entry count,
- * total size — not just each value. It once bounded only the values, which let an
- * anonymous caller store about 1 MiB of awareness data per session.
+ * total size — not just each value.
  *
- * `sweep` reclaims expired rows across every tenant when called without arguments.
- * It once took one `(tenantId, roomId)` pair, so a cron swept only the app-wide
- * tenant and left every organization's rooms, and every row written before rooms
- * were tenant-scoped, to pile up.
- *
- * Rooms are tenant-scoped from the identity's `orgId` claim. They were once keyed
- * by the client's `roomId` alone, so any member of one organization could join or
- * watch another organization's room by naming it.
+ * `sweep` without arguments reclaims expired rows across every tenant. Rooms are
+ * scoped to the identity's `orgId` claim, so naming another organization's
+ * `roomId` does not reach its room.
  *
  * The item imports its builders from `#lunora/_generated/server.js`, a module only
  * codegen writes, so the test bundles the item with that specifier pointed at the

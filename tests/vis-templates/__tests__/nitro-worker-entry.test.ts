@@ -1,24 +1,12 @@
 /**
- * The Nitro-hosted templates' deploy entries, EXECUTED rather than read.
+ * The Nitro-hosted templates' deploy entries (`templates/{nuxt,analog}/worker.ts`), executed.
  *
- * `templates/nuxt` and `templates/analog` both point wrangler's `main` at a root
- * `worker.ts`. That file used to be `export { default } from "<nitro output>"`
- * plus `export { ShardDO }`, which looks complete: Nitro's `cloudflare-module`
- * handler really does export `scheduled` / `queue` / `email` / `tail`. But each
- * of those only calls `nitroApp.hooks.callHook("cloudflare:<event>")`, and
- * neither `@lunora/nuxt` nor the Analog template registers a listener for one —
- * so the composed Lunora app's `scheduled` (crons), `queue` (`defineQueue`
- * consumers) and `email` (inbound mail) were unreachable in the deployed worker.
+ * Nitro's `cloudflare-module` handler exports `scheduled` / `queue` / `email`, but each only
+ * calls a `cloudflare:<event>` hook with no listener. Re-exporting it alone drops crons,
+ * queues and inbound mail silently, while `lunora deploy` still provisions the cron trigger.
  *
- * `lunora deploy` writes `triggers.crons` from the same codegen discovery, so
- * the first `lunora/crons.ts` a user adds gets a trigger provisioned, Cloudflare
- * fires it, the invocation SUCCEEDS against an empty hook, and the cron does
- * nothing. There is no error to notice.
- *
- * These templates are not workspace members and nothing type-checks or runs
- * them in-repo, so this suite writes each real `worker.ts` out against stubbed
- * imports and invokes the composed handlers — asserting what the deployed entry
- * DOES, not that its text mentions the right words.
+ * Nothing in-repo type-checks or runs these templates, so each real `worker.ts` is run against
+ * stubbed imports, asserting what the composed handlers do rather than what the text says.
  */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

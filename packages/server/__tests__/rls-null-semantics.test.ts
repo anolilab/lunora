@@ -202,8 +202,6 @@ describe("rls JS evaluator vs the SQL compiler's NULL semantics", () => {
     it("throws on a scalar `notIn` instead of dropping the restriction", () => {
         expect.assertions(3);
 
-        // The fail-open shape: a scalar `notIn` used to pass EVERY row, so an
-        // `admin` row was admitted on write by a policy written to exclude it.
         expect(() => write({ role: { notIn: "admin" } }).can("insert", "docs", { role: "admin" })).toThrow(/`notIn` on "role" expects an array/);
 
         expect(() => read({ role: { notIn: "admin" } }).can("read", "docs", { role: "admin" })).toThrow(/`notIn` on "role" expects an array/);
@@ -221,8 +219,7 @@ describe("rls JS evaluator vs the SQL compiler's NULL semantics", () => {
         expect.assertions(5);
 
         // `{ ownerId: undefined }` is a dropped variable. SQL binds the
-        // placeholder anyway and the driver rejects the statement; this used to
-        // compare with `!==` and silently match every row without the column.
+        // placeholder anyway and the driver rejects the statement.
         expect(() => write({ ownerId: undefined }).can("insert", "docs", {})).toThrow(/`eq` on "ownerId" received undefined/);
         expect(() => write({ ownerId: { eq: undefined } }).can("insert", "docs", {})).toThrow(/`eq` on "ownerId" received undefined/);
         expect(() => write({ ownerId: { ne: undefined } }).can("insert", "docs", {})).toThrow(/`ne` on "ownerId" received undefined/);
@@ -236,7 +233,7 @@ describe("rls JS evaluator vs the SQL compiler's NULL semantics", () => {
         expect.assertions(2);
 
         // `{ role: null }` compiles to `role IS NULL`, which a document without
-        // the column satisfies — a strict `!== null` said otherwise.
+        // the column satisfies.
         expect(write({ role: null }).can("insert", "docs", {})).toBe(true);
         expect(write({ role: null }).can("insert", "docs", { role: "admin" })).toBe(false);
     });

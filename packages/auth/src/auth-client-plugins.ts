@@ -78,11 +78,7 @@ interface LunoraAuthPluginToggles {
 // `createAuthClient({ plugins })` expects at the call site.
 type LunoraAuthClientPlugin = ReturnType<typeof organizationClient>;
 
-/**
- * Toggle → client-plugin factory. Key order is the legacy toggle-check order
- * (not alphabetical) — the assembled plugin array is observable, and keeping
- * the historical sequence preserves behavior for consumers that read it.
- */
+/** Toggle → client-plugin factory. Key order is the order of the assembled plugin array, which consumers can observe. */
 const PLUGIN_FACTORIES: Record<keyof LunoraAuthPluginToggles, () => LunoraAuthClientPlugin> = {
     organization: organizationClient,
     twoFactor: twoFactorClient,

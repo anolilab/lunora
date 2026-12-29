@@ -29,13 +29,6 @@
  *
  * The DO returns plain JSON bodies. Keep the surface narrow — anything more
  * elaborate should ride on top via a wrapper, not by widening this contract.
- *
- * # Subclassing
- *
- * Apps subclass `SessionDO` (or use the codegen subclass) and register the
- * subclass in `wrangler.jsonc` as `SESSION`. The platform DO binding requires
- * a concrete `DurableObject` class today; the structural state shape used by
- * the unit tests is preserved so plain-object doubles still work.
  */
 import type { ShardAlarms, ShardKvStore } from "@lunora/platform";
 import { createShardAlarms, createShardKvStore } from "@lunora/platform-cloudflare";
@@ -315,8 +308,7 @@ class SessionDO {
      */
     private async armGcAlarm(): Promise<void> {
         // On doubles without the alarm API, `get` reads `null` and `set` is a
-        // no-op, so the whole method degrades to nothing — the same outcome as
-        // the previous explicit capability guard.
+        // no-op, so no capability guard is needed.
         const existing = await this.alarms.get();
 
         if (existing === null) {

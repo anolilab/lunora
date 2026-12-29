@@ -36,24 +36,13 @@ const Home = (): ReactElement => {
     const live = useQuery(api.messages.board, BOARD_ARGS);
 
     /**
-     * The loader's value, carried into the browser inside the HTML — what fills
-     * the gap above.
+     * The loader's value, carried into the browser inside the HTML. The router
+     * serializes loader results but not the TanStack Query cache, so `useQuery`
+     * has nothing on the first client render; reading this keeps that render
+     * matching the server's.
      *
-     * The router serializes loader results for us, but the TanStack Query cache
-     * the loader wrote into is NOT serialized, so on the client `useQuery`
-     * starts from an empty cache and has nothing on its very first render. This
-     * page used to render its empty state in that gap while the server had
-     * already shipped a populated list, which React reports as "Hydration
-     * failed because the server rendered HTML didn't match the client" and
-     * answers by discarding the entire server tree — turning the SSR this
-     * example is about into pure overhead. Reading the loader's own value is
-     * what makes the first client render match the server's.
-     *
-     * The annotation is not decoration. `routeTree.gen.ts` types this route
-     * through the `Route` declared at the bottom of *this* file, so the loop
-     * collapses to `any` when read from inside it and every `board.*` below
-     * would go unchecked. Anchoring it to `live`'s own type keeps the snapshot
-     * and the live value in step by construction.
+     * Annotated because this route's type loops through `Route` below and
+     * collapses to `any` when read from inside this file.
      */
     const initial: NonNullable<typeof live> = route.useLoaderData();
 
@@ -100,11 +89,8 @@ const Home = (): ReactElement => {
             </form>
 
             {/*
-             * No loading branch. There is never a render without a board: the
-             * loader resolves one before the route commits on either side, and
-             * `live` only ever replaces it. A "Connecting…" placeholder here
-             * would only ever paint on the client, against a server that had
-             * already sent the list — which is the hydration mismatch itself.
+             * No loading branch: the loader always resolves a board first, and a
+             * client-only placeholder would be a hydration mismatch.
              */}
             <ul>
                 {board.messages.map((message) => (
@@ -121,13 +107,8 @@ const Home = (): ReactElement => {
                     <>
                         , newest{" "}
                         {/*
-                         * UTC, not `toLocaleTimeString()`. Locale and time zone
-                         * differ between the server render and the browser that
-                         * hydrates it, so a localised string is a hydration
-                         * mismatch — in the one example whose whole point is
-                         * server rendering. `<time>` carries the machine-readable
-                         * value; localise in an effect if you want the reader's
-                         * zone.
+                         * UTC, not `toLocaleTimeString()`: locale and time zone differ
+                         * between server and browser, which is a hydration mismatch.
                          */}
                         <time dateTime={new Date(board.newestAt).toISOString()}>{new Date(board.newestAt).toISOString().slice(11, 19)} UTC</time>
                     </>

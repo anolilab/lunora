@@ -30,10 +30,6 @@ interface ActionHook<F extends FunctionReference> {
  * Prefer destructuring at the call site so the React linter can track
  * dependencies on each field independently.
  *
- * Actions were the one procedure kind with no hook: `useQuery` and `useMutation`
- * shipped, so every app that called an action reached for `useLunora()` and
- * re-derived the same pending/error wrapper by hand. This is that wrapper, once.
- *
  * The request state machine is the shared `createCallRunner` from
  * `@lunora/client` — the same one Vue, Solid and Svelte bind to their own
  * primitives — so `pending`, error normalization and latest-invocation ordering

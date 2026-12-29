@@ -37,14 +37,8 @@ describe("replay dedup", () => {
         const runtime = memoryRuntime();
         const dedupIds: (string | undefined)[] = [];
 
-        /**
-         * The shard's replay-dedup table as `ShardDO` implements it: keyed
-         * `(identity, mutationId)` with NO function path in the key, and a hit
-         * short-circuits to the first call's cached result without running the
-         * handler. Every dispatch here shares the one `"system:"` identity, so
-         * one map is the whole namespace — which is exactly why an id reused
-         * across two different calls returns the wrong one's answer.
-         */
+        // `ShardDO`'s replay-dedup table: keyed (identity, mutationId) with no function path, and a hit
+        // returns the first call's result. Every dispatch here shares the one `"system:"` identity.
         const cached = new Map<string, unknown>();
 
         vi.stubGlobal(

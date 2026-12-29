@@ -4,16 +4,9 @@
  * read path that serves a consumer out of the archive once the live log can no
  * longer account for it.
  *
- * Lives outside `shard-do.ts` because it is a genuinely separable subsystem —
- * everything here reaches the shard through the {@link CdcRetentionHost} seam
- * and nothing else. `@lunora/shard-engine` owns the
- * mechanics (the trim, the compaction, the segment format, the floors); this
- * module owns the POLICY: when a sweep runs, which windows it honours, what may
- * be destroyed and only after what has been durably written elsewhere.
- *
- * Kept in `@lunora/do` rather than beside the engine because every input is a
- * host concern — the operator's env knobs, the R2 binding, the DO's
- * `waitUntil`, the shard's own name.
+ * Reaches the shard only through the {@link CdcRetentionHost} seam. `@lunora/shard-engine` owns the mechanics (the
+ * trim, the compaction, the segment format, the floors); this module owns the POLICY: when a sweep runs, which
+ * windows it honours, what may be destroyed and only after what has been durably written elsewhere.
  */
 
 import { LunoraError } from "@lunora/errors";
@@ -236,14 +229,7 @@ class CdcRetentionRunner {
 
         this.lastSweepAt = now;
 
-        // Strictly parsed. These knobs DELETE data, and the lenient
-        // `Number.parseInt` reading (which stops at the first character it cannot
-        // eslint-disable-next-line no-secrets/no-secrets -- an example env assignment, not a credential
-        // use) turns `LUNORA_CDC_LOG_RETENTION=10k` into "keep 10 rows" — an
-        // operator's typo silently destroying the changelog rather than being
-        // ignored. `envOptionalPositiveInt` requires the whole string to be an
-        // integer and treats anything else as unset: the payload window is then off,
-        // and the row window falls back to its default (see `resolveCdcLogRetention`).
+        // These knobs DELETE data, so both are strictly parsed (see `resolveCdcLogRetention`); a malformed payload window is off.
         const environment = this.host.env();
         const keepRows = resolveCdcLogRetention(environment);
         const keepPayloads = envOptionalPositiveInt(environment, "LUNORA_CDC_PAYLOAD_RETENTION");
@@ -263,30 +249,14 @@ class CdcRetentionRunner {
         try {
             const bucket = cdcArchiveBucket(environment);
 
-            // Archiving is gated on ROW retention, not on a bucket alone. (Row
-            // retention defaults on, so in practice binding a bucket is the
-            // switch; only an explicit `LUNORA_CDC_LOG_RETENTION=off` leaves it unarchived.)
+            // Archiving is gated on ROW retention, not on a bucket alone: the archive only undoes the trim. (Row
+            // retention defaults on, so binding a bucket is in practice the switch.)
             //
-            // What the archive undoes is the trim. Compaction keeps the key and
-            // drops the payload, and the SHAPE paths degrade gracefully to a
-            // key-level delta — they read current values from the tables anyway.
-            //
-            // Be clear about what that does NOT cover, because the comment this
-            // replaces claimed it covered everything: the CDC export tap, which
-            // is the consumer this whole feature exists for, does not degrade.
-            // `runShardCdcSync` refuses any page holding a doc-less non-delete
-            // (`CDC_PAYLOAD_COMPACTED`) because a compacted insert is
-            // indistinguishable on the wire from a delete, and `syncPage`
-            // deliberately does not recover that from the archive. So payload
-            // retention WITHOUT row retention is a hard re-seed cliff for the
-            // tap, and binding a bucket does not soften it.
-            //
-            // Archiving ahead of compaction would soften it — the watermark
-            // makes that mechanically possible now, where reading from the
-            // oldest live row did not — but it is a different feature: it means
-            // uploading rows that are never deleted, so the log and the archive
-            // both hold them, with only the R2 lifecycle rule bounding either.
-            // Not smuggled in here.
+            // Compaction keeps the key and drops the payload. The SHAPE paths degrade to a key-level delta, but the CDC
+            // export tap does not: `runShardCdcSync` refuses a page holding a doc-less non-delete
+            // (`CDC_PAYLOAD_COMPACTED`), because a compacted insert looks like a delete on the wire, and `syncPage` does
+            // not recover it from the archive. So payload retention WITHOUT row retention is a hard re-seed cliff for
+            // the tap, bucket or no bucket.
             if (bucket === undefined || keepRows === undefined) {
                 this.applyRetention(sql, payloadWindow, keepRows, Number.POSITIVE_INFINITY, SHARD_CDC_SWEEP_MAX_ROWS);
 
@@ -507,11 +477,7 @@ class CdcRetentionRunner {
         const floor = this.host.retentionFloor(sql);
 
         if (payloadWindow !== undefined) {
-            // `cdcSeqLeavingRows` IS the "is anything past the window?" probe —
-            // an indexed `LIMIT 1 OFFSET keep - 1` that returns `undefined` when
-            // the log is shorter than the window. The `COUNT(*)` pre-check this
-            // replaces was a full b-tree walk on the write path every 60s, on
-            // exactly the multi-million-row logs this sweep exists to bound.
+            // `cdcSeqLeavingRows` is the indexed "anything past the window?" probe.
             const cutoff = cdcSeqLeavingRows(sql, payloadWindow);
 
             if (cutoff !== undefined && cutoff > 0) {

@@ -47,10 +47,8 @@ const literalConst = (literalValue: string | undefined): JsonSchema => {
         return { const: trimmed.slice(1, -1), type: "string" };
     }
 
-    // A bigint literal reaches here as its SOURCE text (`5n`), which is not a
-    // number and not JSON — it used to fall through to `{ const: "5n" }`, a
-    // third spelling of a value the runtime reader emits as `{ const: "5" }`
-    // and the `bigint` scalar as an int64 string. One carrier for all three.
+    // A bigint literal's source text (`5n`) is carried as the same decimal-string
+    // int64 const the runtime reader and the `bigint` scalar emit.
     if (BIGINT_LITERAL.test(trimmed)) {
         return { const: trimmed.slice(0, -1), format: "int64", type: "string" };
     }

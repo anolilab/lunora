@@ -77,17 +77,9 @@ export const toSubscriptionError = (error: unknown): SubscriptionError => {
  * value/error fan-out, the attach-throw normalisation, and the
  * cancellation-guarded teardown live in exactly one place.
  *
- * Behaviour. When `args === "skip"` it calls `sinks.onReset?.()` and returns a
- * no-op teardown; no `client.subscribe` is issued. Otherwise it opens
- * `client.subscribe(fn, args, …, { shardKey, onError })`: server pushes route to
- * `sinks.onData`, and the client's own `onError` channel (a server-rejected
- * subscription) routes to `sinks.onError` when present. The attach is wrapped —
- * if `client.subscribe` itself throws, the error is normalised to a
- * {@link SubscriptionError} and delivered to `sinks.onError` when present; with
- * no `onError` sink the throw is rethrown so adapters without an error channel
- * behave exactly as before. The returned teardown is idempotent and
- * cancellation-guarded: once it runs, no further `onData`/`onError` from an
- * in-flight push reaches the sinks.
+ * `"skip"` calls `sinks.onReset` and returns a no-op teardown. An attach throw
+ * goes to `sinks.onError`, or is rethrown without one. After teardown no further
+ * push reaches the sinks.
  */
 export const createQuerySubscription = <F extends FunctionReference, T = ReturnOf<F>>(
     client: LunoraClient,
@@ -146,9 +138,7 @@ export const createQuerySubscription = <F extends FunctionReference, T = ReturnO
             { keepWarmMs: options.keepWarmMs, onAnswered, onError, onProvenance, shardKey: options.shardKey },
         );
     } catch (error: unknown) {
-        // The attach itself threw (e.g. the client is closed). Adapters with an
-        // error channel surface it; adapters without one (Solid/Vue) never had a
-        // place to put it, so preserve their behaviour by rethrowing.
+        // Adapters without an error channel (Solid/Vue) have nowhere to put it: rethrow.
         if (!sinks.onError) {
             throw error;
         }

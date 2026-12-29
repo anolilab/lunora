@@ -2,11 +2,8 @@
  * The bits of `pnpm-workspace.yaml` the repo's own guards need: which top-level
  * directories hold workspace members, and what each catalog pins.
  *
- * It exists because five checkers had hardcoded `["apps", "examples",
- * "packages", "tests"]` and one had hardcoded nothing at all, so the set that
- * pnpm actually installs and the set the guards actually walk were free to
- * diverge — silently, since every one of them `catch`es an unreadable directory
- * and moves on. A new workspace glob would simply never be checked.
+ * The guards share this so they walk the directories pnpm actually installs; their
+ * `catch`es around unreadable directories would otherwise hide any drift.
  *
  * Hand-scanned rather than parsed with a YAML library: none is resolvable from
  * the repo root under pnpm's strict `node_modules`, and both blocks are flat
