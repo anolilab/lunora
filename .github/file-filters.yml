@@ -427,6 +427,7 @@ bun:
     - "tools/**"
     - "shared/**"
     - "templates/standalone/**"
+    - "registry/**"
     - "packages/**"
 
 # The `test-celld` job: a live celld (GitHub release), moto (pipx) and a Docker Hub
