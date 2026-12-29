@@ -42,7 +42,7 @@ all pointing at a `wrangler.jsonc` you can deploy straight to your own account.
 
 ## Requirements
 
-- **Node** `^22.15.0 || >=24.11.0`: the range every published Lunora package declares in `engines`.
+- **Node** `^22.15.0 || >=24.11.0`: the range every published Lunora package declares in `engines`. With Bun 1.4.5 or later you can go without Node for everything but local Cloudflare dev; see [Bun](/docs/bun).
 - **A package manager**: pnpm, npm, yarn, or bun. The scaffolded app pins none of them; the tabs below cover all four.
 - A Cloudflare account, only needed to keep a deployment. Local dev needs none,
   and `lunora deploy --temporary` publishes a live URL without one (you sign in

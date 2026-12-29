@@ -130,7 +130,7 @@ export default function App() {
 | Target                                          | Status       | Use it for                                     |
 | ----------------------------------------------- | ------------ | ---------------------------------------------- |
 | Cloudflare Workers and Durable Objects          | Production   | Deploying your app                             |
-| Node (`@lunora/platform-node`)                  | Dev and test | Local runs and tests. Not a production target. |
+| Node or Bun (`@lunora/platform-node`)           | Dev and test | Local runs and tests. Not a production target. |
 | Self-hosted on celld (`@lunora/platform-celld`) | Experimental | Self-hosting on machines you run               |
 
 Build with Vite (`@lunora/vite`), with Rsbuild or Rspack (`@lunora/rspack`), or with the standalone CLI. The core does not depend on Cloudflare APIs; each target implements the same host contracts in `@lunora/platform`. Each target's capability matrix says which features it supports.

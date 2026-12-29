@@ -42,6 +42,9 @@ bun add -D @lunora/testing ai @ai-sdk/provider-utils
 
 `ai` and `@ai-sdk/provider-utils` (the Vercel AI SDK v7, `ai` 7.0.82 or later) are peers: the agent harness runs your agents on the same copy your app uses.
 
+The harness is not tied to a test runner: the examples use Vitest, and it runs
+the same under `bun test`, with `test` and `expect` from `bun:test`.
+
 ## In-memory harness
 
 `lunoraTest(schema)` runs the migrations against a fresh in-memory SQLite

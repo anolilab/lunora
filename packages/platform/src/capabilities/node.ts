@@ -80,7 +80,7 @@ const NODE_CAPABILITIES: PlatformCapabilities = {
             level: "native",
             note: "EXPLAIN QUERY PLAN on better-sqlite3 for both paths. It is the same SQLite statement the engine tests run on node:sqlite; it has not been run through better-sqlite3 itself in this host's suite",
         },
-        localSql: { level: "native", note: "better-sqlite3 (synchronous, embedded)" },
+        localSql: { level: "native", note: "better-sqlite3, or bun:sqlite when the runtime is Bun (synchronous, embedded)" },
         serverReactors: {
             level: "emulated",
             note: "Same engine-level implementation as Cloudflare; the per-shard serialization it depends on is the host's own write gate rather than a platform guarantee",
