@@ -343,7 +343,7 @@ const assertCanonicalEndpoint = (endpoint: string): void => {
  * the shape (a web-push subscription needs `endpoint` + `keys.{p256dh,auth}`; an
  * FCM entry needs a non-empty `token`), enforces the anti-SSRF endpoint boundary
  * (see {@link assertPushEndpoint}), validates `metadata` (see
- * {@link validateMetadata}), and stamps `createdAt`/`lastSeenAt`.
+ * {@link validateMetadata}), and seeds `createdAt`/`lastSeenAt`. The store advances the registration revision on insert.
  */
 const normalizeRegisterInput = (input: RegisterInput, now: number = Date.now(), options: NormalizeOptions = {}): StoredSubscription => {
     // `kind` is the DECLARED discriminator (see `RegisterInput`), so branch on it
@@ -368,6 +368,7 @@ const normalizeRegisterInput = (input: RegisterInput, now: number = Date.now(), 
             kind: "fcm",
             lastSeenAt: now,
             metadata: validateMetadata(input.metadata),
+            revision: 0,
             token,
             userId: input.userId ?? null,
         };
@@ -396,6 +397,7 @@ const normalizeRegisterInput = (input: RegisterInput, now: number = Date.now(), 
         kind: "web-push",
         lastSeenAt: now,
         metadata: validateMetadata(input.metadata),
+        revision: 0,
         userId: input.userId ?? null,
     };
 };

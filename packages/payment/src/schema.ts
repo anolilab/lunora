@@ -40,6 +40,8 @@ const customers = defineTable({
     .index("by_reference", ["provider", "referenceId"], { unique: true });
 
 const subscriptions = defineTable({
+    /** Webhook event ids recorded atomically with the row write; see `PaymentStore.upsertSubscription`. */
+    appliedEventIds: v.optional(v.array(v.string())),
     cancelAtPeriodEnd: v.boolean(),
     createdAt: v.number(),
     currentPeriodEnd: v.optional(v.number()),
@@ -85,6 +87,8 @@ const subscriptions = defineTable({
 
 const sessions = defineTable({
     amountMinor: v.number().int().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
+    /** Webhook event ids recorded atomically with the row write; see `PaymentStore.upsertPaymentSession`. */
+    appliedEventIds: v.optional(v.array(v.string())),
     capturedMinor: v.number().int().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
     createdAt: v.number(),
     currency: v.string(),

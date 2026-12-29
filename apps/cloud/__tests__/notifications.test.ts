@@ -180,7 +180,20 @@ type Row = Record<string, unknown> & { _id: string };
  */
 const fakeDatabase = (tables: Record<string, Row[]>): ControlPlaneDatabase & { rows: Record<string, Row[]> } => {
     const matches = (row: Row, where: Record<string, unknown> = {}): boolean =>
-        Object.entries(where).every(([key, value]) => (value === null ? (row[key] ?? null) === null : row[key] === value));
+        Object.entries(where).every(([key, value]) => {
+            if (value === null) {
+                return (row[key] ?? null) === null;
+            }
+
+            if (typeof value === "object") {
+                const range = value as { gt?: number; lte?: number };
+                const actual = row[key];
+
+                return typeof actual === "number" && (range.lte === undefined || actual <= range.lte) && (range.gt === undefined || actual > range.gt);
+            }
+
+            return row[key] === value;
+        });
 
     return {
         delete: (table, id) => {
@@ -344,6 +357,64 @@ describe(runNotificationSweep, () => {
 
         expect(fetchSpy).not.toHaveBeenCalled();
         expect(database.rows.notificationDeliveries[0]).toMatchObject({ error: expect.stringContaining("encryption key") as unknown, status: "failed" });
+    });
+
+    it("does not scan rows whose next attempt is in the future", async () => {
+        expect.hasAssertions();
+
+        const future = Array.from({ length: 50 }, (_, index) =>
+            pending(`future-${String(index)}`, "ch1", 1, { _id: `future-${String(index)}`, nextAttemptAt: NOW + 60_000 }),
+        );
+        const database = fakeDatabase({
+            notificationChannels: [{ _id: "ch1", destination: "https://hooks.example.com/ok", enabled: true, kind: "slack", organizationId: "org" }],
+            notificationDeliveries: future,
+        });
+        let reads = 0;
+        const { findMany } = database;
+
+        database.findMany = (table, args) => {
+            if (table === "notificationDeliveries" && args?.where?.["status"] === "pending") {
+                reads += 1;
+            }
+
+            return findMany(table, args);
+        };
+        const fetchSpy = vi.fn<typeof globalThis.fetch>();
+
+        const result = await runNotificationSweep(database, { fetch: fetchSpy, now: NOW });
+
+        expect(result).toStrictEqual({ delivered: 0, failed: 0, pruned: 0, retrying: 0 });
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(reads).toBe(1);
+    });
+
+    it("skips a claimed row whose lease expired before delivery", async () => {
+        expect.hasAssertions();
+
+        const database = fakeDatabase({
+            notificationChannels: [{ _id: "ch1", destination: "https://hooks.example.com/ok", enabled: true, kind: "slack", organizationId: "org" }],
+            notificationDeliveries: [pending("d1", "ch1", 1, { _id: "d1" })],
+        });
+        const { patchIf } = database;
+        let calls = 0;
+
+        database.patchIf = (table, id, args) => {
+            if (table === "notificationDeliveries") {
+                calls += 1;
+
+                if (calls === 2) {
+                    return Promise.resolve({ applied: false });
+                }
+            }
+
+            return patchIf(table, id, args);
+        };
+        const fetchSpy = vi.fn<typeof globalThis.fetch>();
+
+        const result = await runNotificationSweep(database, { fetch: fetchSpy, now: NOW });
+
+        expect(result).toStrictEqual({ delivered: 0, failed: 0, pruned: 0, retrying: 0 });
+        expect(fetchSpy).not.toHaveBeenCalled();
     });
 
     it("prunes finished rows past the retention window and keeps recent ones", async () => {

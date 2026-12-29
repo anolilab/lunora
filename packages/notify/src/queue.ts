@@ -1,5 +1,6 @@
 import { LunoraError } from "@lunora/errors";
 
+import { getBroadcastInflight } from "./broadcast-inflight";
 import { DEFAULT_PUSH_CONCURRENCY, mapWithConcurrency } from "./map-with-concurrency";
 import { isGoneError, kindOfId } from "./subscriptions/normalize";
 import type { BroadcastOutcome, BroadcastResult, LunoraPush, PushContent, SubscriptionFilter } from "./types";
@@ -357,10 +358,9 @@ const jobProblem = (job: unknown): string | undefined => {
  */
 // Concurrent deliveries of the same queue page in one isolate share one execution:
 // the broadcast page has no durable per-recipient claim, so two overlapping runs
-// would send every push twice. Keyed by the push facade so test/different
-// deployments do not dedupe each other.
-const inflightBroadcasts = new WeakMap<LunoraPush, Map<string, Promise<PushBroadcastPageOutcome>>>();
-
+// would send every push twice. The registry lives on the shared notify runtime
+// (one per definition/env), so fresh per-request facades still coalesce while
+// separate deployments stay isolated.
 const runPushBroadcastPage = async (push: LunoraPush, job: PushBroadcastJob): Promise<PushBroadcastPageOutcome> => {
     // The parameter is typed, but a queue body is whatever was enqueued.
     const problem = jobProblem(job);
@@ -370,15 +370,11 @@ const runPushBroadcastPage = async (push: LunoraPush, job: PushBroadcastJob): Pr
     }
 
     const key = typeof job.deliveryId === "string" && job.deliveryId !== "" ? job.deliveryId : undefined;
-    const running = inflightBroadcasts.get(push) ?? new Map<string, Promise<PushBroadcastPageOutcome>>();
+    const running = getBroadcastInflight(push) as Map<string, Promise<PushBroadcastPageOutcome>>;
     const existing = key === undefined ? undefined : running.get(key);
 
     if (existing !== undefined) {
         return existing;
-    }
-
-    if (key !== undefined) {
-        inflightBroadcasts.set(push, running);
     }
 
     const execution = (async (): Promise<PushBroadcastPageOutcome> => {

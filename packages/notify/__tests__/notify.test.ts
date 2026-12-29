@@ -256,7 +256,16 @@ describe("ctx.push lifecycle", () => {
         const { push, store } = setup();
         const legacyId = legacyWebPushId(okSub.endpoint);
 
-        await store.put({ createdAt: 1, endpoint: okSub.endpoint, id: legacyId, keys: okSub.keys, kind: "web-push", lastSeenAt: 1, userId: "victim" });
+        await store.put({
+            createdAt: 1,
+            endpoint: okSub.endpoint,
+            id: legacyId,
+            keys: okSub.keys,
+            kind: "web-push",
+            lastSeenAt: 1,
+            revision: 0,
+            userId: "victim",
+        });
 
         await push.register({ subscription: okSub, userId: "attacker" });
 
@@ -897,6 +906,24 @@ describe("broadcast batches status writes per page", () => {
         expect(rows).toHaveLength(2);
         expect(rows.find((row) => row.endpoint?.includes("fail-1"))).toMatchObject({ lastError: expect.stringContaining("503"), lastStatus: "failed" });
         expect(rows.find((row) => row.endpoint?.includes("ok-1"))?.lastStatus).toBe("ok");
+    });
+
+    it("reports a gone delivery whose row was refreshed as preserved rather than pruned", async () => {
+        expect.assertions(4);
+
+        const inner = memorySubscriptionStore();
+        const store: SubscriptionStore = { ...inner, applyOutcomes: undefined, deleteIfUnchanged: async () => false };
+        const pushProvider = mockPushProvider();
+        const { push } = createNotify(baseDefinition(store), {}, { engine: mockEngine({ push: pushProvider.provider }), silent: true });
+
+        await push.register({ subscription: goneSub });
+
+        const result = await push.broadcast({ body: "hi" });
+
+        expect(result.pruned).toBe(0);
+        expect(result.outcomes).toHaveLength(1);
+        expect(result.outcomes[0]).toMatchObject({ status: "gone" });
+        await expect(store.list()).resolves.toHaveLength(1);
     });
 
     it("falls back to per-id calls when the store has no applyOutcomes", async () => {

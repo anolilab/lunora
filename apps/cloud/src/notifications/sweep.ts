@@ -144,7 +144,20 @@ const deliverOne = async (
     channel: ChannelRow | undefined,
     options: NotificationSweepOptions,
     claimToken: string,
-): Promise<keyof Omit<NotificationSweepResult, "pruned">> => {
+): Promise<keyof Omit<NotificationSweepResult, "pruned"> | undefined> => {
+    // Paging, channel reads and the claim phase can take long enough to outlive
+    // the lease taken in `claimDelivery`. Renewing it under the token right
+    // before sending is the last point that can stop a stale sweep from posting
+    // a notification another sweep has already reclaimed.
+    const leased = await database.patchIf("notificationDeliveries", row._id, {
+        patch: { claimExpiresAt: options.now + CLAIM_LEASE_MS, updatedAt: options.now },
+        where: { claimExpiresAt: { gt: options.now }, claimToken, status: "pending" },
+    });
+
+    if (!leased.applied) {
+        return undefined;
+    }
+
     const outcome = await send(row, channel, options);
     const release = {
         claimExpiresAt: null,
@@ -227,7 +240,7 @@ export const runNotificationSweep = async (database: ControlPlaneDatabase, optio
             ...(cursor === null || cursor === undefined ? {} : { cursor }),
             limit: BATCH_SIZE,
             orderBy: [{ nextAttemptAt: "asc" }],
-            where: { status: "pending" },
+            where: { nextAttemptAt: { lte: options.now }, status: "pending" },
         });
         const eligible = (page as unknown as PendingRow[]).filter(
             (row) =>
@@ -268,7 +281,8 @@ export const runNotificationSweep = async (database: ControlPlaneDatabase, optio
 
         return [];
     });
-    const outcomes = await Promise.all(claimed.map(({ row, token }) => deliverOne(database, row, channels.get(row.channelId), options, token)));
+    const settledCollected = await Promise.all(claimed.map(({ row, token }) => deliverOne(database, row, channels.get(row.channelId), options, token)));
+    const outcomes = settledCollected.filter((outcome): outcome is keyof Omit<NotificationSweepResult, "pruned"> => outcome !== undefined);
     // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- deliveries and the prune write through the same D1 connection; overlapping them adds contention, not parallelism
     const pruned = await pruneFinished(database, options.now);
     const claimFailure = claimResults.find((result): result is PromiseRejectedResult => result.status === "rejected");

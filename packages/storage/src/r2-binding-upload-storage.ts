@@ -326,12 +326,15 @@ class R2BindingUploadStorage extends AbstractBaseStorage {
                         .catch(() => undefined);
                 }
 
-                const segmentKeys = leasedUpload.segments.map((segment) => segment.key);
+                // List the whole prefix rather than only the segments still named in state:
+                // a consumed segment whose best-effort cleanup failed is no longer in `segments`
+                // but still sits under this upload's prefix. Listing first and re-checking the
+                // lease before deleting keeps the fence against a replacement writer, whose
+                // token makes its segment keys distinct from every key listed here.
+                const segmentKeys = await this.listSegmentKeys(id);
 
-                for (let index = 0; index < segmentKeys.length; index += 1000) {
-                    // eslint-disable-next-line no-await-in-loop -- one bulk delete per batch
-                    await this.bucket.delete(segmentKeys.slice(index, index + 1000));
-                }
+                await this.renewLease(id, token);
+                await this.deleteListedKeys(segmentKeys);
 
                 await this.meta.deleteLeased(id, token);
 
@@ -501,7 +504,7 @@ class R2BindingUploadStorage extends AbstractBaseStorage {
         });
     }
 
-    private async deleteSegments(id: string): Promise<void> {
+    private async listSegmentKeys(id: string): Promise<string[]> {
         const keys: string[] = [];
         let cursor: string | undefined;
 
@@ -514,11 +517,19 @@ class R2BindingUploadStorage extends AbstractBaseStorage {
             cursor = page.truncated === true ? page.cursor : undefined;
         } while (cursor !== undefined);
 
+        return keys;
+    }
+
+    private async deleteListedKeys(keys: ReadonlyArray<string>): Promise<void> {
         // R2 deletes at most 1000 keys per call.
         for (let index = 0; index < keys.length; index += 1000) {
             // eslint-disable-next-line no-await-in-loop -- one bulk delete per batch
             await this.bucket.delete(keys.slice(index, index + 1000));
         }
+    }
+
+    private async deleteSegments(id: string): Promise<void> {
+        await this.deleteListedKeys(await this.listSegmentKeys(id));
     }
 
     /**

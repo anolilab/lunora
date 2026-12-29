@@ -31,6 +31,20 @@ const toDate = (millis: number | undefined): Date | undefined => (millis === und
 /** Keep only the keys whose value is set, so an unset optional column stays unset rather than `undefined`. */
 const defined = <T extends object>(value: T): T => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
 
+/** A subject id rewritten to the HMAC tombstone key (`tombstoneKeyOf`: 64 lowercase hex chars). */
+const RETIRED_SUBJECT_KEY = /^[0-9a-f]{64}$/u;
+
+const isRetiredSubject = (subjectId: string): boolean => RETIRED_SUBJECT_KEY.test(subjectId);
+
+/** The unique open-request slot only applies to live requests of a non-retired subject. */
+const openKeyOf = (status: RequestStatus, subjectId: string, type: RequestType): string | undefined => {
+    if (isTerminal(status) || isRetiredSubject(subjectId)) {
+        return undefined;
+    }
+
+    return `${subjectId}:${type}`;
+};
+
 /** A stored row as the package sees it: every date a `Date`. */
 const fromRequestRow = (row: RequestRow): RequestRecord =>
     defined({
@@ -56,7 +70,7 @@ const toRequestRow = (record: RequestRecord): RequestRow =>
         expiresAt: toMillis(record.expiresAt),
         extendedDueAt: toMillis(record.extendedDueAt),
         nothingErased: record.nothingErased,
-        openKey: isTerminal(record.status) ? undefined : `${record.subjectId}:${record.type}`,
+        openKey: openKeyOf(record.status, record.subjectId, record.type),
         reason: record.reason,
         receivedAt: record.receivedAt.getTime(),
         requestId: record.id,
@@ -88,7 +102,7 @@ const toRequestPatch = (patch: Partial<Omit<RequestRecord, "id">>, current?: Req
     let openKey: null | string | undefined;
 
     if (status !== undefined) {
-        if (isTerminal(status)) {
+        if (isTerminal(status) || (subjectId !== undefined && isRetiredSubject(subjectId))) {
             // eslint-disable-next-line unicorn/no-null -- clearing the unique open-request slot requires SQL NULL
             openKey = null;
         } else if (subjectId !== undefined && type !== undefined) {

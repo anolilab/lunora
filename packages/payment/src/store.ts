@@ -13,14 +13,30 @@ const customerKey = (provider: ProviderId, referenceId: string): string => `${pr
 const recordKey = (provider: ProviderId, id: string): string => `${provider}:${id}`;
 
 /** Applies a write to a revisioned row, returning whether it applied. An unguarded write always applies. */
-const applyRevisioned = <T extends { readonly revision?: number }>(rows: Map<string, T>, key: string, record: T, guard: RevisionGuard | undefined): boolean => {
-    const current = rows.get(key)?.revision;
+const applyRevisioned = <T extends { readonly appliedEventIds?: ReadonlyArray<string>; readonly revision?: number }>(
+    rows: Map<string, T>,
+    key: string,
+    record: T,
+    guard: RevisionGuard | undefined,
+    eventId?: string,
+): boolean => {
+    const currentRow = rows.get(key);
+    const current = currentRow?.revision;
 
     if (guard !== undefined && current !== guard.ifRevision) {
         return false;
     }
 
-    rows.set(key, { ...record, revision: (current ?? 0) + 1 });
+    const appliedEventIds =
+        eventId === undefined
+            ? (record.appliedEventIds ?? currentRow?.appliedEventIds)
+            : [...new Set([...(record.appliedEventIds ?? currentRow?.appliedEventIds ?? []), eventId])];
+
+    rows.set(key, {
+        ...record,
+        ...(appliedEventIds === undefined ? {} : { appliedEventIds }),
+        revision: (current ?? 0) + 1,
+    });
 
     return true;
 };
@@ -152,8 +168,8 @@ export interface PaymentStore {
      * Writes a session. With a `guard` the write applies only while the stored revision still equals
      * `guard.ifRevision`; the result says whether it did. Without one it always applies.
      */
-    upsertPaymentSession: (session: PaymentSession, guard?: RevisionGuard) => Promise<boolean>;
-    upsertSubscription: (subscription: Subscription, guard?: RevisionGuard) => Promise<boolean>;
+    upsertPaymentSession: (session: PaymentSession, guard?: RevisionGuard, eventId?: string) => Promise<boolean>;
+    upsertSubscription: (subscription: Subscription, guard?: RevisionGuard, eventId?: string) => Promise<boolean>;
 }
 
 /** The revision a guarded write expects to find. `undefined` matches a row with no revision yet, which includes a row that does not exist. */
@@ -405,16 +421,16 @@ export class MemoryPaymentStore implements PaymentStore {
         return Promise.resolve();
     }
 
-    public upsertPaymentSession(session: PaymentSession, guard?: RevisionGuard): Promise<boolean> {
+    public upsertPaymentSession(session: PaymentSession, guard?: RevisionGuard, eventId?: string): Promise<boolean> {
         const key = recordKey(session.provider, session.id);
         // As the database store patches (it omits an empty list): a write that omits the list, or carries an empty one,
         // keeps the stored one, so it cannot clear it.
         const bookedRefunds = session.bookedRefunds?.length ? session.bookedRefunds : this.sessions.get(key)?.bookedRefunds;
 
-        return Promise.resolve(applyRevisioned(this.sessions, key, bookedRefunds === undefined ? session : { ...session, bookedRefunds }, guard));
+        return Promise.resolve(applyRevisioned(this.sessions, key, bookedRefunds === undefined ? session : { ...session, bookedRefunds }, guard, eventId));
     }
 
-    public upsertSubscription(subscription: Subscription, guard?: RevisionGuard): Promise<boolean> {
-        return Promise.resolve(applyRevisioned(this.subscriptions, recordKey(subscription.provider, subscription.id), subscription, guard));
+    public upsertSubscription(subscription: Subscription, guard?: RevisionGuard, eventId?: string): Promise<boolean> {
+        return Promise.resolve(applyRevisioned(this.subscriptions, recordKey(subscription.provider, subscription.id), subscription, guard, eventId));
     }
 }

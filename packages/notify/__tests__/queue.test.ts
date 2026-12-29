@@ -1,8 +1,12 @@
+import type { Provider, PushPayload } from "@visulima/notification";
 import { describe, expect, it, vi } from "vitest";
 
+import { createNotify } from "../src/notify";
 import type { PushBroadcastJob } from "../src/queue";
 import { enqueuePushBroadcast, runPushBroadcastPage } from "../src/queue";
-import type { LunoraPush } from "../src/types";
+import { memorySubscriptionStore } from "../src/subscriptions/memory-store";
+import type { LunoraPush, NotifyDefinition } from "../src/types";
+import { mockEngine } from "./helpers";
 
 describe("queue-backed fan-out", () => {
     it("does not re-export the old `runPushBroadcastJob` name under any alias", async () => {
@@ -21,6 +25,49 @@ describe("queue-backed fan-out", () => {
         const barrel: Record<string, unknown> = await import("../src/index");
 
         expect(barrel).not.toHaveProperty("runPushBroadcastJob");
+    });
+
+    it("coalesces one delivery across fresh facades of the same notify runtime", async () => {
+        expect.assertions(3);
+
+        const gate = Promise.withResolvers<undefined>();
+        const sends: PushPayload[] = [];
+        const provider: Provider<unknown, PushPayload> = {
+            channel: "push",
+            id: "blocking-push",
+            initialize: () => undefined,
+            isAvailable: () => true,
+            send: async (payload) => {
+                sends.push(payload);
+                await gate.promise;
+
+                return { data: { messageId: "m1", sent: true, timestamp: new Date() }, success: true };
+            },
+        };
+        const store = memorySubscriptionStore();
+        const definition: NotifyDefinition = {
+            isLunoraNotify: true,
+            store: () => store,
+            webPush: { vapidPrivateKey: "d", vapidPublicKey: "p", vapidSubject: "mailto:a@b.c" },
+        };
+        const env = {};
+        const engine = mockEngine({ push: provider });
+        const { push: firstPush } = createNotify(definition, env, { engine, silent: true });
+        const { push: secondPush } = createNotify(definition, env, { engine, silent: true });
+
+        await firstPush.register({ subscription: { endpoint: "https://push.example/a", keys: { auth: "a", p256dh: "p" } } });
+
+        const job: PushBroadcastJob = { deliveryId: "delivery-1", payload: { body: "hi" }, type: "lunora.push.broadcast" };
+        const first = runPushBroadcastPage(firstPush, job);
+        const second = runPushBroadcastPage(secondPush, job);
+
+        gate.resolve(undefined);
+
+        const [firstOutcome, secondOutcome] = await Promise.all([first, second]);
+
+        expect(secondOutcome).toBe(firstOutcome);
+        expect(sends).toHaveLength(1);
+        expect(firstOutcome.result.sent).toBe(1);
     });
 
     it("enqueues a typed broadcast job", async () => {

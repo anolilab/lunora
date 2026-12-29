@@ -298,8 +298,8 @@ class MemoryPaymentStore implements PaymentStore {
     sumUsage(referenceId: string, featureId: string, since: number): Promise<number>;
     sumUsageByFeature(referenceId: string, featureIds: ReadonlyArray<string>, since: number): Promise<ReadonlyMap<string, number>>;
     upsertCustomer(customer: Customer): Promise<void>;
-    upsertPaymentSession(session: PaymentSession, guard?: RevisionGuard): Promise<boolean>;
-    upsertSubscription(subscription: Subscription, guard?: RevisionGuard): Promise<boolean>;
+    upsertPaymentSession(session: PaymentSession, guard?: RevisionGuard, eventId?: string): Promise<boolean>;
+    upsertSubscription(subscription: Subscription, guard?: RevisionGuard, eventId?: string): Promise<boolean>;
 }
 ```
 
@@ -497,6 +497,7 @@ interface PaymentRow extends Record<string, unknown> {
 ```ts
 interface PaymentSession {
     readonly amount: Money;
+    readonly appliedEventIds?: ReadonlyArray<string>;
     readonly bookedRefunds?: ReadonlyArray<BookedRefund>;
     readonly capturedAmount: Money;
     readonly createdAt: number;
@@ -542,8 +543,8 @@ interface PaymentStore {
     sumUsage: (referenceId: string, featureId: string, since: number) => Promise<number>;
     sumUsageByFeature: (referenceId: string, featureIds: ReadonlyArray<string>, since: number) => Promise<ReadonlyMap<string, number>>;
     upsertCustomer: (customer: Customer) => Promise<void>;
-    upsertPaymentSession: (session: PaymentSession, guard?: RevisionGuard) => Promise<boolean>;
-    upsertSubscription: (subscription: Subscription, guard?: RevisionGuard) => Promise<boolean>;
+    upsertPaymentSession: (session: PaymentSession, guard?: RevisionGuard, eventId?: string) => Promise<boolean>;
+    upsertSubscription: (subscription: Subscription, guard?: RevisionGuard, eventId?: string) => Promise<boolean>;
 }
 ```
 
@@ -689,6 +690,7 @@ const SUBSCRIPTION_TERMINAL_STATES: ReadonlySet<SubscriptionState>;
 
 ```ts
 interface Subscription {
+    readonly appliedEventIds?: ReadonlyArray<string>;
     readonly cancelAtPeriodEnd: boolean;
     readonly createdAt: number;
     readonly currentPeriodEnd?: number;

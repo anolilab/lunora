@@ -618,6 +618,58 @@ describe("applyWebhookAction", () => {
         await expect(applyWebhookAction(store, captureEvent("evt_1"))).resolves.toEqual({ applied: false, reason: "duplicate" });
     });
 
+    it("does not reapply a subscription event after its completion write fails", async () => {
+        expect.assertions(4);
+
+        const store = new MemoryPaymentStore();
+        const complete = store.completeWebhookEvent.bind(store);
+        let failCompletion = true;
+
+        store.completeWebhookEvent = async (provider, eventId, token) => {
+            if (eventId === "e1" && failCompletion) {
+                failCompletion = false;
+
+                throw new Error("completion write failed");
+            }
+
+            return complete(provider, eventId, token);
+        };
+        const eventA: WebhookAction = {
+            eventId: "e1",
+            priceId: "price_1",
+            provider: "stripe",
+            quantity: 2,
+            referenceId: "user_1",
+            subscriptionId: "sub_1",
+            type: "subscription.active",
+        };
+
+        await expect(applyWebhookAction(store, eventA)).rejects.toThrow("completion write failed");
+
+        const eventB: WebhookAction = {
+            eventId: "e2",
+            priceId: "price_1",
+            provider: "stripe",
+            quantity: 3,
+            referenceId: "user_1",
+            subscriptionId: "sub_1",
+            type: "subscription.updated",
+        };
+
+        await expect(applyWebhookAction(store, eventB)).resolves.toEqual({ applied: true, reason: "ok" });
+
+        try {
+            vi.useFakeTimers({ toFake: ["Date"] });
+            vi.setSystemTime(Date.now() + 6 * 60 * 1000);
+
+            await expect(applyWebhookAction(store, eventA)).resolves.toEqual({ applied: false, reason: "duplicate" });
+        } finally {
+            vi.useRealTimers();
+        }
+
+        await expect(store.getSubscription("stripe", "sub_1").then((row) => row?.quantity)).resolves.toBe(3);
+    });
+
     it("drops an illegal transition as a no-op", async () => {
         expect.assertions(2);
 

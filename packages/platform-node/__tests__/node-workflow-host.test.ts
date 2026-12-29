@@ -585,6 +585,24 @@ describe.each(STORES)("createNodeWorkflowHost — $name", ({ make: freshStore })
         expect(second.id).not.toBe(first.id);
     });
 
+    it("keeps a terminated caller id bound to its original workflow definition", async () => {
+        expect.assertions(3);
+
+        const firstDefinition = defineWorkflow<Record<string, never>, string>({ handler: async () => "first", name: "first-flow" });
+        const secondDefinition = defineWorkflow<Record<string, never>, string>({ handler: async () => "second", name: "second-flow" });
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { firstDefinition, secondDefinition } });
+        const original = await host.bindings.firstDefinition.create({ id: "reserved-id" });
+
+        await original.terminate();
+
+        await expect(host.bindings.secondDefinition.create({ id: "reserved-id" })).rejects.toThrow(/another workflow definition/u);
+
+        const retried = await host.bindings.firstDefinition.create({ id: "reserved-id" });
+
+        expect(retried.id).toBe(original.id);
+        await expect(retried.status()).resolves.toStrictEqual({ status: "terminated" });
+    });
+
     it("deleteBatch reports one entry per input position: duplicates deleted once, unknown ids as errors", async () => {
         expect.hasAssertions();
 

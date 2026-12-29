@@ -102,7 +102,7 @@ const readOptionalNumber = (row: PaymentRow, key: string): number | undefined =>
 const readBoolean = (row: PaymentRow, key: string): boolean => row[key] === true;
 
 /** An optional `v.array(v.string())` column. Absent — or any non-array — reads as `undefined`. */
-const readStringArray = (row: PaymentRow, key: string): string[] | undefined => {
+const readStringArray = (row: Record<string, unknown>, key: string): string[] | undefined => {
     const value = row[key];
 
     return Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : undefined;
@@ -223,6 +223,7 @@ const rowToCustomer = (row: PaymentRow): Customer => {
 const sessionToRow = (session: PaymentSession): Record<string, unknown> => {
     return {
         amountMinor: toMinorUnitsColumn(session.amount.minorUnits, "amountMinor"),
+        ...(session.appliedEventIds === undefined ? {} : { appliedEventIds: [...session.appliedEventIds] }),
         capturedMinor: toMinorUnitsColumn(session.capturedAmount.minorUnits, "capturedMinor"),
         createdAt: session.createdAt,
         currency: session.amount.currency,
@@ -265,6 +266,7 @@ const rowToSession = (row: PaymentRow): PaymentSession => {
 
     return {
         amount: money(readMinorUnits(row, "amountMinor"), currency),
+        appliedEventIds: readStringArray(row, "appliedEventIds"),
         bookedRefunds: readBookedRefunds(row, currency),
         capturedAmount: money(readMinorUnits(row, "capturedMinor"), currency),
         createdAt: readNumber(row, "createdAt"),
@@ -282,6 +284,7 @@ const rowToSession = (row: PaymentRow): PaymentSession => {
 
 const subscriptionToRow = (subscription: Subscription): Record<string, unknown> => {
     return {
+        ...(subscription.appliedEventIds === undefined ? {} : { appliedEventIds: [...subscription.appliedEventIds] }),
         cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
         createdAt: subscription.createdAt,
         ...(subscription.currentPeriodEnd === undefined ? {} : { currentPeriodEnd: subscription.currentPeriodEnd }),
@@ -303,6 +306,7 @@ const subscriptionToRow = (subscription: Subscription): Record<string, unknown> 
 
 const rowToSubscription = (row: PaymentRow): Subscription => {
     return {
+        appliedEventIds: readStringArray(row, "appliedEventIds"),
         cancelAtPeriodEnd: readBoolean(row, "cancelAtPeriodEnd"),
         createdAt: readNumber(row, "createdAt"),
         currentPeriodEnd: readOptionalNumber(row, "currentPeriodEnd"),
@@ -363,7 +367,13 @@ export const createDatabasePaymentStore = (database: PaymentDatabase): PaymentSt
     // conditional patch. For an absent row there is no conditional insert, so the unique index decides:
     // a writer that inserted the row after our read makes ours fail, and that loss is reported like a
     // revision mismatch rather than as an error.
-    const upsertRevisioned = async (table: string, where: Record<string, unknown>, row: Record<string, unknown>, guard?: RevisionGuard): Promise<boolean> => {
+    const upsertRevisioned = async (
+        table: string,
+        where: Record<string, unknown>,
+        row: Record<string, unknown>,
+        guard?: RevisionGuard,
+        eventId?: string,
+    ): Promise<boolean> => {
         const existing = await database.findFirst(table, where);
         const current = existing === null ? undefined : readOptionalNumber(existing, "revision");
 
@@ -371,7 +381,12 @@ export const createDatabasePaymentStore = (database: PaymentDatabase): PaymentSt
             return false;
         }
 
-        const revised = { ...row, revision: (current ?? 0) + 1 };
+        const existingEvents = existing === null ? [] : (readStringArray(existing, "appliedEventIds") ?? []);
+        const appliedEventIds =
+            eventId === undefined
+                ? (readStringArray(row, "appliedEventIds") ?? existingEvents)
+                : [...new Set([...(readStringArray(row, "appliedEventIds") ?? existingEvents), eventId])];
+        const revised = { ...row, ...(appliedEventIds.length === 0 ? {} : { appliedEventIds }), revision: (current ?? 0) + 1 };
 
         if (existing === null) {
             if (guard === undefined) {
@@ -748,15 +763,16 @@ export const createDatabasePaymentStore = (database: PaymentDatabase): PaymentSt
             }
         },
 
-        upsertPaymentSession: async (session, guard) =>
-            upsertRevisioned(PAYMENT_TABLES.sessions, { provider: session.provider, providerSessionId: session.id }, sessionToRow(session), guard),
+        upsertPaymentSession: async (session, guard, eventId) =>
+            upsertRevisioned(PAYMENT_TABLES.sessions, { provider: session.provider, providerSessionId: session.id }, sessionToRow(session), guard, eventId),
 
-        upsertSubscription: async (subscription, guard) =>
+        upsertSubscription: async (subscription, guard, eventId) =>
             upsertRevisioned(
                 PAYMENT_TABLES.subscriptions,
                 { provider: subscription.provider, providerSubscriptionId: subscription.id },
                 subscriptionToRow(subscription),
                 guard,
+                eventId,
             ),
     };
 };

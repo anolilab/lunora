@@ -33,6 +33,7 @@ interface Row {
     last_status: string | null;
     metadata: string | null;
     p256dh: string | null;
+    registration_revision: number | null;
     token: string | null;
     user_id: string | null;
 }
@@ -43,6 +44,7 @@ const rowToSubscription = (row: Row): StoredSubscription => {
         id: row.id,
         kind: row.kind as SubscriptionKind,
         lastSeenAt: row.last_seen_at,
+        revision: row.registration_revision ?? 0,
         userId: row.user_id,
     };
 
@@ -86,6 +88,8 @@ interface D1StoreOptions {
 /** Ids per bulk statement — D1 caps bound parameters at 100 and three are taken by the SET values. */
 const OUTCOME_CHUNK = 90;
 
+const DUPLICATE_COLUMN = /duplicate column|already exists/iu;
+
 /**
  * A D1-backed {@link SubscriptionStore}. Edge-safe (D1 is a Worker binding). The
  * backing table is created lazily on first use (`CREATE TABLE IF NOT EXISTS`), so
@@ -122,17 +126,32 @@ const d1SubscriptionStore = (database: D1Like, options: D1StoreOptions = {}): Su
             // two filters `list`/`broadcast` push down (D1 runs one statement per
             // `prepare`, so they go in one `batch` — one write-routed round trip, in order).
             // Without them a `broadcast({ userId })` or the Studio device list full-scans the table.
-            schemaReady = database
-                .batch([
+            const createSchema = async (): Promise<void> => {
+                await database.batch([
                     database.prepare(
                         `CREATE TABLE IF NOT EXISTS ${table} (` +
                             "id TEXT PRIMARY KEY, kind TEXT NOT NULL, endpoint TEXT, p256dh TEXT, auth TEXT, token TEXT, " +
-                            "user_id TEXT, metadata TEXT, created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL, last_status TEXT, last_error TEXT)",
+                            "user_id TEXT, metadata TEXT, created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL, last_status TEXT, last_error TEXT, " +
+                            "registration_revision INTEGER NOT NULL DEFAULT 0)",
                     ),
                     database.prepare(`CREATE INDEX IF NOT EXISTS ${table}_user_id_idx ON ${table} (user_id)`),
                     database.prepare(`CREATE INDEX IF NOT EXISTS ${table}_kind_idx ON ${table} (kind)`),
-                ])
-                .then(() => undefined);
+                ]);
+
+                // Tables created before the registration revision existed need the
+                // column added; a freshly created table already has it.
+                try {
+                    await database.prepare(`ALTER TABLE ${table} ADD COLUMN registration_revision INTEGER NOT NULL DEFAULT 0`).run();
+                } catch (error) {
+                    const message = error instanceof Error ? error.message : String(error);
+
+                    if (!DUPLICATE_COLUMN.test(message)) {
+                        throw error;
+                    }
+                }
+            };
+
+            schemaReady = createSchema();
 
             schemaReady.catch(() => {
                 schemaReady = undefined;
@@ -170,9 +189,10 @@ const d1SubscriptionStore = (database: D1Like, options: D1StoreOptions = {}): Su
         // registration can replace the row.
         await database
             .prepare(
-                `INSERT INTO ${table} (id, kind, endpoint, p256dh, auth, token, user_id, metadata, created_at, last_seen_at, last_status, last_error) ` +
-                    "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) " +
-                    "ON CONFLICT(id) DO UPDATE SET kind = ?2, endpoint = ?3, p256dh = ?4, auth = ?5, token = ?6, user_id = ?7, metadata = ?8, last_seen_at = ?10 " +
+                `INSERT INTO ${table} (id, kind, endpoint, p256dh, auth, token, user_id, metadata, created_at, last_seen_at, last_status, last_error, registration_revision) ` +
+                    "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) " +
+                    "ON CONFLICT(id) DO UPDATE SET kind = ?2, endpoint = ?3, p256dh = ?4, auth = ?5, token = ?6, user_id = ?7, metadata = ?8, last_seen_at = ?10, " +
+                    `registration_revision = ${table}.registration_revision + 1 ` +
                     `WHERE ${table}.user_id IS NULL OR ${table}.user_id = ?7`,
             )
             .bind(
@@ -196,6 +216,7 @@ const d1SubscriptionStore = (database: D1Like, options: D1StoreOptions = {}): Su
                 subscription.lastSeenAt,
                 subscription.lastStatus ?? null,
                 subscription.lastError ?? null,
+                subscription.revision + 1,
             )
             .run();
 
@@ -342,7 +363,7 @@ const d1SubscriptionStore = (database: D1Like, options: D1StoreOptions = {}): Su
      * statement stays under D1's bound-parameter cap. Failures are grouped by
      * error text so each group is one `UPDATE … WHERE id IN (…)`.
      */
-    const applyOutcomes = async ({ failed, gone, ok }: SubscriptionOutcomes): Promise<void> => {
+    const applyOutcomes = async ({ failed, gone, ok }: SubscriptionOutcomes): Promise<ReadonlyArray<string>> => {
         await ensureSchema();
 
         const now = Date.now();
@@ -378,19 +399,32 @@ const d1SubscriptionStore = (database: D1Like, options: D1StoreOptions = {}): Su
             update("failed", error, ids);
         }
 
-        for (const { id, lastSeenAt } of gone) {
-            statements.push(database.prepare(`DELETE FROM ${table} WHERE id = ?1 AND last_seen_at = ?2`).bind(id, lastSeenAt));
+        for (const { id, revision } of gone) {
+            statements.push(database.prepare(`DELETE FROM ${table} WHERE id = ?1 AND registration_revision = ?2 RETURNING id`).bind(id, revision));
         }
 
-        if (statements.length > 0) {
-            await database.batch(statements);
+        if (statements.length === 0) {
+            return [];
         }
+
+        const results = (await database.batch(statements)) as ReadonlyArray<{ results?: ReadonlyArray<Record<string, unknown>> } | undefined> | undefined;
+        const removed: string[] = [];
+
+        for (const result of results ?? []) {
+            for (const row of result?.results ?? []) {
+                if (typeof row["id"] === "string") {
+                    removed.push(row["id"]);
+                }
+            }
+        }
+
+        return removed;
     };
 
-    const deleteIfUnchanged = async (id: string, lastSeenAt: number): Promise<boolean> => {
+    const deleteIfUnchanged = async (id: string, revision: number): Promise<boolean> => {
         await ensureSchema();
 
-        const statement = database.prepare(`DELETE FROM ${table} WHERE id = ?1 AND last_seen_at = ?2 RETURNING id`).bind(id, lastSeenAt);
+        const statement = database.prepare(`DELETE FROM ${table} WHERE id = ?1 AND registration_revision = ?2 RETURNING id`).bind(id, revision);
 
         return (await statement.first<{ id: string }>()) !== null;
     };

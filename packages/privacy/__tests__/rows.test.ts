@@ -42,6 +42,22 @@ describe("the privacy_requests row mapping", () => {
         });
     });
 
+    it("releases the unique open slot for a retired subject while an active failed request keeps it", () => {
+        expect.hasAssertions();
+
+        const retired = "a".repeat(64);
+
+        expect(toRequestRow({ ...record, status: "failed", subjectId: retired, type: "export" }).openKey).toBeUndefined();
+        expect(toRequestPatch({ subjectId: retired }, { ...record, status: "failed", subjectId: "u1", type: "export" })).toMatchObject({
+            openKey: null,
+            subjectId: retired,
+        });
+        expect(toRequestPatch({ subjectId: "u2" }, { ...record, status: "failed", subjectId: "u1", type: "export" })).toMatchObject({
+            openKey: "u2:export",
+            subjectId: "u2",
+        });
+    });
+
     it("lists every status that is not terminal as open", () => {
         expect(OPEN_STATUSES.toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["failed", "grace", "processing", "ready", "received"]);
         expect(OPEN_STATUSES.some((status) => isTerminal(status))).toBe(false);

@@ -804,9 +804,11 @@ interface NodeShardHostParts {
 interface NodeWorkflowStore extends WorkflowStore {
     aliasClaim: (aliasId: string) => Promise<AliasClaimState | undefined>;
     claimAlias: (aliasId: string, token: string, definitionId: string) => Promise<AliasClaimState>;
-    forgetAlias: (aliasId: string) => Promise<void>;
+    forgetAlias: (aliasId: string, runId: string) => Promise<void>;
     ownsAlias: (aliasId: string, token: string) => Promise<boolean>;
+    recordAliasRun: (aliasId: string, token: string, runId: string) => Promise<boolean>;
     releaseAlias: (aliasId: string, token: string) => Promise<void>;
+    renewAlias: (aliasId: string, token: string) => Promise<boolean>;
     setAliasRun: (aliasId: string, token: string, runId: string) => Promise<boolean>;
 }
 ```

@@ -803,7 +803,7 @@ export const rollback = internalMutation
         await context.db.patch("deployments", id, { liveAt: now, status: "live", updatedAt: now });
         await restoreInstallBadge(installBadgeOf(context), target, now);
         await pointProjectAt(context, target);
-        await context.db.insert("auditLog", {
+        const rollbackAuditId = await context.db.insert("auditLog", {
             action: "deployment.rollback",
             actorUserId: deployKey ? "deploy-key" : (context.auth.userId ?? "unknown"),
             createdAt: now,
@@ -819,7 +819,10 @@ export const rollback = internalMutation
                 ...(target.version === undefined ? {} : { detail: `Version ${String(target.version)} is live again.` }),
                 project: await projectNameOf(context, target.projectId),
             },
-            `deployment.rolled_back:${id}:${replaced?._id ?? ""}`,
+            // The audit row is one persisted transition: a later rollback between the
+            // same two releases gets another row, while a retry of this transition keeps
+            // this one and stays deduplicated.
+            `deployment.rolled_back:${id}:${replaced?._id ?? ""}:${rollbackAuditId}`,
         );
 
         return { scriptName: target.scriptName, version: target.version ?? undefined };

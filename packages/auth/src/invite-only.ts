@@ -769,40 +769,21 @@ const revokeSignUpInvitation = async (auth: LunoraAuth, input: { email: string }
 /** Rows read per pass while pruning. Small enough to stay cheap on a scheduled worker, large enough that a backlog drains in few round-trips. */
 const PRUNE_PAGE = 100;
 
-/**
- * Delete the expired, unspent invitations in `invitations`, up to `budget`, and
- * report how many went.
- *
- * Deletes by `id` rather than by address: an operator re-inviting the same
- * address between the read and the delete updates that row in place, and matching
- * on the identifier at least keeps the delete pointed at the row that was
- * actually inspected. The adapter contract has no conditional delete, so a
- * re-invite landing inside that window still loses — it is an admin action racing
- * a cron, and the answer is to re-invite.
- */
-const deleteDead = async (adapter: AuthAdapter, invitations: SignUpInvitation[], now: number, budget: number): Promise<number> => {
-    const dead = invitations.filter((row) => row.acceptedAt === null && row.expiresAt.getTime() <= now).slice(0, budget);
+/** The stored expiry, whichever shape the adapter hands back (a Date, as better-auth maps it, or serialised). */
+const rowExpiryOf = (row: Record<string, unknown>): Date | undefined => {
+    const value = row["expiresAt"];
 
-    let removed = 0;
-
-    for (const invitation of dead) {
-        // Sequential rather than `Promise.all`: this runs on a scheduled worker
-        // against the same store as live sign-ups, and a burst of concurrent
-        // deletes is the wrong thing to spend that budget on. The predicate is
-        // repeated in the delete so a concurrent re-invite of the same row wins.
-        // eslint-disable-next-line no-await-in-loop -- see above.
-        removed += await adapter.deleteMany({
-            model: INVITATION_MODEL,
-            where: [
-                { field: "id", value: invitation.id },
-                // eslint-disable-next-line unicorn/no-null -- unspent invitations store SQL NULL for acceptedAt
-                { connector: "AND", field: "acceptedAt", value: null },
-                { connector: "AND", field: "expiresAt", value: invitation.expiresAt },
-            ],
-        });
+    if (value instanceof Date) {
+        return value;
     }
 
-    return removed;
+    if (typeof value === "number" || typeof value === "string") {
+        const date = new Date(value);
+
+        return Number.isNaN(date.getTime()) ? undefined : date;
+    }
+
+    return undefined;
 };
 
 /**
@@ -819,6 +800,69 @@ const deleteDead = async (adapter: AuthAdapter, invitations: SignUpInvitation[],
  * kind of thing that behaves differently on each of the three adapters this
  * package ships, and a prune job is not where that should be discovered.
  */
+
+/**
+ * Delete the expired, unspent invitations in `invitations`, up to `budget`, and
+ * report how many went.
+ *
+ * Deletes by `id` rather than by address: an operator re-inviting the same
+ * address between the read and the delete updates that row in place, and matching
+ * on the identifier at least keeps the delete pointed at the row that was
+ * actually inspected. The adapter contract has no conditional delete, so a
+ * re-invite landing inside that window still loses — it is an admin action racing
+ * a cron, and the answer is to re-invite.
+ */
+const deleteDead = async (
+    adapter: AuthAdapter,
+    invitations: SignUpInvitation[],
+    now: number,
+    budget: number,
+): Promise<{ movedLater: number; removed: number }> => {
+    const dead = invitations.filter((row) => row.acceptedAt === null && row.expiresAt.getTime() <= now).slice(0, budget);
+
+    let movedLater = 0;
+    let removed = 0;
+
+    for (const invitation of dead) {
+        // Sequential rather than `Promise.all`: this runs on a scheduled worker
+        // against the same store as live sign-ups, and a burst of concurrent
+        // deletes is the wrong thing to spend that budget on. The predicate is
+        // repeated in the delete so a concurrent re-invite of the same row wins.
+        // eslint-disable-next-line no-await-in-loop -- see above.
+        const count = await adapter.deleteMany({
+            model: INVITATION_MODEL,
+            where: [
+                { field: "id", value: invitation.id },
+                // eslint-disable-next-line unicorn/no-null -- unspent invitations store SQL NULL for acceptedAt
+                { connector: "AND", field: "acceptedAt", value: null },
+                { connector: "AND", field: "expiresAt", value: invitation.expiresAt },
+            ],
+        });
+
+        removed += count;
+
+        if (count === 0) {
+            // A guarded miss is either a spent row (still sorting among expired)
+            // or one re-invited to a later expiry (which moved behind them). The
+            // latter must not be counted as a survivor at its old position, or
+            // the next offset would skip an unread expired row.
+            // eslint-disable-next-line no-await-in-loop -- only on a guarded miss, to tell the two apart
+            const current = await adapter.findOne<Record<string, unknown>>({ model: INVITATION_MODEL, where: [{ field: "id", value: invitation.id }] });
+
+            if (current !== null) {
+                const currentExpiry = rowExpiryOf(current);
+                const { acceptedAt } = current;
+
+                if ((acceptedAt === null || acceptedAt === undefined) && currentExpiry instanceof Date && currentExpiry.getTime() > now) {
+                    movedLater += 1;
+                }
+            }
+        }
+    }
+
+    return { movedLater, removed };
+};
+
 const pruneSignUpInvitations = async (auth: LunoraAuth, options: { limit?: number } = {}): Promise<number> => {
     const requested = options.limit ?? MAX_LISTED;
 
@@ -854,7 +898,7 @@ const pruneSignUpInvitations = async (auth: LunoraAuth, options: { limit?: numbe
         const invitations = page.map((row) => toInvitation(row));
 
         // eslint-disable-next-line no-await-in-loop -- see above.
-        const removed = await deleteDead(context.adapter, invitations, now, budget - deleted);
+        const { movedLater, removed } = await deleteDead(context.adapter, invitations, now, budget - deleted);
 
         deleted += removed;
 
@@ -864,10 +908,10 @@ const pruneSignUpInvitations = async (auth: LunoraAuth, options: { limit?: numbe
             break;
         }
 
-        // Only by what survived. Deleting compacts the rows behind it, so
-        // advancing the full page length would step over that many unread rows —
-        // the spent-and-expired ones this pass deliberately kept.
-        offset += page.length - removed;
+        // Only by what stayed in the expired prefix. Deleting compacts the rows
+        // behind it, and a re-invited row moved to a later expiry behind them, so
+        // counting either as a survivor at its old position would skip unread rows.
+        offset += page.length - removed - movedLater;
     }
 
     return deleted;

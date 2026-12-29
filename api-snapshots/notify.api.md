@@ -15,7 +15,7 @@ here is a public-API change and must be reviewed as one (SemVer applies).
 interface BroadcastOutcome {
     error?: string;
     id: string;
-    status: SubscriptionStatus;
+    status: BroadcastOutcomeStatus;
 }
 ```
 
@@ -500,6 +500,7 @@ interface StoredSubscription {
     lastSeenAt: number;
     lastStatus?: SubscriptionStatus;
     metadata?: Record<string, unknown>;
+    revision: number;
     token?: string;
     userId?: string | null;
 }
@@ -532,7 +533,7 @@ interface SubscriptionOutcomes {
     }[];
     gone: {
         id: string;
-        lastSeenAt: number;
+        revision: number;
     }[];
     ok: string[];
 }
@@ -548,9 +549,9 @@ type SubscriptionStatus = "expired" | "failed" | "ok";
 
 ```ts
 interface SubscriptionStore {
-    applyOutcomes?: (outcomes: SubscriptionOutcomes) => Promise<void>;
+    applyOutcomes?: (outcomes: SubscriptionOutcomes) => Promise<ReadonlyArray<string>>;
     delete: (id: string) => Promise<void>;
-    deleteIfUnchanged: (id: string, lastSeenAt: number) => Promise<boolean>;
+    deleteIfUnchanged: (id: string, revision: number) => Promise<boolean>;
     deleteOwned: (id: string, userId: string | null) => Promise<boolean>;
     get: (id: string) => Promise<StoredSubscription | undefined>;
     list: (filter?: SubscriptionFilter) => Promise<StoredSubscription[]>;
@@ -793,6 +794,12 @@ const unsubscribeFromPush: () => Promise<boolean>;
 Not exported, and reachable only through a signature above. Their members
 are part of that signature's meaning, so a change here is a change to the
 public API and is gated as one. Listed once per package, sorted by name.
+
+### `BroadcastOutcomeStatus` (type)
+
+```ts
+type BroadcastOutcomeStatus = SubscriptionStatus | "gone";
+```
 
 ### `BroadcastPageResult` (interface)
 

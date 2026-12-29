@@ -517,6 +517,41 @@ describe(createR2BindingUploadStorage, () => {
         await expect(driver.head(location)).resolves.toHaveProperty("status", 404);
     });
 
+    it("sweeps a consumed segment left by a failed cleanup when the upload is aborted", async () => {
+        expect.hasAssertions();
+
+        const bucket = createFakeR2UploadBucket();
+        const deleteObjects = bucket.delete.bind(bucket);
+        let failures = 2;
+
+        bucket.delete = async (keys) => {
+            if (failures > 0) {
+                failures -= 1;
+
+                throw new Error("R2 delete unavailable");
+            }
+
+            return deleteObjects(keys);
+        };
+
+        const driver = tusDriver(handlerOver(bucket));
+        const size = R2_PART_SIZE + 1024;
+        const location = await driver.create(size);
+
+        // Leave a segment, then complete a part from it. Both consumed-segment deletions fail.
+        await sendChunks(driver, location, pattern(1024), 1024);
+        await sendChunks(driver, location, pattern(R2_PART_SIZE), R2_PART_SIZE, 1024);
+
+        const leftoverSegments = [...bucket.objects.keys()].filter((key) => key.startsWith(STATE_PREFIX) && !key.endsWith(".json"));
+
+        expect(leftoverSegments).toHaveLength(1);
+
+        const deleted = await driver.delete(location);
+
+        expect(deleted.status).toBe(204);
+        expect([...bucket.objects.keys()]).toStrictEqual([]);
+    });
+
     it("refuses to delete a finished upload through the route", async () => {
         expect.hasAssertions();
 

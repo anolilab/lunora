@@ -2,6 +2,7 @@ import { LunoraError } from "@lunora/errors";
 import type { Notification, Provider, Receipt, SuccessReceipt } from "@visulima/notification";
 
 import { isDevelopmentEnvironment } from "../../../shared/dev-environment";
+import { registerBroadcastInflight } from "./broadcast-inflight";
 import { failureReasonOf } from "./destination";
 import type { FcmTransport } from "./fcm-transport";
 import { assertFcmTarget, createFcmTransport } from "./fcm-transport";
@@ -71,6 +72,35 @@ const checkPushPayload = (payload: PushContent, { fcm }: { fcm: boolean }): void
     assertPushPayloadFits(payload, { fcm });
 };
 
+/** Apply one page's lifecycle outcomes and return the ids actually pruned, catching any store failure for the caller to log. */
+const applyPageOutcomes = async (store: SubscriptionStore, outcomes: SubscriptionOutcomes): Promise<{ error?: unknown; prunedIds: ReadonlySet<string> }> => {
+    if (store.applyOutcomes !== undefined) {
+        try {
+            return { prunedIds: new Set(await store.applyOutcomes(outcomes)) };
+        } catch (error) {
+            return { error, prunedIds: new Set() };
+        }
+    }
+
+    try {
+        const settled = await Promise.allSettled([
+            ...outcomes.ok.map((id) => store.markStatus(id, "ok")),
+            ...outcomes.failed.map(({ error, id }) => store.markStatus(id, "failed", error)),
+            ...outcomes.gone.map(async ({ id, revision }) => ((await store.deleteIfUnchanged(id, revision)) ? id : undefined)),
+        ]);
+        const pruned = settled.flatMap((result) => (result.status === "fulfilled" && typeof result.value === "string" ? [result.value] : []));
+        const rejected = settled.find((result): result is PromiseRejectedResult => result.status === "rejected");
+
+        if (rejected !== undefined) {
+            throw rejected.reason;
+        }
+
+        return { prunedIds: new Set(pruned) };
+    } catch (error) {
+        return { error, prunedIds: new Set() };
+    }
+};
+
 /** Resolve the (possibly env-thunked) channel configs into a ready-to-wire set. */
 const resolveProviders = (definition: NotifyDefinition, env: NotifyEnv): ResolvedProviders => {
     return {
@@ -99,6 +129,8 @@ interface NotifyRuntime {
     fallbackStore?: SubscriptionStore;
     /** The FCM transport behind the engine's push provider and `sendToTopic` / `sendToCondition`; `null` when `fcm` is not configured. */
     fcm?: FcmTransport | null;
+    /** Queue-page executions in flight for this runtime, shared by every facade built for the same definition/env. */
+    inflightBroadcasts: Map<string, Promise<unknown>>;
     /** The definition's channels, resolved once per isolate so the engine and the topic path share one FCM config. */
     resolved?: ResolvedProviders;
     store?: SubscriptionStore;
@@ -125,7 +157,7 @@ const runtimeFor = (definition: NotifyDefinition, env: NotifyEnv): NotifyRuntime
     let runtime = byEnv.get(env);
 
     if (runtime === undefined) {
-        runtime = { warnedNoPushOriginAllowlist: false, warnedNoStore: false };
+        runtime = { inflightBroadcasts: new Map(), warnedNoPushOriginAllowlist: false, warnedNoStore: false };
         byEnv.set(env, runtime);
     }
 
@@ -415,7 +447,7 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
                 if (status === "accepted") {
                     await subscriptionStore.markStatus(subscription.id, "ok");
                 } else if (status === "gone") {
-                    await subscriptionStore.deleteIfUnchanged(subscription.id, subscription.lastSeenAt);
+                    await subscriptionStore.deleteIfUnchanged(subscription.id, subscription.revision);
                 } else {
                     await subscriptionStore.markStatus(subscription.id, "failed", error);
                 }
@@ -468,30 +500,24 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
             if (status === "accepted") {
                 outcomesToApply.ok.push(subscription.id);
             } else if (status === "gone") {
-                outcomesToApply.gone.push({ id: subscription.id, lastSeenAt: subscription.lastSeenAt });
+                outcomesToApply.gone.push({ id: subscription.id, revision: subscription.revision });
             } else {
                 outcomesToApply.failed.push({ error, id: subscription.id });
             }
         }
 
-        try {
-            if (subscriptionStore.applyOutcomes === undefined) {
-                await Promise.all([
-                    ...outcomesToApply.ok.map((id) => subscriptionStore.markStatus(id, "ok")),
-                    ...outcomesToApply.failed.map(({ error, id }) => subscriptionStore.markStatus(id, "failed", error)),
-                    ...outcomesToApply.gone.map(({ id, lastSeenAt }) => subscriptionStore.deleteIfUnchanged(id, lastSeenAt)),
-                ]);
-            } else {
-                await subscriptionStore.applyOutcomes(outcomesToApply);
-            }
-        } catch (statusError) {
+        const applied = await applyPageOutcomes(subscriptionStore, outcomesToApply);
+
+        if (applied.error !== undefined) {
             // The status just went unrecorded for the failed part; say so, so it is not silently stale.
             warnSafely("@lunora/notify: page delivery statuses could not be recorded", {
-                error: statusError instanceof Error ? statusError.message : String(statusError),
+                error: applied.error instanceof Error ? applied.error.message : "unknown notification status error",
                 failed: outcomesToApply.failed.length,
                 ok: outcomesToApply.ok.length,
             });
         }
+
+        const { prunedIds } = applied;
 
         // Fold the per-recipient statuses into one metric count per (kind,
         // status) bucket — at most kinds×3 emits — instead of one durable
@@ -519,7 +545,11 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
                 return { id: subscription.id, status: "ok" };
             }
 
-            return status === "gone" ? { error, id: subscription.id, status: "expired" } : { error, id: subscription.id, status: "failed" };
+            if (status === "gone") {
+                return prunedIds.has(subscription.id) ? { error, id: subscription.id, status: "expired" } : { error, id: subscription.id, status: "gone" };
+            }
+
+            return { error, id: subscription.id, status: "failed" };
         });
 
         return {
@@ -787,6 +817,8 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
 
         return withReason(receipt, sent);
     };
+
+    registerBroadcastInflight(push, runtime.inflightBroadcasts);
 
     const notify: LunoraNotify = {
         chat: (payload) => sendToChannel("chat", payload),

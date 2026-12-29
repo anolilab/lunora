@@ -329,9 +329,9 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
     );
 
     // Databases created by an older build lack the later columns.
-    const hasColumn = (name: string): boolean =>
+    const hasColumn = (table: string, name: string): boolean =>
         database
-            .prepare<[], { name: string }>("PRAGMA table_info(_lunora_scheduler_jobs)")
+            .prepare<[], { name: string }>(`PRAGMA table_info(${table})`)
             .all()
             .some((column) => column.name === name);
 
@@ -340,16 +340,16 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
     };
 
-    const addColumn = (name: string): void => {
+    const addColumn = (table: string, name: string): void => {
         for (let attempt = 0; ; attempt += 1) {
             try {
-                database.exec(`ALTER TABLE _lunora_scheduler_jobs ADD COLUMN ${name} INTEGER`);
+                database.exec(`ALTER TABLE ${table} ADD COLUMN ${name} INTEGER`);
 
                 return;
             } catch (error) {
                 // Another process sharing the file added it between our check and
                 // our ALTER: nothing left to do.
-                if (hasColumn(name)) {
+                if (hasColumn(table, name)) {
                     return;
                 }
 
@@ -366,8 +366,8 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
     };
 
     for (const column of ["claimed_at", "completed_at"]) {
-        if (!hasColumn(column)) {
-            addColumn(column);
+        if (!hasColumn("_lunora_scheduler_jobs", column)) {
+            addColumn("_lunora_scheduler_jobs", column);
         }
     }
 
@@ -390,9 +390,13 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
         `CREATE TABLE IF NOT EXISTS _lunora_scheduler_cron_ticks (
             cron_key TEXT PRIMARY KEY,
             due_at INTEGER NOT NULL,
-            claimed_at INTEGER NOT NULL
+            claimed_at INTEGER NOT NULL,
+            completed_at INTEGER
         )`,
     );
+    if (!hasColumn("_lunora_scheduler_cron_ticks", "completed_at")) {
+        addColumn("_lunora_scheduler_cron_ticks", "completed_at");
+    }
 
     const insertJob = database.prepare<[string, string, Buffer, number, Buffer | null]>(
         "INSERT INTO _lunora_scheduler_jobs (id, function_path, args, scheduled_for, retry) VALUES (?, ?, ?, ?, ?)",
@@ -445,10 +449,15 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
     // One row per cron tracks the newest tick it has claimed; a stale claim
     // (a crashed host) may be taken over after the lease window.
     const claimCronTick = database.prepare<[string, number, number, number]>(
-        `INSERT INTO _lunora_scheduler_cron_ticks (cron_key, due_at, claimed_at) VALUES (?, ?, ?)
-         ON CONFLICT (cron_key) DO UPDATE SET due_at = excluded.due_at, claimed_at = excluded.claimed_at
+        `INSERT INTO _lunora_scheduler_cron_ticks (cron_key, due_at, claimed_at, completed_at) VALUES (?, ?, ?, NULL)
+         ON CONFLICT (cron_key) DO UPDATE SET due_at = excluded.due_at, claimed_at = excluded.claimed_at, completed_at = NULL
          WHERE _lunora_scheduler_cron_ticks.due_at < excluded.due_at
-            OR (_lunora_scheduler_cron_ticks.due_at = excluded.due_at AND _lunora_scheduler_cron_ticks.claimed_at <= ?)`,
+            OR (_lunora_scheduler_cron_ticks.due_at = excluded.due_at
+                AND _lunora_scheduler_cron_ticks.completed_at IS NULL
+                AND _lunora_scheduler_cron_ticks.claimed_at <= ?)`,
+    );
+    const completeCronTick = database.prepare<[number, string, number, number]>(
+        "UPDATE _lunora_scheduler_cron_ticks SET completed_at = ? WHERE cron_key = ? AND due_at = ? AND claimed_at = ? AND completed_at IS NULL",
     );
     const selectCrons = database.prepare<[], CronRow>("SELECT * FROM _lunora_scheduler_crons");
     const selectCron = database.prepare<[string], CronRow>("SELECT * FROM _lunora_scheduler_crons WHERE key = ?");
@@ -957,7 +966,7 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
      * schedule that should fire once a month.
      */
     // Assigned below: `settleCronTick`, `recoverCron` and `armCron` call each other.
-    let settleCronTick: (row: CronRow, scheduledFor: number, failure: { error: unknown } | undefined) => void;
+    let settleCronTick: (row: CronRow, scheduledFor: number, failure: { error: unknown } | undefined, claimedAt?: number) => void;
     let recoverCron: (row: CronRow, what: string, error: unknown) => number | undefined;
 
     /** Arm `row`'s next tick and return when it is due, or `undefined` when nothing was armed. */
@@ -1040,10 +1049,10 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
 
             const dispatched = current;
             let claimedTick: { changes: number };
+            const claimedAt = Date.now();
 
             try {
-                const now = Date.now();
-                claimedTick = claimCronTick.run(row.key, nextAt, now, now - CRON_TICK_LEASE_MS);
+                claimedTick = claimCronTick.run(row.key, nextAt, claimedAt, claimedAt - CRON_TICK_LEASE_MS);
             } catch (error) {
                 recoverCron(row, `could not claim its tick due ${new Date(nextAt).toISOString()}, so that tick was skipped`, error);
 
@@ -1079,7 +1088,7 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
                         runningCrons.delete(row.key);
                     }
 
-                    settleCronTick(dispatched, nextAt, failure);
+                    settleCronTick(dispatched, nextAt, failure, claimedAt);
                 })().catch((error: unknown) => {
                     // `settleCronTick` handles its own database failures, so this is a
                     // last resort; it still must not leave the job quiet.
@@ -1104,7 +1113,17 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
         return nextRun;
     };
 
-    settleCronTick = (row, scheduledFor, failure) => {
+    settleCronTick = (row, scheduledFor, failure, claimedAt) => {
+        if (claimedAt !== undefined && !closed && isOpen()) {
+            try {
+                completeCronTick.run(Date.now(), row.key, scheduledFor, claimedAt);
+            } catch (error) {
+                recoverCron(row, `could not record completion of its tick due ${new Date(scheduledFor).toISOString()}`, error);
+
+                return;
+            }
+        }
+
         let nextRun: number | undefined;
 
         // `closed` checked alongside `isOpen()`: a tick that lands during

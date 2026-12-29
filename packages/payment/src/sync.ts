@@ -64,6 +64,10 @@ const SUBSCRIPTION_ACTION_BY_TYPE: Partial<Record<WebhookActionType, Subscriptio
 /** How often a payment event re-reads its row and recomputes after a concurrent write beat its guarded write. */
 const SESSION_WRITE_ATTEMPTS = 3;
 
+/** Whether this event id is already recorded on `row`, atomically with its prior application. */
+const alreadyApplied = (row: { readonly appliedEventIds?: ReadonlyArray<string> } | undefined, action: Pick<WebhookAction, "eventId">): boolean =>
+    row?.appliedEventIds?.includes(action.eventId) === true;
+
 /**
  * States in which the money has not been captured yet. A refund that lands on one of them is
  * out-of-order delivery, not an illegal transition — see the `orphaned` branch in `applyPayment`.
@@ -226,9 +230,9 @@ const adoptOrphanSession = async (
  * `unstorable`, so the provider stops and the observer records the reason. Any other failure rethrows,
  * and `applyWebhookAction` gives the event claim back.
  */
-const writeSession = async (store: PaymentStore, session: PaymentSession, guard: RevisionGuard): Promise<ApplyResult | undefined> => {
+const writeSession = async (store: PaymentStore, session: PaymentSession, guard: RevisionGuard, eventId: string): Promise<ApplyResult | undefined> => {
     try {
-        return (await store.upsertPaymentSession(session, guard)) ? { applied: true, reason: "ok" } : undefined;
+        return (await store.upsertPaymentSession(session, guard, eventId)) ? { applied: true, reason: "ok" } : undefined;
     } catch (error) {
         if (error instanceof LunoraPaymentError && error.code === "VALIDATION_ERROR") {
             return { applied: false, reason: "unstorable" };
@@ -342,6 +346,7 @@ const applyPaymentTo = async (
         store,
         { ...base, capturedAmount, ...refund, referenceId: ownerOf(base.referenceId, action.referenceId), state: toState, updatedAt: now },
         { ifRevision: existing?.revision },
+        action.eventId,
     );
 };
 
@@ -384,7 +389,14 @@ const applyPayment = async (
     for (let attempt = 0; attempt < SESSION_WRITE_ATTEMPTS; attempt += 1) {
         // Before the FSM gate: ownership does not depend on whether this event's transition is legal.
         // eslint-disable-next-line no-await-in-loop -- each pass re-reads the row the last one lost to
-        const adoption = await adoptOrphanSession(store, await store.getPaymentSession(action.provider, sessionId), action, now);
+        const current = await store.getPaymentSession(action.provider, sessionId);
+
+        if (alreadyApplied(current, action)) {
+            return { applied: false, reason: "duplicate" };
+        }
+
+        // eslint-disable-next-line no-await-in-loop -- adoption may retry on a lost revision before this pass continues
+        const adoption = await adoptOrphanSession(store, current, action, now);
 
         if (adoption === undefined) {
             continue;
@@ -564,7 +576,7 @@ const createSubscription = async (
         updatedAt: now,
     };
 
-    const outcome = await storeSubscription(store, singleSubscriptionPerReference, undefined, created, { ifRevision: undefined });
+    const outcome = await storeSubscription(store, singleSubscriptionPerReference, undefined, created, { ifRevision: undefined }, action.eventId);
 
     if (outcome === "refused") {
         return { applied: false, reason: "duplicate_subscription" };
@@ -596,7 +608,7 @@ const transitionSubscription = async (
 
     const next: Subscription = { ...mergeSubscriptionEvent(existing, action, now), state: nextState };
 
-    const outcome = await storeSubscription(store, singleSubscriptionPerReference, existing, next, { ifRevision: existing.revision });
+    const outcome = await storeSubscription(store, singleSubscriptionPerReference, existing, next, { ifRevision: existing.revision }, action.eventId);
 
     if (outcome === "refused") {
         return { applied: false, reason: "duplicate_subscription" };
@@ -620,7 +632,14 @@ const applyStaleSubscription = async (
     const written =
         filled === existing
             ? "written"
-            : await storeSubscription(store, singleSubscriptionPerReference, existing, { ...filled, updatedAt: now }, { ifRevision: existing.revision });
+            : await storeSubscription(
+                  store,
+                  singleSubscriptionPerReference,
+                  existing,
+                  { ...filled, updatedAt: now },
+                  { ifRevision: existing.revision },
+                  action.eventId,
+              );
 
     if (written === "rejected") {
         return "retry";
@@ -640,9 +659,16 @@ const applySubscriptionUpdate = async (
         return { applied: false, reason: "orphaned" };
     }
 
-    const written = await storeSubscription(store, singleSubscriptionPerReference, existing, mergeSubscriptionEvent(existing, action, now), {
-        ifRevision: existing.revision,
-    });
+    const written = await storeSubscription(
+        store,
+        singleSubscriptionPerReference,
+        existing,
+        mergeSubscriptionEvent(existing, action, now),
+        {
+            ifRevision: existing.revision,
+        },
+        action.eventId,
+    );
 
     if (written === "rejected") {
         return "retry";
@@ -658,6 +684,10 @@ const applySubscriptionPass = async (store: PaymentStore, action: WebhookAction,
 
     const existing = await store.getSubscription(action.provider, action.subscriptionId);
     const now = Date.now();
+
+    if (alreadyApplied(existing, action)) {
+        return { applied: false, reason: "duplicate" };
+    }
 
     if (existing && isStaleSubscriptionEvent(existing, action)) {
         return applyStaleSubscription(store, action, existing, singleSubscriptionPerReference, now);

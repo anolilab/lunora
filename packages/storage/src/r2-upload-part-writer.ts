@@ -203,14 +203,20 @@ class R2UploadPartWriter {
         return etag;
     }
 
-    /** Delete the segments the saved state no longer lists. Best effort: a leftover is cleaned up with the upload. */
+    /** Delete the segments the saved state no longer lists. Best effort: a leftover stays pending for the next retry or upload deletion. */
     public async dropConsumed(): Promise<void> {
-        const keys = this.consumed;
+        if (this.consumed.length === 0) {
+            return;
+        }
 
-        this.consumed = [];
+        const keys = [...this.consumed];
 
-        if (keys.length > 0) {
-            await this.bucket.delete(keys).catch(() => undefined);
+        try {
+            await this.bucket.delete(keys);
+            this.consumed = this.consumed.filter((key) => !keys.includes(key));
+        } catch {
+            // Keep the keys pending: the next flush/end-of-write retries them, and
+            // aborting the upload sweeps the prefix under its lease fence.
         }
     }
 

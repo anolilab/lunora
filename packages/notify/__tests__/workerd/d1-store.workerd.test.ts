@@ -62,7 +62,7 @@ describe("d1SubscriptionStore (workerd)", () => {
 
         expect(applyOutcomes).toBeDefined();
 
-        await applyOutcomes?.({ failed: [{ error: "503", id: other.id }], gone: [{ id: device.id, lastSeenAt: device.lastSeenAt }], ok: [mine.id] });
+        await applyOutcomes?.({ failed: [{ error: "503", id: other.id }], gone: [{ id: device.id, revision: device.revision }], ok: [mine.id] });
 
         await expect(store.get(mine.id)).resolves.toMatchObject({ lastStatus: "ok" });
         await expect(store.get(other.id)).resolves.toMatchObject({ lastError: "503", lastStatus: "failed" });
