@@ -3,8 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { SocketHandle } from "@lunora/platform";
-import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import Database from "#sqlite";
 
 import { createNodePlatform } from "../src/node-platform";
 import { createNodeSchedulerHost } from "../src/node-scheduler-host";

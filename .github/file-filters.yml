@@ -342,6 +342,7 @@ templates:
     - "packages/**"
     - "shared/**"
     - "scripts/template-build-smoke.sh"
+    - "scripts/pack-workspace.mjs"
     - "pnpm-lock.yaml"
     - "pnpm-workspace.yaml"
     # `test:templates` is a root script.
@@ -364,6 +365,7 @@ templates_expo:
     - "packages/**"
     - "shared/**"
     - "scripts/template-build-smoke.sh"
+    - "scripts/pack-workspace.mjs"
     - "pnpm-lock.yaml"
     - "pnpm-workspace.yaml"
     # `test:templates` is a root script.
@@ -409,6 +411,29 @@ hostd:
     - ".github/file-filters.yml"
     - "apps/hostd/**"
     - "protocol/hostd/**"
+
+# The `test-bun` job: suites run by a pinned Bun and a Bun-only scaffold, so it runs when any package or the standalone template
+# changes — plus its own workflow and scripts, and this file, per the self-listing rule above. Two thirds of the packages are in
+# what it installs, and a list of them would go stale without anything failing.
+bun:
+    - ".github/workflows/test.yml"
+    - ".github/workflows/test-bun.yml"
+    - ".github/file-filters.yml"
+    - "pnpm-lock.yaml"
+    - "pnpm-workspace.yaml"
+    - "package.json"
+    # What builds the packages it packs, and what they compile against.
+    - "vis.config.ts"
+    - "tsconfig.base.json"
+    - "scripts/test-bun.sh"
+    - "scripts/bun-smoke.sh"
+    - "scripts/bun-smoke/**"
+    - "scripts/pack-workspace.mjs"
+    - "tools/**"
+    - "shared/**"
+    - "templates/standalone/**"
+    - "registry/**"
+    - "packages/**"
 
 # The `test-celld` job: a live celld (GitHub release), moto (pipx) and a Docker Hub
 # image, so it runs only when something it can observe changes — the packages its

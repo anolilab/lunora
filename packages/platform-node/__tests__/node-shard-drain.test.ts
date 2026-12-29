@@ -6,8 +6,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { format } from "node:util";
 
 import { resolveShard } from "@lunora/platform";
-import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+import Database from "#sqlite";
 
 import type { DrainTimer } from "../src/drain-deadline";
 import { drainTogether } from "../src/drain-deadline";

@@ -57,6 +57,7 @@ pnpm run lint:repo-rules          # scripts/repo-rules: no new finding above its
 pnpm run lint:registry:sync       # registry/auth-ui-* and the vendored ratelimit copies in sync
 pnpm run test:templates           # templates/* scaffold, install, build, typecheck
 pnpm run test:workerd             # the `workerd` vitest projects (23 packages, two examples, apps/cloud) — see below
+pnpm run test:bun                 # host, CLI and testing suites on Bun, then a Bun-only scaffold (needs `bun`, or BUN=<path>, and a build)
 pnpm run test:celld               # platform + engine TCK against a live celld (needs the `celld` binary)
 pnpm run e2e                      # Playwright suite in tests/e2e
 bash sdks/run-all.sh              # 8 non-JS SDK conformance suites (lint-all.sh, generated-check.sh too)

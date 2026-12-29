@@ -17,8 +17,11 @@ import {
     runSqlRankMigrations,
     runSqlSearchMigrations,
 } from "@lunora/sql-store";
-import Database from "better-sqlite3";
 
+import Database from "#sqlite";
+
+import type { SqliteDatabase } from "./drivers/sqlite-types";
+import prepareDatabase from "./prepare-database";
 import preparedStatement from "./prepared-statement";
 
 /**
@@ -28,7 +31,7 @@ import preparedStatement from "./prepared-statement";
 const nodeDialect: SqlDialect = { ...sqliteDialect, searchBackfillHint: "run the global store's migrate(), which backfills every search index to completion" };
 
 /** The transaction open on each connection, if any: settles when it does. */
-const transactionGates = new WeakMap<Database.Database, { open?: Promise<void> }>();
+const transactionGates = new WeakMap<SqliteDatabase, { open?: Promise<void> }>();
 
 /**
  * The Node store options — the shared store options minus the two this binding
@@ -39,7 +42,7 @@ const transactionGates = new WeakMap<Database.Database, { open?: Promise<void> }
 export type NodeGlobalContextDatabaseOptions = Omit<SqlCtxDbOptions, "dialect" | "exec">;
 
 /**
- * Wrap a `better-sqlite3` connection as the async exec the store core consumes.
+ * Wrap a SQLite connection as the async exec the store core consumes.
  *
  * `batch` runs the statements in order inside one `better-sqlite3`
  * transaction, which is synchronous, so nothing else runs between them. There is
@@ -57,7 +60,7 @@ export type NodeGlobalContextDatabaseOptions = Omit<SqlCtxDbOptions, "dialect" |
  * inside it and be rolled back with it. The wait and the statement (or the
  * `BEGIN`) run with no `await` between them, so nothing slips in after the check.
  */
-export const createNodeSqlExec = (database: Database.Database): SqlCtxExec => {
+export const createNodeSqlExec = (database: SqliteDatabase): SqlCtxExec => {
     // Per connection, not per wrapper: two execs over one database must still wait on each other's transaction.
     const shared = transactionGates.get(database) ?? {};
 
@@ -161,7 +164,7 @@ export interface NodeGlobalStoreOptions {
 /** A `.global()` store for the Node target, plus the handles to run it down. */
 export interface NodeGlobalStore {
     /** The underlying connection, for callers that need to run migrations or inspect it. */
-    database: Database.Database;
+    database: SqliteDatabase;
     /** Close the connection. Safe to call more than once. */
     dispose: () => void;
     /** The async exec the store core (and the migration helpers) consume. */
@@ -188,7 +191,13 @@ export interface NodeGlobalStore {
 export const createNodeGlobalStore = (options: NodeGlobalStoreOptions = {}): NodeGlobalStore => {
     const database = new Database(options.path ?? ":memory:");
 
-    database.pragma("journal_mode = WAL");
+    try {
+        prepareDatabase(database);
+    } catch (error) {
+        database.close();
+
+        throw error;
+    }
 
     const exec = createNodeSqlExec(database);
 

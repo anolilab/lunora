@@ -492,43 +492,6 @@ const resolveRange = (bodySize: number, range?: R2RangeLike): { end: number; sta
     return { end, start };
 };
 
-/**
- * Stream one window of an open object file as a web `ReadableStream`, closing
- * the handle when the stream ends, errors, or is cancelled.
- *
- * Written over the file stream's async iterator rather than `Readable.toWeb`,
- * which Node still marks experimental below 22.17 while this package supports
- * ^22.15.
- */
-const streamSlice = (handle: FileHandle, start: number, end: number, release: () => Promise<void>): ReadableStream => {
-    const source: AsyncIterator<Buffer> = handle.createReadStream({ autoClose: false, end: end - 1, start })[Symbol.asyncIterator]();
-
-    return new ReadableStream({
-        cancel: async () => {
-            await source.return?.();
-            await release();
-        },
-        pull: async (controller) => {
-            let result;
-
-            try {
-                result = await source.next();
-            } catch (error: unknown) {
-                await release();
-
-                throw error;
-            }
-
-            if (result.done === true) {
-                controller.close();
-                await release();
-            } else {
-                controller.enqueue(result.value);
-            }
-        },
-    });
-};
-
 /** Read one window of an open object file. Only the requested bytes are ever in memory. */
 const readSlice = async (handle: FileHandle, start: number, end: number): Promise<Buffer> => {
     const length = end - start;
@@ -541,6 +504,43 @@ const readSlice = async (handle: FileHandle, start: number, end: number): Promis
     const { bytesRead } = await handle.read(buffer, 0, length, start);
 
     return buffer.subarray(0, bytesRead);
+};
+
+/** How much of an object one read of its stream takes. */
+const STREAM_CHUNK_BYTES = 65_536;
+
+/**
+ * Stream one window of an open object file as a web `ReadableStream`, closing
+ * the handle when the stream ends, errors, or is cancelled.
+ *
+ * Read from the handle itself: on Bun, a `node:fs` read stream now and then
+ * fails a read or a cancel with "Premature close".
+ */
+const streamSlice = (handle: FileHandle, start: number, end: number, release: () => Promise<void>): ReadableStream => {
+    let position = start;
+
+    return new ReadableStream({
+        cancel: release,
+        pull: async (controller) => {
+            let chunk;
+
+            try {
+                chunk = await readSlice(handle, position, Math.min(position + STREAM_CHUNK_BYTES, end));
+            } catch (error: unknown) {
+                await release();
+
+                throw error;
+            }
+
+            if (chunk.byteLength === 0) {
+                controller.close();
+                await release();
+            } else {
+                position += chunk.byteLength;
+                controller.enqueue(chunk);
+            }
+        },
+    });
 };
 
 /** Yield every supported R2 put body as byte chunks, without collecting them. */

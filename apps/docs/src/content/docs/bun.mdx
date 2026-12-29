@@ -1,0 +1,121 @@
+---
+title: Bun
+description: What runs on Bun, what still needs Node, and how to self-host on it.
+related:
+    - to: /docs/deployment
+    - to: /docs/concepts/testing
+    - to: /docs/packages/platform-node
+      note: "the host a self-hosted server runs on"
+---
+
+You can scaffold, install, build, deploy and self-host a Lunora app with Bun and
+no Node on the machine. One part needs Node: running a Worker locally, which is
+what `lunora dev` does for a Cloudflare app.
+
+Lunora supports **Bun 1.4.5 and later**. `lunora doctor` checks the version it
+runs on.
+
+## What runs where
+
+"Bun" can mean three different things, and each stands on its own:
+
+| Bun as                            | Status         | Notes                                                                                         |
+| --------------------------------- | -------------- | --------------------------------------------------------------------------------------------- |
+| Package manager                   | Supported      | `bun install`, `bun run`, `bun x lunora`; `lunora init --ci github` writes a Bun pipeline     |
+| Runtime of the `lunora` CLI       | Supported      | Everything except local Cloudflare dev, below                                                 |
+| Runtime of a self-hosted server   | Experimental   | `lunora deploy --target node --runtime bun`; as experimental as the Node host it is           |
+| Runtime of an app on Cloudflare   | Does not apply | A deployed Worker runs on Cloudflare's own runtime, workerd, whatever you use on your machine |
+| Test runner (`bun test`)          | Supported      | `@lunora/testing` needs nothing from Vitest                                                   |
+| Client scripts (`@lunora/client`) | Supported      | Queries and mutations over HTTP, live subscriptions over WebSocket                            |
+
+`bun x lunora` follows the CLI's `#!/usr/bin/env node` line, so on a machine
+that has Node the CLI runs on Node. Use `bunx --bun lunora` to run it on Bun
+there too.
+
+## Local dev for a Cloudflare app needs Node
+
+`lunora dev` runs your Worker in workerd, through wrangler or the Cloudflare
+Vite plugin. Neither can forward a request to it under Bun, because Bun's
+`fetch` ignores the option they route with
+([oven-sh/bun#39247](https://github.com/oven-sh/bun/issues/39247)). Without a
+check, the server starts, says it is ready and answers every request with a 503. So `lunora dev` stops with that explanation when it finds no Node.
+
+You have two ways on:
+
+- Install Node 22.15 or later beside Bun. You keep using Bun for everything else.
+- Serve the app on the self-host target instead: `lunora dev --target node` runs
+  it inside the CLI's own process, on Bun. A scaffolded app needs
+  [two bindings removed](#from-a-scaffolded-app) first.
+
+The same message appears under `bunx --bun` on a machine that has Node, because
+`--bun` hides it. Leave the flag out there.
+
+`lunora deploy` works without Node. It skips one pre-deploy check, which loads
+the modules your Worker imports on demand in a local workerd, and says so.
+
+## Self-host on Bun
+
+```bash
+bun add -d @lunora/platform-node esbuild
+bun x lunora deploy --target node --runtime bun
+docker build -t my-app .lunora/deploy/node
+docker run -p 8787:8787 -v my-app-data:/data -e LUNORA_ORIGIN_URL=http://localhost:8787 my-app
+```
+
+It is the same host the [Node target](/docs/packages/platform-node) uses, with
+the same limits. For Bun it reads SQLite through `bun:sqlite` and serves through
+`Bun.serve`, so the image holds one file, `server.mjs`, and installs and compiles
+nothing. It runs as the image's `bun` user (uid 1000).
+
+Start the server with `--no-install`, as the image does, when you run
+`server.mjs` yourself. Without a `node_modules` directory, Bun otherwise looks up
+a package the code only tries to load in the npm registry, and runs what it finds.
+
+### From a scaffolded app
+
+The templates are made for Cloudflare and bind Durable Objects that only exist
+there, so a fresh `lunora init` app does not build for the Node target yet.
+Remove both of these, where the template has them:
+
+| Durable Object                               | In `wrangler.jsonc`                        | In the Worker entry                                        |
+| -------------------------------------------- | ------------------------------------------ | ---------------------------------------------------------- |
+| `ShardRegistryDO` (binding `SHARD_REGISTRY`) | its binding, and its name in `migrations`  | the `.shardRegistry(...)` call and the class's `export`    |
+| `AdminRevocationDO` (`ADMIN_REVOCATIONS`)    | its binding, and its entry in `migrations` | the `.adminRevocations(...)` call and the class's `export` |
+
+The standalone template also has no auth, so the deploy refuses its open shards
+until you add some. `--allow-open-shards` accepts them for a demo.
+
+### One container per volume
+
+Run one container per data volume. Shard locks, sockets and the scheduler live
+in that one process, so a second one on the same files would fire every cron
+twice and miss the other's live updates.
+
+### Moving a volume between Node and Bun
+
+A data directory belongs to the runtime that wrote it. The host stores
+structured values (key-value entries, the arguments of scheduled jobs) in the
+runtime's own format, and Node and Bun cannot read each other's. A server
+started on the other runtime's files refuses to start and says which runtime
+wrote them.
+
+To switch, move the rows of your tables:
+
+```bash
+lunora export --url https://old.example --out rows.ndjson   # the server on the old runtime
+lunora import rows.ndjson --url https://new.example         # one with an empty data directory
+```
+
+Jobs that are scheduled and have not run yet are not part of an export.
+
+## Known differences
+
+- **Silent responses.** A response that sends nothing for 255 seconds is ended on
+  Bun. Event streams and WebSockets have no limit, and neither has the time your
+  function takes to answer.
+- **Heap profiles.** Bun's inspector has no heap sampling, so
+  `lunora profile --type heap` answers `NOT_IMPLEMENTED`. CPU profiles work.
+- **Double-quoted names in SQL.** A double-quoted name that matches no column is
+  a string literal on Bun, as it is on Cloudflare. On Node it is an error.
+- **Heap size flags.** `--max-old-space-size` is a V8 option and does nothing on
+  Bun.

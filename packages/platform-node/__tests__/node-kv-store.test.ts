@@ -1,6 +1,8 @@
-import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import Database from "#sqlite";
+
+import type { SqliteDatabase, SqliteStatement } from "../src/drivers/sqlite-types";
 import { createNodeShardKvStore } from "../src/node-kv-store";
 import { createNodeShardRegistry } from "../src/node-shard-registry";
 import { createNodeShardState } from "../src/node-shard-state";
@@ -8,11 +10,37 @@ import { createNodeShardState } from "../src/node-shard-state";
 /** UTF-8 byte order: what SQLite's BINARY collation compares and what Cloudflare lists in. */
 const byUtf8 = (left: string, right: string): number => Buffer.compare(Buffer.from(left, "utf8"), Buffer.from(right, "utf8"));
 
-/** The query plan SQLite chooses for a statement the store ran, captured through `verbose`. */
-const queryPlan = (database: Database.Database, sql: string): string[] =>
+/** A read the store made: its SQL and what it bound. */
+interface TracedRead {
+    parameters: unknown[];
+    sql: string;
+}
+
+/** `database`, recording every `all` run on a statement prepared through it. */
+const tracing = (database: SqliteDatabase, reads: TracedRead[]): SqliteDatabase => {
+    const prepare = database.prepare.bind(database) as (sql: string) => SqliteStatement;
+
+    vi.spyOn(database, "prepare").mockImplementation(((sql: string) => {
+        const statement = prepare(sql);
+        const all = statement.all.bind(statement);
+
+        vi.spyOn(statement, "all").mockImplementation((...parameters) => {
+            reads.push({ parameters, sql });
+
+            return all(...parameters);
+        });
+
+        return statement;
+    }) as typeof database.prepare);
+
+    return database;
+};
+
+/** The query plan SQLite chooses for a read the store made. */
+const queryPlan = (database: SqliteDatabase, { parameters, sql }: TracedRead): string[] =>
     database
-        .prepare<[], { detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
-        .all()
+        .prepare<unknown[], { detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
+        .all(...parameters)
         .map((row) => row.detail);
 
 const KEYS = [
@@ -44,7 +72,7 @@ const KEYS = [
 ];
 
 describe("createNodeShardKvStore list", () => {
-    const databases: Database.Database[] = [];
+    const databases: SqliteDatabase[] = [];
 
     afterEach(() => {
         for (const database of databases.splice(0)) {
@@ -52,17 +80,8 @@ describe("createNodeShardKvStore list", () => {
         }
     });
 
-    const seeded = async (statements?: string[]) => {
-        const database = new Database(
-            ":memory:",
-            statements === undefined
-                ? {}
-                : {
-                      verbose: (sql) => {
-                          statements.push(String(sql));
-                      },
-                  },
-        );
+    const seeded = async (reads: TracedRead[] = []) => {
+        const database = tracing(new Database(":memory:"), reads);
 
         databases.push(database);
 
@@ -73,7 +92,7 @@ describe("createNodeShardKvStore list", () => {
             await kv.put(key, { key });
         }
 
-        statements?.splice(0);
+        reads.splice(0);
 
         return { database, kv };
     };
@@ -139,13 +158,13 @@ describe("createNodeShardKvStore list", () => {
     it.each(["ab", "ab\uFFFF", "a%"])("reads prefix %j through the primary-key index, not a table scan", async (prefix) => {
         expect.assertions(2);
 
-        const statements: string[] = [];
-        const { database, kv } = await seeded(statements);
+        const reads: TracedRead[] = [];
+        const { database, kv } = await seeded(reads);
 
         await kv.list({ limit: 5, prefix });
 
-        const selects = statements.filter((sql) => sql.includes("FROM _lunora_kv"));
-        const plans = selects.flatMap((sql) => queryPlan(database, sql));
+        const selects = reads.filter(({ sql }) => sql.includes("FROM _lunora_kv"));
+        const plans = selects.flatMap((read) => queryPlan(database, read));
 
         expect(selects).toHaveLength(1);
         expect(plans.every((detail) => detail.startsWith("SEARCH"))).toBe(true);
@@ -169,14 +188,10 @@ describe("createNodeShardKvStore list", () => {
     });
 
     it("reads a lone-surrogate prefix through a bounded index range, however many keys share its lead", async () => {
-        expect.assertions(4);
+        expect.assertions(5);
 
-        const statements: string[] = [];
-        const database = new Database(":memory:", {
-            verbose: (sql) => {
-                statements.push(String(sql));
-            },
-        });
+        const reads: TracedRead[] = [];
+        const database = tracing(new Database(":memory:"), reads);
 
         databases.push(database);
 
@@ -190,16 +205,17 @@ describe("createNodeShardKvStore list", () => {
         })();
         await kv.put("p😀1", 1);
         await kv.put("p😀2", 2);
-        statements.splice(0);
+        reads.splice(0);
 
         await expect(kv.list({ limit: 1, prefix: "p\uD83D" }).then((listed) => [...listed.keys()])).resolves.toStrictEqual(["p😀1"]);
 
-        const selects = statements.filter((sql) => sql.includes("FROM _lunora_kv"));
+        const selects = reads.filter(({ sql }) => sql.includes("FROM _lunora_kv"));
 
         expect(selects).toHaveLength(1);
-        expect(selects[0]).toMatch(/LIMIT 1(?:\.0)?$/u);
+        expect(selects[0]?.sql).toMatch(/LIMIT \?$/u);
+        expect(selects[0]?.parameters.at(-1)).toBe(1);
 
-        const plans = selects.flatMap((sql) => queryPlan(database, sql));
+        const plans = selects.flatMap((read) => queryPlan(database, read));
 
         expect(plans.every((detail) => detail.startsWith("SEARCH"))).toBe(true);
     });
@@ -261,12 +277,12 @@ describe("createNodeShardKvStore list", () => {
         it.each(shapes)("lists %s as documented, through the primary-key index", async (_name, options) => {
             expect.assertions(2);
 
-            const statements: string[] = [];
-            const { database, kv } = await seeded(statements);
+            const reads: TracedRead[] = [];
+            const { database, kv } = await seeded(reads);
 
             await expect(kv.list(options).then((listed) => [...listed.keys()])).resolves.toStrictEqual(oracle(options));
 
-            const plans = statements.filter((sql) => sql.includes("FROM _lunora_kv")).flatMap((sql) => queryPlan(database, sql));
+            const plans = reads.filter(({ sql }) => sql.includes("FROM _lunora_kv")).flatMap((read) => queryPlan(database, read));
 
             // An unbounded listing reads every key whichever way it walks; any bound makes it an index search.
             const bounded = [options.prefix, options.start, options.startAfter, options.end].some((bound) => bound !== undefined);

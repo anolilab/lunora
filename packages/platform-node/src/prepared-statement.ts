@@ -1,4 +1,4 @@
-import type Database from "better-sqlite3";
+import type { SqliteDatabase, SqliteStatement } from "./drivers/sqlite-types";
 
 /**
  * Most compiled statements kept per connection. Callers bind values as
@@ -13,9 +13,9 @@ const MAX_CACHED_STATEMENTS = 2000;
  * cache from pinning a closed connection. better-sqlite3 re-prepares a reused
  * statement itself after a schema change.
  */
-const statementCache = new WeakMap<Database.Database, Map<string, Database.Statement>>();
+const statementCache = new WeakMap<SqliteDatabase, Map<string, SqliteStatement>>();
 
-const preparedStatement = (database: Database.Database, sql: string): Database.Statement => {
+const preparedStatement = (database: SqliteDatabase, sql: string): SqliteStatement => {
     let cache = statementCache.get(database);
 
     if (cache === undefined) {

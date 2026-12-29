@@ -595,11 +595,13 @@ describe("ci-workflow", () => {
     });
 
     it("bun's github pipeline omits the unsupported setup-node cache key rather than passing it an invalid value", () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const yaml = buildContent("github", "bun");
 
         expect(yaml).toContain("oven-sh/setup-bun");
+        // The text lockfile every supported Bun writes, not the binary one it replaced.
+        expect(yaml).toContain("commit your bun.lock.");
         expect(yaml).not.toMatch(/cache: bun/u);
     });
 });

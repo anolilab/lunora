@@ -161,6 +161,7 @@ interface DeployCommandOptions {
     outFile?: string;
     preview?: boolean;
     railpackAvailable?: DockerProbe;
+    runtime?: string;
     secretConfirm?: (message: string) => Promise<boolean>;
     secretLister?: (inputs: ListRemoteSecretsInputs) => Promise<ListRemoteSecretsResult>;
     secretsFile?: string;

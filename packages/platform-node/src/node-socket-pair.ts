@@ -16,7 +16,6 @@
 
 import { LunoraError } from "@lunora/errors";
 import type { SocketHandle } from "@lunora/platform";
-import type { WebSocket } from "ws";
 
 import { toArrayBuffer } from "./to-array-buffer";
 
@@ -72,19 +71,35 @@ interface NodeServerEnd {
     send: (data: OutboundFrame) => void;
 }
 
+/**
+ * The network side of an accepted socket: a `ws` socket on Node, and the Bun listener's wrapper over its own. The subset of `ws` the
+ * pair uses. A text frame may arrive decoded already.
+ */
+interface NodeSocketTransport {
+    /** Bytes accepted by `send` and not yet on the wire. */
+    readonly bufferedAmount: number;
+    close: (code?: number, reason?: string) => void;
+    on: ((event: "close", listener: (code: number, reason: Buffer) => void) => unknown) &
+        ((event: "error", listener: (error: Error) => void) => unknown) &
+        ((event: "message", listener: (data: ArrayBuffer | Buffer | Buffer[] | string, isBinary: boolean) => void) => unknown);
+    send: (data: OutboundFrame) => void;
+    /** Drop the connection at once, without a closing handshake. */
+    terminate: () => void;
+}
+
 /** The end the upgrade response carries. Only the HTTP listener attaches to it. */
 class NodeClientEnd {
     readonly #abandon: () => void;
-    readonly #attach: (ws: WebSocket) => void;
+    readonly #attach: (transport: NodeSocketTransport) => void;
 
-    public constructor(attach: (ws: WebSocket) => void, abandon: () => void) {
+    public constructor(attach: (transport: NodeSocketTransport) => void, abandon: () => void) {
         this.#attach = attach;
         this.#abandon = abandon;
     }
 
-    /** Wire a completed `ws` handshake to the server end: outbound frames flow to `ws`, inbound frames and the close go to the hub. */
-    public attach(ws: WebSocket): void {
-        this.#attach(ws);
+    /** Wire a completed handshake to the server end: outbound frames flow to `transport`, inbound frames and the close go to the hub. */
+    public attach(transport: NodeSocketTransport): void {
+        this.#attach(transport);
     }
 
     /**
@@ -98,7 +113,7 @@ class NodeClientEnd {
 
 /** Build a connected pair whose inbound frames and close are delivered to `hub`. */
 const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; server: NodeServerEnd } => {
-    let network: WebSocket | undefined;
+    let network: NodeSocketTransport | undefined;
     // Once the server end is closed nothing more is sent. The shard is still told the close exactly once, below.
     let closed = false;
     let notified = false;
@@ -204,13 +219,19 @@ const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; serv
 
             queuedBytes = 0;
 
-            ws.on("message", (data: Buffer | ArrayBuffer | Buffer[], isBinary: boolean) => {
+            ws.on("message", (data, isBinary) => {
                 // `ws` reassembles fragments before emitting, so an array never reaches here with the default binary type.
                 if (closed || Array.isArray(data)) {
                     return;
                 }
 
-                const text = isBinary ? undefined : textDecoder.decode(data);
+                if (isBinary && typeof data !== "string") {
+                    hub.message(server, toArrayBuffer(data));
+
+                    return;
+                }
+
+                const text = typeof data === "string" ? data : textDecoder.decode(data);
 
                 if (text === KEEPALIVE_PING) {
                     server.send(KEEPALIVE_PONG);
@@ -218,7 +239,7 @@ const createNodeSocketPair = (hub: NodeSocketHub): { client: NodeClientEnd; serv
                     return;
                 }
 
-                hub.message(server, text ?? toArrayBuffer(data));
+                hub.message(server, text);
             });
 
             // `ws` emits 'error' before 'close'; the close is what the shard hears, so the error itself has nothing to add.
@@ -282,5 +303,5 @@ const takeUpgradeClient = (response: Response): NodeClientEnd | undefined => {
     return client;
 };
 
-export type { NodeServerEnd, NodeSocketHub };
+export type { NodeServerEnd, NodeSocketHub, NodeSocketTransport, OutboundFrame };
 export { createNodeSocketPair, NodeClientEnd, takeUpgradeClient, upgradeMarkerFor };

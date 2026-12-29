@@ -21,6 +21,14 @@ vi.mock(import("@lunora/config"), async (importOriginal) => {
     return { ...(await importOriginal()), acceptsConnection, startDevProcess };
 });
 
+const missingNode = vi.hoisted(() => {
+    return { reason: undefined as string | undefined };
+});
+
+vi.mock(import("../../src/util/workerd-node"), async (importOriginal) => {
+    return { ...(await importOriginal()), missingNodeForWorkerd: () => missingNode.reason };
+});
+
 vi.mock(import("../../src/util/free-port"), async (importOriginal) => {
     return { ...(await importOriginal()), findAvailablePort };
 });
@@ -121,6 +129,7 @@ describe(runLazySmokeLoad, () => {
         cwd = mkdtempSync(join(tmpdir(), "lunora-smoke-load-"));
         scaffoldProject(cwd);
         vi.clearAllMocks();
+        missingNode.reason = undefined;
         acceptsConnection.mockResolvedValue(false);
         startDevProcess.mockResolvedValue({ crashed: new Promise(() => {}), stop });
     });
@@ -327,6 +336,16 @@ describe(runLazySmokeLoad, () => {
         await expect(run({ composedEntry: "virtual:lunora/worker" })).resolves.toBeUndefined();
         expect(startDevProcess).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("smoke-load skipped"));
+    });
+
+    it("says what it did not check when no Node can run the Worker", async () => {
+        expect.assertions(3);
+
+        missingNode.reason = "running a Worker locally needs Node.js";
+
+        await expect(run()).resolves.toBeUndefined();
+        expect(startDevProcess).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("smoke-load skipped: running a Worker locally needs Node.js"));
     });
 
     it("stays quiet for an eager registry, which has no lazy modules", async () => {

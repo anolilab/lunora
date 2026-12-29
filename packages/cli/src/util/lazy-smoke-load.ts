@@ -18,6 +18,7 @@ import { findAvailablePort } from "./free-port";
 import collectIntegrationModules from "./integration-modules";
 import literal from "./js-literal";
 import type { Logger } from "./logger";
+import { missingNodeForWorkerd } from "./workerd-node";
 
 /** First port tried for the throwaway worker; clear of wrangler's own 8787 range so it never collides with `lunora dev`. */
 const SMOKE_PORT = 18_787;
@@ -1080,7 +1081,8 @@ const runLazySmokeLoad = async (options: SmokeLoadOptions): Promise<string | und
         return undefined;
     }
 
-    const target = locateSmokeEntry(options);
+    const missingNode = missingNodeForWorkerd();
+    const target = missingNode === undefined ? locateSmokeEntry(options) : { skip: missingNode };
 
     if ("skip" in target) {
         logger.warn(`smoke-load skipped: ${target.skip}, so the modules the Worker loads on demand are not evaluated before deploy`);

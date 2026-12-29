@@ -179,7 +179,8 @@ describe("createNodeHttpServer drain", () => {
 
             const drained = server.drain();
 
-            await expect(fetch(`${server.origin}/late`)).rejects.toThrow("fetch failed");
+            // Node's fetch says "fetch failed" and keeps the refusal in its cause; Bun's puts it in the message.
+            await expect(fetch(`${server.origin}/late`)).rejects.toThrow(/fetch failed|ECONNREFUSED/u);
 
             held.release();
             await inFlight;
@@ -190,22 +191,72 @@ describe("createNodeHttpServer drain", () => {
         }
     });
 
-    it("waits only for what was in flight when it began, not for a request sent on an open connection afterwards", async () => {
-        expect.assertions(3);
+    // Bun's listener serves nothing more on a connection once it is stopped, so the late request this test sends never arrives there.
+    it.runIf(process.versions["bun"] === undefined)(
+        "waits only for what was in flight when it began, not for a request sent on an open connection afterwards",
+        async () => {
+            expect.assertions(3);
 
-        const firstGate = deferred();
-        const lateGate = deferred();
-        const firstArrived = deferred();
-        const lateArrived = deferred();
+            const firstGate = deferred();
+            const lateGate = deferred();
+            const firstArrived = deferred();
+            const lateArrived = deferred();
+            const server = await createNodeHttpServer({
+                fetch: async (request) => {
+                    if (new URL(request.url).pathname === "/first") {
+                        firstArrived.release();
+                        await firstGate.promise;
+                    } else {
+                        lateArrived.release();
+                        await lateGate.promise;
+                    }
+
+                    return new Response("done");
+                },
+            });
+            const connection = await openConnection(server.origin);
+
+            try {
+                connection.send("/first");
+                await firstArrived.promise;
+
+                const drained = server.drain();
+
+                // Sent after the drain began, on a connection the in-flight request keeps open, so it is not closed as idle.
+                connection.send("/late");
+                await lateArrived.promise;
+                firstGate.release();
+
+                // The late request is still being handled, and the drain does not wait for it.
+                await expect(drained).resolves.toStrictEqual({ failed: [], pending: [], timedOut: false });
+
+                const firstAnswer = await connection.read("done");
+
+                lateGate.release();
+
+                const lateAnswer = await connection.read("done");
+
+                expect(firstAnswer).toContain("HTTP/1.1 200");
+                // Answered with keep-alive off, so the connection stops bringing traffic to the draining server.
+                expect(lateAnswer.toLowerCase()).toContain("connection: close");
+            } finally {
+                firstGate.release();
+                lateGate.release();
+                connection.socket.destroy();
+                await server.close();
+            }
+        },
+    );
+
+    it.runIf(process.versions["bun"] !== undefined)("says so and ends a connection with the answer that was in flight when it began", async () => {
+        expect.assertions(2);
+
+        const gate = deferred();
+        const arrived = deferred();
         const server = await createNodeHttpServer({
-            fetch: async (request) => {
-                if (new URL(request.url).pathname === "/first") {
-                    firstArrived.release();
-                    await firstGate.promise;
-                } else {
-                    lateArrived.release();
-                    await lateGate.promise;
-                }
+            fetch: async () => {
+                arrived.release();
+                await gate.promise;
 
                 return new Response("done");
             },
@@ -213,31 +264,25 @@ describe("createNodeHttpServer drain", () => {
         const connection = await openConnection(server.origin);
 
         try {
+            const ended = new Promise<void>((resolve) => {
+                connection.socket.once("close", () => {
+                    resolve();
+                });
+            });
+
             connection.send("/first");
-            await firstArrived.promise;
+            await arrived.promise;
 
             const drained = server.drain();
 
-            // Sent after the drain began, on a connection the in-flight request keeps open, so it is not closed as idle.
-            connection.send("/late");
-            await lateArrived.promise;
-            firstGate.release();
+            gate.release();
 
-            // The late request is still being handled, and the drain does not wait for it.
-            await expect(drained).resolves.toStrictEqual({ failed: [], pending: [], timedOut: false });
+            const answer = await connection.read("done");
 
-            const firstAnswer = await connection.read("0\r\n\r\n");
-
-            lateGate.release();
-
-            const lateAnswer = await connection.read("0\r\n\r\n");
-
-            expect(firstAnswer).toContain("HTTP/1.1 200");
-            // Answered with keep-alive off, so the connection stops bringing traffic to the draining server.
-            expect(lateAnswer.toLowerCase()).toContain("connection: close");
+            expect(answer.toLowerCase()).toContain("connection: close");
+            await expect(Promise.all([drained, ended]).then(([result]) => result)).resolves.toStrictEqual({ failed: [], pending: [], timedOut: false });
         } finally {
-            firstGate.release();
-            lateGate.release();
+            gate.release();
             connection.socket.destroy();
             await server.close();
         }
@@ -271,6 +316,74 @@ describe("createNodeHttpServer drain", () => {
             expect(printed(logged)).toContainEqual(expect.stringContaining("GET /stuck"));
         } finally {
             never.release();
+            await server.close();
+        }
+    });
+
+    it("names a response still being written at the deadline, though its handler returned before the drain", async () => {
+        expect.assertions(1);
+
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        const { fire, timer } = manualTimer();
+        const server = await createNodeHttpServer({
+            fetch: (request) =>
+                request.url.endsWith("/done")
+                    ? new Response("done")
+                    : new Response(
+                          new ReadableStream({
+                              start: (controller) => {
+                                  controller.enqueue(new TextEncoder().encode("first "));
+                              },
+                          }),
+                      ),
+        });
+
+        try {
+            const done = await fetch(`${server.origin}/done`);
+
+            await done.text();
+            // Headers are here, so the handler has returned, and the body never ends.
+            await fetch(`${server.origin}/export`);
+
+            const drained = server.drain({ timer });
+
+            await turn();
+            fire();
+
+            await expect(drained).resolves.toStrictEqual({ failed: [], pending: ["GET /export"], timedOut: true });
+        } finally {
+            await server.close();
+        }
+    });
+
+    it("does not wait for a handler whose client has gone", async () => {
+        expect.assertions(1);
+
+        const arrived = Promise.withResolvers<AbortSignal>();
+        const server = await createNodeHttpServer({
+            fetch: async (request) => {
+                arrived.resolve(request.signal);
+
+                return new Promise<Response>(() => {});
+            },
+        });
+
+        try {
+            const client = await openConnection(server.origin);
+
+            client.send("/stuck");
+
+            const signal = await arrived.promise;
+            const gone = new Promise((resolve) => {
+                signal.addEventListener("abort", resolve, { once: true });
+            });
+
+            client.socket.destroy();
+            await gone;
+
+            await expect(server.drain()).resolves.toStrictEqual({ failed: [], pending: [], timedOut: false });
+        } finally {
             await server.close();
         }
     });

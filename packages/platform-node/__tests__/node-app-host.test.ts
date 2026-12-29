@@ -2,8 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import Database from "#sqlite";
 
 import { checkNodeAppHost, createNodeAppHost } from "../src/node-app-host";
 import type { NodeShardState } from "../src/node-shard-state";

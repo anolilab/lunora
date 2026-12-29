@@ -3,6 +3,7 @@ import type { FSWatcher } from "node:fs";
 import {
     appendFileSync,
     chmodSync,
+    existsSync,
     mkdirSync,
     mkdtempSync,
     readFileSync,
@@ -215,6 +216,24 @@ const editFile = (path: string, pattern: RegExp, replacement: string): void => {
     }
 
     writeFileSync(path, after, "utf8");
+};
+
+/**
+ * An {@link editFile} to repeat: the change once, then the same content saved again. For `editUntil`, since a watcher opened a
+ * moment ago can miss one write.
+ */
+const editOnce = (...edit: Parameters<typeof editFile>): (() => void) => {
+    const [path] = edit;
+    let edited: string | undefined;
+
+    return () => {
+        if (edited === undefined) {
+            editFile(...edit);
+            edited = readFileSync(path, "utf8");
+        } else {
+            writeFileSync(path, edited, "utf8");
+        }
+    };
 };
 
 /**
@@ -538,19 +557,28 @@ describe("lunora dev --target node", () => {
         const dev = await startDev(workdir, { platform });
 
         try {
-            const reloaded = dev.next("node: reloaded");
+            const save = (greeting: string): void => {
+                writeFileSync(join(workdir, "lunora", "notes.ts"), notesSource(greeting), "utf8");
+            };
 
-            writeFileSync(join(workdir, "lunora", "notes.ts"), notesSource("v2"), "utf8");
-            // Logged as an error, which the milestone logger does not resolve on.
-            await vi.waitFor(() => {
-                expect(dev.errors.join(" ")).toContain("Nothing is serving until a reload succeeds");
-            });
+            // Saved again on every try, as `editUntil` does: a watcher opened a moment ago can miss one write. The error is not a
+            // milestone the logger resolves on, and neither is which save a reload picked up.
+            await vi.waitFor(
+                () => {
+                    save("v2");
 
-            await editUntil(reloaded, () => {
-                writeFileSync(join(workdir, "lunora", "notes.ts"), notesSource("v3"), "utf8");
-            });
+                    expect(dev.errors.join(" ")).toContain("Nothing is serving until a reload succeeds");
+                },
+                { interval: 250, timeout: 25_000 },
+            );
+            await vi.waitFor(
+                async () => {
+                    save("v3");
 
-            await expect(callQuery(dev.origin, "notes:greeting")).resolves.toStrictEqual({ result: "v3" });
+                    await expect(callQuery(dev.origin, "notes:greeting")).resolves.toStrictEqual({ result: "v3" });
+                },
+                { interval: 250, timeout: 25_000 },
+            );
         } finally {
             await expect(dev.stop()).resolves.toMatchObject({ code: 0 });
         }
@@ -604,7 +632,8 @@ describe("lunora dev --target node", () => {
                 writeFileSync(join(workdir, "lunora", "notes.ts"), notesSource("v2"), "utf8");
             });
 
-            expect(hostCloses).toHaveBeenCalledTimes(1);
+            // Not a count: `editUntil` may have saved twice, and each reload closes the host before it.
+            expect(hostCloses).toHaveBeenCalledWith();
             await expect(callQuery(dev.origin, "notes:greeting")).resolves.toStrictEqual({ result: "v2" });
         } finally {
             await expect(dev.stop()).resolves.toMatchObject({ code: 0 });
@@ -677,15 +706,13 @@ describe("lunora dev --target node", () => {
 
             const afterDevVariables = dev.next("node: reloaded");
             // The start may have added a generated secret to the file; only the one line changes.
-            editFile(join(workdir, ".dev.vars"), /API_KEY=first/u, "API_KEY=second");
-            await afterDevVariables;
+            await editUntil(afterDevVariables, editOnce(join(workdir, ".dev.vars"), /API_KEY=first/u, "API_KEY=second"));
 
             await expect(readEnv(dev.origin)).resolves.toStrictEqual({ secret: "second", stage: "one" });
 
             const afterConfig = dev.next("node: reloaded");
             // The start may have reformatted the file, so the match allows any spacing.
-            editFile(join(workdir, "wrangler.jsonc"), /"STAGE":\s*"one"/u, `"STAGE": "two"`);
-            await afterConfig;
+            await editUntil(afterConfig, editOnce(join(workdir, "wrangler.jsonc"), /"STAGE":\s*"one"/u, `"STAGE": "two"`));
 
             await expect(readEnv(dev.origin)).resolves.toStrictEqual({ secret: "second", stage: "two" });
         } finally {
@@ -738,8 +765,7 @@ describe("lunora dev --target node", () => {
 
             const reloaded = dev.next("node: reloaded");
 
-            editFile(join(workdir, ".dev.vars"), /127\.0\.0\.1/u, "db.example.com");
-            await reloaded;
+            await editUntil(reloaded, editOnce(join(workdir, ".dev.vars"), /127\.0\.0\.1/u, "db.example.com"));
 
             expect(readDevServerState(workdir)?.externalSql).toStrictEqual(["HYPERDRIVE (Hyperdrive)"]);
         } finally {
@@ -760,8 +786,7 @@ describe("lunora dev --target node", () => {
 
             // No new file can land in the state directory, so the record keeps saying the session writes locally.
             chmodSync(join(workdir, ".lunora"), 0o555);
-            editFile(join(workdir, ".dev.vars"), /127\.0\.0\.1/u, "db.example.com");
-            await settled;
+            await editUntil(settled, editOnce(join(workdir, ".dev.vars"), /127\.0\.0\.1/u, "db.example.com"));
 
             expect(dev.errors.join("\n")).toMatch(/reload refused, still serving the previous version/u);
             expect(readDevServerState(workdir)?.externalSql).toStrictEqual([]);
@@ -1136,13 +1161,26 @@ describe("lunora dev --target node", () => {
             try {
                 const failed = dev.next("reload failed");
 
-                renameSync(join(workdir, "src", "helper.ts"), join(workdir, "src", "helper.moved"));
-                await failed;
+                const helper = join(workdir, "src", "helper.ts");
+                const moved = join(workdir, "src", "helper.moved");
+                // The move once, then a touch per try: a watcher opened a moment ago can miss the first event.
+                const move = (from: string, to: string, touched: string): void => {
+                    if (existsSync(from)) {
+                        renameSync(from, to);
+                    } else {
+                        utimesSync(touched, new Date(), new Date());
+                    }
+                };
+
+                await editUntil(failed, () => {
+                    move(helper, moved, join(workdir, "src", "worker.ts"));
+                });
 
                 const reloaded = dev.next("node: reloaded");
 
-                renameSync(join(workdir, "src", "helper.moved"), join(workdir, "src", "helper.ts"));
-                await reloaded;
+                await editUntil(reloaded, () => {
+                    move(moved, helper, helper);
+                });
 
                 await expect(callQuery(dev.origin, "notes:greeting")).resolves.toStrictEqual({ result: "v1" });
             } finally {
@@ -1298,8 +1336,7 @@ describe("lunora dev --target node", () => {
 
                 const reloaded = dev.next("node: reloaded");
 
-                editFile(join(workdir, "lunora", "_generated", "crons.ts"), /0 \* \* \* \*/gu, "30 * * * *");
-                await reloaded;
+                await editUntil(reloaded, editOnce(join(workdir, "lunora", "_generated", "crons.ts"), /0 \* \* \* \*/gu, "30 * * * *"));
 
                 expect(schedules()).toStrictEqual(["30 * * * *"]);
             } finally {
@@ -1423,8 +1460,10 @@ describe("lunora dev --target node", () => {
             try {
                 const reloaded = next("node: reloaded");
 
-                mkdirSync(join(workdir, "lunora", "_generated"));
-                writeFileSync(join(workdir, "lunora", "_generated", "crons.ts"), "export const LUNORA_CRONS = {};\n", "utf8");
+                await editUntil(reloaded, () => {
+                    mkdirSync(join(workdir, "lunora", "_generated"), { recursive: true });
+                    writeFileSync(join(workdir, "lunora", "_generated", "crons.ts"), "export const LUNORA_CRONS = {};\n", "utf8");
+                });
 
                 await expect(reloaded).resolves.toBeUndefined();
             } finally {
@@ -1465,8 +1504,7 @@ describe("lunora dev --target node", () => {
             try {
                 const failed = dev.next("reload failed");
 
-                editFile(join(workdir, "src", "worker.ts"), /^/u, `throw new Error("entry refused to load");\n`);
-                await failed;
+                await editUntil(failed, editOnce(join(workdir, "src", "worker.ts"), /^/u, `throw new Error("entry refused to load");\n`));
 
                 // The stack names where the throw happened, not only its message.
                 expect(dev.errors.join("\n")).toMatch(/entry refused to load[\s\S]*worker\.ts/u);
@@ -1623,13 +1661,13 @@ describe("lunora dev --target node", () => {
             try {
                 const failed = dev.next("reload failed");
 
-                editFile(join(workdir, "wrangler.jsonc"), /"main":\s*"src\/worker\.ts"/u, `"main": "src/later.ts"`);
-                await failed;
+                await editUntil(failed, editOnce(join(workdir, "wrangler.jsonc"), /"main":\s*"src\/worker\.ts"/u, `"main": "src/later.ts"`));
 
                 const reloaded = dev.next("node: reloaded");
 
-                writeAlternateEntry(workdir, "later.ts", "later");
-                await reloaded;
+                await editUntil(reloaded, () => {
+                    writeAlternateEntry(workdir, "later.ts", "later");
+                });
 
                 await expect(readWhich(dev.origin)).resolves.toBe("later");
             } finally {

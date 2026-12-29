@@ -39,9 +39,10 @@ import {
 } from "@lunora/mail";
 import type { MessageBatchLike } from "@lunora/platform";
 import { defineQueue } from "@lunora/queue";
-import type Database from "better-sqlite3";
 
 import { setEnvironmentValues } from "../../../shared/dev-environment";
+import claimRuntime from "./claim-runtime";
+import type { SqliteDatabase, SqliteStatement } from "./drivers/sqlite-types";
 import { allowReservedQueueName, createNodeQueueHost, preparedSendOf, RESERVED_MAIL_QUEUE_NAME as MAIL_QUEUE_NAME } from "./node-queue-host";
 
 /** Sends claimed per batch; the batch runs them one after another. */
@@ -213,7 +214,7 @@ const LEDGER_PRUNE_INTERVAL_MS = 60_000;
  * and through an index, since each send writes two or three rows that live for
  * 15 days and the prune holds the write lock the shard and app queues share.
  */
-const createSentLedger = (database: Database.Database, clock: () => number, keepContent: (key: string) => void): SentMailStore => {
+const createSentLedger = (database: SqliteDatabase, clock: () => number, keepContent: (key: string) => void): SentMailStore => {
     database.exec("CREATE TABLE IF NOT EXISTS _lunora_mail_sent (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER NOT NULL)");
     database.exec("CREATE INDEX IF NOT EXISTS _lunora_mail_sent_expires ON _lunora_mail_sent (expires_at)");
 
@@ -398,7 +399,7 @@ type TakeOutcome = { delivery: number; firstDeliveredAt: number; outcome: "taken
  * order the rows are delivered in; delivery records it only for a row queued
  * before any record existed. Both tables are pruned at most once a minute.
  */
-const createKeyClaims = (database: Database.Database, clock: () => number, fingerprintBody: (body: unknown) => string): KeyClaims => {
+const createKeyClaims = (database: SqliteDatabase, clock: () => number, fingerprintBody: (body: unknown) => string): KeyClaims => {
     database.exec("CREATE TABLE IF NOT EXISTS _lunora_mail_claims (key TEXT PRIMARY KEY, message_id TEXT NOT NULL, expires_at INTEGER NOT NULL)");
     database.exec("CREATE INDEX IF NOT EXISTS _lunora_mail_claims_expires ON _lunora_mail_claims (expires_at)");
     database.exec("CREATE TABLE IF NOT EXISTS _lunora_mail_keys (key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, expires_at INTEGER NOT NULL)");
@@ -435,8 +436,8 @@ const createKeyClaims = (database: Database.Database, clock: () => number, finge
     // they are prepared on first use.
     const otherLiveRowOfKey = `EXISTS (SELECT 1 FROM _lunora_queue_messages WHERE queue = '${MAIL_QUEUE_NAME}' AND state IN ('pending', 'dead') AND ${ROW_KEY_SQL} = _lunora_mail_deliveries.key AND id <> @excluded AND enqueued_at < _lunora_mail_deliveries.expires_at)`;
     // Named parameters: better-sqlite3 binds anonymous `?` and `@name`, not numbered `?NNN`.
-    let pruneDeliveriesStatement: Database.Statement<[{ excluded: string; now: number }]> | undefined;
-    let nextDeliveryStatement: Database.Statement<[NextDeliveryParameters], { delivery: number; first_at: number }> | undefined;
+    let pruneDeliveriesStatement: SqliteStatement<[{ excluded: string; now: number }]> | undefined;
+    let nextDeliveryStatement: SqliteStatement<[NextDeliveryParameters], { delivery: number; first_at: number }> | undefined;
     const pruneDeliveries = (now: number): void => {
         pruneDeliveriesStatement ??= database.prepare<[{ excluded: string; now: number }]>(
             `DELETE FROM _lunora_mail_deliveries WHERE NOT ${otherLiveRowOfKey} AND expires_at <= @now`,
@@ -466,7 +467,7 @@ const createKeyClaims = (database: Database.Database, clock: () => number, finge
     let prunedAt = Number.NEGATIVE_INFINITY;
 
     // Prepared on first use: the queue host creates `_lunora_queue_messages` after these claims.
-    let oldestLiveRow: Database.Statement<[string], { body: Buffer }> | undefined;
+    let oldestLiveRow: SqliteStatement<[string], { body: Buffer }> | undefined;
 
     /**
      * The content a key belongs to: its record while that lives, otherwise the
@@ -930,7 +931,7 @@ const consumeBatch = async (consumer: MailConsumer, batch: MessageBatchLike): Pr
  * connection, a poll during `shard.transaction()` writes inside it, and that
  * transaction's rollback would undo the acks and sent records and resend.
  */
-const createNodeMailHost = (database: Database.Database, options: NodeMailHostOptions = {}): NodeMailHost => {
+const createNodeMailHost = (database: SqliteDatabase, options: NodeMailHostOptions = {}): NodeMailHost => {
     const env: MailEnv = options.env ?? { ...process.env };
     const clock = options.now ?? Date.now;
     const queue: QueueLike = {
@@ -986,6 +987,9 @@ const createNodeMailHost = (database: Database.Database, options: NodeMailHostOp
     // `buildMailer` has refused a missing MAIL_FROM by now, so this is the sender every send defaults to.
     const defaultFrom = env["MAIL_FROM"];
     const fingerprint = (body: unknown): string => fingerprintOf(body, typeof defaultFrom === "string" ? defaultFrom : undefined);
+
+    claimRuntime(database);
+
     const claims = createKeyClaims(database, clock, fingerprint);
     const consumer: MailConsumer = {
         claims,
