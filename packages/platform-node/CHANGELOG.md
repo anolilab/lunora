@@ -1,3 +1,8 @@
+## @lunora/platform-node [0.1.0-alpha.9](https://github.com/anolilab/lunora/compare/@lunora/platform-node@0.1.0-alpha.8...@lunora/platform-node@0.1.0-alpha.9) (2026-12-29)
+
+- perf(platform-node): checkpoint a shard's wal every 4000 pages (#2385)
+- perf(do): save no socket state per live update on node and bun (#2384)
+
 ## @lunora/platform-node [0.1.0-alpha.8](https://github.com/anolilab/lunora/compare/@lunora/platform-node@0.1.0-alpha.7...@lunora/platform-node@0.1.0-alpha.8) (2026-12-29)
 
 - perf(runtime): cut the work around every http route (#2383)

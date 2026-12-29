@@ -1,3 +1,8 @@
+## @lunora/do [1.0.0-alpha.368](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.367...@lunora/do@1.0.0-alpha.368) (2026-12-29)
+
+- perf(do): encode a query result once, and a cached one not again (#2386)
+- perf(do): save no socket state per live update on node and bun (#2384)
+
 ## @lunora/do [1.0.0-alpha.367](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.366...@lunora/do@1.0.0-alpha.367) (2026-12-29)
 
 - perf(do): cut the repeated work around each request (#2379)

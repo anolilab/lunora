@@ -1,3 +1,7 @@
+## @lunora/platform [1.0.0-alpha.107](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.106...@lunora/platform@1.0.0-alpha.107) (2026-12-29)
+
+- perf(do): save no socket state per live update on node and bun (#2384)
+
 ## @lunora/platform [1.0.0-alpha.106](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.105...@lunora/platform@1.0.0-alpha.106) (2026-12-29)
 
 - feat(platform-node): self-host and build Lunora apps on Bun (#2374)
