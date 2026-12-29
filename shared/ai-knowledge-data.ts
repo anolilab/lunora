@@ -39,6 +39,12 @@ export const DOC_TOPICS: ReadonlyArray<{
         title: "Architecture",
     },
     {
+        headings: ["What runs where", "Local dev for a Cloudflare app needs Node", "Self-host on Bun", "Known differences"],
+        id: "bun",
+        summary: "What runs on Bun, what still needs Node, and how to self-host on it.",
+        title: "Bun",
+    },
+    {
         headings: ["Choose Lunora when", "Choose something else when", "Against each alternative", "Check these before you commit"],
         id: "choosing-lunora",
         summary: "A decision guide for choosing Lunora over Convex, Supabase, Firebase, Appwrite, or raw Cloudflare, including the cases where Lunora is the…",
