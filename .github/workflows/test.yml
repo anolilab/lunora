@@ -166,13 +166,7 @@
             # still stalls under v8 coverage (packages/studio/vitest.config.ts) — and is
             # covered by the dedicated step below.
             #
-            # lunora-playground is NOT excluded. It was, on the belief that it hung like
-            # e2e; it does not. Its `runCodegen` smoke test parses the app with ts-morph
-            # and takes ~15s cold, and the app's vitest config used to grant 30s only
-            # when `CI` was set — so a local run tripped a 10s timeout that read as a
-            # hang. The budget is unconditional now (apps/playground/vitest.config.ts)
-            # and the suite runs here, on the leg without coverage. It has no
-            # `test:coverage` script, so the 22.24.0 leg simply has nothing to run for it.
+            # lunora-playground has no `test:coverage` script, so it runs only on the non-coverage leg.
             #
             # Coverage on PRs only; the merge queue re-tests what the PR already reported.
             # The excluded projects must match the `test-coverage-shards` matrix.
@@ -516,77 +510,12 @@
               "run": |
                   pnpm --filter "$(node -p "require('./${{ matrix.workspace }}/package.json').name")" run test --project workerd
 
-    # The `@lunora/platform` and `@lunora/shard-engine` conformance suites against a
-    # live single-node celld (`@lunora/platform-celld`, project `celld`), gated
-    # behind LUNORA_CELLD_TESTS=1 for the workerd reasons: it needs the celld binary
-    # and localhost loopback, and contributes no coverage. The binary is a pinned
-    # release asset checked against its sha256 — the release publishes no checksum
-    # file or attestation of its own, so the pin is the integrity check. Bump
-    # CELLD_VERSION and CELLD_SHA256 together, alongside the ratings in
-    # CELLD_CAPABILITIES. With the gate on, a missing binary fails the spawn in
-    # `beforeAll`, so the job cannot go green having run nothing. The two-node
-    # fleet test needs an S3-compatible bucket; moto's server provides one (it
-    # implements the conditional writes celld's ownership records depend on),
-    # and on CI a missing endpoint fails the test rather than skipping it.
+    # The job body lives in test-celld.yml, shared with nightly.yml.
     "test-celld":
         "name": "celld integration (@lunora/platform-celld)"
         "if": "needs.files-changed.outputs.celld == 'true' && github.event_name != 'merge_group'"
         "needs": "files-changed"
-        "runs-on": "ubuntu-latest"
-        "timeout-minutes": 20
-        "env":
-            "CELLD_VERSION": "v0.6.1"
-            "CELLD_SHA256": "79a8253cff5d4e8a4a9f7a2611e393390f7fe9025f00e88467875b007c44866b"
-            "MOTO_VERSION": "5.2.3"
-        "steps":
-            - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
-              "with":
-                  "egress-policy": "audit"
-
-            - "name": "Git checkout"
-              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
-
-            - "name": "Setup resources and environment"
-              "uses": "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
-              "with":
-                  "node-version": "22.24.0"
-                  "cache-prefix": "test-celld"
-                  "install-node-gyp": "true"
-                  "skip-playwright": "true"
-                  "enable-nx-cache": "false"
-                  "npm-version": "11"
-                  "run-npm-audit": "false"
-                  "run-signatures-audit": "false"
-
-            - "name": "Install celld"
-              "run": |
-                  curl -fsSL -o celld.gz "https://github.com/denoland/celld/releases/download/${CELLD_VERSION}/celld-x86_64-unknown-linux-gnu.gz"
-                  echo "${CELLD_SHA256}  celld.gz" | sha256sum --check --strict
-                  gunzip celld.gz
-                  install -m 0755 celld "${RUNNER_TEMP}/celld"
-                  echo "LUNORA_CELLD_BIN=${RUNNER_TEMP}/celld" >> "$GITHUB_ENV"
-
-            - "name": "Start an S3-compatible endpoint for the fleet test"
-              "run": |
-                  pipx install "moto[server]==${MOTO_VERSION}"
-                  moto_server -p 19000 > "${RUNNER_TEMP}/moto.log" 2>&1 &
-                  for _ in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:19000/ && exit 0; sleep 1; done
-                  cat "${RUNNER_TEMP}/moto.log" >&2
-                  exit 1
-
-            - "name": "Build package and dependencies"
-              "run": |
-                  pnpm exec vis run build --query "project=platform-celld"
-
-            - "name": "Run celld suites"
-              "env":
-                  "LUNORA_CELLD_TESTS": "1"
-                  "LUNORA_CELLD_S3_ENDPOINT": "http://127.0.0.1:19000"
-                  # The runner's Docker engine, on its default socket, backs the containers check.
-                  "LUNORA_CELLD_CONTAINERS": "1"
-              "run": |
-                  pnpm --filter "@lunora/platform-celld" run test --project celld
+        "uses": "./.github/workflows/test-celld.yml"
 
     # The hostd lane (apps/hostd/tests/lane.rs and lane_upgrade.rs, `#[ignore]`d and gated
     # behind LUNORA_HOSTD_TESTS=1): the Rust daemon (apps/hostd), built in
@@ -603,8 +532,8 @@
     # binding alone and no reach to the box key, the nftables egress table blocking
     # the celld operator API, Caddy's admin API, hostd's ask endpoint and the metadata
     # address, the bucket still reachable). A missing binary fails the lane; it never
-    # skips. Keep CELLD_* in step with test-celld and release-pins.json, and Go/xcaddy
-    # in step with hostd-release.yml.
+    # skips. Keep CELLD_* in step with release-pins.json (not test-celld, which pins its own),
+    # and Go/xcaddy in step with hostd-release.yml.
     "test-hostd":
         "name": "hostd integration (lunora-hostd)"
         "if": "needs.files-changed.outputs.hostd == 'true'"
@@ -729,80 +658,12 @@
         "needs": "files-changed"
         "uses": "./.github/workflows/test-mysql.yml"
 
-    # `@lunora/hyperdrive`'s suites that need a Postgres server: several connections racing, table locks and
-    # prepared plans, none of which the embedded pglite of the unit run (one connection) can show. The suites are
-    # the files that read `LUNORA_POSTGRES_URL` through the shared helper, found by grep so a new one cannot be missed.
+    # The job body lives in test-postgres.yml, shared with nightly.yml.
     "test-postgres":
         "name": "Postgres integration (@lunora/hyperdrive)"
         "if": "needs.files-changed.outputs.packages == 'true' && github.event_name != 'merge_group'"
         "needs": "files-changed"
-        "runs-on": "ubuntu-latest"
-        "timeout-minutes": 20
-        "services":
-            "postgres":
-                "image": "postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea"
-                "env":
-                    "POSTGRES_HOST_AUTH_METHOD": "trust"
-                "ports":
-                    - "5432:5432"
-                "options": >-
-                    --health-cmd "pg_isready -U postgres"
-                    --health-interval 2s
-                    --health-timeout 5s
-                    --health-retries 30
-        "steps":
-            - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
-              "with":
-                  "egress-policy": "audit"
-
-            - "name": "Git checkout"
-              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
-
-            - "name": "Setup resources and environment"
-              "uses": "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
-              "with":
-                  "node-version": "22.24.0"
-                  "cache-prefix": "test-postgres"
-                  "install-node-gyp": "true"
-                  "skip-playwright": "true"
-                  "enable-nx-cache": "false"
-                  "npm-version": "11"
-                  "run-npm-audit": "false"
-                  "run-signatures-audit": "false"
-
-            - "name": "Build package and dependencies"
-              "run": |
-                  pnpm exec vis run build --query "project=hyperdrive"
-
-            - "name": "Run the Postgres suites against a real server"
-              "env":
-                  "LUNORA_POSTGRES_URL": "postgres://postgres@127.0.0.1:5432/postgres"
-              "run": |
-                  mapfile -t suites < <(cd packages/hyperdrive && grep -l '_helpers/postgres-url' __tests__/*.test.ts)
-                  if [ "${#suites[@]}" -eq 0 ]; then
-                    echo "::error::No suite uses the Postgres server helper."
-                    exit 1
-                  fi
-                  pnpm --filter "@lunora/hyperdrive" run test "${suites[@]}" \
-                      --reporter=default --reporter=json --outputFile.json=test-results/postgres.json
-
-            # The node -e script is JavaScript, its `${}` is not shell.
-            # arbitre ignore=SC2016
-            - "name": "Assert the suites executed their cases"
-              "run": |
-                  node -e '
-                      const { readFileSync } = require("node:fs");
-
-                      const report = JSON.parse(readFileSync("packages/hyperdrive/test-results/postgres.json", "utf8"));
-                      const passed = report.numPassedTests;
-                      const skipped = report.numPendingTests + report.numTodoTests;
-
-                      if (passed === 0 || skipped > 0) {
-                          console.error(`::error::The Postgres suites passed ${passed} and skipped ${skipped} cases. This job exists so the gate cannot pass by skipping.`);
-                          process.exit(1);
-                      }
-                  '
+        "uses": "./.github/workflows/test-postgres.yml"
 
     # Four legs instead of one job running every suite in turn: each suite boots its own
     # backend and runs on one worker (`workers: 1`, see playwright.config.ts), so the only
@@ -1169,9 +1030,8 @@
     # `templates_expo` — its own tree, the packages it consumes, `shared/`, the harness
     # and the lockfiles — and not on an edit to a sibling template that cannot reach it.
     #
-    # Same script, scoped with its positional arg. The matrix job above skips `expo` via
-    # `SMOKE_SKIP_TEMPLATES`, so the two legs partition the templates rather than
-    # overlapping, and `templates/expo` is covered by exactly one of them.
+    # Same script, scoped with its positional arg. `templates-matrix` leaves `expo` out of its
+    # list, so the two jobs partition the templates and `templates/expo` is covered exactly once.
     "templates-expo":
         "name": "Template scaffold matrix (expo)"
         "if": "needs.files-changed.outputs.templates_expo == 'true' && github.event_name != 'merge_group'"
@@ -1410,257 +1270,12 @@
             - "name": "Count what the reference Worker evaluates at startup"
               "run": "pnpm run worker-startup:check"
 
-    # The non-JS SDKs against `protocol/fixtures/*.json`, the same golden frames the
-    # TypeScript client is tested against. Nothing else runs them: `sdks/` is not a pnpm
-    # workspace, so `pnpm run test` cannot see it.
-    #
-    # Every SDK is dependency-free by design (its transport is injected), so each leg is
-    # just "install the toolchain, run the suite" — and then generates, builds and calls
-    # an SDK, which is the check that `lunora sdk generate` really does leave a consumer
-    # with nothing to install. One leg per language so a failure names the language.
+    # The job body lives in sdk-conformance.yml, shared with nightly.yml.
     "sdk-conformance":
-        "name": "SDK conformance (${{ matrix.sdk.language }})"
+        "name": "SDK conformance"
         "if": "needs.files-changed.outputs.sdks == 'true' && github.event_name != 'merge_group'"
         "needs": "files-changed"
-        "runs-on": "${{ matrix.sdk.runner }}"
-        # Per-leg, not one shared ceiling: the Linux legs finish in ~3 minutes, while
-        # macOS does strictly more work on a slower runner and has ranged from 9m53s to
-        # 15m28s for the same commit. One shared value would either cancel macOS or let
-        # a genuinely hung Linux leg burn macOS-sized time.
-        "timeout-minutes": "${{ matrix.sdk.timeoutMinutes }}"
-        "strategy":
-            "fail-fast": false
-            "matrix":
-                "sdk":
-                    - "language": "python"
-                      "runner": "ubuntu-latest"
-                      "timeoutMinutes": 15
-                    - "language": "go"
-                      "runner": "ubuntu-latest"
-                      "timeoutMinutes": 15
-                    - "language": "ruby"
-                      "runner": "ubuntu-latest"
-                      "timeoutMinutes": 15
-                    - "language": "rust"
-                      "runner": "ubuntu-latest"
-                      "timeoutMinutes": 15
-                    - "language": "java"
-                      "runner": "ubuntu-latest"
-                      "timeoutMinutes": 15
-                    - "language": "kotlin"
-                      "runner": "ubuntu-latest"
-                      "timeoutMinutes": 15
-                    - "language": "dart"
-                      "runner": "ubuntu-latest"
-                      "timeoutMinutes": 15
-                    - "language": "swift"
-                      # Swift ships with the macOS image, so this leg needs no
-                      # third-party setup action.
-                      "runner": "macos-latest"
-                      # 30 against the Linux legs' 15 — see the spread noted above.
-                      # It also runs under the thread sanitizer (SDK_TEST_TSAN
-                      # below), which is most of the difference.
-                      "timeoutMinutes": 30
-        "steps":
-            - "name": "Harden Runner"
-              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
-              "with":
-                  "egress-policy": "audit"
-
-            - "name": "Git checkout"
-              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
-
-            # A fourth hardcoded copy of the language list — `sdks/lint-all.sh`,
-            # `sdks/generated-check.sh` and `sdks/run-all.sh` hold the other three —
-            # and the only one no script can see. A ninth SDK missed here is never
-            # conformance-tested at all, with every leg green. `strategy.job-total` is
-            # this matrix's size, so compare it against what is on disk; the three
-            # scripts reconcile themselves against the same directories.
-            - "name": "Assert the matrix covers every SDK on disk"
-              "run": |
-                  on_disk="$(find sdks -mindepth 1 -maxdepth 1 -type d ! -name smoke | wc -l | tr -d ' ')"
-                  if [ "$on_disk" != "${{ strategy.job-total }}" ]; then
-                    echo "sdks/ holds $on_disk ports but the sdk-conformance matrix has ${{ strategy.job-total }} legs." >&2
-                    echo "Add the missing language to the matrix in .github/workflows/test.yml, and to ALL in" >&2
-                    echo "sdks/lint-all.sh, sdks/generated-check.sh and sdks/run-all.sh." >&2
-                    exit 1
-                  fi
-                  echo "matrix covers all $on_disk SDKs"
-
-            - "name": "Setup python"
-              "if": "matrix.sdk.language == 'python'"
-              "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0" # v7.1.0
-              "with":
-                  "python-version": "3.13"
-
-            - "name": "Setup go"
-              "if": "matrix.sdk.language == 'go'"
-              "uses": "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5" # v7.1.0
-              "with":
-                  "go-version": "1.22"
-
-            # The Ruby transport is dependency-free like the others, but quicktype's
-            # Ruby backend renders Dry::Struct models with no option to avoid it, so
-            # the generated-code check alone needs the gems.
-            - "name": "Setup java"
-              "if": "matrix.sdk.language == 'java'"
-              "uses": "actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880" # v6.3.0
-              "with":
-                  "distribution": "temurin"
-                  "java-version": "21"
-
-            # setup-java gives the JVM; the compiler comes straight from the pinned
-            # JetBrains release, keeping a third-party action SHA out of the chain.
-            - "name": "Setup java for kotlin"
-              "if": "matrix.sdk.language == 'kotlin'"
-              "uses": "actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880" # v6.3.0
-              "with":
-                  "distribution": "temurin"
-                  "java-version": "21"
-
-            - "name": "Install the Kotlin compiler"
-              "if": "matrix.sdk.language == 'kotlin'"
-              "run": |
-                  curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o /tmp/kotlin.zip https://github.com/JetBrains/kotlin/releases/download/v2.1.0/kotlin-compiler-2.1.0.zip
-                  # JetBrains' published checksum, verified by hand against a
-                  # downloaded copy — a tampered or truncated archive must not
-                  # reach `unzip`.
-                  echo 'b6698d5728ad8f9edcdd01617d638073191d8a03139cc538a391b4e3759ad297  /tmp/kotlin.zip' | sha256sum --check --strict
-                  unzip -q /tmp/kotlin.zip -d /tmp/kotlin
-                  echo "/tmp/kotlin/kotlinc/bin" >> "$GITHUB_PATH"
-
-            # An exact SDK version, not "stable": `dart format`'s style follows the
-            # language version, so a moving toolchain reformats the transport out from
-            # under a green PR. This is the whole dart install — format and analyze
-            # ship with the SDK, so it has no linter step below.
-            - "name": "Setup dart"
-              "if": "matrix.sdk.language == 'dart'"
-              "uses": "dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91" # v1.9.0
-              "with":
-                  "sdk": "3.13.0"
-
-            - "name": "Setup ruby"
-              "if": "matrix.sdk.language == 'ruby'"
-              "uses": "ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973" # v1.349.0
-              "with":
-                  "ruby-version": "3.3"
-
-            - "name": "Install the gems the generated ruby models require"
-              "if": "matrix.sdk.language == 'ruby'"
-              "run": "gem install dry-struct dry-types --no-document"
-
-            # Each leg installs its own linter, pinned by version (or SHA-256 where the
-            # tool ships as a downloaded artifact) so a new release cannot change the
-            # rule set under a green PR.
-            #
-            # Two legs install nothing here, for opposite reasons. Dart's linter IS the
-            # SDK, already pinned above. swift-format publishes no binary and no
-            # versioned package, so that leg uses the toolchain's own copy and asserts
-            # the version against SWIFT_FORMAT_VERSION in `sdks/lint-all.sh` — a runner
-            # image whose Swift moves then fails by name rather than silently linting
-            # against a rule set nobody chose.
-            - "name": "Install ruff"
-              "if": "matrix.sdk.language == 'python'"
-              "run": "python -m pip install --require-hashes --disable-pip-version-check -r sdks/lint-requirements.txt"
-
-            - "name": "Install rubocop"
-              "if": "matrix.sdk.language == 'ruby'"
-              "run": "gem install rubocop -v 1.89.0 --no-document"
-
-            - "name": "Install rustfmt and clippy"
-              "if": "matrix.sdk.language == 'rust'"
-              "run": "rustup component add rustfmt clippy"
-
-            - "name": "Install ktlint"
-              "if": "matrix.sdk.language == 'kotlin'"
-              "run": |
-                  curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o /tmp/ktlint https://github.com/pinterest/ktlint/releases/download/1.8.0/ktlint
-                  echo 'a3fd620207d5c40da6ca789b95e7f823c54e854b7fade7f613e91096a3706d75  /tmp/ktlint' | sha256sum --check --strict
-                  install -m 0755 /tmp/ktlint /usr/local/bin/ktlint
-
-            # Shipped as a jar; the wrapper is what puts the command on PATH for
-            # `lint-all.sh` and for a developer's shell alike. Maven Central answers
-            # 429 under load, which plain `--retry` does not retry.
-            - "name": "Install google-java-format"
-              "if": "matrix.sdk.language == 'java'"
-              "run": |
-                  curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o /tmp/google-java-format.jar \
-                    https://repo1.maven.org/maven2/com/google/googlejavaformat/google-java-format/1.36.1/google-java-format-1.36.1-all-deps.jar
-                  echo '25b400f003089d23cc5320cdaf1a16cabee19b8aa3434d0ff021b3d9f42154b4  /tmp/google-java-format.jar' | sha256sum --check --strict
-                  printf '#!/usr/bin/env bash\nexec java -jar /tmp/google-java-format.jar "$@"\n' > /usr/local/bin/google-java-format
-                  chmod +x /usr/local/bin/google-java-format
-
-            # The same script a developer runs: a command list kept in this matrix
-            # instead drifts from the local check, which is how conformance coverage
-            # drifted before `protocol/conformance-cases.json` existed.
-            - "name": "Lint and format-check the ${{ matrix.sdk.language }} SDK"
-              # SDK_LINT_REQUIRE_TOOLS turns "tool not installed" from a SKIP into a
-              # failure. A SKIP is honest locally; here the install steps just ran, so
-              # a missing tool means one broke — and a check that did not run must not
-              # report green.
-              "env":
-                  "SDK_LINT_REQUIRE_TOOLS": "1"
-              "run": "bash sdks/lint-all.sh ${{ matrix.sdk.language }}"
-
-            - "name": "Run the ${{ matrix.sdk.language }} conformance suite"
-              # The same script a developer runs, for the same reason the lint step
-              # above runs `lint-all.sh`. A per-language command list kept in this
-              # matrix instead drifts from the local one — this one already had, in
-              # three places — and a guard added to the runner then protects local
-              # runs only. `run-all.sh` is what fails a leg that exited 0 having
-              # executed no cases; invoked this way, that assertion is live here.
-              #
-              # One language per leg, so the eight still run in parallel and a
-              # failure still names the language.
-              #
-              # SDK_TEST_TSAN is the swift leg's thread sanitizer — the one flag CI
-              # wants and a local run does not, expressed as a switch rather than as
-              # a second command. The script prints it on the summary line, so a
-              # green leg says which build ran. Harmless on the other seven.
-              "env":
-                  "SDK_TEST_TSAN": "1"
-              "run": "bash sdks/run-all.sh ${{ matrix.sdk.language }}"
-
-            # The generated surface hardcodes the runtime's call signatures, and nothing
-            # else pins that coupling: change a signature and every suite above still
-            # passes while every generated SDK is broken.
-            #
-            # So every leg generates, builds AND calls. Building alone is demonstrably
-            # not enough: Java once emitted a surface that compiled and threw `cannot
-            # encode` on first invocation, Ruby one whose every method raised
-            # NoMethodError — both with the compile gate green throughout.
-            - "name": "Setup node"
-              "uses": "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
-              "with":
-                  "node-version": "22.24.0"
-                  "cache-prefix": "sdk-generate"
-                  "skip-playwright": "true"
-                  "enable-nx-cache": "false"
-                  "npm-version": "11"
-                  "run-npm-audit": "false"
-                  "run-signatures-audit": "false"
-
-            # vis, not `pnpm --filter '@lunora/cli...'`: the CLI closure includes studio,
-            # whose bundle imports `@lunora/bindings/analytics`, and under the pnpm
-            # filter that bundle ran before bindings' dist existed. vis orders the
-            # closure from `dependsOn: ["^build"]`.
-            - "name": "Build the generator"
-              "run": |
-                  pnpm exec vis run build --query "project=cli"
-
-            # One script, the same one a developer runs — same drift argument as the
-            # lint step above.
-            #
-            # It generates into `mktemp -d`, outside the checkout: the generator copies
-            # the transport into its output, and that promise cannot be tested anywhere
-            # the repo's own `sdks/<lang>` is resolvable. It then assembles the consumer
-            # project a real user writes (a go.mod `replace`, a cargo path dependency,
-            # `.package(path:)`) and runs a call through it.
-            #
-            # The script passes `--from sdks` because the default fetch is pinned to the
-            # CLI's release tag, and most transports do not exist at any released tag.
-            - "name": "Generate a self-contained ${{ matrix.sdk.language }} SDK and call it"
-              "run": "bash sdks/generated-check.sh ${{ matrix.sdk.language }}"
+        "uses": "./.github/workflows/sdk-conformance.yml"
 
     # Single required check: green when every dependent job passed or was
     # skipped (so a no-package-change PR with all jobs skipped still passes).

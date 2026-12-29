@@ -32,34 +32,14 @@
               "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
               "with":
                   "fetch-depth": "0"
-            # SHA-pinned to the commit behind the action's v2.4.0 tag; bump by
-            # re-resolving a newer tag to its commit.
+            # The SHA is the action's v2.4.0 tag commit. `version` pins the npm tool (default
+            # `@latest`) and MUST equal `react-doctor` in `catalog:lint`, checked by
+            # scripts/check-react-doctor-pin.js. Bump the action and the tool together: the action
+            # rejects a report whose `schemaVersion` it does not know.
             #
-            # `version` pins the react-doctor npm tool too — the action otherwise runs
-            # `@latest`, which intermittently exited 0 without producing a report.
-            #
-            # It MUST match `react-doctor` in `catalog:lint` (pnpm-workspace.yaml),
-            # which is the version the repo installs and every contributor runs
-            # locally. Nothing enforces the pair, and they had drifted two minors
-            # apart: CI reported 12 `react-compiler-no-manual-memoization` and 4
-            # `exhaustive-deps` findings that do not exist on the installed
-            # version — on hand-written memos carrying an in-file rationale — and
-            # regenerated them on every `.tsx` pull request. Bump both together.
-            #
-            # They drifted again, the same way: the catalog moved to 0.9.13 while
-            # this pin stayed on 0.9.11, so CI and a local run disagreed about
-            # what the codebase reports. `scripts/check-react-doctor-pin.js` now
-            # compares them and fails the dependency-manifests job, because the
-            # only thing that had ever caught this was someone noticing.
-            #
-            # No `github-token` input: the action reads the ambient GITHUB_TOKEN and
-            # warns about unexpected inputs if given one. `scope: changed` (the default)
-            # derives its base SHA from the PR event, which is what fetch-depth:0 above
-            # is for.
-            #
-            # Bump the action and the tool together: the action validates the tool's
-            # report against a fixed set of `schemaVersion`s, so a floating tool can
-            # emit a newer schema the pinned action rejects as a failed scan.
+            # No `github-token` input: the action reads the ambient GITHUB_TOKEN and warns about
+            # unexpected inputs. `scope: changed` (default) takes its base SHA from the PR event,
+            # which is what `fetch-depth: 0` above is for.
             - "uses": "millionco/react-doctor@695e46eee203a5d1855020191aa7e9c010a1250e" # v2.4.0
               "with":
                   "version": "0.9.23"

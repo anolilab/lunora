@@ -11,11 +11,7 @@
             - "opened"
             - "closed"
 
-# Empty at the top, scoped on the job — the shape the other shared-workflow
-# callers here use. The set mirrors what allo-allo.yml declares at the pinned SHA:
-# a caller cannot grant a called workflow more than it holds, and with only
-# `contents: read` every run was rejected before it started (startup_failure),
-# so no first-time contributor has ever actually been greeted.
+# Job permissions mirror allo-allo.yml at the pinned SHA: a caller declaring less fails before start.
 "permissions": {}
 
 "jobs":

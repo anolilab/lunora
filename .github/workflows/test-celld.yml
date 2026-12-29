@@ -1,0 +1,83 @@
+"name": "celld integration"
+
+# The one body of the `test-celld` job that test.yml (behind its paths filter) and nightly.yml
+# (unconditionally) both call, so the two cannot drift.
+#
+# The `@lunora/platform` and `@lunora/shard-engine` conformance suites against a
+# live single-node celld (`@lunora/platform-celld`, project `celld`), gated
+# behind LUNORA_CELLD_TESTS=1 for the workerd reasons: it needs the celld binary
+# and localhost loopback, and contributes no coverage. The binary is a pinned
+# release asset checked against its sha256 — the release publishes no checksum
+# file or attestation of its own, so the pin is the integrity check. Bump
+# CELLD_VERSION and CELLD_SHA256 together, alongside the ratings in
+# CELLD_CAPABILITIES. With the gate on, a missing binary fails the spawn in
+# `beforeAll`, so the job cannot go green having run nothing. The two-node
+# fleet test needs an S3-compatible bucket; moto's server provides one (it
+# implements the conditional writes celld's ownership records depend on),
+# and on CI a missing endpoint fails the test rather than skipping it.
+#
+# No `concurrency` here: a callee holding its caller's group deadlocks.
+"on": # yamllint disable-line rule:truthy
+    "workflow_call": # yamllint disable-line rule:empty-values
+
+"permissions":
+    "contents": "read" # to fetch code (actions/checkout)
+
+"jobs":
+    "suites":
+        "name": "suites"
+        "runs-on": "ubuntu-latest"
+        "timeout-minutes": 20
+        "env":
+            "CELLD_VERSION": "v0.6.1"
+            "CELLD_SHA256": "79a8253cff5d4e8a4a9f7a2611e393390f7fe9025f00e88467875b007c44866b"
+            "MOTO_VERSION": "5.2.3"
+        "steps":
+            - "name": "Harden Runner"
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
+              "with":
+                  "egress-policy": "audit"
+
+            - "name": "Git checkout"
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
+
+            - "name": "Setup resources and environment"
+              "uses": "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
+              "with":
+                  "node-version": "22.24.0"
+                  "cache-prefix": "test-celld"
+                  "install-node-gyp": "true"
+                  "skip-playwright": "true"
+                  "enable-nx-cache": "false"
+                  "npm-version": "11"
+                  "run-npm-audit": "false"
+                  "run-signatures-audit": "false"
+
+            - "name": "Install celld"
+              "run": |
+                  curl -fsSL -o celld.gz "https://github.com/denoland/celld/releases/download/${CELLD_VERSION}/celld-x86_64-unknown-linux-gnu.gz"
+                  echo "${CELLD_SHA256}  celld.gz" | sha256sum --check --strict
+                  gunzip celld.gz
+                  install -m 0755 celld "${RUNNER_TEMP}/celld"
+                  echo "LUNORA_CELLD_BIN=${RUNNER_TEMP}/celld" >> "$GITHUB_ENV"
+
+            - "name": "Start an S3-compatible endpoint for the fleet test"
+              "run": |
+                  pipx install "moto[server]==${MOTO_VERSION}"
+                  moto_server -p 19000 > "${RUNNER_TEMP}/moto.log" 2>&1 &
+                  for _ in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:19000/ && exit 0; sleep 1; done
+                  cat "${RUNNER_TEMP}/moto.log" >&2
+                  exit 1
+
+            - "name": "Build package and dependencies"
+              "run": |
+                  pnpm exec vis run build --query "project=platform-celld"
+
+            - "name": "Run celld suites"
+              "env":
+                  "LUNORA_CELLD_TESTS": "1"
+                  "LUNORA_CELLD_S3_ENDPOINT": "http://127.0.0.1:19000"
+                  # The runner's Docker engine, on its default socket, backs the containers check.
+                  "LUNORA_CELLD_CONTAINERS": "1"
+              "run": |
+                  pnpm --filter "@lunora/platform-celld" run test --project celld

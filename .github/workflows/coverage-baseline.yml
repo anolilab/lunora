@@ -1,27 +1,15 @@
 "name": "Coverage baseline"
 
-# Codecov compares a PR against the most recent report on its BASE branch. Nothing
-# was producing one.
-#
-# `test.yml` runs on `pull_request` and `merge_group` only — never `push`, by
-# design — and uploads coverage from `pull_request` alone, so no `Tests` run
-# uploads a report for an `alpha` commit. The baseline froze at
-# `95d33d67` on 2026-08-08, and by 2026-08-27 every PR comment was diffing today's
-# tree against a snapshot 1177 commits behind: a reported ~11% coverage "drop"
-# that was really 140 files added in the interim.
-#
-# This exists solely to give Codecov a truthful base. It is NOT a gate — no PR
-# blocks on it, and a PR's own coverage still comes from `test.yml`.
+# Codecov compares a PR against the latest report on its base branch. `test.yml` never runs on
+# `push`, so this workflow uploads that base. It is NOT a gate: no PR blocks on it, and a PR's
+# own coverage still comes from `test.yml`.
 "on": # yamllint disable-line rule:truthy
     "push":
         "branches": ["main", "alpha", "next", "beta"]
     "workflow_dispatch": # yamllint disable-line rule:empty-values
 
 "concurrency":
-    # Let the running run finish. This took the newest push only, by cancelling the
-    # run in progress, but `alpha` moves faster than the suite: 57 of the last 60 runs
-    # were cancelled and the baseline went stale again. GitHub keeps one pending run
-    # per group, the newest, so pushes in between are still skipped.
+    # Never cancel: `alpha` moves faster than the suite, so cancelling would leave the baseline stale.
     "group": "${{ github.workflow }}-${{ github.ref }}"
     "cancel-in-progress": false
 
