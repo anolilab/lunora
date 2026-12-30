@@ -328,6 +328,16 @@ describe("a live query whose where names a value", () => {
         }
     });
 
+    it("runs again for text that spells out an object its where compares with", async () => {
+        expect.assertions(2);
+
+        const literal = { in: ["ada"], label: "x" };
+        const read: Read = async (database) => database.count("tasks", { assignee: literal });
+
+        await expect(reruns(read, async (database) => database.insert("tasks", task({ assignee: JSON.stringify(literal) })))).resolves.toBe(true);
+        await expect(read(writer())).resolves.toBe(1);
+    });
+
     it("judges a row by its own id, and never by a column named id", async () => {
         expect.assertions(4);
 
@@ -447,6 +457,7 @@ describe("what a written row can rule out", () => {
         ["a fraction", { size: 1.5 }],
         ["null", { assignee: null }],
         ["a column stored as JSON", { tags: "ada" }],
+        ["an object that is no operator", { assignee: { in: ["ada"], label: "x" } }],
         ["a negation, although a column has its name", { NOT: { eq: "ada" } }],
         ["alternatives, although a column has their name", { OR: { eq: "ada" } }],
         ["a field the table does not declare", { nope: 1 }],

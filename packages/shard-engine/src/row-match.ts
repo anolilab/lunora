@@ -12,6 +12,7 @@ import { effectiveKind } from "../../../shared/effective-kind";
 import { mergeWhere } from "./aggregates";
 import { operandTypeOf, topLevelConjuncts } from "./reader-where-filter";
 import type { ValidatorLike } from "./schema-types";
+import { isOperatorObject } from "./where-sql";
 import type { WhereInput } from "./where-types";
 
 type Scalar = boolean | number | string;
@@ -47,11 +48,12 @@ const admittedValues = (condition: unknown): ReadonlyArray<Scalar> | undefined =
         return [condition];
     }
 
-    if (condition === null || typeof condition !== "object") {
+    // An object with any other key is a value to SQL, and equals text that spells it out.
+    if (!isOperatorObject(condition)) {
         return undefined;
     }
 
-    const { eq, in: list } = condition as { eq?: unknown; in?: unknown };
+    const { eq, in: list } = condition;
 
     if (comparesExactly(eq)) {
         return [eq];

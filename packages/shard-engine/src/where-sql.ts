@@ -789,7 +789,7 @@ export const compileWhereSql = <T = SQL>(
     return compileDelimited(where, { ...strategy, inList: (reference, items, negated) => inList(reference, items, negated, perList) }, fragments);
 };
 
-export { assertNoForgedRelationMarker, serverInList };
+export { assertNoForgedRelationMarker, isOperatorObject, serverInList };
 export type { WhereSqlStrategy };
 
 export { type RangeOperandType } from "../../../shared/json-field-path";
