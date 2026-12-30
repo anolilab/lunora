@@ -728,6 +728,108 @@ describe("lunora deploy --target node", () => {
             expect(readme).toContain("Once a Durable Object binding has more than `LUNORA_MAX_OPEN_SHARDS` shard databases open (default 256)");
         });
 
+        it("refuses a LUNORA_THREADS it cannot read, before it opens a database", async () => {
+            expect.assertions(3);
+
+            const data = dataDirectory();
+            const { outcome, stderr } = await startRefused(artifact, data, { ...RUN_ENV, LUNORA_THREADS: "many" });
+
+            expect(outcome).toBe("exit 1");
+            expect(stderr).toContain('LUNORA_THREADS must be a whole number of threads from 1 to 999, or auto, and it is "many"');
+            expect(existsSync(data)).toBe(false);
+        });
+
+        it.skipIf(process.platform === "linux")("refuses more than one thread where threads cannot share the port", async () => {
+            expect.assertions(2);
+
+            const { outcome, stderr } = await startRefused(artifact, dataDirectory(), { ...RUN_ENV, LUNORA_THREADS: "2" });
+
+            expect(outcome).toBe("exit 1");
+            expect(stderr).toContain("threads share the port on Linux only");
+        });
+
+        it.runIf(process.platform === "linux")(
+            "spreads its shards over threads: a write reaches subscribers in any of them, and all of them stop cleanly",
+            async () => {
+                expect.assertions(6);
+
+                const data = dataDirectory();
+                const run = startServer(artifact, data, { ...RUN_ENV, LUNORA_THREADS: "3" });
+                const origin = await run.listening;
+                const second = await startRefused(artifact, data, { ...RUN_ENV, LUNORA_THREADS: "3", PORT: new URL(origin).port });
+
+                expect(second).toMatchObject({ outcome: "exit 1", stderr: expect.stringContaining("is in use") as string });
+
+                const shards = Array.from({ length: 12 }, (_, index) => `shard-${String(index)}`);
+                const add = async (shardKey: string): Promise<number> => {
+                    // Not kept alive, so each request is a new connection, which the system can hand to any thread.
+                    const response = await fetch(`${origin}/_lunora/rpc`, {
+                        body: JSON.stringify({ args: { text: shardKey }, functionPath: "notes:add", shardKey }),
+                        headers: { connection: "close", "content-type": "application/json" },
+                        method: "POST",
+                    });
+
+                    return response.status;
+                };
+                const subscribe = async (shardKey: string): Promise<{ pushed: Promise<string>; socket: WebSocket }> => {
+                    const socket = new WebSocket(`${origin.replace("http", "ws")}/_lunora/ws?shard=${shardKey}`);
+                    const subscribed = Promise.withResolvers<undefined>();
+                    const pushed = Promise.withResolvers<string>();
+                    let results = 0;
+
+                    socket.addEventListener("message", (event) => {
+                        const frame = JSON.parse(String(event.data)) as { data?: { text: string }[]; type: string };
+
+                        if (frame.type === "data") {
+                            results += 1;
+
+                            if (results === 1) {
+                                subscribed.resolve(undefined);
+                            } else {
+                                pushed.resolve((frame.data ?? []).map((note) => note.text).join(","));
+                            }
+                        }
+                    });
+                    socket.addEventListener("open", () => {
+                        socket.send(JSON.stringify({ caps: [], clientId: shardKey, id: "connect", type: "connect" }));
+                        socket.send(JSON.stringify({ id: "sub_1", query: { args: {}, functionPath: "notes:all", table: "notes:all" }, type: "subscribe" }));
+                    });
+                    socket.addEventListener("error", () => {
+                        subscribed.reject(new Error("the WebSocket handshake failed"));
+                    });
+
+                    await subscribed.promise;
+
+                    return { pushed: pushed.promise, socket };
+                };
+
+                // Three each, so nearly every shard has a subscriber connected to a thread that does not hold it.
+                const subscriptions = await Promise.all(shards.flatMap((shard) => [shard, shard, shard]).map(async (shard) => subscribe(shard)));
+
+                await expect(Promise.all(shards.map(async (shard) => add(shard)))).resolves.toStrictEqual(shards.map(() => 200));
+                await expect(Promise.all(subscriptions.map(async ({ pushed }) => pushed))).resolves.toStrictEqual(
+                    shards.flatMap((shard) => [shard, shard, shard]),
+                );
+
+                run.child.kill("SIGTERM");
+
+                await expect(run.exited).resolves.toBe(0);
+                expect(run.stdout().match(/lunora: listening on/gu)).toHaveLength(1);
+                // SQLite removes a database's WAL when its last connection closes, so none is left by a thread that was cut off.
+                expect(readdirSync(join(data, "SHARD")).filter((file) => file.endsWith("-wal"))).toStrictEqual([]);
+            },
+            SERVER_TEST_TIMEOUT,
+        );
+
+        it("documents LUNORA_THREADS in the README", () => {
+            expect.assertions(2);
+
+            const readme = readFileSync(join(artifact, "README.md"), "utf8");
+
+            expect(readme).toContain("| `LUNORA_THREADS` | no |");
+            expect(readme).toContain("## Threads");
+        });
+
         it("treats an empty PORT as unset and listens on 8787, not on a random port", async () => {
             expect.assertions(2);
 
@@ -819,7 +921,7 @@ describe("lunora deploy --target node", () => {
             const bundle = readFileSync(join(artifact, "server.mjs"), "utf8");
 
             expect(bundle).toContain("platform?.rearmPersistedAlarms();");
-            expect(bundle).toContain("drainTogether([...platform === void 0 ? [] : [platform], ...registries], remaining())");
+            expect(bundle).toContain("threads.drain([...platform === void 0 ? [] : [platform], ...registries], remaining())");
         });
 
         it("prints the public URL alongside the bind address", async () => {
@@ -2021,8 +2123,8 @@ globalThis.fetch = async (input, init) => {
             const drainStep = server.indexOf('"draining shards"');
             const suspended = server.indexOf("registry.suspendAlarms()", drainStep);
 
-            // Suspended inside the drain step, before drainTogether runs its first pass.
-            expect(drainStep !== -1 && suspended !== -1 && suspended < server.indexOf("drainTogether([", drainStep)).toBe(true);
+            // Suspended inside the drain step, before the drain runs its first pass.
+            expect(drainStep !== -1 && suspended !== -1 && suspended < server.indexOf("threads.drain([", drainStep)).toBe(true);
         });
 
         it("allows secrets.required to list a name twice, which puts one key on env", async () => {

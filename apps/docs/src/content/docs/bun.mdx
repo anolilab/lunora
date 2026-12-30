@@ -91,6 +91,9 @@ Run one container per data volume. Shard locks, sockets and the scheduler live
 in that one process, so a second one on the same files would fire every cron
 twice and miss the other's live updates.
 
+To use more than one CPU core, give the one container more threads:
+[Using every CPU core](/docs/packages/platform-node#using-every-cpu-core).
+
 ### Moving a volume between Node and Bun
 
 A data directory belongs to the runtime that wrote it. The host stores

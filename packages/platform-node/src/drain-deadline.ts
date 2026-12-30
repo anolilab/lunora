@@ -170,4 +170,4 @@ const settlesBefore = async (work: Promise<unknown>, deadline: DrainDeadline): P
     ]);
 
 export type { Drainable, DrainDeadline, DrainOptions, DrainResult, DrainTimer };
-export { DEFAULT_DRAIN_TIMEOUT_MS, drainTimeoutMs, drainTogether, settlesBefore, startDrainDeadline, timerBoundTo };
+export { DEFAULT_DRAIN_TIMEOUT_MS, drainTimeoutMs, drainTogether, MAX_DRAIN_TIMEOUT_MS, settlesBefore, startDrainDeadline, timerBoundTo };

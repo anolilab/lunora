@@ -82,7 +82,8 @@ interface NodeSocketTransport {
     on: ((event: "close", listener: (code: number, reason: Buffer) => void) => unknown) &
         ((event: "error", listener: (error: Error) => void) => unknown) &
         ((event: "message", listener: (data: ArrayBuffer | Buffer | Buffer[] | string, isBinary: boolean) => void) => unknown);
-    send: (data: OutboundFrame) => void;
+    /** Send one frame. `onWritten`, when given, is called once the network has taken it, or never will. */
+    send: (data: OutboundFrame, onWritten?: () => void) => void;
     /** Drop the connection at once, without a closing handshake. */
     terminate: () => void;
 }
@@ -304,4 +305,4 @@ const takeUpgradeClient = (response: Response): NodeClientEnd | undefined => {
 };
 
 export type { NodeServerEnd, NodeSocketHub, NodeSocketTransport, OutboundFrame };
-export { createNodeSocketPair, NodeClientEnd, takeUpgradeClient, upgradeMarkerFor };
+export { createNodeSocketPair, frameBytes, NodeClientEnd, takeUpgradeClient, UPGRADE_TOKEN_HEADER, upgradeMarkerFor };

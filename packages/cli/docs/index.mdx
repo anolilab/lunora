@@ -1243,7 +1243,9 @@ drains is refused, since every shutdown would fail on it. Wrangler `vars` are bu
 stays an object) and a set environment variable overrides one as a string.
 Every shard, the scheduler, the crons and queued mail live in SQLite files under
 `LUNORA_DATA_DIR`, so mount a persistent volume there (a bind mount must be
-writable by uid 1000) and run one container per volume.
+writable by uid 1000) and run one container per volume. The server uses one CPU core;
+`LUNORA_THREADS` spreads its shards over several (experimental, see
+[Using every CPU core](/docs/packages/platform-node#using-every-cpu-core)).
 
 An app that queues mail (its wrangler config has a `queues.producers[]` entry
 for the `lunora-mail` queue, as the `mail` starter writes) gets every such

@@ -52,6 +52,8 @@ export type { NodeShardState, ShardSocketHooks } from "./node-shard-state";
 export { bindShardSockets, createNodeShardState } from "./node-shard-state";
 export type { NodeSocketHost } from "./node-socket-host";
 export { createNodeSocketHost } from "./node-socket-host";
+export type { NodeThreads, NodeThreadsOptions } from "./node-threads";
+export { createNodeThreads, isPortFree, parseThreadCount } from "./node-threads";
 export type { NodeWorkflowHost, NodeWorkflowHostOptions } from "./node-workflow-host";
 export { createNodeWorkflowHost } from "./node-workflow-host";
 export { createNodeWorkflowStore } from "./node-workflow-store";

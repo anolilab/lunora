@@ -5,6 +5,7 @@ import type { NodeHttpServer } from "../src/node-http-server";
 import { createNodeHttpServer } from "../src/node-http-server";
 import { createNodeShardRegistry } from "../src/node-shard-registry";
 import { bindShardSockets, createNodeShardState } from "../src/node-shard-state";
+import { connectThreads } from "./helpers/across-threads";
 
 /**
  * A `defineWebSocket` route over real network sockets on Node.
@@ -116,7 +117,10 @@ const rawUpgrade = async (server: NodeHttpServer, path: string): Promise<string>
     });
 };
 
-describe("node websocket upgrades", () => {
+describe.each([
+    { place: "this thread", remote: false },
+    { place: "another thread", remote: true },
+])("node websocket upgrades to a shard in $place", ({ remote }) => {
     const cleanups: (() => Promise<void> | void)[] = [];
 
     afterEach(async () => {
@@ -134,9 +138,13 @@ describe("node websocket upgrades", () => {
 
         bindShardSockets(shardDo, shard.inbound);
 
+        const threads = connectThreads(async (_key, request) => shardDo.fetch(request));
+
+        cleanups.push(threads.close);
+
         const server = await createNodeHttpServer({
             fetch: async (request) => {
-                const response = await shardDo.fetch(request);
+                const response = await (remote ? threads.caller.stub("SHARD", "tenant-42") : shardDo).fetch(request);
 
                 return rebuild ? new Response(response.body, response) : response;
             },

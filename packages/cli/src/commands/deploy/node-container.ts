@@ -58,6 +58,12 @@ const SHUTDOWN_TIMEOUT_VARIABLE = ["LUNORA", "SHUTDOWN", "TIMEOUT", "MS"].join("
 /** The variable that sets each Durable Object binding's open-shard cap; unset, the registry's own default applies. */
 const MAX_OPEN_SHARDS_VARIABLE = ["LUNORA", "MAX", "OPEN", "SHARDS"].join("_");
 
+/** The registry's own cap, which the threads share when the variable is unset. */
+const DEFAULT_MAX_OPEN_SHARDS = 256;
+
+/** The variable that sets how many threads the server spreads its shards over; unset, one. */
+const THREADS_VARIABLE = ["LUNORA", "THREADS"].join("_");
+
 /** What the mail host reads to deliver: the sender, and Resend's key, the only transport the container has. */
 const MAIL_ENV = ["MAIL_FROM", "RESEND_API_KEY"] as const;
 
@@ -353,6 +359,12 @@ const nodeDeployEnv = (project: NodeDeployProject): NodeDeployEnvVariable[] => [
         name: MAX_OPEN_SHARDS_VARIABLE,
         required: false,
     },
+    {
+        description:
+            "How many threads the server spreads its shards over: a whole number from 1 (the default), or `auto` for one per CPU the container may use. Experimental, and Linux only. See Threads below.",
+        name: THREADS_VARIABLE,
+        required: false,
+    },
     ...(project.hyperdrive === undefined
         ? []
         : [
@@ -419,6 +431,7 @@ const renderServerEntry = (projectRoot: string, project: NodeDeployProject, cron
 
     return `import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 import {
     createNodeDurableObjectFactory,
@@ -428,9 +441,11 @@ import {
     createNodeSecretBindings,
     createNodeShardNamespace,
     createNodeShardRegistry,
+    createNodeThreads,
     createShardFetch,
     DEFAULT_DRAIN_TIMEOUT_MS,
-    drainTogether,
+    isPortFree,
+    parseThreadCount,
 } from "@lunora/platform-node";
 
 import handler, { ${classImports} } from ${JSON.stringify(projectSpecifier(projectRoot, project.entry))};
@@ -505,7 +520,33 @@ if (rawMaxOpenShards !== undefined && !(/^\\d+$/u.test(rawMaxOpenShards) && Numb
     process.exit(1);
 }
 
-const maxOpenShards = rawMaxOpenShards === undefined ? undefined : Number(rawMaxOpenShards);
+const threadsName = ${JSON.stringify(THREADS_VARIABLE)};
+const threadCount = parseThreadCount(readEnvironment(threadsName));
+
+if (threadCount === undefined) {
+    console.error("lunora: refusing to start, %s must be a whole number of threads from 1 to 999, or auto, and it is %j", threadsName, readEnvironment(threadsName));
+    process.exit(1);
+}
+
+if (threadCount > 1 && process.platform !== "linux") {
+    console.error("lunora: refusing to start, %s is %d and threads share the port on Linux only (this is %s). Unset it, or run the container", threadsName, threadCount, process.platform);
+    process.exit(1);
+}
+
+// Threads share the port, so the system would let a second server on it start too, with the same databases.
+if (threadCount > 1 && isMainThread && !(await isPortFree({ host: process.env.HOST ?? "127.0.0.1", port }))) {
+    console.error("lunora: refusing to start, port %d is in use", port);
+    process.exit(1);
+}
+
+// Everything above is checked before the other threads start. Each of them runs this same file from the top, and holds a part
+// of the shards; with one thread this starts nothing.
+const threads = createNodeThreads({ count: threadCount, entry: new URL(import.meta.url) });
+// What a server does once (crons, the mail poll, signals, what it prints) is the first thread's.
+const isFirstThread = threads.index === 0;
+// The variable is for the whole server, so each thread gets its part, of the registry's default too.
+const maxOpenShards =
+    rawMaxOpenShards === undefined && threads.count === 1 ? undefined : Math.ceil(Number(rawMaxOpenShards ?? ${String(DEFAULT_MAX_OPEN_SHARDS)}) / threads.count);
 
 const DURABLE_OBJECT_CLASSES = { ${classTable} };
 
@@ -593,16 +634,20 @@ for (const binding of CONFIG.durableObjects) {
             }
         },
         onFetch: createShardFetch(instanceFor),
+        remote: threads.remote(binding.name),
     };
 
     if (binding.name === PRIMARY_BINDING) {
         platform = createNodePlatform({
             ...handlers,
-            crons: LUNORA_CRONS,
+            // Undefined, not empty: an empty map would delete the crons the first thread declares.
+            crons: isFirstThread ? LUNORA_CRONS : undefined,
             // Beside platform.sqlite3, outside every shard directory, in the volume: queued mail survives a restart.
             ...(CONFIG.mailQueues.length === 0 ? {} : { mail: { env, path: join(dataDirectory, "mail.sqlite3") } }),
-            path: join(dataDirectory, "platform.sqlite3"),
+            // The scheduler's rows belong to the thread that runs the crons; the others keep an unused one in memory.
+            path: isFirstThread ? join(dataDirectory, "platform.sqlite3") : undefined,
         });
+        threads.serve(binding.name, platform.directory);
         setEnv(binding.name, createNodeShardNamespace(platform.directory));
 
         // Every lunora-mail producer binding, as on Cloudflare: \`mailer.queue()\` writes to the platform's durable mail queue.
@@ -613,6 +658,7 @@ for (const binding of CONFIG.durableObjects) {
         const registry = createNodeShardRegistry(handlers);
 
         registries.push(registry);
+        threads.serve(binding.name, registry.directory);
         setEnv(binding.name, createNodeShardNamespace(registry.directory));
     }
 }
@@ -675,6 +721,9 @@ const context = {
 
 let stopping = false;
 
+// Every thread's shards are reachable from here on. A re-armed alarm can call a shard in another thread, so this comes first.
+await threads.ready();
+
 // Before any traffic: a shard's stored alarm re-arms only when the shard is opened, so a restart would otherwise leave every
 // alarm on a shard nobody calls unfired.
 platform?.rearmPersistedAlarms();
@@ -702,9 +751,11 @@ const pollMail = () => {
         });
 };
 
-const mailTimer = platform?.mail === undefined ? undefined : setInterval(pollMail, ${String(MAIL_POLL_INTERVAL_MS)});
+const mailTimer = platform?.mail === undefined || !isFirstThread ? undefined : setInterval(pollMail, ${String(MAIL_POLL_INTERVAL_MS)});
 
-pollMail();
+if (isFirstThread) {
+    pollMail();
+}
 
 const server = await createNodeHttpServer({
     fetch: async (request) => {
@@ -717,6 +768,7 @@ const server = await createNodeHttpServer({
     host: process.env.HOST,
     origin: process.env.LUNORA_ORIGIN_URL,
     port,
+    reusePort: threads.count > 1,
 });
 
 // One exit code for the whole process: a fatal error raised while a shutdown is already running must still end it non-zero.
@@ -736,9 +788,14 @@ const shutdown = async (code) => {
     }
 
     stopping = true;
+    // Each thread stops accepting and drains, all at the same time; the one that started it tells the others.
+    threads.stop(code);
     // No new mail poll from here; the platform drain waits for the one in flight.
     clearInterval(mailTimer);
-    console.log("lunora: shutting down, draining in-flight work");
+
+    if (isFirstThread) {
+        console.log("lunora: shutting down, draining in-flight work");
+    }
 
     // Until the last step has run, any exit is an incomplete shutdown: if the event loop runs empty while a step still waits
     // (a promise nothing will ever settle), Node ends the process itself, and it must neither look successful nor go unexplained.
@@ -778,13 +835,14 @@ const shutdown = async (code) => {
     await step("draining waitUntil work", () => drainSet(background, remaining()));
     // Together, until every registry is idle in one pass: work on one can hand work to another after that one drained. Alarm
     // timers stop first (the platform stops its own and the scheduler's as its drain starts), so none fires between the drain
-    // and the forced closes; their rows are kept and re-armed after a restart.
+    // and the forced closes; their rows are kept and re-armed after a restart. With several threads it is done only once all of
+    // them are idle, so no thread closes a database another one's request still needs.
     await step("draining shards", () => {
         for (const registry of registries) {
             registry.suspendAlarms();
         }
 
-        return drainTogether([...(platform === undefined ? [] : [platform]), ...registries], remaining());
+        return threads.drain([...(platform === undefined ? [] : [platform]), ...registries], remaining());
     });
     // Forced: the drains above have finished or reached their deadline, so a close handler still running now never settles, and
     // its shard's database must not stay open at exit. platform-node logs any shard it closes that way.
@@ -802,11 +860,27 @@ const shutdown = async (code) => {
         setImmediate(resolve);
     });
 
+    // The first thread waits here until the others have closed their databases, since its exit ends them.
+    currentStep = "waiting for the other threads to stop";
+
+    const worst = await threads.stopped(exitCode);
+
+    // Compared only now: a fatal error raised during that wait has set it too.
+    exitCode = Math.max(exitCode, worst);
     finished = true;
-    console.log("lunora: stopped");
+
+    if (isFirstThread) {
+        console.log("lunora: stopped");
+    }
+
     process.exit(exitCode);
 };
 
+threads.onStop((code) => {
+    void shutdown(code);
+});
+
+// Signals reach the first thread only.
 for (const signal of ["SIGINT", "SIGTERM"]) {
     process.on(signal, () => {
         if (stopping) {
@@ -833,7 +907,12 @@ process.on("uncaughtException", (error) => {
 // shutdown, not the default action that kills the process outright.
 const publicUrl = process.env.LUNORA_ORIGIN_URL;
 
-if (publicUrl === undefined || publicUrl === "") {
+// Once more, now that each listens: the line below means every thread does.
+await threads.ready();
+
+if (!isFirstThread) {
+    // The first thread says it for all of them.
+} else if (publicUrl === undefined || publicUrl === "") {
     console.log("lunora: listening on %s", server.origin);
 } else {
     // The normalized origin, never the raw value: it can carry \`user:pass@\` or a query token, which do not belong in a log.
@@ -887,7 +966,8 @@ ${runtime.withoutDocker}
 
 Every shard, the scheduler, the crons and queued mail (\`mail.sqlite3\`, when the app queues mail) live in SQLite
 files under \`LUNORA_DATA_DIR\` (\`/data\` in the image, declared as a volume). Mount a persistent volume there; a container without one loses every row when
-it is removed. Run one container per volume: two processes on the same files both fire every cron.
+it is removed. Run one container per volume: two processes on the same files both fire every cron, and neither sees the other's live
+updates. To use more CPU cores, give the one container more threads (below).
 
 Once a Durable Object binding has more than \`${MAX_OPEN_SHARDS_VARIABLE}\` shard databases open (default 256), it closes idle ones,
 least recently used first, and reopens each on its next request; busy shards stay open, so a binding can sit above it for a while. Each open shard holds about 3 file descriptors; a host with more shards than that in
@@ -895,6 +975,17 @@ steady use closes and reopens them continuously, so raise the variable and the c
 
 The image runs as its \`${runtime.user}\` user (uid 1000). A named volume inherits the image's \`/data\` ownership; a
 bind-mounted host directory must be writable by uid 1000, or the server fails at startup.
+
+## Threads
+
+The server runs on one CPU core unless \`${THREADS_VARIABLE}\` says otherwise. With \`${THREADS_VARIABLE}=4\` it runs four copies of itself
+as threads of this one process, on one port. Each shard belongs to one of them, and a request that arrives in another is
+passed on. \`auto\` starts one per CPU the container may use. This is experimental, and it needs Linux, which the image is.
+
+It helps an app that spreads its data over shards (\`.shardBy()\`). The queries of one shard always run on one core, so an app
+with a single shard gains little. Each thread holds its own copy of the app in memory (on Node some 200 MB more under load, on
+Bun some 60 MB) and its own connections to \`DATABASE_URL\`, so the database sees that many times the connections. A thread
+that crashes ends the process, as a crash without threads does.
 
 ${mailSection}## Shutdown
 

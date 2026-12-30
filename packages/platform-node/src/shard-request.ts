@@ -38,6 +38,11 @@ class ShardRequest implements StandIn {
         return this.#read || this.#full !== undefined || !this.headers.untouched ? this.platformObject().clone() : new ShardRequest(this.url, this.#init);
     }
 
+    /** What this was built from, or `undefined` once something read it or changed it. */
+    public get parts(): ShardRequestInit | undefined {
+        return this.#read || this.#full !== undefined || !this.headers.untouched ? undefined : this.#init;
+    }
+
     public async json(): Promise<unknown> {
         return JSON.parse(await this.text()) as unknown;
     }
@@ -82,6 +87,29 @@ const requestFor = (target: ShardRequestTarget, request: Request): Request => {
     return given instanceof ShardRequest && target.takesShardRequest !== true ? given.platformObject() : request;
 };
 
+/** What of a request has to reach a shard in another thread. */
+interface ShardRequestParts {
+    body: ReadableStream<Uint8Array> | string | undefined;
+    headers: [string, string][];
+    method: string;
+    signal: AbortSignal | undefined;
+    url: string;
+}
+
+/** Take `request` apart, without building the platform's `Request` when it is still the stand-in a worker made. */
+const shardRequestParts = (request: Request): ShardRequestParts => {
+    const given: unknown = request;
+    const parts = given instanceof ShardRequest ? given.parts : undefined;
+
+    if (parts !== undefined) {
+        return { body: parts.body, headers: Object.entries(parts.headers), method: parts.method, signal: parts.signal, url: request.url };
+    }
+
+    const { body, headers, method, signal, url } = given instanceof ShardRequest ? given.platformObject() : request;
+
+    return { body: body ?? undefined, headers: [...headers], method, signal, url };
+};
+
 /** The `onFetch` that hands each request to the shard's Durable Object instance, as `createNodeDurableObjectFactory` resolves it. */
 const createShardFetch = (instanceFor: (shard: NodeShard) => Promise<NodeDurableObjectInstance>): NonNullable<NodeShardRegistryOptions["onFetch"]> => {
     const onFetch = async (request: Request, shard: NodeShard): Promise<Response> => {
@@ -93,4 +121,4 @@ const createShardFetch = (instanceFor: (shard: NodeShard) => Promise<NodeDurable
     return Object.assign(onFetch, { takesShardRequest: true });
 };
 
-export { createShardFetch, createShardRequest, requestFor };
+export { createShardFetch, createShardRequest, requestFor, shardRequestParts };
