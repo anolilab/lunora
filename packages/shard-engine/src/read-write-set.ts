@@ -32,6 +32,8 @@
 
 import { compareStrings } from "./aggregate-tally";
 import { encodeIndexKey, encodeIndexValue, KEY_HIGH, KEY_SEPARATOR } from "./index-key-codec";
+import type { RowMatch } from "./row-match";
+import { couldMatch } from "./row-match";
 
 /** A half-open `[lo, hi)` slice of one index on one table. */
 interface KeyRange {
@@ -41,6 +43,12 @@ interface KeyRange {
     index: string;
     /** Inclusive lower bound (encoded). */
     lo: string;
+
+    /**
+     * Set by {@link matchRange}: the read depends on every row that satisfies this, wherever it sits on an index, so the
+     * bounds span the whole id index and written rows are judged by their values instead.
+     */
+    match?: RowMatch;
     /** Table the index belongs to. */
     table: string;
 }
@@ -329,9 +337,39 @@ const withUnknownIndexKeys = (indexes: ReadonlyArray<{ name: string }>, keys: In
     ];
 };
 
-/** The position a row with `id` occupies on {@link ID_INDEX}. */
-const idIndexKey = (id: string): IndexKeyEntry => {
-    return { index: ID_INDEX, key: id };
+/**
+ * The written row behind an id key: its values before and after the write. Held beside the entry, not on it, because
+ * entries travel to relay shards as JSON; one that arrives there has no row, and so counts as touching every match.
+ */
+const writtenRows = new WeakMap<IndexKeyEntry, ReadonlyArray<Record<string, unknown>>>();
+
+/** The position a row with `id` occupies on {@link ID_INDEX}, with the `images` of it a write leaves behind and takes away. */
+const idIndexKey = (id: string, images?: ReadonlyArray<Record<string, unknown>>): IndexKeyEntry => {
+    const entry: IndexKeyEntry = { index: ID_INDEX, key: id };
+
+    if (images !== undefined) {
+        // Copied: an `after` trigger is handed the same object, and may change it before the batch is judged.
+        writtenRows.set(
+            entry,
+            images.map((image) => {
+                return { ...image };
+            }),
+        );
+    }
+
+    return entry;
+};
+
+/** The dependency of a read on every row of `table` that satisfies `match`, whether it exists yet or not. */
+const matchRange = (table: string, match: RowMatch): KeyRange => {
+    return { hi: KEY_HIGH, index: ID_INDEX, lo: "", match, table };
+};
+
+/** Whether one of the rows written at `keys` satisfies `match`, before the write or after it. A row nothing is known of does. */
+const keysTouchMatch = (match: RowMatch, keys: ReadonlyArray<IndexKeyEntry>): boolean => {
+    const rows = keys.filter((entry) => entry.index === ID_INDEX);
+
+    return rows.length === 0 || rows.some((entry) => writtenRows.get(entry)?.some((image) => couldMatch(image, match)) ?? true);
 };
 
 /**
@@ -415,6 +453,10 @@ const groupByIndex = <T extends { index: string }, V>(items: ReadonlyArray<T>, v
 
 /** One-range form of {@link keysTouchRanges}, under the same rule: no key on its index counts as touched. */
 const keysTouchRange = (range: KeyRange, keys: ReadonlyArray<IndexKeyEntry>): boolean => {
+    if (range.match !== undefined) {
+        return keysTouchMatch(range.match, keys);
+    }
+
     let keyed = false;
 
     for (const entry of keys) {
@@ -451,15 +493,20 @@ const keysTouchRanges = (ranges: ReadonlyArray<KeyRange> | undefined, keys: Read
         return keysTouchRange(ranges[0] as KeyRange, keys);
     }
 
+    if (ranges.some(({ match }) => match !== undefined && keysTouchMatch(match, keys))) {
+        return true;
+    }
+
+    const slices = ranges.filter(({ match }) => match === undefined);
     const keysByIndex = groupByIndex(keys, (entry) => entry.key);
 
     // A range over an index the write produced no key for (unencodable
     // component) is unprovable, so it counts as touched.
-    if (ranges.some((range) => !keysByIndex.has(range.index))) {
+    if (slices.some((range) => !keysByIndex.has(range.index))) {
         return true;
     }
 
-    const rangesByIndex = groupByIndex(ranges, (range) => range);
+    const rangesByIndex = groupByIndex(slices, (range) => range);
 
     for (const [index, indexRanges] of rangesByIndex) {
         const merged = indexRanges.length === 1 ? indexRanges : mergeSorted(indexRanges);
@@ -472,5 +519,5 @@ const keysTouchRanges = (ranges: ReadonlyArray<KeyRange> | undefined, keys: Read
     return false;
 };
 
-export { buildIndexRange, idIndexKey, idRange, indexKeysForRow, isPointRange, keysTouchRanges, rangeContains, withUnknownIndexKeys };
+export { buildIndexRange, idIndexKey, idRange, indexKeysForRow, isPointRange, keysTouchRanges, matchRange, rangeContains, withUnknownIndexKeys };
 export type { IndexKeyEntry, KeyRange, StagedCondition };

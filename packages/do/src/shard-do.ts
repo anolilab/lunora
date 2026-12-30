@@ -7998,7 +7998,7 @@ abstract class ShardDO {
         if (attribution) {
             // `attribution` is an out-parameter by design — the per-dispatch
             // sink `beginDispatch` minted and the dispatch tail reads back.
-            Object.assign(attribution, { cacheHit: !ran, readTables: tablesFromDeps(tracker.collect()) });
+            Object.assign(attribution, { cacheHit: !ran, readTables: new Set([...tablesFromDeps(tracker.collect()), ...footprint.tables]) });
         }
 
         return result;
