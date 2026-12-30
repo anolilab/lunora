@@ -36,6 +36,8 @@ const schema = {
                 tags: { _meta: { inner: string }, kind: "array" },
             },
         },
+        // SQL reads `id` as the row's own id, never this column.
+        coded: { indexes: [], shape: { id: { _meta: { members: [string, { kind: "null" }] }, kind: "union" }, name: string } },
         trashed: { indexes: [], shape: { assignee: string, deletedAt: optional({ kind: "number" }) }, softDeleteMode: { field: "deletedAt" } },
     },
 } as unknown as SchemaLike;
@@ -89,6 +91,21 @@ const task = (fields: Record<string, unknown> = {}): Record<string, unknown> => 
 };
 
 const mine = async (database: DatabaseWriterLike): Promise<unknown> => database.findMany("tasks", { where: { assignee: "ada", project: "p" } });
+
+/** Empty every `in` list below `value`, leaving the groups that hold predicates. */
+const emptyLists = (value: unknown): void => {
+    if (value === null || typeof value !== "object") {
+        return;
+    }
+
+    for (const [key, member] of Object.entries(value)) {
+        if (key === "in" && Array.isArray(member)) {
+            member.length = 0;
+        } else {
+            emptyLists(member);
+        }
+    }
+};
 
 describe("a live query whose where names a value", () => {
     beforeEach(() => {
@@ -163,8 +180,7 @@ describe("a live query whose where names a value", () => {
                     ids.push(await writer().insert("tasks", document));
                 }
 
-                const predicate = { baseWhere: query.base, where: query.where };
-                const answer: Read = async (database) => {
+                const ask = async (database: DatabaseWriterLike, predicate: { baseWhere?: WhereInput; where?: WhereInput }): Promise<unknown> => {
                     switch (query.kind) {
                         case "count": {
                             return database.count("tasks", predicate);
@@ -183,6 +199,15 @@ describe("a live query whose where names a value", () => {
                             return database.findMany("tasks", { ...predicate, limit: 2, orderBy: [{ size: "asc" }] });
                         }
                     }
+                };
+                const answer: Read = async (database) => {
+                    const predicate = structuredClone({ baseWhere: query.base, where: query.where });
+                    const found = await ask(database, predicate);
+
+                    // A handler may reuse the lists it asked with.
+                    emptyLists(predicate);
+
+                    return found;
                 };
                 const { memo, result } = await subscribe(answer);
                 const target = "at" in change ? ids[change.at] : undefined;
@@ -220,6 +245,17 @@ describe("a live query whose where names a value", () => {
         ["groupBy", async (database) => database.groupBy("tasks", { by: ["project"], where: { assignee: "ada" } })],
         ["a row-level policy", async (database) => database.findMany("tasks", { baseWhere: { assignee: "ada" }, where: { size: { gt: 0 } } })],
         ["an in list", async (database) => database.findMany("tasks", { where: { assignee: { in: ["ada", "cyd"] } } })],
+        [
+            "a list the handler empties afterwards",
+            async (database) => {
+                const people = ["ada", "cyd"];
+                const rows = await database.findMany("tasks", { where: { assignee: { in: people } } });
+
+                people.length = 0;
+
+                return rows;
+            },
+        ],
         ["a nested AND", async (database) => database.findMany("tasks", { where: { AND: [{ AND: [{ assignee: { eq: "ada" } }] }] } })],
     ])("runs %s again for a row it could read, and for no other", async (_name, read) => {
         expect.assertions(5);
@@ -265,6 +301,28 @@ describe("a live query whose where names a value", () => {
         }
     });
 
+    it("judges a row by its own id, and never by a column named id", async () => {
+        expect.assertions(4);
+
+        const one = await writer().insert("coded", { id: "x", name: "one" });
+        const other = await writer().insert("coded", { id: one, name: "other" });
+
+        for (const where of [{ _id: one }, { id: one }]) {
+            const read: Read = async (database) => database.findMany("coded", { where });
+
+            // eslint-disable-next-line no-await-in-loop -- one database, one case at a time
+            await expect(reruns(read, async (database) => database.patch("coded", one, { name: "changed" }))).resolves.toBe(true);
+        }
+
+        await expect(
+            reruns(
+                async (database) => database.findMany("coded", { where: { _id: one } }),
+                async (database) => database.patch("coded", other, { name: "changed" }),
+            ),
+        ).resolves.toBe(false);
+        expect(requiredMatch(schema.tables["coded"]!.shape, undefined, { id: one })).toStrictEqual([]);
+    });
+
     it("runs again for either of two reads of the table", async () => {
         expect.assertions(3);
 
@@ -288,13 +346,16 @@ describe("a live query whose where names a value", () => {
     });
 
     it("runs again for a write whose rows did not travel with it, as on a relay shard", async () => {
-        expect.assertions(1);
+        expect.assertions(3);
 
         const { memo } = await subscribe(mine);
         const { changed, keys } = await flushOf(async (database) => database.insert("tasks", task({ assignee: "bob" })));
         const sent = structuredClone(keys);
 
         expect(writeTouchesMemo(memo, changed, sent)).toBe(true);
+        // One such row among others, and a write that names no row at all.
+        expect(writeTouchesMemo(memo, changed, new Map([["tasks", [...(keys?.get("tasks") ?? []), ...(sent?.get("tasks") ?? [])]]]))).toBe(true);
+        expect(writeTouchesMemo(memo, changed, new Map([["tasks", [{ index: "by_project", key: "p" }]]]))).toBe(true);
     });
 
     it("judges the row as written, whatever is done to the object afterwards", async () => {
@@ -343,12 +404,12 @@ describe("what a written row can rule out", () => {
         ["a fraction", { size: 1.5 }],
         ["null", { assignee: null }],
         ["a column stored as JSON", { tags: "ada" }],
-        ["a field the table does not declare", { _creationTime: 1 }],
+        ["a field the table does not declare", { nope: 1 }],
         ["a list with a value it cannot compare", { assignee: { in: ["ada", null] } }],
         ["a very long list", { assignee: { in: Array.from({ length: 101 }, (_, index) => `u${String(index)}`) } }],
     ])("nothing is required of a row by %s", (_name, where) => {
         expect.assertions(1);
 
-        expect(requiredMatch(shape, [where as WhereInput])).toStrictEqual([]);
+        expect(requiredMatch(shape, undefined, where as WhereInput)).toStrictEqual([]);
     });
 });

@@ -1509,6 +1509,7 @@ interface KeyRange {
     index: string;
     lo: string;
     match?: RowMatch;
+    scan?: true;
     table: string;
 }
 ```

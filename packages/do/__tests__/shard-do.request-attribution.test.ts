@@ -1,4 +1,6 @@
 import { readRequestLog } from "@lunora/observability";
+import type { SchemaLike, SqlExec } from "@lunora/shard-engine";
+import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "@lunora/shard-engine";
 import { describe, expect, it } from "vitest";
 
 import type { LogEvent } from "../../../shared/log-event";
@@ -142,6 +144,65 @@ describe("shardDO request-log attribution", () => {
             // never A's, and files its own cache-hit verdict.
             expect(byPath.get("other:list")?.tablesRead).toStrictEqual(["other"]);
             expect(byPath.get("other:list")?.cacheHit).toBe(false);
+        } finally {
+            database.close();
+        }
+    });
+});
+
+const ADMIN_TOKEN = "attribution-admin";
+
+const taskSchema = { tables: { tasks: { indexes: [], shape: { assignee: { kind: "string" } } } } } as unknown as SchemaLike;
+
+/** A shard whose cached queries read through a real `ctx.db`, wired as a generated one wires it. */
+class ReadingShard extends AttributionShard {
+    public rows: SqlExec | undefined;
+
+    public override async handleRpc(functionPath: string, _args?: Record<string, unknown>, _headroom?: unknown, scope?: QueryReadScope): Promise<unknown> {
+        const database = createShardContextDatabase({
+            onRead: this.getCtxDbReadHook(scope),
+            onReadRange: this.getCtxDbReadRangeHook(scope),
+            schema: taskSchema,
+            sql: this.rows!,
+        });
+
+        return functionPath === "tasks:count" ? database.count("tasks", { assignee: "ada" }) : database.findMany("tasks", { where: { assignee: "ada" } });
+    }
+}
+
+describe("shardDO attribution of a read reported by value", () => {
+    it("logs the table it read, and counts only a reduction as a scan", async () => {
+        expect.assertions(2);
+
+        const database = createSqliteExec();
+
+        try {
+            runShardMigrations(database.sql, taskSchema);
+
+            const shard = new ReadingShard(makeState(database), { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN }, { reactiveCache: {} });
+
+            shard.rows = database.sql;
+            await shard.fetch(rpc("tasks:mine"));
+            await shard.fetch(rpc("tasks:count"));
+            shard.flushRequestLog();
+
+            expect(readRequestLog(database.sql).map(({ functionPath, tablesRead }) => [functionPath, tablesRead])).toStrictEqual(
+                expect.arrayContaining([
+                    ["tasks:mine", ["tasks"]],
+                    ["tasks:count", ["tasks"]],
+                ]),
+            );
+
+            const stats = await shard.fetch(
+                new Request("https://shard.internal/rpc", {
+                    body: JSON.stringify({ args: {}, functionPath: "__lunora_admin__:getFunctionStats" }),
+                    headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
+                    method: "POST",
+                }),
+            );
+            const { result } = await stats.json<{ result: { functions: { path: string; scans: number }[] } }>();
+
+            expect(Object.fromEntries(result.functions.map(({ path, scans }) => [path, scans]))).toStrictEqual({ "tasks:count": 1, "tasks:mine": 0 });
         } finally {
             database.close();
         }

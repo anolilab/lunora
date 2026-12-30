@@ -65,17 +65,18 @@ Two consequences worth knowing:
   query that provably cannot have read the row, before the write or after it:
     - `findMany`, `findFirst`, `count`, `aggregate` and `groupBy` with a `where` that
       names a value, such as `{ assignee: userId }` or `{ status: { in: [...] } }`.
-      An RLS policy that names one counts too.
+      An RLS policy that names one counts too, and so does `{ _id: id }`.
     - `ctx.db.query(...).withIndex(...)`, for the slice of the index it reads.
     - `ctx.db.get(id)`, for that row.
 
     Everything else re-runs on every write to the table: a read without a `where`, one
-    that names no value (`ne`, `gt`, or only inside `OR` or `NOT`), and `.filter(...)`.
+    that names no value (`ne`, `gt`, or only inside `OR` or `NOT`), and a
+    `.filter(...)` without an index.
     With 200 people each watching their own tasks, naming the person is the
     difference between one re-run per write and 200.
 
-    Text, ids, booleans and whole numbers can be compared this way. Dates, bigints and
-    other types re-run.
+    In a `where`, text, ids, booleans and whole numbers can be compared this way, and an
+    `in` list of up to 100 of them. A query on a `.global()` table always re-runs.
 
     The shard's opt-in reactive cache memoizes results by
     `(functionPath, args, identity)` so identical subscribers don't each pay for

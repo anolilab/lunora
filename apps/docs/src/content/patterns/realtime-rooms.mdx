@@ -63,7 +63,7 @@ Presence and cursors are ephemeral. Send them with `client.whisper("room:cursors
 
 **Every deploy reconnects every client.** A new Worker version restarts the objects and closes sockets. `@lunora/client` reconnects with backoff and resumes from its bookmark, so do not add a second reconnect loop.
 
-**A hot table re-runs every query on every write.** The `by_room` index and `.take(50)` are load-bearing. An unbounded `collect()` would re-run and resend the whole room on each message.
+**A write re-runs every query that could read it.** The `by_room` index and `.take(50)` are load-bearing. An unbounded `collect()` would re-run for messages in every other room, and resend the whole room on each of its own.
 
 **Broadcast cost grows with the room.** Each write re-runs every subscriber's query in that room. Batch presence into ticks, and use whispers for cursors.
 

@@ -8,6 +8,9 @@
  * of the predicate, so it can only ever answer "impossible" or "possible". Anything it cannot compare exactly as SQLite does
  * is "possible", which costs one re-run; a wrong "impossible" would leave a subscriber on stale rows.
  */
+import { effectiveKind } from "../../../shared/effective-kind";
+import { mergeWhere } from "./aggregates";
+import { operandTypeOf, topLevelConjuncts } from "./reader-where-filter";
 import type { ValidatorLike } from "./schema-types";
 import type { WhereInput } from "./where-types";
 
@@ -19,23 +22,14 @@ type RowMatch = ReadonlyArray<{ field: string; values: ReadonlyArray<Scalar> }>;
 /** Longest `in` list worth comparing per written row. */
 const MAX_MATCH_VALUES = 100;
 
-/** Column kinds stored as the same scalar the document holds. A date, bigint, decimal or bytes column is stored as a projection of it. */
-const PLAIN_KINDS: ReadonlySet<string> = new Set(["boolean", "id", "number", "string"]);
+/** Whether each value a union column can hold is stored as itself, or is `null`. `operandTypeOf` answers for a column of one type. */
+const isPlainUnion = (validator: ValidatorLike | undefined): boolean => {
+    const union = validator?.kind === "optional" ? validator._meta?.inner : validator;
 
-const isPlainColumn = (validator: ValidatorLike | undefined): boolean => {
-    if (validator?.kind === "optional") {
-        return isPlainColumn(validator._meta?.inner);
-    }
-
-    if (validator?.kind === "union") {
-        return validator._meta?.members?.every((member) => member.kind === "null" || isPlainColumn(member)) === true;
-    }
-
-    if (validator?.kind === "literal") {
-        return ["boolean", "number", "string"].includes(typeof validator._meta?.value);
-    }
-
-    return validator?.kind !== undefined && PLAIN_KINDS.has(validator.kind);
+    return (
+        union?.kind === "union" &&
+        union._meta?.members?.every((member) => ["boolean", "id", "null", "number", "string"].includes(effectiveKind(member) ?? "")) === true
+    );
 };
 
 /**
@@ -63,20 +57,19 @@ const admittedValues = (condition: unknown): ReadonlyArray<Scalar> | undefined =
         return [eq];
     }
 
-    return Array.isArray(list) && list.length <= MAX_MATCH_VALUES && list.every((item) => comparesExactly(item)) ? list : undefined;
+    // Copied: the list is the handler's own, and what it does to it later must not change what it has read.
+    return Array.isArray(list) && list.length <= MAX_MATCH_VALUES && list.every((item) => comparesExactly(item)) ? [...list] : undefined;
 };
 
-/** The equalities every row that all of `predicates` admit has to satisfy. Empty when none can be named. */
-const requiredMatch = (shape: Readonly<Record<string, ValidatorLike>>, predicates: ReadonlyArray<WhereInput | undefined>): RowMatch =>
-    predicates.flatMap((predicate) =>
-        Object.entries(predicate ?? {}).flatMap(([key, condition]) => {
-            if (key === "AND") {
-                return Array.isArray(condition) ? requiredMatch(shape, condition as WhereInput[]) : [];
-            }
+/** The equalities every row that both predicates admit has to satisfy. Empty when none can be named. */
+const requiredMatch = (shape: Readonly<Record<string, ValidatorLike>>, baseWhere: undefined | WhereInput, where: undefined | WhereInput): RowMatch =>
+    topLevelConjuncts(mergeWhere(baseWhere, where) ?? {}).flatMap((conjunct) =>
+        Object.entries(conjunct).flatMap(([field, condition]) => {
+            // SQL reads `id` as the row's own id, whatever a column of that name holds.
+            const isPlain = operandTypeOf(field, shape) !== undefined || (field !== "id" && Object.hasOwn(shape, field) && isPlainUnion(shape[field]));
+            const values = isPlain ? admittedValues(condition) : undefined;
 
-            const values = Object.hasOwn(shape, key) && isPlainColumn(shape[key]) ? admittedValues(condition) : undefined;
-
-            return values === undefined ? [] : [{ field: key, values }];
+            return values === undefined ? [] : [{ field, values }];
         }),
     );
 

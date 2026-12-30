@@ -428,8 +428,8 @@ interface CtxDbOptions {
     onRead?: ReadHook;
 
     /**
-     * Reports the contiguous index slice a fluent read was confined to.
-     * Omit it and every indexed read falls back to the whole-table dep — the
+     * Reports the contiguous index slice a fluent read was confined to, or the values the rows of an object-form read
+     * have to hold (`KeyRange.match`). Omit it and every such read falls back to the whole-table dep — the
      * pre-range behaviour, and still correct, just less selective.
      */
     onReadRange?: (range: KeyRange) => void;
@@ -2958,7 +2958,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     /**
      * Charge reads as they are stamped. The object-form readers (`get`,
      * `findFirst`, `findMany`) stamp one dependency per row, so counting those
-     * IS the row count. Marker deps — `SCAN_DEP` and the `~r:` range suffix —
+     * IS the row count; `findMany` charges the reads it stamps as a whole itself. Marker deps — `SCAN_DEP` and the `~r:` range suffix —
      * describe a read's SHAPE, not its size, and would each otherwise be
      * miscounted as a single row; the fluent reader meters its own terminals
      * instead (see `meterRows` in `buildReader`). A by-id read is flagged `exact`,
@@ -4123,19 +4123,49 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     };
 
     /**
-     * Report a read that only rows satisfying all of `predicates` can change, and say whether it could be: not without an
-     * equality to name, nor on a host that takes no ranges, which files them as whole-table scans.
+     * Report a read that only rows holding the values its predicate names can change, and say whether it could be: not
+     * without an equality to name, nor on a host that takes no ranges, which files them as whole-table scans.
      */
-    const reportMatchedRead = (tableName: string, definition: TableDefinitionLike, predicates: ReadonlyArray<WhereInput | undefined>): boolean => {
-        const match = options.onReadRange === undefined ? [] : requiredMatch(definition.shape, predicates);
+    const reportMatchedRead = (
+        tableName: string,
+        definition: TableDefinitionLike,
+        { baseWhere, where }: { baseWhere?: WhereInput; where?: WhereInput },
+        scan = false,
+    ): boolean => {
+        const match = options.onReadRange === undefined ? [] : requiredMatch(definition.shape, baseWhere, where);
 
         if (match.length === 0) {
             return false;
         }
 
-        onReadRange(matchRange(tableName, match));
+        onReadRange(matchRange(tableName, match, scan));
 
         return true;
+    };
+
+    /** Stamp a `findMany` as a whole, and say whether each row it returns has to be stamped as well. */
+    const stampPageRead = (tableName: string, definition: TableDefinitionLike, args: QueryArgs): boolean => {
+        // Without a predicate every write to the table can flip the result.
+        if (!args.where && !args.baseWhere) {
+            onRead(tableName, SCAN_DEP);
+
+            return false;
+        }
+
+        if (reportMatchedRead(tableName, definition, args)) {
+            return false;
+        }
+
+        onRead(tableName);
+
+        return true;
+    };
+
+    /** Stamp a count or a reduction, which depends on every row it could have taken in and not only on those it did. */
+    const stampAggregateRead = (tableName: string, definition: TableDefinitionLike, predicate: { baseWhere?: WhereInput; where?: WhereInput }): void => {
+        if (!reportMatchedRead(tableName, definition, predicate, true)) {
+            onRead(tableName, SCAN_DEP);
+        }
     };
 
     /**
@@ -4203,9 +4233,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 throw new LunoraError("INTERNAL", `aggregate(${tableName}, { op: "${aggOptions.op}" }): "field" is required for non-count reducers`);
             }
 
-            if (!reportMatchedRead(tableName, definition, [aggOptions.baseWhere, aggOptions.where])) {
-                onRead(tableName, SCAN_DEP);
-            }
+            stampAggregateRead(tableName, definition, aggOptions);
 
             // Soft delete: aggregate over LIVE rows only. The scope is ANDed in
             // for the scan below; the companion needs no help — it tallies live
@@ -4304,11 +4332,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 throw new CountRlsUnsupportedError(tableName);
             }
 
-            // A count depends on every row it could count, not only on those it
-            // did: a single insert or delete can shift the answer.
-            if (!reportMatchedRead(tableName, definition, [countOptions.baseWhere, countOptions.where])) {
-                onRead(tableName, SCAN_DEP);
-            }
+            stampAggregateRead(tableName, definition, countOptions);
 
             // Soft delete: a `count()` reflects LIVE rows. The scope is ANDed in
             // for the scan; the companion tallies live rows only.
@@ -4697,29 +4721,15 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
             const findManyDefinition = requireTableDefinition(schema, tableName);
 
-            // A query with no `where` and no `baseWhere` is a true full-table
-            // scan — every write to the table can flip its result, so stamp
-            // the `*scan` marker. Predicated queries fall through to per-row
-            // stamping after the rows resolve below.
-            const isFullScan = !args.where && !args.baseWhere;
-            const isNarrowed = reportMatchedRead(tableName, findManyDefinition, [args.baseWhere, args.where]);
-
-            if (isFullScan) {
-                onRead(tableName, SCAN_DEP);
-            } else if (!isNarrowed) {
-                onRead(tableName);
-            }
+            const stampsRows = stampPageRead(tableName, findManyDefinition, args);
 
             const { limit, orderKeys, statement } = await compileFindMany(tableName, findManyDefinition, args, onRead);
 
             const rows = runSql(sql, statement.text, ...statement.params).toArray();
 
-            // A full scan stamps ONE `*scan` dep instead of a dep per row, so the
-            // read meter — which counts concrete-id stamps — would never see the
-            // rows this call materialized. Charge them here. Predicated reads are
-            // charged by their per-row stamps below, so they must not be charged
-            // twice.
-            if (isFullScan || isNarrowed) {
+            // The read meter counts concrete-id stamps, so rows that get none have
+            // to be charged here, and those that do must not be charged twice.
+            if (!stampsRows) {
                 headroom?.recordRead(rows.length);
             }
 
@@ -4731,12 +4741,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 if (record) {
                     docs.push(record);
 
-                    // For predicated reads we know exactly which rows matched
-                    // — stamp each so the cache only invalidates when one of
-                    // them actually changes. Full scans already stamped
-                    // `*scan` above (which subsumes per-row deps), and so does
-                    // a read reported by what its rows match.
-                    if (!isFullScan && !isNarrowed && typeof record["_id"] === "string") {
+                    if (stampsRows && typeof record["_id"] === "string") {
                         onRead(tableName, record["_id"]);
                     }
                 }
@@ -4851,9 +4856,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
             const definition = requireTableDefinition(schema, tableName);
 
-            if (!reportMatchedRead(tableName, definition, [groupOptions.baseWhere, groupOptions.where])) {
-                onRead(tableName, SCAN_DEP);
-            }
+            stampAggregateRead(tableName, definition, groupOptions);
 
             const agg = groupOptions.agg ?? { op: "count" };
 
