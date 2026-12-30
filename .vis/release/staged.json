@@ -3,6 +3,18 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-30T18:12:47.459Z",
+      "key": "@lunora/platform@1.0.0-alpha.108"
+    },
+    {
+      "at": "2026-12-30T18:12:47.459Z",
+      "key": "@lunora/platform-node@0.1.0-alpha.10"
+    },
+    {
+      "at": "2026-12-30T18:12:47.459Z",
+      "key": "@lunora/cli@1.0.0-alpha.584"
+    },
+    {
       "at": "2026-12-30T18:05:19.810Z",
       "key": "@lunora/config@1.0.0-alpha.521"
     },
@@ -389,20 +401,8 @@
     {
       "at": "2026-12-29T13:33:37.005Z",
       "key": "@lunora/privacy@0.1.0-alpha.6"
-    },
-    {
-      "at": "2026-12-29T13:33:37.005Z",
-      "key": "@lunora/react-native@0.1.0-alpha.2"
-    },
-    {
-      "at": "2026-12-29T13:33:37.005Z",
-      "key": "@lunora/rspack@0.1.0-alpha.3"
-    },
-    {
-      "at": "2026-12-29T13:33:37.005Z",
-      "key": "@lunora/solid@1.0.0-alpha.313"
     }
   ],
-  "updatedAt": "2026-12-30T18:05:19.811Z",
+  "updatedAt": "2026-12-30T18:12:47.459Z",
   "version": 1
 }
