@@ -64,5 +64,5 @@ export const send = mutation
             throw new LunoraError("CONFLICT", `the server refused to save "${trimmed}"`);
         }
 
-        return ctx.db.insert("messages", { text: trimmed, author, createdAt: Date.now() });
+        return ctx.db.insert("messages", { text: trimmed, author, createdAt: ctx.now });
     });

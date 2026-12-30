@@ -75,10 +75,10 @@ export const save = mutation
                 throw new LunoraError("NOT_FOUND", "draft not found");
             }
 
-            await ctx.db.patch("drafts", id, { title, body, updatedAt: Date.now() });
+            await ctx.db.patch("drafts", id, { title, body, updatedAt: ctx.now });
 
             return id;
         }
 
-        return ctx.db.insert("drafts", { authorId: userId, title, body, updatedAt: Date.now() });
+        return ctx.db.insert("drafts", { authorId: userId, title, body, updatedAt: ctx.now });
     });

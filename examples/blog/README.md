@@ -108,7 +108,7 @@ The job itself is an **`internalMutation`**:
 ```ts
 // lunora/cleanup.ts
 export const purgeStaleDrafts = internalMutation.mutation(async ({ ctx }) => {
-    const cutoff = Date.now() - THIRTY_DAYS_MS;
+    const cutoff = ctx.now - THIRTY_DAYS_MS;
     const stale = await ctx.db
         .query("drafts")
         .withIndex("by_updated", (range) => range.lt("updatedAt", cutoff))

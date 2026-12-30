@@ -93,7 +93,7 @@ export const send = mutation
 
         return ctx.db.insert("messages", {
             authorName,
-            createdAt: Date.now(),
+            createdAt: ctx.now,
             text: trimmed,
             userId,
         });

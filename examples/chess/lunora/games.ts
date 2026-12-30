@@ -135,7 +135,7 @@ export const start = mutation
             blackId: lobby.guestId,
             moveCount: 0,
             position: serializeState(createInitialState()),
-            startedAt: Date.now(),
+            startedAt: ctx.now,
             status: "active",
             whiteId: lobby.hostId,
         });
@@ -247,7 +247,7 @@ export const makeMove = mutation
             moveCount: game.moveCount + 1,
             position: serializeState(next),
             status: result ? "completed" : "active",
-            ...(result ? { endedAt: Date.now(), result } : {}),
+            ...(result ? { endedAt: ctx.now, result } : {}),
             ...(result === "white_wins" ? { winnerId: game.whiteId } : {}),
             ...(result === "black_wins" ? { winnerId: game.blackId } : {}),
         });
@@ -290,7 +290,7 @@ export const resign = mutation
 
         await ctx.db.patch("games", gameId, {
             drawOfferedBy: null,
-            endedAt: Date.now(),
+            endedAt: ctx.now,
             result,
             status: "completed",
             winnerId: result === "white_wins" ? game.whiteId : game.blackId,
@@ -328,6 +328,6 @@ export const respondToDraw = mutation
         }
 
         ctx.log.info("draw accepted", { gameId });
-        await ctx.db.patch("games", gameId, { drawOfferedBy: null, endedAt: Date.now(), result: "draw", status: "completed" });
+        await ctx.db.patch("games", gameId, { drawOfferedBy: null, endedAt: ctx.now, result: "draw", status: "completed" });
         await settle(ctx, game, "draw");
     });

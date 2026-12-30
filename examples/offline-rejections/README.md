@@ -70,7 +70,7 @@ export const send = mutation.input({ text: v.string(), author: v.string() }).mut
     if (/\bfail\b/i.test(trimmed)) {
         throw new LunoraError("CONFLICT", `the server refused to save "${trimmed}"`);
     }
-    return ctx.db.insert("messages", { text: trimmed, author, createdAt: Date.now() });
+    return ctx.db.insert("messages", { text: trimmed, author, createdAt: ctx.now });
 });
 ```
 

@@ -66,7 +66,7 @@ export const registerDevice = mutation
 export const announce = mutation
     .input({ body: v.string().max(2048), title: v.string().max(256) })
     .use(rateLimit(mutationLimiter, "write", byCaller))
-    .mutation(async ({ args: { body, title }, ctx }): Promise<Id<"announcements">> => ctx.db.insert("announcements", { body, sentAt: Date.now(), title }));
+    .mutation(async ({ args: { body, title }, ctx }): Promise<Id<"announcements">> => ctx.db.insert("announcements", { body, sentAt: ctx.now, title }));
 
 /** List announcements, newest first. Subscribers receive deltas as `announce` writes. */
 export const listAnnouncements = query.query(async ({ ctx }): Promise<AnnouncementDocument[]> =>
