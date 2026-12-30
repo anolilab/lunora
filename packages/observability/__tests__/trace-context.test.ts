@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { resolveTraceAnchor } from "../src/trace-context";
+import { resolveTraceAnchor, toErrorType } from "../src/trace-context";
 
 /**
  * The dispatch's trace anchor.
@@ -66,5 +66,28 @@ describe("resolveTraceAnchor", () => {
 
         expect(anchor.traceId).not.toBe("deadbeef");
         expect(anchor.traceId).toHaveLength(32);
+    });
+});
+
+describe("toErrorType", () => {
+    it("reports the name an error gives itself, which a minified bundle keeps", () => {
+        expect.assertions(1);
+
+        // What a bundler that renames classes makes of `class PaymentDeclined extends Error`.
+        const A = class extends Error {
+            public override name = "PaymentDeclined";
+        };
+
+        expect(toErrorType(new A("declined"))).toBe("PaymentDeclined");
+    });
+
+    it("falls back to the class of an error that has no name of its own", () => {
+        expect.assertions(3);
+
+        class QuotaExceeded extends Error {}
+
+        expect(toErrorType(new QuotaExceeded("over"))).toBe("QuotaExceeded");
+        expect(toErrorType(new TypeError("bad"))).toBe("TypeError");
+        expect(toErrorType("not an error")).toBe("Error");
     });
 });

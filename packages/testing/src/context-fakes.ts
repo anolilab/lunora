@@ -111,6 +111,15 @@ const noopSpan: SpanHandle = {
     spanContext: () => HARNESS_SPAN_CONTEXT,
 };
 
+/** How production names an error's type, for one that is not a `LunoraError`: its own name, or its class's when it has none. */
+const errorType = (error: unknown): string => {
+    if (!(error instanceof Error)) {
+        return "Error";
+    }
+
+    return error.name === "Error" ? error.constructor.name : error.name;
+};
+
 /**
  * A recording {@link SpanHandle} backing `ctx.span` in the harness, so a test can
  * assert on the wide event a handler builds:
@@ -143,9 +152,9 @@ const createRecordingSpan = (): { handle: SpanHandle; recorded: RecordedWideEven
             const attributes: LogFields = {
                 "exception.message": error instanceof Error ? error.message : String(error),
                 // NOTE: production prefers a `LunoraError`'s stable `code` here (via
-                // `toErrorType`), which is not exported from `@lunora/do`. For a
-                // plain Error — the common case in a test — the two agree.
-                "exception.type": error instanceof Error ? error.constructor.name : "Error",
+                // `toErrorType`), which is not exported from `@lunora/do`. For any
+                // other error the two agree.
+                "exception.type": errorType(error),
             };
 
             if (error instanceof Error && error.stack !== undefined) {

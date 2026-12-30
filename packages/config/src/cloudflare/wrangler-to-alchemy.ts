@@ -236,6 +236,7 @@ const HANDLED_FIELDS = new Set([
 const UNSUPPORTED_REASONS: Readonly<Record<string, string>> = {
     account_id: "account_id (the program selects the account through CLOUDFLARE_ACCOUNT_ID, so deploy it with that account's id)",
     hyperdrive: "hyperdrive (Alchemy creates a Hyperdrive config from origin credentials wrangler.jsonc does not carry)",
+    keep_names: "keep_names (not emitted: the program does not set how the Worker is bundled)",
     keep_vars: "keep_vars (not emitted, and whether Alchemy keeps dashboard-set vars on deploy is not checked)",
     minify: "minify (not emitted: the program does not set the Worker's bundle minification)",
 };

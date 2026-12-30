@@ -41,13 +41,18 @@ export const resolveTraceAnchor = (traceparent: string | undefined, rayHeader?: 
 /**
  * Classify a thrown value for a span's `error.type`. Prefers a `LunoraError`'s
  * stable `code` so spans group by the same taxonomy the RPC spans use
- * (`error.type` there is the catalog code), falling back to the constructor name
- * and finally to the OTel-conventional `"Error"` for a non-Error throw.
+ * (`error.type` there is the catalog code), then the name the error gives itself,
+ * then its class's, and finally the OTel-conventional `"Error"` for a non-Error
+ * throw. The class comes last because a minified bundle renames it.
  */
 export const toErrorType = (error: unknown): string => {
     if (isLunoraError(error)) {
         return error.code;
     }
 
-    return error instanceof Error ? error.constructor.name : "Error";
+    if (!(error instanceof Error)) {
+        return "Error";
+    }
+
+    return error.name === "Error" ? error.constructor.name : error.name;
 };

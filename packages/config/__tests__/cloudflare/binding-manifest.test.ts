@@ -50,6 +50,7 @@ describe("buildBindingManifest", () => {
 
         const manifest = buildBindingManifest({
             artifacts: [{ binding: "ARTIFACTS", namespace: "default" }],
+            keep_names: false,
             media: { binding: "MEDIA" },
             pipelines: [
                 { binding: "EVENTS", stream: "events-stream" },
