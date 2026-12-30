@@ -83,6 +83,9 @@ Two consequences worth knowing:
     `eq`, `ne`, `isNull`, and `in` or `notIn` lists of up to 100. `gt`, `gte`, `lt` and
     `lte` work for whole numbers. A query on a `.global()` table always re-runs.
 
+    A live query is run again by a write, never by the clock. One that asks for rows up to
+    `Date.now()` picks up a row whose time has come with the next write that runs it.
+
     The shard's opt-in reactive cache memoizes results by
     `(functionPath, args, identity)` so identical subscribers don't each pay for
     the handler, and a reconnecting client's `sinceSeq` skips the re-snapshot

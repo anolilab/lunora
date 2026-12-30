@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { Arbitrary } from "fast-check";
 import { array, assert as assertProperty, asyncProperty, boolean, constant, constantFrom, dictionary, nat, oneof, option, record } from "fast-check";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { DatabaseWriterLike, SchemaLike } from "../src/ctx-db";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../src/ctx-db";
@@ -666,6 +666,37 @@ describe("what a written row can rule out", () => {
         expect(couldMatch({}, [{ field: "assignee", values: ["ada"] }])).toBe(false);
         expect(couldMatch({}, [{ field: "assignee", isNull: true }])).toBe(true);
         expect(couldMatch({}, [{ field: "_id", values: ["ada"] }])).toBe(true);
+    });
+
+    it("not by a time after the one the query ran at, which it would let in by now", () => {
+        expect.assertions(7);
+
+        const start = Date.UTC(2026, 0, 1);
+
+        vi.useFakeTimers({ now: start });
+        onTestFinished(() => {
+            vi.useRealTimers();
+        });
+
+        const isPossible = (where: WhereInput, size: number): boolean => couldMatch({ size }, requiredMatch(shape, undefined, where));
+        const published = { size: { lte: start } };
+        const publishedInSeconds = { size: { lt: start / 1000 } };
+        const match = requiredMatch(shape, undefined, published);
+        const day = 24 * 60 * 60 * 1000;
+
+        vi.setSystemTime(start + day);
+
+        expect(couldMatch({ size: start + day }, match)).toBe(true);
+        expect(couldMatch({ size: start + 2 * day }, match)).toBe(false);
+
+        // The handler read the clock a moment before the read was recorded.
+        expect(isPossible({ size: { lte: start + day - 500 } }, start + day)).toBe(true);
+        expect(isPossible({ size: { lt: (start + day) / 1000 } }, (start + day) / 1000)).toBe(true);
+        expect(isPossible(publishedInSeconds, (start + 2 * day) / 1000)).toBe(false);
+
+        // A lower bound does not let more in as time passes, and a small number is no time.
+        expect(isPossible({ size: { gt: start + day } }, start)).toBe(false);
+        expect(isPossible({ size: { lte: 5 } }, 6)).toBe(false);
     });
 
     it.each([
