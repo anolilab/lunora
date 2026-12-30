@@ -486,13 +486,18 @@ describe("a live query whose where names a value", () => {
     });
 
     it("runs again for every write when its where names no value to compare", async () => {
-        expect.assertions(4);
+        expect.assertions(7);
 
         const wheres: WhereInput[] = [
             { assignee: { ne: "ada" } },
             { OR: [{ assignee: "ada" }, { tags: "ada" }] },
             { NOT: { assignee: "bob" } },
             { tags: "ada" },
+            // SQL reads a branch that is not there as one that lets every row in.
+            { OR: Array.from({ length: 1 }) },
+            // eslint-disable-next-line unicorn/no-new-array -- a list with a hole in it, which `map` and `every` pass over
+            { OR: new Array<WhereInput>(1) },
+            { OR: [{ assignee: "ada" }, null as unknown as WhereInput] },
         ];
 
         for (const where of wheres) {

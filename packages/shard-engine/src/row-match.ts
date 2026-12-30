@@ -104,8 +104,9 @@ const anyOf = (branches: unknown, shape: Readonly<Record<string, ValidatorLike>>
         return [];
     }
 
+    // SQL reads an absent branch as `{}`. `Array.from`, because `map` would pass over a hole and leave a match no row satisfies.
     // eslint-disable-next-line @typescript-eslint/no-use-before-define -- an `OR` branch is a whole predicate again
-    const matches = branches.map((branch) => matchOf(branch as WhereInput, shape));
+    const matches = Array.from(branches, (branch) => matchOf((branch ?? {}) as WhereInput, shape));
 
     return matches.every((match) => match.length > 0) ? [{ anyOf: matches }] : [];
 };
