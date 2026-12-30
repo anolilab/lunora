@@ -1,7 +1,8 @@
 import { rateLimit } from "lunorash/ratelimit";
+import type { GuardOptions } from "lunorash/server";
 import { LunoraError } from "lunorash/server";
 
-import type { Id, MutationCtx } from "./_generated/server";
+import type { Id, MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query, v } from "./_generated/server";
 import { makeRateLimiter } from "./ratelimit/schema";
 
@@ -48,14 +49,20 @@ const assertSignedIn = (userId: null | string): string => {
     return userId;
 };
 
+/** Refuse an anonymous caller before the query runs. */
+const signedIn = ({ ctx }: GuardOptions<Record<string, unknown>, QueryCtx>): void => {
+    assertSignedIn(ctx.auth.userId);
+};
+
 /**
  * The most recent messages, oldest-first (chat order). Every signed-in client
  * that calls this over the WebSocket receives deltas the instant `send` writes a
  * new row — no polling, no manual refetch.
+ *
+ * The sign-in check is a `.guard()` step because the rows are the same for
+ * everyone who passes it: the guard runs per caller, the read below once for all.
  */
-export const list = query.query(async ({ ctx }): Promise<MessageRow[]> => {
-    assertSignedIn(ctx.auth.userId);
-
+export const list = query.guard(signedIn).query(async ({ ctx }): Promise<MessageRow[]> => {
     // Read the newest PAGE_SIZE rows straight off the `by_created` index
     // (descending), then reverse to oldest-first for chat order — never scans
     // past the page we keep.

@@ -36,6 +36,10 @@ pnpm --filter @lunora-example/team-chat run deploy
   each procedure that reads or writes channel data. A signed-in non-member can
   open a socket to a channel's shard and subscribe, but every query there is
   refused with `FORBIDDEN` and every mutation too, so they receive no channel data.
+- **`.guard()` on the shared reads.** Every member sees the same messages, so the
+  membership check is a guard in front of the query, not a line inside it. One
+  write then re-runs `messages.list` once for the channel, however many members
+  are watching. `channels.membership` answers per caller, so it has no guard.
 - **Membership, checked in the shard.** `members` lives in each channel's own
   shard, so the check and the data it protects sit in one serialized place, and a
   `leave` is a write there that re-runs the subscriptions of anyone still listening.
