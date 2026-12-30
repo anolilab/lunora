@@ -562,7 +562,7 @@ export const DOC_TOPICS: ReadonlyArray<{
         title: "Memory tables",
     },
     {
-        headings: ["Attaching middleware", "Augmenting ctx", "Composing concerns"],
+        headings: ["Attaching middleware", "Augmenting ctx", "Checking who may read: .guard()", "Composing concerns"],
         id: "concepts/middleware",
         summary: "Compose cross-cutting concerns — auth checks, rate limiting, logging — and augment ctx for downstream handlers.",
         title: "Middleware",

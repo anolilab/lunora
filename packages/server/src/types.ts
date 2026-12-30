@@ -629,6 +629,15 @@ interface ExposeConfig {
     readonly rest?: boolean;
 }
 
+/**
+ * The two halves of a query built with `.guard()`, for a shard that runs the check for each caller and the rows once for all
+ * with an equal grant. {@link RegisteredFunction.handler} is always both in a row, so whoever calls only that is right.
+ */
+interface GuardedHalves {
+    readonly body: (context: unknown, args: Record<string, unknown>, grant: Readonly<Record<string, unknown>>) => Promise<unknown>;
+    readonly guard: (context: unknown, args: Record<string, unknown>) => Promise<Readonly<Record<string, unknown>>>;
+}
+
 interface RegisteredFunction<A extends ArgsValidator, R, Kind extends FunctionKind, Visibility extends FunctionVisibility = FunctionVisibility> {
     readonly args: A;
 
@@ -647,6 +656,9 @@ interface RegisteredFunction<A extends ArgsValidator, R, Kind extends FunctionKi
      * are reachable only via typed RPC (the default).
      */
     readonly expose?: ExposeConfig;
+
+    /** Set on a query built with `.guard()`. */
+    readonly guarded?: GuardedHalves;
 
     readonly handler: (context: unknown, args: InferArgs<A>) => Promise<R> | R;
 
@@ -2971,6 +2983,7 @@ export type {
     GlobalBackend,
     GlobalSearchTableReader,
     GlobalTableReader,
+    GuardedHalves,
     IndexDefinition,
     IndexRangeBuilder,
     InferArgs,

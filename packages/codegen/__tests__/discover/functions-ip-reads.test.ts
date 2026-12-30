@@ -65,6 +65,33 @@ describe("discoverFunctions — queries that may read ctx.ip", () => {
         expect(entry?.readsIp).toBe(true);
     });
 
+    it.each([
+        ["reads it in place", "query.guard(({ ctx }) => { if (!ctx.ip) throw new Error(); })", true],
+        ["reads it in a function of its own", "query.guard(byAddress)", true],
+        ["takes its options whole", "query.guard(whole)", true],
+        ["cannot be read", "query.guard(elsewhere)", true],
+        ["never does, in place", "query.guard(({ ctx }) => { if (!ctx.auth.userId) throw new Error(); })", false],
+        ["never does, in a function of its own", "query.guard(member)", false],
+    ])("follows a guard that %s", (_name, chain, expected) => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(workdir, "feed.ts"),
+            `import { query } from "@lunora/server";
+declare const elsewhere: any;
+const byAddress = ({ ctx }: any) => { if (!ctx.ip) throw new Error(); };
+const whole = (options: any) => { if (!allowed(options)) throw new Error(); };
+const allowed = (options: any) => Boolean(options);
+const member = async ({ args, ctx }: any) => { if (!(await ctx.db.get("members", args.id))) throw new Error(); };
+export const list = ${chain}.query(async ({ ctx }) => ctx.db.query("messages").collect());
+`,
+        );
+
+        const [entry] = discoverFunctions(new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: false }), workdir);
+
+        expect(entry?.readsIp ?? false).toBe(expected);
+    });
+
     it("marks a middleware added through bracket access", () => {
         expect.assertions(1);
 

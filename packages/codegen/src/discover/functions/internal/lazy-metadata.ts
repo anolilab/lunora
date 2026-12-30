@@ -160,7 +160,7 @@ const lazyMetadataFromBuilderChain = (receiver: AstNode): Pick<FunctionIR, "expo
     const metadata: Pick<FunctionIR, "expose" | "meta" | "x402" | "visibility"> = { visibility: factory.startsWith("internal") ? "internal" : "public" };
 
     for (const { call, name } of steps) {
-        if (!["expose", "input", "meta", "output", "use", "x402"].includes(name)) {
+        if (!["expose", "guard", "input", "meta", "output", "use", "x402"].includes(name)) {
             return unreadable(call, `known builder modifiers, got .${name}()`);
         }
 
