@@ -39,6 +39,16 @@ const schema = {
         },
         // SQL reads `id` as the row's own id, never this column.
         coded: { indexes: [], shape: { id: { _meta: { members: [string, { kind: "null" }] }, kind: "union" }, name: string } },
+        members: {
+            indexes: [{ fields: ["person"], name: "by_person" }],
+            relationMap: { team: { field: "team", kind: "one", references: "_id", table: "teams" } },
+            shape: { person: string, team: { kind: "id" } },
+        },
+        teams: {
+            indexes: [],
+            relationMap: { members: { field: "team", kind: "many", references: "_id", table: "members" } },
+            shape: { name: string, open: { kind: "boolean" } },
+        },
         trashed: { indexes: [], shape: { assignee: string, deletedAt: optional({ kind: "number" }) }, softDeleteMode: { field: "deletedAt" } },
     },
 } as unknown as SchemaLike;
@@ -269,6 +279,125 @@ describe("a live query whose where names a value", () => {
         await expect(outcome).resolves.toBeUndefined();
         // Never skipping would pass the check above.
         expect(skipped).toBeGreaterThan(300);
+    });
+
+    it("never skips a write that changes what a relation in its where admits", async () => {
+        expect.assertions(3);
+
+        const person = constantFrom("ada", "bob");
+        const team = record({ name: constantFrom("a", "b"), open: boolean() });
+        const membership = oneof(
+            person.map((name) => {
+                return { members: { some: { person: name } } };
+            }),
+            person.map((name) => {
+                return { members: { none: { person: name } } };
+            }),
+            person.map((name) => {
+                return { members: { every: { person: name } } };
+            }),
+        );
+        const where = oneof(
+            { arbitrary: membership, weight: 3 },
+            record({ OR: array(oneof(membership, constant({ open: true })), { maxLength: 2, minLength: 2 }) }),
+            record({ AND: array(oneof(membership, constant({ name: "a" })), { maxLength: 2, minLength: 2 }) }),
+        ) as Arbitrary<WhereInput>;
+        const write = oneof(
+            record({ at: nat(4), kind: constantFrom("join" as const), person }),
+            record({ at: nat(4), kind: constantFrom("leave" as const) }),
+            record({ at: nat(4), kind: constant("change" as const), team }),
+            record({ kind: constant("found" as const), team }),
+        );
+        let skippedTeams = 0;
+        let skippedMembers = 0;
+
+        const outcome = assertProperty(
+            asyncProperty(
+                array(team, { maxLength: 4 }),
+                array(record({ at: nat(4), person }), { maxLength: 6 }),
+                record({ kind: constantFrom("count", "group", "page", "teamOf"), where }),
+                write,
+                async (teams, memberships, query, change) => {
+                    harness.raw("DELETE FROM teams");
+                    harness.raw("DELETE FROM members");
+
+                    const ids: string[] = [];
+                    const joined: string[] = [];
+
+                    for (const document of teams) {
+                        // eslint-disable-next-line no-await-in-loop -- one after the other keeps the insertion order the ids name
+                        ids.push(await writer().insert("teams", document));
+                    }
+
+                    for (const { at, person: name } of memberships.filter((entry) => ids[entry.at] !== undefined)) {
+                        // eslint-disable-next-line no-await-in-loop -- see above
+                        joined.push(await writer().insert("members", { person: name, team: ids[at] }));
+                    }
+
+                    const answer: Read = async (database) => {
+                        switch (query.kind) {
+                            case "count": {
+                                return database.count("teams", query.where);
+                            }
+                            case "group": {
+                                return database.groupBy("teams", { by: ["name"], where: query.where });
+                            }
+                            case "teamOf": {
+                                return database.findMany("members", { where: { team: { is: { open: true } } } });
+                            }
+                            default: {
+                                return database.findMany("teams", { limit: 2, orderBy: [{ name: "asc" }], where: query.where });
+                            }
+                        }
+                    };
+                    const { memo, result } = await subscribe(answer);
+                    const { changed, keys } = await flushOf(async (database) => {
+                        if (change.kind === "found") {
+                            await database.insert("teams", change.team);
+                        } else if (change.kind === "leave") {
+                            await (joined[change.at] === undefined ? undefined : database.delete("members", joined[change.at] as string));
+                        } else if (ids[change.at] !== undefined) {
+                            await (change.kind === "join"
+                                ? database.insert("members", { person: change.person, team: ids[change.at] })
+                                : database.patch("teams", ids[change.at] as string, change.team));
+                        }
+                    });
+
+                    if (changed.size === 0 || writeTouchesMemo(memo, changed, keys)) {
+                        return true;
+                    }
+
+                    if (changed.has("teams")) {
+                        skippedTeams += 1;
+                    } else {
+                        skippedMembers += 1;
+                    }
+
+                    const again = await subscribe(answer);
+
+                    return isDeepStrictEqual(again.result, result);
+                },
+            ),
+            { numRuns: 3000 },
+        );
+
+        await expect(outcome).resolves.toBeUndefined();
+        expect(skippedTeams).toBeGreaterThan(100);
+        expect(skippedMembers).toBeGreaterThan(100);
+    });
+
+    it("skips a new row that no membership names, and not one that comes with it", async () => {
+        expect.assertions(3);
+
+        const mineOnly: Read = async (database) => database.findMany("teams", { baseWhere: { members: { some: { person: "ada" } } } });
+        const hers = await writer().insert("teams", { name: "a", open: false });
+        const other = await writer().insert("teams", { name: "b", open: false });
+
+        await writer().insert("members", { person: "ada", team: hers });
+
+        await expect(reruns(mineOnly, async (database) => database.insert("teams", { name: "c", open: true }))).resolves.toBe(false);
+        await expect(reruns(mineOnly, async (database) => database.patch("teams", hers, { name: "d" }))).resolves.toBe(true);
+        await expect(reruns(mineOnly, async (database) => database.insert("members", { person: "ada", team: other }))).resolves.toBe(true);
     });
 
     it.each<[string, Read]>([

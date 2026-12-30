@@ -4128,16 +4128,12 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     };
 
     /**
-     * Report a read that only rows holding the values its predicate names can change, and say whether it could be: not
-     * without a condition to test, nor on a host that takes no ranges, which files them as whole-table scans.
+     * Report a read that only rows its predicate admits can change, and say whether it could be: not without a condition to
+     * test, nor on a host that takes no ranges, which files them as whole-table scans. `where` is the predicate SQL applies,
+     * its relations resolved: by then "one of my projects" names the ids, and what named them is a read of its own.
      */
-    const reportMatchedRead = (
-        tableName: string,
-        definition: TableDefinitionLike,
-        { baseWhere, where }: { baseWhere?: WhereInput; where?: WhereInput },
-        scan = false,
-    ): boolean => {
-        const match = options.onReadRange === undefined ? [] : requiredMatch(definition.shape, baseWhere, where);
+    const reportMatchedRead = (tableName: string, definition: TableDefinitionLike, where: undefined | WhereInput, scan = false): boolean => {
+        const match = options.onReadRange === undefined ? [] : requiredMatch(definition.shape, undefined, where);
 
         if (match.length === 0) {
             return false;
@@ -4149,7 +4145,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     };
 
     /** Stamp a `findMany` as a whole, and say whether each row it returns has to be stamped as well. */
-    const stampPageRead = (tableName: string, definition: TableDefinitionLike, args: QueryArgs): boolean => {
+    const stampPageRead = (tableName: string, definition: TableDefinitionLike, args: QueryArgs, where: undefined | WhereInput): boolean => {
         // Without a predicate every write to the table can flip the result.
         if (!args.where && !args.baseWhere) {
             onRead(tableName, SCAN_DEP);
@@ -4157,7 +4153,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             return false;
         }
 
-        if (reportMatchedRead(tableName, definition, args)) {
+        if (reportMatchedRead(tableName, definition, where)) {
             return false;
         }
 
@@ -4167,9 +4163,20 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     };
 
     /** Stamp a count or a reduction, which depends on every row it could have taken in and not only on those it did. */
-    const stampAggregateRead = (tableName: string, definition: TableDefinitionLike, predicate: { baseWhere?: WhereInput; where?: WhereInput }): void => {
-        if (!reportMatchedRead(tableName, definition, predicate, true)) {
+    const stampAggregateRead = (tableName: string, definition: TableDefinitionLike, where: undefined | WhereInput): void => {
+        if (!reportMatchedRead(tableName, definition, where, true)) {
             onRead(tableName, SCAN_DEP);
+        }
+    };
+
+    /** Await what turns a predicate into the one SQL applies. If that fails, the read depended on the table all the same. */
+    const resolving = async <T>(tableName: string, resolved: Promise<T>): Promise<T> => {
+        try {
+            return await resolved;
+        } catch (error) {
+            onRead(tableName, SCAN_DEP);
+
+            throw error;
         }
     };
 
@@ -4200,7 +4207,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
         const statement = selectPageSql(tableName, whereCondition, compileOrderByText(orderKeys), fetchLimit);
 
-        return { limit, orderKeys, statement };
+        return { limit, orderKeys, predicate, statement };
     };
 
     const writer: DatabaseWriterLike = {
@@ -4239,8 +4246,6 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 throw new LunoraError("INTERNAL", `aggregate(${tableName}, { op: "${aggOptions.op}" }): "field" is required for non-count reducers`);
             }
 
-            stampAggregateRead(tableName, definition, aggOptions);
-
             // Soft delete: aggregate over LIVE rows only. The scope is ANDed in
             // for the scan below; the companion needs no help — it tallies live
             // rows only (`isLiveForCompanion`), so its answer already excludes
@@ -4252,7 +4257,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // there is none, so `hasRelation` both skips the no-op fetch and —
             // critically — disables the indexed fast-path, which can't honour a
             // relation filter and would otherwise silently over-aggregate.
-            const resolved = await resolveAggregateRelations(effective, tableName, aggOptions.relationBaseWhere);
+            const resolved = await resolving(tableName, resolveAggregateRelations(effective, tableName, aggOptions.relationBaseWhere));
+
+            stampAggregateRead(tableName, definition, resolved);
+
             const hasRelation = resolved !== effective;
 
             // Indexed fast-path: the `__agg_` companion is now reducer-aware
@@ -4338,8 +4346,6 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 throw new CountRlsUnsupportedError(tableName);
             }
 
-            stampAggregateRead(tableName, definition, countOptions);
-
             // Soft delete: a `count()` reflects LIVE rows. The scope is ANDed in
             // for the scan; the companion tallies live rows only.
             const countScope = softDeleteScope(definition.softDeleteMode, undefined);
@@ -4347,7 +4353,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // Rewrite a relation-crossing predicate to a flat semijoin clause
             // first; `hasRelation` disables the indexed fast-path below (an
             // aggregate-index counter can't honour a relation filter).
-            const resolved = await resolveAggregateRelations(effective, tableName, countOptions.relationBaseWhere);
+            const resolved = await resolving(tableName, resolveAggregateRelations(effective, tableName, countOptions.relationBaseWhere));
+
+            stampAggregateRead(tableName, definition, resolved);
+
             const hasRelation = resolved !== effective;
 
             // Indexed path: if the user passed a plain conjunction of equality
@@ -4728,9 +4737,8 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
             const findManyDefinition = requireTableDefinition(schema, tableName);
 
-            const stampsRows = stampPageRead(tableName, findManyDefinition, args);
-
-            const { limit, orderKeys, statement } = await compileFindMany(tableName, findManyDefinition, args, onRead);
+            const { limit, orderKeys, predicate, statement } = await resolving(tableName, compileFindMany(tableName, findManyDefinition, args, onRead));
+            const stampsRows = stampPageRead(tableName, findManyDefinition, args, predicate);
 
             const rows = runSql(sql, statement.text, ...statement.params).toArray();
 
@@ -4864,8 +4872,6 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
             const definition = requireTableDefinition(schema, tableName);
 
-            stampAggregateRead(tableName, definition, groupOptions);
-
             const agg = groupOptions.agg ?? { op: "count" };
 
             // Reject an off-allowlist reducer `op` before any SQL is emitted.
@@ -4886,7 +4892,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // there is none, so `hasRelation` both skips the no-op fetch and —
             // critically — disables the indexed fast-path, which can't honour a
             // relation filter and would otherwise silently over-aggregate.
-            const resolved = await resolveAggregateRelations(effective, tableName, groupOptions.relationBaseWhere);
+            const resolved = await resolving(tableName, resolveAggregateRelations(effective, tableName, groupOptions.relationBaseWhere));
+
+            stampAggregateRead(tableName, definition, resolved);
+
             const hasRelation = resolved !== effective;
 
             // Indexed path: when no baseWhere is set and an aggregateIndex's
