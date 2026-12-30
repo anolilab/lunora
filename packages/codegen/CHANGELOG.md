@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.523](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.522...@lunora/codegen@1.0.0-alpha.523) (2026-12-30)
+
+- feat(server): check a query's caller with .guard() (#2388)
+
 ## @lunora/codegen [1.0.0-alpha.522](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.521...@lunora/codegen@1.0.0-alpha.522) (2026-12-30)
 
 - fix(do): keep no cached result the shard cannot invalidate (#2387)

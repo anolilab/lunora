@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.345](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.344...@lunora/server@1.0.0-alpha.345) (2026-12-30)
+
+- feat(server): check a query's caller with .guard() (#2388)
+
 ## @lunora/server [1.0.0-alpha.344](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.343...@lunora/server@1.0.0-alpha.344) (2026-12-29)
 
 - perf(runtime): cut the work around every http route (#2383)
