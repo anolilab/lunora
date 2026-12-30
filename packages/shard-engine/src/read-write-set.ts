@@ -45,8 +45,8 @@ interface KeyRange {
     lo: string;
 
     /**
-     * Set by {@link matchRange}: the read depends on every row that satisfies this, wherever it sits on an index, so the
-     * bounds span the whole id index and written rows are judged by their values instead.
+     * What a row in the slice must hold besides, for the read to depend on it. {@link matchRange} sets it over the whole id
+     * index, for a read that names values and no slice.
      */
     match?: RowMatch;
 
@@ -374,17 +374,13 @@ const matchRange = (table: string, match: RowMatch, scan: boolean): KeyRange => 
     return { hi: KEY_HIGH, index: ID_INDEX, lo: "", match, ...(scan ? { scan } : {}), table };
 };
 
-/** Whether a row written at `keys` satisfies one of `matches`, before the write or after it. A row nothing is known of does. */
-const keysTouchMatches = (matches: ReadonlyArray<RowMatch>, keys: ReadonlyArray<IndexKeyEntry>): boolean => {
-    if (matches.length === 0) {
-        return false;
-    }
-
+/** Whether a row written at `keys` may satisfy `match`, before the write or after it. A row nothing is known of may. */
+const keysTouchMatch = (match: RowMatch, keys: ReadonlyArray<IndexKeyEntry>): boolean => {
     const images = keys
         .filter((entry) => entry.index === ID_INDEX)
         .flatMap((entry): ReadonlyArray<Record<string, unknown> | undefined> => writtenRows.get(entry) ?? [undefined]);
 
-    return images.length === 0 || images.some((image) => image === undefined || matches.some((match) => couldMatch(image, match)));
+    return images.length === 0 || images.some((image) => image === undefined || couldMatch(image, match));
 };
 
 /**
@@ -468,8 +464,8 @@ const groupByIndex = <T extends { index: string }, V>(items: ReadonlyArray<T>, v
 
 /** One-range form of {@link keysTouchRanges}, under the same rule: no key on its index counts as touched. */
 const keysTouchRange = (range: KeyRange, keys: ReadonlyArray<IndexKeyEntry>): boolean => {
-    if (range.match !== undefined) {
-        return keysTouchMatches([range.match], keys);
+    if (range.match !== undefined && !keysTouchMatch(range.match, keys)) {
+        return false;
     }
 
     let keyed = false;
@@ -508,12 +504,7 @@ const keysTouchRanges = (ranges: ReadonlyArray<KeyRange> | undefined, keys: Read
         return keysTouchRange(ranges[0] as KeyRange, keys);
     }
 
-    if (
-        keysTouchMatches(
-            ranges.flatMap(({ match }) => (match === undefined ? [] : [match])),
-            keys,
-        )
-    ) {
+    if (ranges.some((range) => range.match !== undefined && keysTouchRange(range, keys))) {
         return true;
     }
 

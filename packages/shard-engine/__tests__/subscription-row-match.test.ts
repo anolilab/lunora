@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DatabaseWriterLike, SchemaLike } from "../src/ctx-db";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../src/ctx-db";
 import { createReadFootprint } from "../src/read-footprint";
+import { isPushableWhere, whereFilter } from "../src/reader-where-filter";
 import { couldMatch, requiredMatch, withOwnPredicates } from "../src/row-match";
 import type { ChangedKeys, SubscriptionReadFootprint } from "../src/subscription-range-gate";
 import { recordChangedKeys, writeTouchesMemo } from "../src/subscription-range-gate";
@@ -122,7 +123,11 @@ describe("a live query whose where names a value", () => {
 
         // Text SQLite and JavaScript could disagree on, numbers past the exact ones, and values of the wrong type.
         const text = constantFrom("ada", "Ada", "bob", "", "1", "a\0b", "a", "\uD800", "\uFFFD", "é", "e\u0301", "true");
-        const number = constantFrom(0, -0, 1, 2, 1.5, 0.1 + 0.2, 0.3, 2 ** 53, 2 ** 53 + 2, 1e21, -1);
+        const number = oneof(
+            // Few and close together, so that a bound is often met exactly.
+            { arbitrary: constantFrom(0, 1, 2), weight: 3 },
+            constantFrom(-0, 1.5, 0.1 + 0.2, 0.3, 2 ** 53, 2 ** 53 + 2, 1e21, -1),
+        );
         const row = record(
             {
                 assignee: text,
@@ -134,6 +139,11 @@ describe("a live query whose where names a value", () => {
             },
             { requiredKeys: ["assignee", "project", "size", "state", "tags"] },
         );
+        const range = record({ bound: oneof({ arbitrary: number, weight: 9 }, constant(null)), operator: constantFrom("gt", "gte", "lt", "lte") }).map(
+            ({ bound, operator }) => {
+                return { [operator]: bound };
+            },
+        );
         const operand = oneof(text, number, boolean(), constant(null));
         const condition = oneof(
             operand,
@@ -143,25 +153,40 @@ describe("a live query whose where names a value", () => {
             array(oneof(text, number), { maxLength: 3 }).map((list) => {
                 return { in: list };
             }),
-            text.map((ne) => {
+            array(oneof(text, number, constant(null)), { maxLength: 3 }).map((notIn) => {
+                return { notIn };
+            }),
+            oneof(text, number, constant(null)).map((ne) => {
                 return { ne };
             }),
-            number.map((gt) => {
-                return { gt };
+            boolean().map((isNull) => {
+                return { isNull };
             }),
+            range,
+            record({ gte: number, lt: number }),
         );
-        const leaf = dictionary(constantFrom("assignee", "done", "project", "size", "state"), condition, {
+        const leaf = dictionary(constantFrom("_creationTime", "_id", "assignee", "done", "project", "size", "state"), condition, {
             maxKeys: 2,
             minKeys: 1,
             noNullPrototype: true,
         });
+        // Conditions no row can be tested against: an `OR` with one of these lets every row in.
+        const untested = record({ tags: constantFrom("[]", '["ada"]') });
         const where = oneof(
             { arbitrary: leaf, weight: 4 },
+            { arbitrary: record({ size: range }), weight: 3 },
+            record({ OR: array(oneof(leaf, untested), { maxLength: 3, minLength: 2 }) }),
             record({ AND: array(leaf, { maxLength: 2, minLength: 1 }) }),
             record({ OR: array(leaf, { maxLength: 2, minLength: 1 }), assignee: text }),
+            { arbitrary: record({ OR: array(leaf, { maxLength: 3, minLength: 1 }) }), weight: 3 },
+            record({ OR: array(oneof(leaf, record({ OR: array(leaf, { maxLength: 2 }) }), record({ AND: array(leaf, { maxLength: 2 }) })), { maxLength: 2 }) }),
             record({ NOT: leaf, project: constantFrom("p", "q") }),
         ) as Arbitrary<WhereInput>;
-        const read = record({ base: option(where, { nil: undefined }), kind: constantFrom("count", "first", "group", "page", "sum"), where });
+        const read = record({
+            base: option(where, { nil: undefined }),
+            kind: constantFrom("count", "first", "fluent", "group", "indexed", "page", "sum"),
+            where,
+        });
         const write = oneof(
             record({ kind: constant("insert" as const), row }),
             record({ at: nat(5), kind: constantFrom("patch" as const, "replace" as const), row }),
@@ -187,6 +212,15 @@ describe("a live query whose where names a value", () => {
                         }
                         case "first": {
                             return database.findFirst("tasks", { ...predicate, orderBy: [{ size: "asc" }] });
+                        }
+                        // As `rls()` guards a fluent read: the policy's `where` rides on a filter, and SQL applies what it can of it.
+                        case "fluent":
+                        case "indexed": {
+                            const policy = predicate.where ?? {};
+                            const reader = database.query("tasks");
+                            const slice = query.kind === "indexed" ? reader.withIndex("by_project", (project) => project.eq("project", "p")) : reader;
+
+                            return slice.filter(isPushableWhere(policy, schema.tables["tasks"]!.shape) ? whereFilter(policy, () => true) : () => true).take(2);
                         }
                         case "group": {
                             return database.groupBy("tasks", { ...predicate, by: ["project"] });
@@ -256,6 +290,26 @@ describe("a live query whose where names a value", () => {
                 return rows;
             },
         ],
+        ["alternatives", async (database) => database.findMany("tasks", { where: { OR: [{ assignee: "ada" }, { assignee: "cyd", size: 9 }] } })],
+        ["an exclusion", async (database) => database.findMany("tasks", { where: { assignee: { ne: "bob" } } })],
+        ["a list of exclusions", async (database) => database.findMany("tasks", { where: { assignee: { notIn: ["bob", "cyd"] } } })],
+        [
+            "a policy over an index slice",
+            async (database) =>
+                database
+                    .query("tasks")
+                    .withIndex("by_project", (range) => range.eq("project", "p"))
+                    .filter(whereFilter({ OR: [{ assignee: "ada" }, { done: true }] }, () => true))
+                    .take(5),
+        ],
+        [
+            "a policy over a whole table",
+            async (database) =>
+                database
+                    .query("tasks")
+                    .filter(whereFilter({ assignee: "ada" }, () => true))
+                    .collect(),
+        ],
         ["a nested AND", async (database) => database.findMany("tasks", { where: { AND: [{ AND: [{ assignee: { eq: "ada" } }] }] } })],
     ])("runs %s again for a row it could read, and for no other", async (_name, read) => {
         expect.assertions(5);
@@ -268,6 +322,23 @@ describe("a live query whose where names a value", () => {
         await expect(reruns(read, async (database) => database.insert("tasks", task()))).resolves.toBe(true);
         await expect(reruns(read, async (database) => database.patch("tasks", his, { assignee: "ada" }))).resolves.toBe(true);
         await expect(reruns(read, async (database) => database.patch("tasks", hers, { assignee: "bob" }))).resolves.toBe(true);
+    });
+
+    it.each<[string, WhereInput, Record<string, unknown>, Record<string, unknown>]>([
+        ["above a number", { size: { gt: 5 } }, { size: 5 }, { size: 6 }],
+        ["from a number up", { size: { gte: 5 } }, { size: 4 }, { size: 5 }],
+        ["below a number", { size: { lt: 5 } }, { size: 5 }, { size: 4 }],
+        ["up to a number", { size: { lte: 5 } }, { size: 6 }, { size: 5 }],
+        ["with no value", { state: null }, { state: "open" }, { state: null }],
+        ["with any value", { state: { isNull: false } }, { state: null }, { state: "open" }],
+        ["with any value but one", { state: { ne: null } }, { state: null }, { state: "open" }],
+    ])("runs again for a row %s, and for no other", async (_name, where, outside, inside) => {
+        expect.assertions(2);
+
+        const read: Read = async (database) => database.findMany("tasks", { where });
+
+        await expect(reruns(read, async (database) => database.insert("tasks", task(outside)))).resolves.toBe(false);
+        await expect(reruns(read, async (database) => database.insert("tasks", task(inside)))).resolves.toBe(true);
     });
 
     it("runs again when a row it read is deleted, softly too", async () => {
@@ -288,7 +359,12 @@ describe("a live query whose where names a value", () => {
     it("runs again for every write when its where names no value to compare", async () => {
         expect.assertions(4);
 
-        const wheres: WhereInput[] = [{ assignee: { ne: "bob" } }, { OR: [{ assignee: "ada" }] }, { NOT: { assignee: "bob" } }, { tags: "ada" }];
+        const wheres: WhereInput[] = [
+            { assignee: { ne: "ada" } },
+            { OR: [{ assignee: "ada" }, { tags: "ada" }] },
+            { NOT: { assignee: "bob" } },
+            { tags: "ada" },
+        ];
 
         for (const where of wheres) {
             // eslint-disable-next-line no-await-in-loop -- one database, one case at a time
@@ -444,18 +520,28 @@ describe("what a written row can rule out", () => {
         ["a number past the exact ones", 2 ** 53 + 2, 2 ** 53 - 1],
         ["a value of another type", 1, "1"],
         ["a list", ["bob"], "ada"],
-        ["a field the row does not carry", undefined, "ada"],
     ])("not by %s", (_name, held, wanted) => {
         expect.assertions(1);
 
         expect(couldMatch({ assignee: held }, [{ field: "assignee", values: [wanted] }])).toBe(true);
     });
 
+    it("by a field it does not have, but not by an id or a creation time it does not show", () => {
+        expect.assertions(3);
+
+        expect(couldMatch({}, [{ field: "assignee", values: ["ada"] }])).toBe(false);
+        expect(couldMatch({}, [{ field: "assignee", isNull: true }])).toBe(true);
+        expect(couldMatch({}, [{ field: "_id", values: ["ada"] }])).toBe(true);
+    });
+
     it.each([
         ["text the drivers read differently", { assignee: "\uFFFD" }],
         ["text with a NUL", { assignee: "a\0b" }],
         ["a fraction", { size: 1.5 }],
-        ["null", { assignee: null }],
+        ["a range of text", { assignee: { gt: "a" } }],
+        ["a range up to a fraction", { size: { lt: 1.5 } }],
+        ["alternatives, one of which names nothing", { OR: [{ assignee: "ada" }, { tags: "ada" }] }],
+        ["an empty exclusion", { assignee: { notIn: [] } }],
         ["a column stored as JSON", { tags: "ada" }],
         ["an object that is no operator", { assignee: { in: ["ada"], label: "x" } }],
         ["a negation, although a column has its name", { NOT: { eq: "ada" } }],

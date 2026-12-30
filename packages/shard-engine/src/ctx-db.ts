@@ -428,8 +428,8 @@ interface CtxDbOptions {
     onRead?: ReadHook;
 
     /**
-     * Reports the contiguous index slice a fluent read was confined to, or the values the rows of an object-form read
-     * have to hold (`KeyRange.match`). Omit it and every such read falls back to the whole-table dep — the
+     * Reports the contiguous index slice a fluent read was confined to, what the rows of a read have to hold
+     * (`KeyRange.match`), or both. Omit it and every such read falls back to the whole-table dep — the
      * pre-range behaviour, and still correct, just less selective.
      */
     onReadRange?: (range: KeyRange) => void;
@@ -1273,7 +1273,8 @@ const buildReader = (
     /** Builds a geohash companion from its current definition before a geo terminal reads it. */
     ensureGeoBackfilled: (tableName: string, index: GeoIndexDefinitionLike) => void,
     onIndexUse: IndexUseHook = () => undefined,
-    onTerminal: (range: KeyRange | undefined) => void = () => undefined,
+    /** Hears of every terminal: the index slice it reads, when it is one, and the predicate its SQL applies besides. */
+    onTerminal: (range: KeyRange | undefined, where?: WhereInput) => void = () => undefined,
     meterRows: (count: number) => void = () => undefined,
     snapshot?: QueryStage,
 ): TableReaderLike => {
@@ -1432,13 +1433,17 @@ const buildReader = (
      * which the caller turns back into the conservative whole-table dep.
      */
     const stampTerminal = (): void => {
-        if (stage.search || stage.geo || stage.indexName === undefined) {
+        // A search ranks a row by what the others hold, so no row can be ruled out of it.
+        if (stage.search || stage.geo) {
             onTerminal(undefined);
 
             return;
         }
 
-        onTerminal(buildIndexRange(tableName, stage.indexName, stage.indexFields, stage.sqlConditions, serializeSqlValue));
+        onTerminal(
+            stage.indexName === undefined ? undefined : buildIndexRange(tableName, stage.indexName, stage.indexFields, stage.sqlConditions, serializeSqlValue),
+            stage.pushedWhere,
+        );
     };
 
     const runFetch = (limit: number | undefined): Record<string, unknown>[] => {
@@ -4124,7 +4129,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
     /**
      * Report a read that only rows holding the values its predicate names can change, and say whether it could be: not
-     * without an equality to name, nor on a host that takes no ranges, which files them as whole-table scans.
+     * without a condition to test, nor on a host that takes no ranges, which files them as whole-table scans.
      */
     const reportMatchedRead = (
         tableName: string,
@@ -5660,14 +5665,21 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 tableName,
                 ensureGeoBackfilled,
                 onIndexUse,
-                (range) => {
+                (range, where) => {
+                    const match =
+                        where === undefined || options.onReadRange === undefined
+                            ? []
+                            : requiredMatch(requireTableDefinition(schema, tableName).shape, undefined, withOwnPredicates({ where }).where);
+
                     // A provable slice goes to the dedicated range channel; an
                     // unnarrowable read keeps the whole-table dep. Ranges are
                     // NEVER encoded into `onRead`'s id slot — a document id is
                     // arbitrary user data, so a range smuggled through the same
                     // string space could be forged by an id shaped like one.
                     if (range) {
-                        onReadRange(range);
+                        onReadRange(match.length === 0 ? range : { ...range, match });
+                    } else if (match.length > 0) {
+                        onReadRange(matchRange(tableName, match, true));
                     } else {
                         onRead(tableName, SCAN_DEP);
                     }
