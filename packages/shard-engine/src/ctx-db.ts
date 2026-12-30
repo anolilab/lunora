@@ -2992,6 +2992,21 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         await reportWrite(event);
     };
     const { cache } = options;
+
+    /**
+     * Note that a row is on disk, straight after the statement that wrote it, and hand back the index positions of `images`.
+     * The cached reads of the row go first, both its own and the table's scans: outside a transaction the write has committed,
+     * and an index update or a hook that throws after it must not leave a cached answer standing that the row contradicts.
+     */
+    const noteStored = (tableName: string, id: string, ...images: Record<string, unknown>[]): IndexKeyEntry[] | undefined => {
+        const indexKeys = rowIndexKeys(tableName, ...images);
+
+        cache?.invalidate(tableName, id, indexKeys);
+        reportStored(tableName, id);
+
+        return indexKeys;
+    };
+
     const clock = options.clock ?? (() => Date.now());
     const generateId = options.idGenerator ?? (() => crypto.randomUUID());
     const scheduler = options.scheduler ?? throwingScheduler;
@@ -3652,7 +3667,6 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     } = createCompanionSync({
         broadcast,
         indexKeysFor: (table, document) => rowIndexKeys(table, document),
-        invalidateCache: (table, id, document) => cache?.invalidate(table, id, rowIndexKeys(table, document)),
         recordCdc,
         schema,
         sql,
@@ -4441,7 +4455,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 const stamped = applyOnUpdate(softDeleteTable, deleteSet, merged, auth);
 
                 runGuardedWrite(sql, tableName, patchRowSql(tableName), [encodeDocJson(merged), id, existingJson]);
-                reportStored(tableName, id);
+                const indexKeys = noteStored(tableName, id, existing, merged);
 
                 // Search stays maintained (the marker filter hides it on read), but
                 // the rank companion and external stores (Vectorize) have NO read-time
@@ -4457,10 +4471,6 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 syncGeo(tableName, id, undefined);
                 syncAggregates(tableName, existing, merged);
                 syncRanks(tableName, id, existing, undefined);
-
-                const indexKeys = rowIndexKeys(tableName, existing, merged);
-
-                cache?.invalidate(tableName, id, indexKeys);
 
                 recordCdc(tableName, id, "update", merged);
                 broadcast(
@@ -4490,16 +4500,12 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // and keeps `existing` (used for the aggregate/rank -prev steps) in
             // sync with what was actually on disk.
             runGuardedWrite(sql, tableName, deleteRowSql(tableName), [id, existingJson]);
-            reportStored(tableName, id);
+            const indexKeys = noteStored(tableName, id, existing);
 
             syncSearch(tableName, id, undefined);
             syncGeo(tableName, id, undefined);
             syncAggregates(tableName, existing, undefined);
             syncRanks(tableName, id, existing, undefined);
-
-            const indexKeys = rowIndexKeys(tableName, existing);
-
-            cache?.invalidate(tableName, id, indexKeys);
 
             recordCdc(tableName, id, "delete");
             broadcast({ indexKeys, key: id, op: "delete", table: tableName });
@@ -5057,7 +5063,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             ensureGeoBackfilledForTable(tableName);
 
             runWrite(sql, tableName, insertRowSql(tableName), [id, creationTime, encodeDocJson(documentWithMeta)]);
-            reportStored(tableName, id);
+            noteStored(tableName, id, documentWithMeta);
 
             syncCompanionsForInsert(tableName, id, documentWithMeta);
 
@@ -5221,8 +5227,8 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                     runWrite(sql, tableName, batch.sql, batch.params);
                     written = start + chunk.length;
 
-                    for (const { id } of chunk) {
-                        reportStored(tableName, id);
+                    for (const { document, id } of chunk) {
+                        noteStored(tableName, id, document);
                     }
                 }
             } catch (error) {
@@ -5424,22 +5430,14 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // keeps `existing` — used for the aggregate/rank -prev steps — in
             // sync with what is actually on disk).
             runGuardedWrite(sql, tableName, patchRowSql(tableName), [encodeDocJson(merged), id, existingJson]);
-            reportStored(tableName, id);
+            // Both images: a patch that MOVES the row between index slices also touches the
+            // slice it left, which only the before-image can name.
+            const indexKeys = noteStored(tableName, id, existing, merged);
 
             syncSearch(tableName, id, merged, existing);
             syncGeo(tableName, id, merged);
             syncAggregates(tableName, existing, merged);
             syncRanks(tableName, id, existing, merged);
-
-            // A patch can flip a row from matching to not-matching (or vice
-            // versa) any scan-shaped predicate — `invalidate` blows both the
-            // row's per-id deps AND the `*scan` bucket on this table. Passing
-            // both images additionally covers a patch that MOVES the row
-            // between index slices: the slice it left is only derivable from
-            // the before-image.
-            const indexKeys = rowIndexKeys(tableName, existing, merged);
-
-            cache?.invalidate(tableName, id, indexKeys);
 
             recordCdc(tableName, id, "update", merged);
             broadcast(
@@ -6007,21 +6005,16 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // clobbered (and keeps `previous` — used for the aggregate/rank
             // -prev steps — in sync with disk).
             runGuardedWrite(sql, tableName, replaceRowSql(tableName), [creationTime, encodeDocJson(replaced), id, existingJson]);
-            reportStored(tableName, id);
+            const indexKeys = noteStored(tableName, id, previous, replaced);
 
             syncSearch(tableName, id, replaced, previous);
             syncGeo(tableName, id, replaced);
             syncAggregates(tableName, previous, replaced);
             syncRanks(tableName, id, previous, replaced);
 
-            cache?.invalidate(tableName, id, rowIndexKeys(tableName, previous, replaced));
-
             recordCdc(tableName, id, "update", replaced);
             // A replace writes the whole row.
-            broadcast(
-                { indexKeys: rowIndexKeys(tableName, previous, replaced), key: id, op: "update", row: replaced, table: tableName },
-                { previous, written: Object.keys(replaced) },
-            );
+            broadcast({ indexKeys, key: id, op: "update", row: replaced, table: tableName }, { previous, written: Object.keys(replaced) });
 
             if (hasMatchingTrigger(tableName, "after", "update")) {
                 await fireTriggers("after", "update", { doc: replaced, id, op: "update", previous, table: tableName });

@@ -345,6 +345,11 @@ class ReactiveCache {
         return this.entries.get(key)?.result;
     }
 
+    /** Moves on with every invalidation. Unchanged, nothing read since has been invalidated, whether or not it was kept. */
+    public currentGeneration(): number {
+        return this.generation;
+    }
+
     /** Read-only view of the cache's current resource usage. */
     public size(): { bytes: number; entries: number } {
         return { bytes: this.totalBytes, entries: this.entries.size };

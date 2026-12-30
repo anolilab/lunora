@@ -357,15 +357,6 @@ interface CompanionSyncDeps {
      */
     indexKeysFor: (table: string, document?: Record<string, unknown>) => ReadonlyArray<{ index: string; key: string }> | undefined;
 
-    /**
-     * Invalidate reactive-cache entries that read `(table, id)` / the table's scan bucket.
-     *
-     * `document` is the row's post-write image, used to derive the index
-     * positions it occupies so only the range dependencies covering those
-     * positions are invalidated. Omit it and every range on the table is
-     * dropped (the conservative default).
-     */
-    invalidateCache: (table: string, id: string, document?: Record<string, unknown>) => void;
     /** Append a post-image to the CDC changelog when CDC is enabled; a no-op otherwise. */
     recordCdc: (table: string, id: string, op: "delete" | "insert" | "update", doc?: Record<string, unknown>) => void;
     /** The DO writer's schema view. */
@@ -419,7 +410,7 @@ interface CompanionSync {
  * reads share the returned backfill helpers.
  */
 const createCompanionSync = (deps: CompanionSyncDeps): CompanionSync => {
-    const { broadcast, indexKeysFor, invalidateCache, recordCdc, schema, sql } = deps;
+    const { broadcast, indexKeysFor, recordCdc, schema, sql } = deps;
 
     // Companions already verified against the durable marker, so only the first
     // touch per memo pays the lookup.
@@ -841,20 +832,17 @@ const createCompanionSync = (deps: CompanionSyncDeps): CompanionSync => {
     /**
      * Post-write companion maintenance shared by the insert paths — the single
      * `insert` and the `insertManyUnsafe` bulk loop run the identical fan-out, so
-     * it lives here once: keep the search/aggregate/rank indexes, the CDC log, the
-     * reactive cache and live subscriptions in step with a freshly-written row.
-     * (The callers still own their own `after`-trigger + `onWrite` step, which
-     * differ — `insertManyUnsafe` skips triggers.) Invalidate runs BEFORE the
-     * broadcast so a subscriber re-running its query can't read a stale cache
-     * entry; `invalidate(table, id)` clears both the per-id and the `table:*scan`
-     * bucket (an insert can flip any scan-shaped result).
+     * it lives here once: keep the search/aggregate/rank indexes, the CDC log and
+     * live subscriptions in step with a freshly-written row. (The callers still own
+     * their own `after`-trigger + `onWrite` step, which differ — `insertManyUnsafe`
+     * skips triggers.) The caller has dropped the cached reads of the row by now, so
+     * a subscriber the broadcast wakes can't be answered with a stale one.
      */
     const syncCompanionsForInsert = (tableName: string, id: string, document: Record<string, unknown>): void => {
         syncSearch(tableName, id, document);
         syncGeo(tableName, id, document);
         syncAggregates(tableName, undefined, document);
         syncRanks(tableName, id, undefined, document);
-        invalidateCache(tableName, id, document);
         recordCdc(tableName, id, "insert", document);
         broadcast({ indexKeys: indexKeysFor(tableName, document), key: id, op: "insert", row: document, table: tableName });
     };

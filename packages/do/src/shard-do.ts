@@ -1097,7 +1097,10 @@ interface SubscriptionOutcome {
 
 /** A guard's answer for one caller, and what it was built from. */
 interface GuardVerdict {
-    readonly grant: Readonly<Record<string, unknown>>;
+    /** {@link ReactiveCache.currentGeneration} of the kept verdicts when the guard started. */
+    readonly generation: number;
+    /** Wire-encoded, so that each run decodes a grant of its own: one that changed it would change what the next is given. */
+    readonly grant: unknown;
     /** Equal for equal grants, whose holders share a run. */
     readonly grantKey: string;
     readonly key: string;
@@ -15533,19 +15536,22 @@ abstract class ShardDO {
                 key,
                 scope.tracker.collect(),
                 async () => {
-                    const grant = (await this.runGuardedHalf(functionPath, handedArgs(), {
+                    const generation = this.guardVerdicts.currentGeneration();
+                    const returned = await this.runGuardedHalf(functionPath, handedArgs(), {
                         identity: socketIdentity(attachment),
                         onRead,
                         onReadRange,
                         readBookmark: refreshBookmark,
                         scope,
-                    })) as GuardVerdict["grant"];
+                    });
+                    const grant = encodeWire(returned);
 
                     stampUnnarrowedTables(scope);
 
                     return {
+                        generation,
                         grant,
-                        grantKey: stableWireKey(grant),
+                        grantKey: stableStringify(grant),
                         key,
                         ranges: scope.footprint.ranges(),
                         tables: scope.footprint.tables,
@@ -15587,9 +15593,12 @@ abstract class ShardDO {
             : this.resolveReactiveOutcomeDeduped(functionPath, args, handedArgs, isAdmin, attachment, cache, refreshBookmark);
     }
 
-    /** Whether no write has touched what `verdict` was built from. Never true of one that was not kept. */
+    /**
+     * Whether no write has touched what `verdict` was built from. One that is not held, being too large or the oldest of too
+     * many, still stands while there was no write at all.
+     */
     private verdictStands(verdict: GuardVerdict): boolean {
-        return this.guardVerdicts.peek(verdict.key) === verdict;
+        return verdict.watched && (this.guardVerdicts.peek(verdict.key) === verdict || this.guardVerdicts.currentGeneration() === verdict.generation);
     }
 
     /**
@@ -15616,7 +15625,14 @@ abstract class ShardDO {
                 },
             };
             const result = await this.runShared(async () =>
-                this.runGuardedHalf(functionPath, handedArgs(), { grant: verdict.grant, identity, onRead, onReadRange, readBookmark: refreshBookmark, scope }),
+                this.runGuardedHalf(functionPath, handedArgs(), {
+                    grant: Object.freeze(decodeWire(verdict.grant)) as GuardedRun["grant"],
+                    identity,
+                    onRead,
+                    onReadRange,
+                    readBookmark: refreshBookmark,
+                    scope,
+                }),
             );
             const outcome: SubscriptionOutcome = { ranges: scope.footprint.ranges(), result, tables: scope.footprint.tables };
 
@@ -15709,9 +15725,18 @@ abstract class ShardDO {
     /**
      * Whether `outcome` may go to its subscriber now, asked right before the send with no await in between. A watched verdict
      * that a write has dropped since says no. Any other was given after the rows were read, which is the most it can say.
+     * Throws once `attempt` answers in a row have come too late, so that writes that keep coming cannot hold a caller forever.
      */
-    private mayStillDeliver(outcome: SubscriptionOutcome): boolean {
-        return outcome.verdict?.watched !== true || this.verdictStands(outcome.verdict);
+    private mayStillDeliver(functionPath: string, outcome: SubscriptionOutcome, attempt: number): boolean {
+        if (outcome.verdict?.watched !== true || this.verdictStands(outcome.verdict)) {
+            return true;
+        }
+
+        if (attempt >= MAX_GUARD_ATTEMPTS) {
+            throw new LunoraError("SHARD_UNAVAILABLE", `the guard of "${functionPath}" was overtaken by a write during every attempt to answer`);
+        }
+
+        return false;
     }
 
     /**
@@ -16895,6 +16920,7 @@ abstract class ShardDO {
                 args: Record<string, unknown>,
                 isAdmin: boolean,
                 backingOff: boolean,
+                attempt = 1,
             ): Promise<void> => {
                 // Every await below lets a `subscribe` replace `subId` (or an `unsubscribe` end it); from then on
                 // `functionPath`/`args` name the old query, whose result or error must not reach the id.
@@ -16968,8 +16994,8 @@ abstract class ShardDO {
                     }
 
                     // The caller lost the right to these rows while they waited: ask again rather than send them.
-                    if (!this.mayStillDeliver(outcome)) {
-                        await refreshQuery(subId, registration, functionPath, args, isAdmin, backingOff);
+                    if (!this.mayStillDeliver(functionPath, outcome, attempt)) {
+                        await refreshQuery(subId, registration, functionPath, args, isAdmin, backingOff, attempt + 1);
 
                         return;
                     }
@@ -17190,7 +17216,14 @@ abstract class ShardDO {
      * auth/RLS middleware chain). Every caller goes through
      * {@link ShardDO.seedSubscriptionGuarded}, which owns that failure.
      */
-    private async seedSubscription(ws: ShardSocketLike, subId: string, query: SubscriptionQuery, functionPath: string, isAdmin: boolean): Promise<void> {
+    private async seedSubscription(
+        ws: ShardSocketLike,
+        subId: string,
+        query: SubscriptionQuery,
+        functionPath: string,
+        isAdmin: boolean,
+        attempt = 1,
+    ): Promise<void> {
         const storedArgs = query.args ?? {};
         const seedArgs = cloneArgsOnFirstUse(storedArgs);
         // Seed under the socket's OWN verified identity (stamped on the attachment
@@ -17245,8 +17278,8 @@ abstract class ShardDO {
             return;
         }
 
-        if (!this.mayStillDeliver(outcome)) {
-            await this.seedSubscription(ws, subId, query, functionPath, isAdmin);
+        if (!this.mayStillDeliver(functionPath, outcome, attempt)) {
+            await this.seedSubscription(ws, subId, query, functionPath, isAdmin, attempt + 1);
 
             return;
         }

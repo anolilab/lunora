@@ -1222,7 +1222,8 @@ interface EvaluationInput {
 
 ```ts
 interface GuardVerdict {
-    readonly grant: Readonly<Record<string, unknown>>;
+    readonly generation: number;
+    readonly grant: unknown;
     readonly grantKey: string;
     readonly key: string;
     readonly ranges: Map<string, KeyRange[]> | undefined;
