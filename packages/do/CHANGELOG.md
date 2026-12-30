@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.369](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.368...@lunora/do@1.0.0-alpha.369) (2026-12-30)
+
+- fix(do): keep no cached result the shard cannot invalidate (#2387)
+
 ## @lunora/do [1.0.0-alpha.368](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.367...@lunora/do@1.0.0-alpha.368) (2026-12-29)
 
 - perf(do): encode a query result once, and a cached one not again (#2386)

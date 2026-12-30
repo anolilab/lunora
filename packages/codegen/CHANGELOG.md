@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.522](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.521...@lunora/codegen@1.0.0-alpha.522) (2026-12-30)
+
+- fix(do): keep no cached result the shard cannot invalidate (#2387)
+
 ## @lunora/codegen [1.0.0-alpha.521](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.520...@lunora/codegen@1.0.0-alpha.521) (2026-12-29)
 
 - perf(server)!: let every ctx.db inherit its tables (#2381)

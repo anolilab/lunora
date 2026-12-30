@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.274](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.273...@lunora/shard-engine@1.0.0-alpha.274) (2026-12-30)
+
+- fix(do): keep no cached result the shard cannot invalidate (#2387)
+
 ## @lunora/shard-engine [1.0.0-alpha.273](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.272...@lunora/shard-engine@1.0.0-alpha.273) (2026-12-29)
 
 - perf(do): cut the repeated work around each request (#2379)
