@@ -66,9 +66,13 @@ describe("bootstrap:cell", () => {
         expect(stdout).toContain("dispatch namespace lunora-staging: blocked — Please enable R2 [code: 10042]");
     });
 
-    it("says a telemetry stream bound by its name needs its id", () => {
-        const stdout = dryRun(`"pipelines streams list") echo "│ lunora-cloud-telemetry-staging │ ${"0a".repeat(16)} │";;\n*) exit 1;;`);
+    it("names a pipeline the setup accepts, and finds the stream it creates", () => {
+        const missing = dryRun('"pipelines streams list") echo "No streams found.";;\n*) exit 1;;');
 
-        expect(stdout).toMatch(/pipeline stream lunora-cloud-telemetry-staging: exists, but .* binds its name/u);
+        expect(missing).toMatch(/pipeline stream lunora-cloud-telemetry-staging: create by hand .* naming the pipeline lunora_cloud_telemetry_staging,/u);
+
+        const created = dryRun('"pipelines streams list") echo "│ lunora_cloud_telemetry_staging_stream │";;\n*) exit 1;;');
+
+        expect(created).toMatch(/pipeline stream lunora_cloud_telemetry_staging_stream: exists — set .* to its id/u);
     });
 });

@@ -272,7 +272,7 @@ const bootstrapDispatchNamespaces = (): void => {
     }
 };
 
-/** A stream's id. The binding takes the id, not the name the stream was created under. */
+/** A stream's id. The binding takes the id, not the name. */
 const STREAM_ID = /^[\da-f]{32}$/u;
 
 const bootstrapPipelines = (): void => {
@@ -282,19 +282,22 @@ const bootstrapPipelines = (): void => {
         }
 
         const list = wrangler(["pipelines", "streams", "list"]);
+        const listed = new Set(list.stdout.split(NOT_A_NAME));
+        // `pipelines setup` takes no hyphen in a pipeline's name, and names the stream after it.
+        const pipeline = stream.replaceAll("-", "_");
 
         if (isPlanBlocked(`${list.stdout}${list.stderr}`)) {
             say(`  pipeline stream ${stream}: blocked — Workers Paid is required for pipelines`);
         } else if (list.code !== 0) {
             say(`  pipeline stream ${stream}: blocked — ${failureOf(list.stderr)}`);
-        } else if (!list.stdout.split(NOT_A_NAME).includes(stream)) {
-            // `pipelines setup` asks for the schema and the sink, so a missing stream is named, not created.
-            say(`  pipeline stream ${stream}: create by hand with \`pnpm exec wrangler pipelines setup\`, then bind its id in wrangler.jsonc`);
         } else if (STREAM_ID.test(stream)) {
-            say(`  pipeline stream ${stream}: exists`);
+            say(`  pipeline stream ${stream}: ${listed.has(stream) ? "exists" : "is not on this account — fix wrangler.jsonc"}`);
+        } else if (listed.has(`${pipeline}_stream`)) {
+            say(`  pipeline stream ${pipeline}_stream: exists — set env.${environment}.pipelines \`stream\` to its id (\`wrangler pipelines streams list\`)`);
         } else {
+            // The setup asks for the schema and the sink, so a missing stream is named, not created.
             say(
-                `  pipeline stream ${stream}: exists, but env.${environment}.pipelines binds its name — set \`stream\` to the id \`wrangler pipelines streams list\` shows`,
+                `  pipeline stream ${stream}: create by hand with \`pnpm exec wrangler pipelines setup\`, naming the pipeline ${pipeline}, then bind its stream's id`,
             );
         }
     }

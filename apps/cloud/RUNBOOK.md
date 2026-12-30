@@ -38,11 +38,12 @@ npx wrangler r2 bucket create lunora-cloud-telemetry-staging
 npx wrangler r2 bucket create lunora-cloud-releases-staging
 npx wrangler r2 bucket create lunora-cloud-tenant-backups-staging
 npx wrangler r2 bucket create lunora-cloud-backups-staging
-npx wrangler pipelines setup # name the stream lunora-cloud-telemetry-staging
+npx wrangler pipelines setup # name the pipeline lunora_cloud_telemetry_staging
 npx wrangler dispatch-namespace create lunora-staging
 ```
 
-Set `pipelines[].stream` to the stream's id (`npx wrangler pipelines streams list`):
+The setup names the stream after the pipeline (`lunora_cloud_telemetry_staging_stream`).
+Set `pipelines[].stream` to that stream's id (`npx wrangler pipelines streams list`):
 the binding does not take its name. Paste the D1 id, the account id and the control-plane URL over the
 `<replace-with-…>` placeholders in `wrangler.jsonc`, `dispatcher.wrangler.jsonc`
 and `tail.wrangler.jsonc` (staging blocks only). The D1 id goes in twice in
