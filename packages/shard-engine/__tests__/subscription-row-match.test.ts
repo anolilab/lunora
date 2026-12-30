@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DatabaseWriterLike, SchemaLike } from "../src/ctx-db";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../src/ctx-db";
 import { createReadFootprint } from "../src/read-footprint";
-import { couldMatch, requiredMatch } from "../src/row-match";
+import { couldMatch, requiredMatch, withOwnPredicates } from "../src/row-match";
 import type { ChangedKeys, SubscriptionReadFootprint } from "../src/subscription-range-gate";
 import { recordChangedKeys, writeTouchesMemo } from "../src/subscription-range-gate";
 import type { WhereInput } from "../src/where-types";
@@ -92,17 +92,17 @@ const task = (fields: Record<string, unknown> = {}): Record<string, unknown> => 
 
 const mine = async (database: DatabaseWriterLike): Promise<unknown> => database.findMany("tasks", { where: { assignee: "ada", project: "p" } });
 
-/** Empty every `in` list below `value`, leaving the groups that hold predicates. */
-const emptyLists = (value: unknown): void => {
+/** Turn every value a predicate compares with into another one that rows hold, in place. */
+const rewrite = (value: unknown): void => {
     if (value === null || typeof value !== "object") {
         return;
     }
 
     for (const [key, member] of Object.entries(value)) {
-        if (key === "in" && Array.isArray(member)) {
-            member.length = 0;
+        if (member !== null && typeof member === "object") {
+            rewrite(member);
         } else {
-            emptyLists(member);
+            Object.assign(value, { [key]: typeof member === "number" ? 2 : "bob" });
         }
     }
 };
@@ -202,10 +202,10 @@ describe("a live query whose where names a value", () => {
                 };
                 const answer: Read = async (database) => {
                     const predicate = structuredClone({ baseWhere: query.base, where: query.where });
-                    const found = await ask(database, predicate);
+                    const found = ask(database, predicate);
 
-                    // A handler may reuse the lists it asked with.
-                    emptyLists(predicate);
+                    // A handler may change the objects it asked with, even while the read is under way.
+                    rewrite(predicate);
 
                     return found;
                 };
@@ -301,6 +301,33 @@ describe("a live query whose where names a value", () => {
         }
     });
 
+    it.each([
+        ["findMany", async (database: DatabaseWriterLike, predicate: object) => database.findMany("tasks", predicate).then(({ page }) => page.length)],
+        ["count", async (database: DatabaseWriterLike, predicate: object) => database.count("tasks", predicate)],
+        ["aggregate", async (database: DatabaseWriterLike, predicate: object) => database.aggregate("tasks", { ...predicate, field: "size", op: "sum" })],
+        [
+            "groupBy",
+            async (database: DatabaseWriterLike, predicate: object) =>
+                database.groupBy("tasks", { ...predicate, by: ["project"] }).then(([group]) => group?.value),
+        ],
+    ])("answers %s by the predicate it was called with, whatever the handler makes of it meanwhile", async (_name, read) => {
+        expect.assertions(2);
+
+        await writer().insert("tasks", task());
+        await writer().insert("tasks", task({ assignee: "bob" }));
+        await writer().insert("tasks", task({ assignee: "bob" }));
+
+        for (const slot of ["baseWhere", "where"]) {
+            const predicate = { [slot]: { assignee: "ada" } };
+            const reading = read(writer(), predicate);
+
+            rewrite(predicate);
+
+            // eslint-disable-next-line no-await-in-loop -- one database, one case at a time
+            await expect(reading).resolves.toBe(1);
+        }
+    });
+
     it("judges a row by its own id, and never by a column named id", async () => {
         expect.assertions(4);
 
@@ -379,8 +406,24 @@ describe("a live query whose where names a value", () => {
     });
 });
 
+describe("a predicate of a read's own", () => {
+    it("carries over what is no plain value", () => {
+        expect.assertions(4);
+
+        const marker = Symbol("marker");
+        const at = new Date(0);
+        const where = { AND: [{ at }], [marker]: at, project: { in: ["p"] } } as unknown as WhereInput;
+        const own = withOwnPredicates({ limit: 1, where });
+
+        expect(own).toStrictEqual({ limit: 1, where });
+        expect(own.where).not.toBe(where);
+        expect((own.where as unknown as Record<symbol, unknown>)[marker]).toBe(at);
+        expect((own.where?.AND?.[0] as Record<string, unknown>)["at"]).toBe(at);
+    });
+});
+
 describe("what a written row can rule out", () => {
-    const { shape } = schema.tables["tasks"]!;
+    const shape = { ...schema.tables["tasks"]!.shape, NOT: string, OR: string };
 
     // The drivers do not all agree on these, so none of them may decide that a row cannot match.
     it.each([
@@ -404,6 +447,8 @@ describe("what a written row can rule out", () => {
         ["a fraction", { size: 1.5 }],
         ["null", { assignee: null }],
         ["a column stored as JSON", { tags: "ada" }],
+        ["a negation, although a column has its name", { NOT: { eq: "ada" } }],
+        ["alternatives, although a column has their name", { OR: { eq: "ada" } }],
         ["a field the table does not declare", { nope: 1 }],
         ["a list with a value it cannot compare", { assignee: { in: ["ada", null] } }],
         ["a very long list", { assignee: { in: Array.from({ length: 101 }, (_, index) => `u${String(index)}`) } }],

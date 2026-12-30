@@ -117,7 +117,7 @@ import {
     transformOnlyDefinition,
 } from "./relations";
 import { guardWriter } from "./rls-guard";
-import { requiredMatch } from "./row-match";
+import { requiredMatch, withOwnPredicates } from "./row-match";
 import { CHANGES_PROBE_SQL, deleteRowSql, insertRowSql, patchRowSql, replaceRowSql, rowProbeParams, rowProbeSql } from "./row-statements";
 import runSql from "./run-sql";
 import type {
@@ -4203,7 +4203,8 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         // it rides along on the same `DatabaseWriterLike` the generated ctx hands
         // to query/mutation/action handlers. See {@link SystemDatabaseReader}.
         system,
-        async aggregate(tableName, aggOptions) {
+        async aggregate(tableName, callerOptions) {
+            const aggOptions = withOwnPredicates(callerOptions);
             const global = globalWriterFor(tableName, "aggregate");
 
             if (global) {
@@ -4322,7 +4323,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
             const definition = requireTableDefinition(schema, tableName);
 
-            const countOptions = normalizeCountArgument(whereOrOptions);
+            const countOptions = withOwnPredicates(normalizeCountArgument(whereOrOptions));
 
             // RLS-restricted contexts can't be trusted to return a correct
             // count — surface a structural LunoraError so the request fails
@@ -4702,7 +4703,8 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             return document;
         },
 
-        async findMany(tableName, args = {}) {
+        async findMany(tableName, callerArgs = {}) {
+            const args = withOwnPredicates(callerArgs);
             const global = globalWriterFor(tableName, "findMany");
 
             if (global) {
@@ -4845,7 +4847,8 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         },
 
         // eslint-disable-next-line sonarjs/cognitive-complexity -- the indexed/scan branching is closed over the writer ctx and reads worse when split
-        async groupBy(tableName, groupOptions) {
+        async groupBy(tableName, callerOptions) {
+            const groupOptions = withOwnPredicates(callerOptions);
             const global = globalWriterFor(tableName, "groupBy");
 
             if (global) {

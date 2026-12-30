@@ -57,14 +57,18 @@ const admittedValues = (condition: unknown): ReadonlyArray<Scalar> | undefined =
         return [eq];
     }
 
-    // Copied: the list is the handler's own, and what it does to it later must not change what it has read.
-    return Array.isArray(list) && list.length <= MAX_MATCH_VALUES && list.every((item) => comparesExactly(item)) ? [...list] : undefined;
+    return Array.isArray(list) && list.length <= MAX_MATCH_VALUES && list.every((item) => comparesExactly(item)) ? list : undefined;
 };
 
 /** The equalities every row that both predicates admit has to satisfy. Empty when none can be named. */
 const requiredMatch = (shape: Readonly<Record<string, ValidatorLike>>, baseWhere: undefined | WhereInput, where: undefined | WhereInput): RowMatch =>
     topLevelConjuncts(mergeWhere(baseWhere, where) ?? {}).flatMap((conjunct) =>
         Object.entries(conjunct).flatMap(([field, condition]) => {
+            // `NOT` and `OR` group conditions, whatever a column of that name holds.
+            if (field === "NOT" || field === "OR") {
+                return [];
+            }
+
             // SQL reads `id` as the row's own id, whatever a column of that name holds.
             const isPlain = operandTypeOf(field, shape) !== undefined || (field !== "id" && Object.hasOwn(shape, field) && isPlainUnion(shape[field]));
             const values = isPlain ? admittedValues(condition) : undefined;
@@ -72,6 +76,39 @@ const requiredMatch = (shape: Readonly<Record<string, ValidatorLike>>, baseWhere
             return values === undefined ? [] : [{ field, values }];
         }),
     );
+
+const copyCondition = (value: unknown): unknown => {
+    if (Array.isArray(value)) {
+        return value.map((member) => copyCondition(member));
+    }
+
+    const prototype: unknown = value !== null && typeof value === "object" ? Object.getPrototypeOf(value) : undefined;
+
+    if (prototype !== null && prototype !== Object.prototype) {
+        return value;
+    }
+
+    // Spread first, so that symbol keys and a key named `__proto__` are carried over as they are.
+    const copy: Record<string, unknown> = { ...(value as Record<string, unknown>) };
+
+    for (const key of Object.keys(copy)) {
+        copy[key] = copyCondition(copy[key]);
+    }
+
+    return copy;
+};
+
+/**
+ * `options` with predicates of its own. They are the handler's objects, and a read uses them again after it has awaited
+ * something: one changed in between, or after the read, would leave it depending on other rows than it returned.
+ */
+const withOwnPredicates = <T extends { baseWhere?: WhereInput; where?: WhereInput }>(options: T): T => {
+    return {
+        ...options,
+        ...(options.baseWhere === undefined ? {} : { baseWhere: copyCondition(options.baseWhere) }),
+        ...(options.where === undefined ? {} : { where: copyCondition(options.where) }),
+    };
+};
 
 /** Whether `row` may satisfy `match`. `false` only when one of its values rules it out. */
 const couldMatch = (row: Record<string, unknown>, match: RowMatch): boolean =>
@@ -86,5 +123,5 @@ const couldMatch = (row: Record<string, unknown>, match: RowMatch): boolean =>
         return !comparesExactly(held) || values.some((value) => typeof value !== typeof held || value === held);
     });
 
-export { couldMatch, requiredMatch };
+export { couldMatch, requiredMatch, withOwnPredicates };
 export type { RowMatch };
