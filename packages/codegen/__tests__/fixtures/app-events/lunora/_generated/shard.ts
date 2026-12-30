@@ -1077,8 +1077,11 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
 
                 return caller.ip;
             };
+            // Where a read this shard cannot watch is reported: to a live query's footprint, or to the scope of a cached
+            // dispatch, whose result is then not kept, since nothing here would ever drop it.
+            const onUntrackedRead = options.onRead ?? options.scope?.markUntracked;
 
-            const secrets = createSecrets(env);
+            const secrets = markUnvouchableReads(createSecrets(env), options.scope?.markUntracked, ["get"]);
 
             // Which dispatch this ctx belongs to. Drives the two deferral facades
             // below and the `ctx.run*` caller guard; a ctx built for an
@@ -1090,7 +1093,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             // reaches through, and pending jobs live in the SchedulerDO — nothing the
             // CDC changelog records — so reading them must forfeit a delta resume.
             // The scheduler's own `runAfter`/`runAt`/`cancel` are writes and stay unstamped.
-            const schedulerBase = markUnvouchableReads((config.scheduler?.(env, this.schedulerShardKey()) ?? schedulerStub) as SchedulerLike, options.onRead, ["get", "list"]);
+            const schedulerBase = markUnvouchableReads((config.scheduler?.(env, this.schedulerShardKey()) ?? schedulerStub) as SchedulerLike, onUntrackedRead, ["get", "list"]);
             // `ctx.scheduler.runAfter(0, ...)` is documented as the deterministic
             // equivalent of an `afterCommit` hook, and the SchedulerDO persists the
             // job the moment it is called — so inside a mutation the call is BUFFERED
@@ -1146,7 +1149,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             // declared `publicBaseUrl` either way.
             const requestOrigin = contextKind !== "query" && options.identity === undefined ? this.getCurrentOrigin() : undefined;
             const makeStorage = (origin?: string): SystemReaderStorageLike =>
-                markUnvouchableReads(asBucketStorage(config.storage?.(env, origin) ?? storageStub) as SystemReaderStorageLike, options.onRead, [
+                markUnvouchableReads(asBucketStorage(config.storage?.(env, origin) ?? storageStub) as SystemReaderStorageLike, onUntrackedRead, [
                     "bucket",
                     "download",
                     "getMetadata",
@@ -1278,6 +1281,12 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             // read time through `ctx.now` — the `nondeterministic_query_mutation`
             // advisor flags `Date.now()`. Actions may still use ambient `Date.now()`.
             const now = Date.now();
+            // A value that is new for each call, so a result that used one is not kept for the next.
+            const perCall = <T>(draw: () => T) => (): T => {
+                options.scope?.markUntracked();
+
+                return draw();
+            };
 
             // A reactor run is driven by the writer's inline refresh, not replayed by the writer, so it must not
             // inherit the writer's key: every run would restart the same id and random sequence.
@@ -1336,10 +1345,10 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 // deduplicated, so its ids stay random.
                 // `ctx.random()` shares the replay key and scope, so a replay reproduces both sequences.
                 // A query is never replayed, so its ids skip `scoped` (whose first draw reads the caller) and stay random.
-                newId: contextKind === "query" ? createStableIdFactory(undefined, "") : scoped((scope) => createStableIdFactory(stableKey, scope)),
+                newId: contextKind === "query" ? perCall(createStableIdFactory(undefined, "")) : scoped((scope) => createStableIdFactory(stableKey, scope)),
                 // Only a mutation is a replay the key reproduces; a query or action carrying the header draws Math.random,
                 // and never goes through `scoped`, whose first draw reads the caller.
-                random: contextKind === "mutation" ? scoped((scope) => createStableRandomFactory(stableKey, scope)) : createStableRandomFactory(undefined, ""),
+                random: contextKind === "mutation" ? scoped((scope) => createStableRandomFactory(stableKey, scope)) : perCall(createStableRandomFactory(undefined, "")),
                 shardKey: this.currentShardKey(),
                 // Instrumented `fetch`: a CLIENT span per outbound call plus W3C
                 // `traceparent` propagation, so time spent in a downstream service
@@ -1360,7 +1369,12 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 },
                 log,
                 metrics,
-                now,
+                // A getter for the reason `ip` is one: only a handler that reads the time has a result that ages.
+                get now() {
+                    options.scope?.markUntracked();
+
+                    return now;
+                },
                 // The same request origin the storage fallback above uses, handed
                 // to the handler so code that signs its own URLs (a copy-in
                 // `createStorage`) can fall back to it too. `undefined` for a

@@ -2299,7 +2299,7 @@ interface RankSortKeyLike {
 ```ts
 class ReactiveCache {
     constructor(options?: ReactiveCacheOptions);
-    run<R>(key: string, deps: Set<string>, run: () => Promise<R>, ranges?: () => ReadonlyArray<KeyRange>): Promise<R>;
+    run<R>(key: string, deps: Set<string>, run: () => Promise<R>, ranges?: () => ReadonlyArray<KeyRange>, keep?: () => boolean): Promise<R>;
     invalidate(table: string, id: string, indexKeys?: ReadonlyArray<IndexKeyEntry>): string[];
     invalidateTable(table: string): string[];
     size(): {

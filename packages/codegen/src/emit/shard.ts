@@ -1049,7 +1049,7 @@ const LUNORA_TABLE_FACADES = createTableFacades([${schema.tables.map((table) => 
     // `ctx.secrets` is a CORE built-in — always present on every ctx (a lazy
     // Secrets Store reader over `env`), so its build/field are unconditional.
     const secretsBuild = `
-            const secrets = createSecrets(env);
+            const secrets = markUnvouchableReads(createSecrets(env), options.scope?.markUntracked, ["get"]);
 `;
     // NOTE: `notifyFragments.build` is intentionally NOT in `everyContextBuild` —
     // the notify facade needs `log`/`metrics`, which are built later in the context

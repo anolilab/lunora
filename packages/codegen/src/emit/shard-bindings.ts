@@ -135,7 +135,9 @@ const SHARDED_TABLES: ReadonlySet<string> = new Set([${[...shardedTableNames].ma
  * re-evaluated on every write-flush. Branching on a flag INSIDE a cached query
  * is a point-in-time evaluation, and the `flag_read_in_subscription` advisory
  * says so — the same answer the repo gives for `Date.now()` in a query, which is
- * the identical class of unmodellable input.
+ * the identical class of unmodellable input. The reactive cache is different: it
+ * would keep the answer with no such bound, so a result that read a flag is not
+ * kept there.
  */
 const emitFlagsFragments = (hasFlags: boolean, flagsSpecifier: string): HelperFragments => {
     if (!hasFlags) {
@@ -145,7 +147,13 @@ const emitFlagsFragments = (hasFlags: boolean, flagsSpecifier: string): HelperFr
         build: `
             const flags: import("${flagsSpecifier}").LunoraFlags = createFlags(flagsConfig, env, {
                 provider: () => config.flags?.(env),
-                targetingKey: () => flagsConfig.identify?.({ identity: readIdentity() ?? null, userId: readUserId() ?? null }),
+                // Asked for on the first flag this ctx reads. A flag flips without this shard hearing of it, so a cached
+                // dispatch does not keep a result that read one.
+                targetingKey: () => {
+                    options.scope?.markUntracked();
+
+                    return flagsConfig.identify?.({ identity: readIdentity() ?? null, userId: readUserId() ?? null });
+                },
             });
 `,
         configField: `\n    flags?: (env: Record<string, unknown>) => import("${flagsSpecifier}").Provider;`,
@@ -523,7 +531,7 @@ const renderBindingBuild = (property: string, clientType: string, binding: Shard
     return `\n${resolve}${BUILD_INDENT}// ${binding.envName} is not this shard's SQLite, so nothing appends a \`__cdc_log\` entry
 ${BUILD_INDENT}// when a value changes — a subscription that read one can never be proven
 ${BUILD_INDENT}// current on reconnect and must re-snapshot. Reads only; writes stay unstamped.
-${BUILD_INDENT}const ${property}: ${clientType} = markUnvouchableReads(${value}, options.onRead, [
+${BUILD_INDENT}const ${property}: ${clientType} = markUnvouchableReads(${value}, onUntrackedRead, [
 ${reads.map((method) => `${BUILD_INDENT}    ${JSON.stringify(method)},`).join("\n")}
 ${BUILD_INDENT}]);
 `;

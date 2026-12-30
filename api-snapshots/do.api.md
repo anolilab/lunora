@@ -179,6 +179,7 @@ Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 interface QueryReadScope {
     footprint: ReadFootprint;
     markIpRead: () => void;
+    markUntracked: () => void;
     tracker: DependencyTracker;
 }
 ```

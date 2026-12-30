@@ -183,6 +183,30 @@ describe("emitShard — ctx.ip marks the reactive-cache read scope", () => {
     });
 });
 
+describe("emitShard — a read the shard cannot watch marks the reactive-cache read scope", () => {
+    const emitted = emitShard({ hasFlags: true, schema: { tables: [], vectorIndexes: [] } });
+
+    it("reports external reads to the scope of a cached dispatch as well as to a live query's footprint", () => {
+        expect.assertions(3);
+
+        expect(emitted).toContain("const onUntrackedRead = options.onRead ?? options.scope?.markUntracked;");
+        expect(emitted).toMatch(/markUnvouchableReads\([^;]*, onUntrackedRead, \[/u);
+        // Handed the footprint alone, a facade would report nothing for a cached dispatch.
+        expect(emitted).not.toMatch(/markUnvouchableReads\([^;]*, options\.onRead, \[/u);
+    });
+
+    it("marks it for the time, a random draw, a new id, a secret and a flag", () => {
+        expect.assertions(6);
+
+        expect(emitted).toContain("get now() {\n                    options.scope?.markUntracked();");
+        expect(emitted).not.toContain("\n                now,\n");
+        expect(emitted).toContain('newId: contextKind === "query" ? perCall(');
+        expect(emitted).toContain(': perCall(createStableRandomFactory(undefined, ""))');
+        expect(emitted).toContain('markUnvouchableReads(createSecrets(env), options.scope?.markUntracked, ["get"])');
+        expect(emitted).toMatch(/targetingKey: \(\) => \{\n\s+options\.scope\?\.markUntracked\(\);/u);
+    });
+});
+
 describe("emitShard — every writer reaches the cache", () => {
     // `ctxDbCacheWired: true` turns off the coarse invalidation backstop, so it is safe only if every
     // writer spreads the tuning: one that skips it leaves queries answering from the pre-write snapshot.
