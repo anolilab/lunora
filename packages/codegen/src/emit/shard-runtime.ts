@@ -878,6 +878,7 @@ const buildDoTypeImports = (hasVectors: boolean, hasWorkflows: boolean, hasQueue
     "DataMigrationLike",
     "DispatchBookmark",
     "ExportRow",
+    "GuardedRun",
     ...(hasFlags ? ["FlagsResult"] : []),
     "ImportShardResult",
     "KeyRange",

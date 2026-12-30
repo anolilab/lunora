@@ -1001,6 +1001,7 @@ describe("shardDO + reactiveCache: base dispatch wiring", () => {
         const bare = new GeneratedLikeShard(createFakeState(), {});
 
         expect(tuned.tuning()).toStrictEqual({
+            cache: expect.any(Object),
             companionMemo: expect.any(CompanionMemo),
             maxRelationKeys: 9000,
             onForeignKeyRead: expect.any(Function),
@@ -1008,7 +1009,11 @@ describe("shardDO + reactiveCache: base dispatch wiring", () => {
         });
         // Unset knobs are ABSENT, not `undefined` — spreading the slice must not
         // clobber an engine default with an explicit undefined.
-        expect(bare.tuning()).toStrictEqual({ companionMemo: expect.any(CompanionMemo), onForeignKeyRead: expect.any(Function) });
+        expect(bare.tuning()).toStrictEqual({
+            cache: expect.any(Object),
+            companionMemo: expect.any(CompanionMemo),
+            onForeignKeyRead: expect.any(Function),
+        });
     });
 });
 

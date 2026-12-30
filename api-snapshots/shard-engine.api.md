@@ -608,7 +608,7 @@ interface CtxDbOptions {
     auth?: ServerDefaultContextLike["auth"];
     baselineSeq?: () => number | undefined;
     broadcast?: BroadcastDelta;
-    cache?: ReactiveCache;
+    cache?: Pick<ReactiveCache, "invalidate" | "invalidateTable">;
     cdc?: boolean;
     clock?: Clock;
     companionMemo?: CompanionMemo;
@@ -2302,6 +2302,7 @@ class ReactiveCache {
     run<R>(key: string, deps: Set<string>, run: () => Promise<R>, ranges?: () => ReadonlyArray<KeyRange>, keep?: () => boolean): Promise<R>;
     invalidate(table: string, id: string, indexKeys?: ReadonlyArray<IndexKeyEntry>): string[];
     invalidateTable(table: string): string[];
+    peek(key: string): unknown;
     size(): {
         bytes: number;
         entries: number;

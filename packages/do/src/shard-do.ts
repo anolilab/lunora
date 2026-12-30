@@ -1071,6 +1071,12 @@ interface HibernatableWebSocket {
  */
 interface SubscriptionOutcome {
     /**
+     * The run this one shares its `result` with, for a query with a guard: `tables` and `ranges` are this subscriber's own,
+     * its guard's reads included, while the encoded result and its diff belong to the shared run.
+     */
+    body?: SubscriptionOutcome;
+
+    /**
      * Set only by an executor whose ctx routes every caller read through
      * {@link ShardDO.noteIdentityRead}. Absent, the run is assumed to depend on
      * the caller, so its path never shares a run across identities.
@@ -1085,6 +1091,38 @@ interface SubscriptionOutcome {
     ranges?: Map<string, KeyRange[]>;
     result: unknown;
     tables: Set<string>;
+    /** What let this subscriber see `result`, for a query with a guard. */
+    verdict?: GuardVerdict;
+}
+
+/** A guard's answer for one caller, and what it was built from. */
+interface GuardVerdict {
+    readonly grant: Readonly<Record<string, unknown>>;
+    /** Equal for equal grants, whose holders share a run. */
+    readonly grantKey: string;
+    readonly key: string;
+    readonly ranges: Map<string, KeyRange[]> | undefined;
+    readonly tables: ReadonlySet<string>;
+    /** Whether a write here announces every change to what it was built from. Otherwise it holds only for the moment it was given. */
+    readonly watched: boolean;
+}
+
+/** How a generated shard runs one half of a query with a guard; see {@link ShardDO.runGuardedHalf}. */
+interface GuardedRun {
+    /** The guard's grant, to run the handler. Absent, the guard itself is run. */
+    grant?: Readonly<Record<string, unknown>>;
+    identity: SubscriptionIdentity;
+    onRead: (table: string, idOrScan?: string, exact?: boolean) => void;
+    onReadRange: (range: KeyRange) => void;
+    readBookmark: string | undefined;
+    scope: QueryReadScope;
+}
+
+/** Where the handler runs of guarded queries are shared: `runs` under `prefix`, dropped once they settle with `inFlightOnly`. */
+interface GuardedRunSharing {
+    inFlightOnly: boolean;
+    prefix: string;
+    runs: Map<string, SharedReactiveRun>;
 }
 
 /** One live query run for one socket, whichever DO ran it, with the changelog position it was read at. */
@@ -1818,6 +1856,12 @@ const IDEMPOTENCY_GC_INTERVAL_MS = 3_600_000;
  */
 const CLIENT_WATERMARK_RETENTION_MS = 30 * 86_400_000;
 
+/** Guard verdicts one instance keeps. Past it the oldest go, and their callers are checked again on the next update. */
+const MAX_GUARD_VERDICTS = 10_000;
+
+/** How often one live update asks a guard whose grant keeps changing under it before it gives up and is retried later. */
+const MAX_GUARD_ATTEMPTS = 5;
+
 /** Minimum spacing between throttled, in-line sweeps of `__client_watermark`, per warm instance. */
 const CLIENT_WATERMARK_GC_INTERVAL_MS = 3_600_000;
 
@@ -2145,6 +2189,32 @@ const WIDE_EVENT_NAME = "lunora.dispatch";
  * case the caller has to know about.
  */
 const flattenReadRanges = (byTable: Map<string, KeyRange[]> | undefined): KeyRange[] => (byTable ? [...byTable.values()].flat() : []);
+
+/** Make `scope` depend on the whole of every table its footprint could not narrow to a slice. */
+const stampUnnarrowedTables = ({ footprint, tracker }: QueryReadScope): void => {
+    const narrowed = footprint.ranges();
+
+    for (const table of footprint.tables) {
+        if (!narrowed?.has(table)) {
+            tracker.recordRead(table, SCAN_DEP);
+        }
+    }
+};
+
+/** The slices two reads were confined to together. A table either of them read unnarrowed is left out, which means all of it. */
+const unionRanges = (...reads: Pick<SubscriptionOutcome | GuardVerdict, "ranges" | "tables">[]): Map<string, KeyRange[]> => {
+    const union = new Map<string, KeyRange[]>();
+
+    for (const table of new Set(reads.flatMap(({ tables }) => [...tables]))) {
+        const slices = reads.filter(({ tables }) => tables.has(table)).map(({ ranges }) => ranges?.get(table) ?? []);
+
+        if (slices.every((ranges) => ranges.length > 0)) {
+            union.set(table, slices.flat());
+        }
+    }
+
+    return union;
+};
 
 /** One dispatch's telemetry side-channel: the `ctx.span` wide event, the `ctx.db` / `ctx.sql` tallies, and the sink they go to. */
 interface DispatchSpanEntry {
@@ -2991,6 +3061,33 @@ abstract class ShardDO {
      * encode it once. Weak, so it dies with the flush that produced the outcome.
      */
     private encodedOutcomes = new WeakMap<SubscriptionOutcome, string>();
+
+    /**
+     * The verdicts of query guards, by function, arguments and full caller identity. A write drops the ones that read what it
+     * changed, in the statement that makes it, so a verdict found here holds now. In memory only: a new instance asks again.
+     */
+    private readonly guardVerdicts = new ReactiveCache({ maxEntries: MAX_GUARD_VERDICTS });
+
+    /** Guarded queries whose handler was seen reading its caller after all, which share no run across callers. */
+    private readonly callerReadingBodies = new Set<string>();
+
+    /** Every cache a write on this shard has to reach. */
+    private readonly readCaches = {
+        clear: (): void => {
+            this.guardVerdicts.clear();
+            this.reactiveCache?.clear();
+        },
+        invalidate: (table: string, id: string, indexKeys?: ReadonlyArray<IndexKeyEntry>): string[] => {
+            this.guardVerdicts.invalidate(table, id, indexKeys);
+
+            return this.reactiveCache?.invalidate(table, id, indexKeys) ?? [];
+        },
+        invalidateTable: (table: string): string[] => {
+            this.guardVerdicts.invalidateTable(table);
+
+            return this.reactiveCache?.invalidateTable(table) ?? [];
+        },
+    };
 
     /** The response body of each result {@link ShardDO.reactiveCache} has answered with, dropped along with the result. */
     private readonly cachedReadBodies = new WeakMap<object, string>();
@@ -7881,13 +7978,7 @@ abstract class ShardDO {
                 this.ipKeyedFunctionPaths.add(functionPath);
             }
 
-            const narrowed = footprint.ranges();
-
-            for (const table of footprint.tables) {
-                if (!narrowed?.has(table)) {
-                    tracker.recordRead(table, SCAN_DEP);
-                }
-            }
+            stampUnnarrowedTables(scope);
 
             return result;
         };
@@ -8030,7 +8121,7 @@ abstract class ShardDO {
      * the invalidation backstop in {@link ShardDO.recordChangedTable}.
      */
     protected ctxDbTuning(): {
-        cache?: ReactiveCache;
+        cache: Pick<ReactiveCache, "invalidate" | "invalidateTable">;
         companionMemo: CompanionMemo;
         maxRelationKeys?: number;
         onForeignKeyRead: (table: string) => void;
@@ -8044,7 +8135,7 @@ abstract class ShardDO {
             onForeignKeyRead: (table) => {
                 this.remoteWriteCapture?.tables.add(table);
             },
-            ...(this.reactiveCache === undefined ? {} : { cache: this.reactiveCache }),
+            cache: this.readCaches,
         };
     }
 
@@ -8101,6 +8192,18 @@ abstract class ShardDO {
     // eslint-disable-next-line class-methods-use-this -- base-class override hook: the codegen subclass overrides this to consult `LUNORA_FUNCTIONS`
     protected isCacheableQuery(_functionPath: string): boolean {
         return false;
+    }
+
+    /** Whether `functionPath`, already loaded, is a public query with a `.guard()`. The codegen subclass answers from its registry. */
+    // eslint-disable-next-line class-methods-use-this -- override seam; the base class has no function registry
+    protected isGuardedQuery(_functionPath: string): boolean {
+        return false;
+    }
+
+    /** Run the guard, or with `run.grant` the handler, of a query {@link ShardDO.isGuardedQuery} names. */
+    // eslint-disable-next-line class-methods-use-this -- override seam; the base class has no function registry
+    protected runGuardedHalf(functionPath: string, _args: Record<string, unknown>, _run: GuardedRun): Promise<unknown> {
+        return Promise.reject(new LunoraError("INTERNAL", `no guarded query "${functionPath}" is registered`));
     }
 
     /**
@@ -8199,7 +8302,7 @@ abstract class ShardDO {
         // broadcast (this IS the broadcast hook), so a subscriber re-running its
         // query already sees the post-write state.
         if (!this.ctxDbCacheWired) {
-            this.reactiveCache?.invalidateTable(table);
+            this.readCaches.invalidateTable(table);
         }
     }
 
@@ -8213,7 +8316,7 @@ abstract class ShardDO {
      */
     protected recordGlobalWrite(table: string, bookmark: string | undefined, writer: object = {}): void {
         // The engine's cache invalidation runs only for the writes it issued; a trigger's is invisible to it.
-        this.reactiveCache?.invalidateTable(table);
+        this.readCaches.invalidateTable(table);
         this.recordChangedTable(table);
         this.pendingGlobalWriteTables ??= new Set<string>();
         this.pendingGlobalWriteTables.add(table);
@@ -12592,6 +12695,8 @@ abstract class ShardDO {
             // that still held it would skip the re-check on the next write. Here rather
             // than in the RPC catch, so every caller (reactors included) is covered.
             this.invalidateCompanionMemo();
+            // A read that ran beside this transaction can have seen its rows, which are gone now with no write to say so.
+            this.readCaches.clear();
             // Same for an epoch minted or bumped, or a `__cdc_log` migrated, inside it.
             this.cdcMeta.invalidateCdcMetaCache();
 
@@ -15374,6 +15479,241 @@ abstract class ShardDO {
         return read ? { result: read.result, tables: read.tables } : null;
     }
 
+    /** The read capture of one half of a guarded query, and whether it read something no write here announces. */
+    private guardedCapture(functionPath: string): Pick<GuardedRun, "onRead" | "onReadRange" | "scope"> & { untracked: () => boolean } {
+        const footprint = createReadFootprint();
+        const tracker = createDependencyTracker();
+        let untracked = false;
+
+        return {
+            onRead: (table, idOrScan, exact) => {
+                tracker.recordRead(table, idOrScan ?? SCAN_DEP);
+                footprint.onRead(table, idOrScan ?? SCAN_DEP, exact);
+            },
+            onReadRange: footprint.onReadRange,
+            scope: {
+                footprint,
+                markIpRead: () => {
+                    this.ipKeyedFunctionPaths.add(functionPath);
+                },
+                markUntracked: () => {
+                    untracked = true;
+                },
+                tracker,
+            },
+            // The capture of `onRead` marks an external read as a table of its own. Another shard's write to a `.global()`
+            // table is not announced here either.
+            untracked: () => untracked || footprint.tables.has(UNVOUCHABLE_DEP) || setsIntersect(footprint.tables, this.globalTables()),
+        };
+    }
+
+    /**
+     * Ask the guard whether this caller may see the query, or take the verdict that still holds. A refusal is thrown, as the
+     * whole query would, and never kept. Neither is a verdict built from something no write here announces.
+     */
+    private async guardVerdict(
+        functionPath: string,
+        args: Record<string, unknown>,
+        handedArgs: () => Record<string, unknown>,
+        attachment: SocketAttachment,
+        refreshBookmark: string | undefined,
+    ): Promise<GuardVerdict> {
+        const key = reactiveCacheKey(functionPath, args, subscriptionIdentityKey(attachment));
+        const held = this.guardVerdicts.peek(key) as GuardVerdict | undefined;
+
+        if (held !== undefined) {
+            return held;
+        }
+
+        const { onRead, onReadRange, scope, untracked } = this.guardedCapture(functionPath);
+
+        // The cache notes when it starts and keeps nothing a write overtook, so it starts inside the gate, not before the wait.
+        return this.runShared(async () =>
+            this.guardVerdicts.run<GuardVerdict>(
+                key,
+                scope.tracker.collect(),
+                async () => {
+                    const grant = (await this.runGuardedHalf(functionPath, handedArgs(), {
+                        identity: socketIdentity(attachment),
+                        onRead,
+                        onReadRange,
+                        readBookmark: refreshBookmark,
+                        scope,
+                    })) as GuardVerdict["grant"];
+
+                    stampUnnarrowedTables(scope);
+
+                    return {
+                        grant,
+                        grantKey: stableWireKey(grant),
+                        key,
+                        ranges: scope.footprint.ranges(),
+                        tables: scope.footprint.tables,
+                        watched: !untracked(),
+                    };
+                },
+                () => flattenReadRanges(scope.footprint.ranges()),
+                () => !untracked(),
+            ),
+        );
+    }
+
+    /**
+     * Whether a live query, already loaded, runs its guard and its handler apart. Delivery authorization decides per socket on
+     * its own terms, so there a query is run whole for each.
+     */
+    private runsGuardApart(functionPath: string): boolean {
+        return this.deliveryAuthorization === undefined && this.isGuardedQuery(functionPath);
+    }
+
+    /** Resolve a live query for one socket of a refresh, sharing what this pass already ran. */
+    private async resolveRefreshOutcome(
+        functionPath: string,
+        args: Record<string, unknown>,
+        handedArgs: () => Record<string, unknown>,
+        isAdmin: boolean,
+        attachment: SocketAttachment,
+        cache: Map<string, SharedReactiveRun>,
+        refreshBookmark: string | undefined,
+    ): Promise<SubscriptionOutcome | null> {
+        const preparation = isAdmin ? undefined : this.prepareForLiveQueryGate(functionPath);
+
+        if (preparation !== undefined) {
+            await preparation;
+        }
+
+        return !isAdmin && this.runsGuardApart(functionPath)
+            ? this.resolveGuardedOutcome(functionPath, args, handedArgs, attachment, { inFlightOnly: false, prefix: "", runs: cache }, refreshBookmark)
+            : this.resolveReactiveOutcomeDeduped(functionPath, args, handedArgs, isAdmin, attachment, cache, refreshBookmark);
+    }
+
+    /** Whether no write has touched what `verdict` was built from. Never true of one that was not kept. */
+    private verdictStands(verdict: GuardVerdict): boolean {
+        return this.guardVerdicts.peek(verdict.key) === verdict;
+    }
+
+    /**
+     * Run the handler of a guarded query once for every caller with an equal grant. `runs` holds what this pass started. A
+     * handler that reads its caller (an `rls()` step does) marks its path, and from then on runs once per caller, as a query
+     * without a guard would; see {@link ShardDO.joinReactiveRun} for why a joiner checks the mark only after the run.
+     */
+    private async guardedBody(
+        functionPath: string,
+        args: Record<string, unknown>,
+        handedArgs: () => Record<string, unknown>,
+        attachment: SocketAttachment,
+        verdict: GuardVerdict,
+        { inFlightOnly, prefix, runs }: GuardedRunSharing,
+        refreshBookmark: string | undefined,
+    ): Promise<SubscriptionOutcome> {
+        const caller = subscriptionIdentityKey(attachment);
+        const run = async (): Promise<SubscriptionOutcome> => {
+            const { onRead, onReadRange, scope } = this.guardedCapture(functionPath);
+            const identity: SubscriptionIdentity = {
+                ...socketIdentity(attachment),
+                onCallerRead: () => {
+                    this.callerReadingBodies.add(functionPath);
+                },
+            };
+            const result = await this.runShared(async () =>
+                this.runGuardedHalf(functionPath, handedArgs(), { grant: verdict.grant, identity, onRead, onReadRange, readBookmark: refreshBookmark, scope }),
+            );
+            const outcome: SubscriptionOutcome = { ranges: scope.footprint.ranges(), result, tables: scope.footprint.tables };
+
+            // Encoded before anyone joins: that runs a getter the handler left on the result, which may read the caller too.
+            this.encodeOutcome(outcome);
+
+            return outcome;
+        };
+        const ownKey = prefix + reactiveCacheKey(functionPath, args, JSON.stringify(["grant", verdict.grantKey, caller]));
+        const sharedKey = prefix + reactiveCacheKey(functionPath, args, JSON.stringify(["grant", verdict.grantKey]));
+        const start = (key: string): Promise<SubscriptionOutcome> => {
+            const pending = run();
+
+            runs.set(key, { leader: caller, pending });
+
+            if (inFlightOnly) {
+                const forget = (): void => {
+                    if (runs.get(key)?.pending === pending) {
+                        runs.delete(key);
+                    }
+                };
+
+                pending.then(forget).catch(forget);
+            }
+
+            return pending;
+        };
+        const own = async (): Promise<SubscriptionOutcome> => (runs.get(ownKey)?.pending as Promise<SubscriptionOutcome> | undefined) ?? start(ownKey);
+
+        if (this.callerReadingBodies.has(functionPath)) {
+            return own();
+        }
+
+        const shared = runs.get(sharedKey);
+
+        if (shared === undefined) {
+            return start(sharedKey);
+        }
+
+        if (shared.leader === caller) {
+            return shared.pending as Promise<SubscriptionOutcome>;
+        }
+
+        // A rejection may carry the leader's data in its message, so a joiner has its own.
+        const joined = await shared.pending.catch(() => undefined);
+
+        return !joined || this.callerReadingBodies.has(functionPath) ? own() : joined;
+    }
+
+    /**
+     * Resolve a live query with a guard: the guard's verdict for this caller, and a run of the handler shared by everyone with
+     * an equal grant. The counterpart of {@link ShardDO.resolveReactiveOutcomeDeduped}.
+     *
+     * The verdict has to hold for rows read after it, so it is confirmed once they are read: it still stands, or the guard is
+     * asked again and grants the same.
+     */
+    private async resolveGuardedOutcome(
+        functionPath: string,
+        args: Record<string, unknown>,
+        handedArgs: () => Record<string, unknown>,
+        attachment: SocketAttachment,
+        sharing: GuardedRunSharing,
+        refreshBookmark: string | undefined,
+    ): Promise<SubscriptionOutcome> {
+        const ask = (): Promise<GuardVerdict> => this.guardVerdict(functionPath, args, handedArgs, attachment, refreshBookmark);
+        let verdict = await ask();
+
+        for (let attempt = 0; attempt < MAX_GUARD_ATTEMPTS; attempt += 1) {
+            // eslint-disable-next-line no-await-in-loop -- each attempt needs the grant the last one ended on
+            const body = await this.guardedBody(functionPath, args, handedArgs, attachment, verdict, sharing, refreshBookmark);
+            // eslint-disable-next-line no-await-in-loop -- as above
+            const confirmed = this.verdictStands(verdict) ? verdict : await ask();
+
+            if (confirmed.grantKey === verdict.grantKey) {
+                return {
+                    body,
+                    ranges: unionRanges(body, confirmed),
+                    result: body.result,
+                    tables: new Set([...body.tables, ...confirmed.tables]),
+                    verdict: confirmed,
+                };
+            }
+
+            verdict = confirmed;
+        }
+
+        throw new LunoraError("SHARD_UNAVAILABLE", `the guard of "${functionPath}" changed its grant during every attempt to answer`);
+    }
+
+    /**
+     * Whether `outcome` may go to its subscriber now, asked right before the send with no await in between. A watched verdict
+     * that a write has dropped since says no. Any other was given after the rows were read, which is the most it can say.
+     */
+    private mayStillDeliver(outcome: SubscriptionOutcome): boolean {
+        return outcome.verdict?.watched !== true || this.verdictStands(outcome.verdict);
+    }
+
     /**
      * Resolve one subscription (seed or refresh) to its {@link SubscriptionOutcome}
      * by routing the `functionPath` to the right read path — shared by
@@ -15617,7 +15957,7 @@ abstract class ShardDO {
      * cannot be retained, because a query may read `.global()`, KV or vector data
      * that changes without any local write to bump either stamp.
      */
-    private resolveSeedOutcome(
+    private shareSeedRun(
         functionPath: string,
         args: Record<string, unknown>,
         handedArgs: () => Record<string, unknown>,
@@ -15651,6 +15991,33 @@ abstract class ShardDO {
         this.seedRuns.set(key, { leader, pending: shared });
 
         return shared;
+    }
+
+    /** Resolve a live query for a socket that just subscribed, joining what identical subscribes have in flight. */
+    private async resolveSeedOutcome(
+        functionPath: string,
+        args: Record<string, unknown>,
+        handedArgs: () => Record<string, unknown>,
+        isAdmin: boolean,
+        attachment: SocketAttachment,
+        stamp: string,
+    ): Promise<SubscriptionOutcome | null> {
+        const preparation = isAdmin ? undefined : this.prepareForLiveQueryGate(functionPath);
+
+        if (preparation !== undefined) {
+            await preparation;
+        }
+
+        return !isAdmin && this.runsGuardApart(functionPath)
+            ? this.resolveGuardedOutcome(
+                  functionPath,
+                  args,
+                  handedArgs,
+                  attachment,
+                  { inFlightOnly: true, prefix: `${stamp}\u0000`, runs: this.seedRuns },
+                  undefined,
+              )
+            : this.shareSeedRun(functionPath, args, handedArgs, isAdmin, attachment, stamp);
     }
 
     /**
@@ -16122,7 +16489,7 @@ abstract class ShardDO {
 
         // Past the commit: a read cached while a global write's transaction was open holds the old row.
         for (const table of globalWrites ?? []) {
-            this.reactiveCache?.invalidateTable(table);
+            this.readCaches.invalidateTable(table);
         }
 
         // Merged before the awaits below, in the order the writes committed: a later write whose flush
@@ -16564,7 +16931,7 @@ abstract class ShardDO {
                         return {
                             cursor: frameCursor,
                             epoch: frameEpoch,
-                            outcome: this.resolveReactiveOutcomeDeduped(functionPath, args, handedArgs, isAdmin, attachment, reactiveRunCache, refreshBookmark),
+                            outcome: this.resolveRefreshOutcome(functionPath, args, handedArgs, isAdmin, attachment, reactiveRunCache, refreshBookmark),
                         };
                     });
                     const { cursor, epoch, outcome } = run;
@@ -16597,6 +16964,13 @@ abstract class ShardDO {
                     await awaitWsDrain(ws);
 
                     if (!current()) {
+                        return;
+                    }
+
+                    // The caller lost the right to these rows while they waited: ask again rather than send them.
+                    if (!this.mayStillDeliver(outcome)) {
+                        await refreshQuery(subId, registration, functionPath, args, isAdmin, backingOff);
+
                         return;
                     }
 
@@ -16845,18 +17219,12 @@ abstract class ShardDO {
         if (this.deliveryAuthorization && permit === undefined) {
             return;
         }
+        const stamp = `${String(generation)}|${String(readCursor)}|${String(readEpoch)}`;
         const run = await this.runLiveQuery(functionPath, seedArgs, attachment, { sinceEpoch: query.sinceEpoch, sinceSeq: query.sinceSeq }, () => {
             return {
                 cursor: readCursor,
                 epoch: readEpoch,
-                outcome: this.resolveSeedOutcome(
-                    functionPath,
-                    storedArgs,
-                    seedArgs,
-                    isAdmin,
-                    attachment,
-                    `${String(generation)}|${String(readCursor)}|${String(readEpoch)}`,
-                ),
+                outcome: this.resolveSeedOutcome(functionPath, storedArgs, seedArgs, isAdmin, attachment, stamp),
             };
         });
         const { outcome } = run;
@@ -16874,6 +17242,12 @@ abstract class ShardDO {
         // A `subscribe` that replaced `subId` during the awaits above owns it now: this run's result, baseline and tables
         // belong to the old query, and recording them would answer, and later skip, the new one by the old one's reads.
         if (!this.holdsRegistration(ws, subId, registration)) {
+            return;
+        }
+
+        if (!this.mayStillDeliver(outcome)) {
+            await this.seedSubscription(ws, subId, query, functionPath, isAdmin);
+
             return;
         }
 
@@ -19224,7 +19598,7 @@ abstract class ShardDO {
             // read of a moved table has to go now, or it is served stale after the follow recovers.
             if (poll.visible) {
                 for (const table of poll.tables ?? this.polledGlobalTables()) {
-                    this.reactiveCache?.invalidateTable(table);
+                    this.readCaches.invalidateTable(table);
                 }
             }
 
@@ -19262,7 +19636,7 @@ abstract class ShardDO {
 
         // Written elsewhere, so no write hook of this shard invalidated its cached reads of them.
         for (const table of moved) {
-            this.reactiveCache?.invalidateTable(table);
+            this.readCaches.invalidateTable(table);
         }
 
         this.mergeSubscriptionRefresh(moved, undefined, new Set([poll.bookmark ?? D1_PRIMARY_CONSTRAINT]));
@@ -19532,12 +19906,13 @@ abstract class ShardDO {
 
     /** The wire-encoded JSON of `outcome`'s result, encoded once per outcome (sockets sharing a run share it). */
     private encodeOutcome(outcome: SubscriptionOutcome): string {
-        let json = this.encodedOutcomes.get(outcome);
+        const run = outcome.body ?? outcome;
+        let json = this.encodedOutcomes.get(run);
 
         if (json === undefined) {
             // eslint-disable-next-line unicorn/no-null -- WS frame payload: an undefined result serializes to JSON null so the delta frame carries an explicit value
             json = JSON.stringify(encodeWire(outcome.result ?? null));
-            this.encodedOutcomes.set(outcome, json);
+            this.encodedOutcomes.set(run, json);
         }
 
         return json;
@@ -19830,7 +20205,7 @@ abstract class ShardDO {
         const frames = subscriptionFrames({
             cursorSuffix,
             // New on every run, and shared by the sockets one run serves.
-            diffKey: outcome,
+            diffKey: outcome.body ?? outcome,
             lastMutationId: clientWatermark,
             nextResult: outcome.result,
             pageDeltas,
@@ -23122,6 +23497,7 @@ export { type SensitiveScope } from "@lunora/observability";
 
 export type {
     DispatchBookmark,
+    GuardedRun,
     HibernatableWebSocket,
     LiveStreamDeclaration,
     QueryReadScope,

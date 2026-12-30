@@ -198,8 +198,8 @@ const isNestedCallbackRest = (node: TsNode, root: TsNode): boolean => {
  * read with it. A named one is read here, and has to take its options apart in its parameter, or its ctx could not be followed.
  */
 const isAddressFreeGuard = (argument: TsNode | undefined, visiting: Set<ts.Node>): boolean => {
-    if (argument === undefined || isFunctionLike(argument)) {
-        return argument !== undefined;
+    if (argument !== undefined && isFunctionLike(argument)) {
+        return true;
     }
 
     const guard = appFunctionOf(argument);

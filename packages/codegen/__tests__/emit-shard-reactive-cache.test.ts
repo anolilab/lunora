@@ -207,6 +207,28 @@ describe("emitShard — a read the shard cannot watch marks the reactive-cache r
     });
 });
 
+describe("emitShard — a query with a guard", () => {
+    it("runs its two halves apart, each on the reads the base class captures", () => {
+        expect.assertions(4);
+
+        const emitted = emitShard({ schema: { tables: [], vectorIndexes: [] } });
+
+        expect(emitted).toContain('return registered?.kind === "query" && registered.visibility !== "internal" && registered.guarded !== undefined;');
+        expect(emitted).toContain("identity, onRead, onReadRange, readBookmark, scope });");
+        expect(emitted).toContain("return grant === undefined ? await guarded.guard(ctx, args) : await guarded.body(ctx, args, grant);");
+        expect(emitted).not.toMatch(/__(GUARDED_RUN|LOADED_FUNCTION)__/u);
+    });
+
+    it("asks the loaded function in lazy mode, whose stub cannot say whether it has one", () => {
+        expect.assertions(2);
+
+        const emitted = emitShard({ lazyFunctions: true, schema: { tables: [], vectorIndexes: [] } });
+
+        expect(emitted).toContain("const guarded = getLoadedFunction(functionPath)?.guarded;");
+        expect(emitted).not.toMatch(/LUNORA_FUNCTIONS\[functionPath\]\?\.guarded/u);
+    });
+});
+
 describe("emitShard — every writer reaches the cache", () => {
     // `ctxDbCacheWired: true` turns off the coarse invalidation backstop, so it is safe only if every
     // writer spreads the tuning: one that skips it leaves queries answering from the pre-write snapshot.

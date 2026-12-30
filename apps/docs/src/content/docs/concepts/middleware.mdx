@@ -103,6 +103,10 @@ export const list = query
 - In a guard, read the time as `ctx.now`, never `Date.now()`, and return only
   values that can be sent to a client.
 
+As a [live query](/docs/concepts/realtime), a guarded query runs its handler once
+for all subscribers with an equal grant, not once per subscriber. A handler that
+reads its caller anyway, as an `rls()` step does, runs once per caller.
+
 Guards are for queries. In a mutation or an action, check at the top of the
 handler or in a `.use()` step.
 

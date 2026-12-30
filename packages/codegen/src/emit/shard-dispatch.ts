@@ -360,6 +360,25 @@ __SUBSCRIPTION_RUN__
             return { identityTracked: true, ...(ranges === undefined ? {} : { ranges }), result, tables: footprint.tables };
         }
 
+        // Read off the loaded registration: a stub that has not loaded its module yet cannot say. The base loads it first.
+        protected override isGuardedQuery(functionPath: string): boolean {
+            const registered = __LOADED_FUNCTION__;
+
+            return registered?.kind === "query" && registered.visibility !== "internal" && registered.guarded !== undefined;
+        }
+
+        protected override async runGuardedHalf(functionPath: string, args: Record<string, unknown>, run: GuardedRun): Promise<unknown> {
+            const guarded = __LOADED_FUNCTION__?.guarded;
+
+            if (guarded === undefined) {
+                throw new LunoraError("INTERNAL", "not a guarded query: " + functionPath);
+            }
+
+            this.ensureServable();
+
+            const { grant, identity, onRead, onReadRange, readBookmark, scope } = run;
+__GUARDED_RUN__        }
+
         protected override executeStream(functionPath: string, args: Record<string, unknown>, identity?: SubscriptionIdentity): null | { durable?: { ttlMs?: number }; iterator: (signal: AbortSignal) => AsyncIterable<unknown> } {
             const registered = LUNORA_FUNCTIONS[functionPath];
 
@@ -417,7 +436,28 @@ const SUBSCRIPTION_RUN_SENSITIVE = `            const sensitive = this.openSensi
             }
 `;
 
-const subscriptionMethods = (hasSensitiveArgs: boolean): string =>
-    SUBSCRIPTION_METHODS.replace("__SUBSCRIPTION_RUN__", hasSensitiveArgs ? SUBSCRIPTION_RUN_SENSITIVE : SUBSCRIPTION_RUN_PLAIN);
+const GUARDED_RUN_PLAIN = `            const ctx = this.buildCtx({ functionPath, headroom: this.subscriptionHeadroom(functionPath, identity), identity, onRead, onReadRange, readBookmark, scope });
+
+            return grant === undefined ? await guarded.guard(ctx, args) : await guarded.body(ctx, args, grant);
+`;
+
+// See SUBSCRIPTION_RUN_SENSITIVE.
+const GUARDED_RUN_SENSITIVE = `            const sensitive = this.openSensitiveScope(functionPath, args);
+
+            try {
+                const ctx = this.buildCtx({ functionPath, headroom: this.subscriptionHeadroom(functionPath, identity), identity, onRead, onReadRange, readBookmark, scope, sensitive });
+
+                return grant === undefined ? await guarded.guard(ctx, args) : await guarded.body(ctx, args, grant);
+            } catch (error) {
+                throw this.maskSensitiveError(error, sensitive);
+            } finally {
+                sensitive.clear();
+            }
+`;
+
+const subscriptionMethods = (hasSensitiveArgs: boolean, lazyFunctions: boolean): string =>
+    SUBSCRIPTION_METHODS.replace("__SUBSCRIPTION_RUN__", hasSensitiveArgs ? SUBSCRIPTION_RUN_SENSITIVE : SUBSCRIPTION_RUN_PLAIN)
+        .replace("__GUARDED_RUN__", hasSensitiveArgs ? GUARDED_RUN_SENSITIVE : GUARDED_RUN_PLAIN)
+        .replaceAll("__LOADED_FUNCTION__", lazyFunctions ? "getLoadedFunction(functionPath)" : "LUNORA_FUNCTIONS[functionPath]");
 
 export { dispatchMethods, dispatchRunSource, subscriptionMethods };

@@ -23,6 +23,14 @@ export interface RegisteredLunoraFunction {
      */
     durable?: { ttlMs?: number };
     /**
+     * The two halves of a query built with `.guard()`, which the shard runs apart to share the handler's result between
+     * callers with an equal grant. `handler` is always both in a row.
+     */
+    guarded?: {
+        body: (context: unknown, args: Record<string, unknown>, grant: Readonly<Record<string, unknown>>) => Promise<unknown>;
+        guard: (context: unknown, args: Record<string, unknown>) => Promise<Readonly<Record<string, unknown>>>;
+    };
+    /**
      * For `"action" | "mutation" | "query"` the handler is awaited and its result returned.
      * For `"stream"` the handler returns an `AsyncIterable` synchronously and takes an
      * `AbortSignal` as a third argument — the runtime drives it frame-by-frame.

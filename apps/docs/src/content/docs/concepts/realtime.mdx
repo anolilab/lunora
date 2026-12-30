@@ -68,6 +68,17 @@ Two consequences worth knowing:
   the handler, and a reconnecting client's `sinceSeq` skips the re-snapshot
   entirely when nothing it reads has changed.
 
+A write re-runs a query **once** when its result does not depend on who asks, and
+once **per subscriber** when the handler reads `ctx.auth`, a membership check
+included. With many people watching the same rows, move the check into a
+[`.guard()`](/docs/concepts/middleware#checking-who-may-read-guard): the shard then
+checks each subscriber separately and runs the handler once for everyone with an
+equal grant. It remembers a guard's answer until a write changes something the
+guard read, and forgets it in that same write, so a member who is removed gets
+nothing more, not even an update already waiting to go out. A guard that reads
+`ctx.now`, a `.global()` table or anything else the shard cannot watch is asked
+again on every update.
+
 A query whose `.use()` chain carries per-dispatch middleware (`rateLimit(...)`,
 `verifyTurnstileMiddleware(...)`) cannot be subscribed to: each re-run would
 charge the subscriber's rate-limit budget, or replay its single-use token, even

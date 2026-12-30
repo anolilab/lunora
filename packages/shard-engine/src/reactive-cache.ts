@@ -340,12 +340,17 @@ class ReactiveCache {
         return removed;
     }
 
+    /** What is held for `key`, or `undefined`. Counts as neither a hit nor a use. */
+    public peek(key: string): unknown {
+        return this.entries.get(key)?.result;
+    }
+
     /** Read-only view of the cache's current resource usage. */
     public size(): { bytes: number; entries: number } {
         return { bytes: this.totalBytes, entries: this.entries.size };
     }
 
-    /** Drop every cached entry. Used by tests for isolation. */
+    /** Drop every cached entry, and keep any run still going from adding one: what it read may have been rolled back. */
     public clear(): void {
         this.generation += 1;
         this.entries.clear();
