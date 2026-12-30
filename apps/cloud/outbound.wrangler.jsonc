@@ -20,7 +20,11 @@
     // Deployed environments — see the note in `wrangler.jsonc`. Wrangler names each
     // `lunora-outbound-<env>`, which is what the dispatcher's binding points at.
     "env": {
-        "staging": { "workers_dev": false },
+        "staging": {
+            "workers_dev": false,
+            // Tenants send telemetry to the control plane through this Worker: see `wrangler.jsonc`.
+            "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+        },
         "production": { "workers_dev": false },
     },
 }

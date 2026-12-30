@@ -1899,7 +1899,8 @@ pnpm --filter @lunora/cloud run bootstrap:cell staging             # do it
 ```
 
 For each D1 database, R2 bucket and dispatch namespace it creates what is
-missing and leaves what exists alone. Pipelines need an interactive
+missing and leaves what exists alone, on the account the cell's
+`CLOUDFLARE_ACCOUNT_ID` names. Pipelines need an interactive
 `wrangler pipelines setup`, so a missing one is named, not created. A step the
 account's plan does not allow (Workers for Platforms, Workers Paid) is reported
 as blocked and the run carries on. It ends with `check-deploy-config.ts`, the

@@ -263,11 +263,16 @@
     "env": {
         "staging": {
             // Deploys as `lunora-cloud-staging` (wrangler suffixes the env name).
-            // No custom `routes`: that needs a zone with a staging hostname
-            // attached. Add them here once one exists — until then the
-            // workers.dev URL is the cell's address, and the vars below have to
-            // agree with it.
+            // No custom `routes`: staging runs in a Cloudflare account of its own,
+            // and `lunora.cloud` and `lunora.run` belong to the production one, so
+            // neither can be routed here. The workers.dev URL is the cell's address,
+            // and the vars below, `dispatcher.wrangler.jsonc` and
+            // `tail.wrangler.jsonc` all have to agree with it.
             "workers_dev": true,
+            // Every Worker of the cell shares one workers.dev subdomain, and without
+            // this flag Cloudflare refuses a `fetch()` between two of them, or from
+            // one to itself (error 1042): `SchedulerDO` calls this Worker back that way.
+            "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
             "durable_objects": {
                 "bindings": [
                     { "class_name": "ShardDO", "name": "SHARD" },
@@ -324,10 +329,10 @@
                 // The dataset the staging dispatcher writes tenant usage to; unset reads production's.
                 "USAGE_ANALYTICS_DATASET": "lunora_tenant_usage_staging",
                 "LUNORA_CONTROL_PLANE_SCRIPT": "lunora-cloud-staging",
-                "LUNORA_OTLP_ENDPOINT": "https://staging.lunora.cloud",
+                "LUNORA_OTLP_ENDPOINT": "https://lunora-cloud-staging.lunora-staging.workers.dev",
                 // Same origin as above — `SchedulerDO` dispatches its job
                 // callbacks here, and refuses to schedule at all without it.
-                "LUNORA_ORIGIN_URL": "https://staging.lunora.cloud",
+                "LUNORA_ORIGIN_URL": "https://lunora-cloud-staging.lunora-staging.workers.dev",
                 // PostHog ingest host for the Worker's server-side capture.
                 // `POSTHOG_PROJECT_TOKEN` is a secret (`wrangler secret put`);
                 // absent, analytics is inert and the cell runs as before.

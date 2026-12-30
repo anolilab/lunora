@@ -12,9 +12,13 @@ check it worked. The detail behind each step lives in [`README.md`](./README.md)
 
 ## 0. Prerequisites
 
-- A Cloudflare account with **Workers Paid**, **Workers for Platforms** and
-  **Containers** enabled, and the zone the dispatcher routes (`lunora.run` in
-  `dispatcher.wrangler.jsonc`) on that account.
+- A Cloudflare account per cell, with **Workers Paid** (which Containers need),
+  **Workers for Platforms** and **R2** enabled. Staging and production are two
+  accounts: `vars.CLOUDFLARE_ACCOUNT_ID` in `wrangler.jsonc` names each cell's.
+- For production, the zone the dispatcher routes (`lunora.run` in
+  `dispatcher.wrangler.jsonc`) on that account. Staging has no zone: its control
+  plane is `https://lunora-cloud-staging.lunora-staging.workers.dev`, and no tenant
+  hostname reaches it until a zone is added to the staging account.
 - `wrangler` logged in to that account (`npx wrangler whoami`).
 - Admin on `anolilab/lunora` (to create GitHub Environments and an App).
 - Docker with `buildx` on the machine that runs the first deploy: `wrangler
@@ -22,18 +26,25 @@ deploy` builds both container images (build box, provision box) locally.
 
 ## 1. Cloudflare resources
 
+`pnpm --filter @lunora/cloud run bootstrap:cell staging --dry-run` lists what is
+missing or not enabled yet, and without `--dry-run` it creates everything below
+except the pipeline. By hand:
+
 ```bash
 cd apps/cloud
+export CLOUDFLARE_ACCOUNT_ID=…   # the cell's account
 npx wrangler d1 create lunora-cloud-staging
 npx wrangler r2 bucket create lunora-cloud-telemetry-staging
 npx wrangler r2 bucket create lunora-cloud-releases-staging
 npx wrangler r2 bucket create lunora-cloud-tenant-backups-staging
 npx wrangler r2 bucket create lunora-cloud-backups-staging
-npx wrangler pipelines create lunora-cloud-telemetry-staging
+npx wrangler pipelines setup # name the pipeline lunora_cloud_telemetry_staging
 npx wrangler dispatch-namespace create lunora-staging
 ```
 
-Paste the D1 id, the account id and the control-plane URL over the
+The setup names the stream after the pipeline (`lunora_cloud_telemetry_staging_stream`).
+Set `pipelines[].stream` to that stream's id (`npx wrangler pipelines streams list`):
+the binding does not take its name. Paste the D1 id, the account id and the control-plane URL over the
 `<replace-with-…>` placeholders in `wrangler.jsonc`, `dispatcher.wrangler.jsonc`
 and `tail.wrangler.jsonc` (staging blocks only). The D1 id goes in twice in
 `wrangler.jsonc`: as the `DB` binding's `database_id` and as
