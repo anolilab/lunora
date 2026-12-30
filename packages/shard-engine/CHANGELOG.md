@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.275](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.274...@lunora/shard-engine@1.0.0-alpha.275) (2026-12-30)
+
+- perf(do): run a guarded live query once for all its subscribers (#2389)
+
 ## @lunora/shard-engine [1.0.0-alpha.274](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.273...@lunora/shard-engine@1.0.0-alpha.274) (2026-12-30)
 
 - fix(do): keep no cached result the shard cannot invalidate (#2387)

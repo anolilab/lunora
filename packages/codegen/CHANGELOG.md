@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.524](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.523...@lunora/codegen@1.0.0-alpha.524) (2026-12-30)
+
+- perf(do): run a guarded live query once for all its subscribers (#2389)
+
 ## @lunora/codegen [1.0.0-alpha.523](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.522...@lunora/codegen@1.0.0-alpha.523) (2026-12-30)
 
 - feat(server): check a query's caller with .guard() (#2388)
