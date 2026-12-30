@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.525](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.524...@lunora/codegen@1.0.0-alpha.525) (2026-12-30)
+
+- feat(advisor): suggest a guard for a query that only checks its caller (#2393)
+
 ## @lunora/codegen [1.0.0-alpha.524](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.523...@lunora/codegen@1.0.0-alpha.524) (2026-12-30)
 
 - perf(do): run a guarded live query once for all its subscribers (#2389)
