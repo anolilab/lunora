@@ -813,13 +813,20 @@ const seedBuild = async (
  * with neither is answered 200 and stored for nobody, so the plan is read back rather
  * than the status trusted.
  *
- * Skipped (not fatal) when the secret is absent.
+ * Skipped (not fatal) when the secret is absent, and against a remote host, whose
+ * database this cannot write the row to.
  */
 const seedSubscription = async (cookie: string, organizationId: string): Promise<void> => {
     const secret = await readDevVariable("CREEM_WEBHOOK_SECRET");
 
     if (secret === undefined || secret === "") {
         console.info(`  billing     (skipped — no CREEM_WEBHOOK_SECRET in .dev.vars)`);
+
+        return;
+    }
+
+    if (!isLoopback(BASE_URL)) {
+        console.info(`  billing     (skipped — needs a row written to the local database)`);
 
         return;
     }
