@@ -43,6 +43,7 @@ import type { AdvisorPaymentWebhook } from "./payment-webhooks";
 import type { AdvisorPrivilegedDispatch } from "./privileged-dispatches";
 import type { AdvisorProcedureProtection } from "./procedure-protections";
 import type { AdvisorQueryRead } from "./queries";
+import type { AdvisorQueryCallerCheck } from "./query-caller-checks";
 import type { AdvisorQueue, AdvisorTopic } from "./queues";
 import type { AdvisorR2sqlCall } from "./r2sql-calls";
 import type { AdvisorRatelimitKeySelector } from "./ratelimit-key-selectors";
@@ -616,6 +617,12 @@ export interface LintContext {
      * a prefix index in order, while absent reads rule nothing out.
      */
     queries?: ReadonlyArray<AdvisorQueryRead>;
+
+    /**
+     * Public queries that check their caller in the handler and then read rows that do not depend on them: the
+     * `caller_check_in_query` input. Supplied by the codegen feeder; absent for runtime callers.
+     */
+    queryCallerChecks?: ReadonlyArray<AdvisorQueryCallerCheck>;
 
     /**
      * Queues declared via `defineQueue` exports in `lunora/queues.ts` — the

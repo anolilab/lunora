@@ -198,6 +198,7 @@ Storage, AI, containers & payments:
 | `hyperdrive_outside_action`                  | `WARN`  | `ctx.sql` used outside an action                                                                                 |
 | `r2sql_outside_action`                       | `WARN`  | `ctx.r2sql` used outside an action                                                                               |
 | `flag_read_in_subscription`                  | `WARN`  | `ctx.flags` read in a query; a flag flip re-runs no subscription, so the branch goes stale                       |
+| `caller_check_in_query`                      | `INFO`  | A query checks its caller, then reads the same rows for everyone; move the check to `.guard()`                   |
 | `mutator_full_row_replace`                   | `WARN`  | A mutator `server` impl overwriting a whole row with `replace`                                                   |
 | `mutator_without_owner_scope`                | `WARN`  | A `defineMutator` with no `owner`; a client-callable write endpoint that ties no write to its caller             |
 | `queue_without_dlq`                          | `WARN`  | A `defineQueue` with no `deadLetterQueue`; exhausted messages are dropped, not captured                          |

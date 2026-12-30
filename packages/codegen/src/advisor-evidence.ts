@@ -46,6 +46,7 @@ import discoverOwnerFieldWrites from "./discover/owner-field-writes";
 import discoverPaymentWebhooks from "./discover/payment-webhooks";
 import discoverPrivilegedDispatches from "./discover/privileged-dispatches";
 import discoverProcedureMiddleware from "./discover/procedure-middleware";
+import discoverQueryCallerChecks from "./discover/query-caller-checks";
 import discoverR2sqlCalls from "./discover/r2sql-calls";
 import discoverRatelimitKeySelectors from "./discover/ratelimit-key-selectors";
 import discoverRawRowReturns from "./discover/raw-row-returns";
@@ -147,6 +148,7 @@ export const advisorEvidenceOf = (project: Project, lunoraDirectory: string, inp
         privilegedDispatches: discoverPrivilegedDispatches(project, lunoraDirectory),
         procedureProtections: discoverProcedureMiddleware(project, lunoraDirectory),
         queries: callSites.queries,
+        queryCallerChecks: discoverQueryCallerChecks(project, lunoraDirectory),
         queues,
         r2sqlCalls: discoverR2sqlCalls(project, lunoraDirectory),
         ratelimitKeySelectors: discoverRatelimitKeySelectors(project, lunoraDirectory),
