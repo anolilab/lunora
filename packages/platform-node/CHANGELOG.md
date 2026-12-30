@@ -1,3 +1,8 @@
+## @lunora/platform-node [0.1.0-alpha.10](https://github.com/anolilab/lunora/compare/@lunora/platform-node@0.1.0-alpha.9...@lunora/platform-node@0.1.0-alpha.10) (2026-12-30)
+
+- feat(platform-node): spread a self-hosted server's shards over threads (#2401)
+- fix(platform-node): let a Durable Object stub take a URL and an init (#2402)
+
 ## @lunora/platform-node [0.1.0-alpha.9](https://github.com/anolilab/lunora/compare/@lunora/platform-node@0.1.0-alpha.8...@lunora/platform-node@0.1.0-alpha.9) (2026-12-29)
 
 - perf(platform-node): checkpoint a shard's wal every 4000 pages (#2385)

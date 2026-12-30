@@ -1,3 +1,7 @@
+## @lunora/platform [1.0.0-alpha.108](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.107...@lunora/platform@1.0.0-alpha.108) (2026-12-30)
+
+- feat(platform-node): spread a self-hosted server's shards over threads (#2401)
+
 ## @lunora/platform [1.0.0-alpha.107](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.106...@lunora/platform@1.0.0-alpha.107) (2026-12-29)
 
 - perf(do): save no socket state per live update on node and bun (#2384)

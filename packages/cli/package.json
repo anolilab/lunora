@@ -1,6 +1,6 @@
 {
     "name": "@lunora/cli",
-    "version": "1.0.0-alpha.583",
+    "version": "1.0.0-alpha.584",
     "description": "The Lunora CLI: init, dev, deploy, codegen, migrate, seed, doctor, insights, logs, registry, and the rest of the project commands",
     "keywords": [
         "agent-skills",
@@ -105,7 +105,7 @@
         "@electric-sql/pglite": "catalog:sql",
         "@lunora/do": "^1.0.0-alpha.367",
         "@lunora/payment": "^1.0.0-alpha.295",
-        "@lunora/platform-node": "^0.1.0-alpha.7",
+        "@lunora/platform-node": "^0.1.0-alpha.10",
         "@lunora/scheduler": "^1.0.0-alpha.188",
         "@lunora/server": "^1.0.0-alpha.343",
         "@lunora/testing": "^1.0.0-alpha.364",

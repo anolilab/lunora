@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.584](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.583...@lunora/cli@1.0.0-alpha.584) (2026-12-30)
+
+- feat(platform-node): spread a self-hosted server's shards over threads (#2401)
+
 ## @lunora/cli [1.0.0-alpha.583](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.582...@lunora/cli@1.0.0-alpha.583) (2026-12-30)
 
 - perf(templates): stop wrangler wrapping every function of a Lunora Worker (#2400)
