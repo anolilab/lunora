@@ -534,7 +534,6 @@ interface CompanionSyncDeps {
         index: string;
         key: string;
     }> | undefined;
-    invalidateCache: (table: string, id: string, document?: Record<string, unknown>) => void;
     recordCdc: (table: string, id: string, op: "delete" | "insert" | "update", doc?: Record<string, unknown>) => void;
     schema: SchemaLike;
     sql: SqlExec;
@@ -2303,6 +2302,7 @@ class ReactiveCache {
     invalidate(table: string, id: string, indexKeys?: ReadonlyArray<IndexKeyEntry>): string[];
     invalidateTable(table: string): string[];
     peek(key: string): unknown;
+    currentGeneration(): number;
     size(): {
         bytes: number;
         entries: number;

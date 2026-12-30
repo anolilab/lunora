@@ -16,7 +16,11 @@ const text = { kind: "string" };
 const schema: SchemaLike = {
     tables: {
         accounts: { indexes: [], shape: { plan: text }, shardMode: { kind: "global" } },
-        members: { indexes: [{ fields: ["channelId", "userId"], name: "by_channel_user" }], shape: { channelId: text, role: text, userId: text } },
+        members: {
+            aggregateIndexes: [{ by: ["channelId"], field: "points", name: "pointsByChannel", on: "members", op: "sum" }],
+            indexes: [{ fields: ["channelId", "userId"], name: "by_channel_user" }],
+            shape: { channelId: text, points: { kind: "bigint" }, role: text, userId: text },
+        },
         messages: { indexes: [{ fields: ["channelId"], name: "by_channel" }], shape: { channelId: text, hidden: { kind: "boolean" }, text } },
     },
 } as unknown as SchemaLike;
@@ -577,6 +581,95 @@ describe("a live query with a guard", () => {
         expect(status).toBe(500);
         expect(during).toBe("yes");
         await expect(ask()).resolves.toBe("no");
+    });
+
+    it("forgets a membership the row of which changed, even where updating its indexes failed", async () => {
+        expect.assertions(2);
+
+        const shard = await createShard({ ada: "member" });
+
+        await shard.join("ada");
+
+        // Straight to the database, as an action writes: the row stays although the call throws.
+        const database = shard.database();
+        const row = await memberOf({ auth: { userId: "ada" }, db: database, now: 0 });
+
+        await expect(database.patch("members", String(row?.["_id"]), { points: 2n ** 60n, userId: "removed" })).rejects.toThrow(/MAX_SAFE_INTEGER/);
+
+        const again = await shard.join("ada");
+
+        expect(again.frames().map(({ type }) => type)).toStrictEqual(["error"]);
+    });
+
+    it("answers a caller whose grant is too large to remember", async () => {
+        expect.assertions(3);
+
+        const shard = await createShard({ ada: "member" });
+
+        shard.query = {
+            body: visibleMessages,
+            guard: async (context) => {
+                return { ...(await roleGuard(context)), padding: "x".repeat(3 * 1024 * 1024) };
+            },
+        };
+
+        const ada = await shard.join("ada");
+
+        expect(lastData(ada)).toStrictEqual(["hello"]);
+
+        await shard.write(post("news"));
+
+        expect(lastData(ada)).toStrictEqual(["hello", "news"]);
+
+        await shard.write(removeMember("ada"));
+
+        expect(ada.frames().at(-1)?.type).toBe("error");
+    });
+
+    it("gives up on a caller whose membership is written before every send, and shows them nothing", async () => {
+        expect.assertions(3);
+
+        const shard = await createShard({ ada: "member" });
+        const ada = await shard.join("ada");
+        let sends = 0;
+
+        ada.drained = async () => {
+            sends += 1;
+
+            const database = shard.database();
+            const row = await memberOf({ auth: { userId: "ada" }, db: database, now: 0 });
+
+            await database.patch("members", String(row?.["_id"]), { points: BigInt(sends) });
+        };
+        shard.reset();
+        await shard.write(post("news"));
+
+        expect(sends).toBeLessThan(10);
+        expect(ada.sent.join("\n")).not.toContain("news");
+        expect(ada.frames().map(({ error }) => error?.code)).toStrictEqual(["SHARD_UNAVAILABLE"]);
+    });
+
+    it("gives every run of the handler the grant as the guard returned it", async () => {
+        expect.assertions(2);
+
+        const shard = await createShard({ ada: "member" });
+
+        shard.query = {
+            body: async (context, grant) => [(grant["ids"] as string[]).pop(), await visibleMessages(context, grant)],
+            guard: async (context) => {
+                await roleGuard(context);
+
+                return { ids: ["a", "b"] };
+            },
+        };
+
+        const ada = await shard.join("ada");
+
+        expect(lastData(ada)).toStrictEqual(["b", ["hello"]]);
+
+        await shard.write(post("news"));
+
+        expect(lastData(ada)).toStrictEqual(["b", ["hello", "news"]]);
     });
 
     it("does not remember a refusal", async () => {
