@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.276](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.275...@lunora/shard-engine@1.0.0-alpha.276) (2026-12-30)
+
+- fix(do): keep no guard answer a failed index update left behind (#2392)
+
 ## @lunora/shard-engine [1.0.0-alpha.275](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.274...@lunora/shard-engine@1.0.0-alpha.275) (2026-12-30)
 
 - perf(do): run a guarded live query once for all its subscribers (#2389)
