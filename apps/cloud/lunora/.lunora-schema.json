@@ -733,6 +733,12 @@
           "unique": false,
           "ref": "projects"
         },
+        "teardownAt": {
+          "kind": "number",
+          "nullable": false,
+          "optional": true,
+          "unique": false
+        },
         "workerClasses": {
           "kind": "array",
           "nullable": false,
@@ -1540,6 +1546,12 @@
             }
           }
         },
+        "before": {
+          "kind": "string",
+          "nullable": false,
+          "optional": true,
+          "unique": false
+        },
         "branch": {
           "kind": "string",
           "nullable": false,
@@ -1590,6 +1602,12 @@
         },
         "fromFork": {
           "kind": "boolean",
+          "nullable": false,
+          "optional": true,
+          "unique": false
+        },
+        "installationId": {
+          "kind": "number",
           "nullable": false,
           "optional": true,
           "unique": false
@@ -1740,6 +1758,13 @@
         "by_org": {
           "fields": [
             "organizationId"
+          ],
+          "unique": false
+        },
+        "by_project_before": {
+          "fields": [
+            "projectId",
+            "before"
           ],
           "unique": false
         },
@@ -2106,6 +2131,13 @@
           "optional": false,
           "unique": false,
           "ref": "cells"
+        },
+        "cipherVersion": {
+          "kind": "literal",
+          "nullable": false,
+          "optional": true,
+          "unique": false,
+          "literal": "2"
         },
         "ciphertext": {
           "kind": "string",
@@ -2515,6 +2547,13 @@
           "nullable": false,
           "optional": true,
           "unique": false
+        },
+        "adminTokenCipherVersion": {
+          "kind": "literal",
+          "nullable": false,
+          "optional": true,
+          "unique": false,
+          "literal": "2"
         },
         "adminTokenCiphertext": {
           "kind": "string",
@@ -4632,6 +4671,18 @@
           "unique": false,
           "ref": "notificationChannels"
         },
+        "claimExpiresAt": {
+          "kind": "number",
+          "nullable": false,
+          "optional": true,
+          "unique": false
+        },
+        "claimToken": {
+          "kind": "string",
+          "nullable": false,
+          "optional": true,
+          "unique": false
+        },
         "createdAt": {
           "kind": "number",
           "nullable": false,
@@ -4706,6 +4757,12 @@
               "literal": "\"test\""
             }
           ]
+        },
+        "eventKey": {
+          "kind": "string",
+          "nullable": false,
+          "optional": true,
+          "unique": false
         },
         "kind": {
           "kind": "union",
@@ -4799,6 +4856,13 @@
         }
       },
       "indexes": {
+        "by_channel_event": {
+          "fields": [
+            "channelId",
+            "eventKey"
+          ],
+          "unique": true
+        },
         "by_org": {
           "fields": [
             "organizationId"
@@ -5322,9 +5386,10 @@
         },
         "by_reference": {
           "fields": [
+            "provider",
             "referenceId"
           ],
-          "unique": false
+          "unique": true
         }
       },
       "memory": false,
@@ -5334,6 +5399,18 @@
     "payment_events": {
       "commitOrdered": false,
       "fields": {
+        "claimToken": {
+          "kind": "string",
+          "nullable": false,
+          "optional": true,
+          "unique": false
+        },
+        "completedAt": {
+          "kind": "number",
+          "nullable": false,
+          "optional": true,
+          "unique": false
+        },
         "processedAt": {
           "kind": "number",
           "nullable": false,
@@ -5372,6 +5449,34 @@
       "relations": {},
       "shardMode": "global:d1"
     },
+    "payment_referenceRevisions": {
+      "commitOrdered": false,
+      "fields": {
+        "referenceId": {
+          "kind": "string",
+          "nullable": false,
+          "optional": false,
+          "unique": false
+        },
+        "revision": {
+          "kind": "number",
+          "nullable": false,
+          "optional": false,
+          "unique": false
+        }
+      },
+      "indexes": {
+        "by_reference": {
+          "fields": [
+            "referenceId"
+          ],
+          "unique": true
+        }
+      },
+      "memory": false,
+      "relations": {},
+      "shardMode": "global:d1"
+    },
     "payment_sessions": {
       "commitOrdered": false,
       "fields": {
@@ -5380,6 +5485,38 @@
           "nullable": false,
           "optional": false,
           "unique": false
+        },
+        "bookedRefunds": {
+          "kind": "array",
+          "nullable": false,
+          "optional": true,
+          "unique": false,
+          "of": {
+            "kind": "object",
+            "nullable": false,
+            "optional": false,
+            "unique": false,
+            "fields": {
+              "dispute": {
+                "kind": "boolean",
+                "nullable": false,
+                "optional": true,
+                "unique": false
+              },
+              "id": {
+                "kind": "string",
+                "nullable": false,
+                "optional": false,
+                "unique": false
+              },
+              "minor": {
+                "kind": "number",
+                "nullable": false,
+                "optional": false,
+                "unique": false
+              }
+            }
+          }
         },
         "capturedMinor": {
           "kind": "number",
@@ -5397,6 +5534,12 @@
           "kind": "string",
           "nullable": false,
           "optional": false,
+          "unique": false
+        },
+        "disputedMinor": {
+          "kind": "number",
+          "nullable": false,
+          "optional": true,
           "unique": false
         },
         "provider": {
@@ -5421,6 +5564,12 @@
           "kind": "number",
           "nullable": false,
           "optional": false,
+          "unique": false
+        },
+        "revision": {
+          "kind": "number",
+          "nullable": false,
+          "optional": true,
           "unique": false
         },
         "state": {
@@ -5501,6 +5650,12 @@
           "optional": true,
           "unique": false
         },
+        "priceEventAt": {
+          "kind": "number",
+          "nullable": false,
+          "optional": true,
+          "unique": false
+        },
         "priceId": {
           "kind": "string",
           "nullable": false,
@@ -5541,6 +5696,12 @@
           "kind": "string",
           "nullable": false,
           "optional": false,
+          "unique": false
+        },
+        "revision": {
+          "kind": "number",
+          "nullable": false,
+          "optional": true,
           "unique": false
         },
         "state": {
@@ -5618,6 +5779,12 @@
           "kind": "string",
           "nullable": false,
           "optional": false,
+          "unique": false
+        },
+        "reportRetryAt": {
+          "kind": "number",
+          "nullable": false,
+          "optional": true,
           "unique": false
         },
         "reportedToProvider": {
@@ -5963,6 +6130,31 @@
           "optional": false,
           "unique": false
         },
+        "rollupOf": {
+          "kind": "array",
+          "nullable": false,
+          "optional": true,
+          "unique": false,
+          "of": {
+            "kind": "id",
+            "nullable": false,
+            "optional": false,
+            "unique": false,
+            "ref": "platformUsage"
+          }
+        },
+        "rollupTotal": {
+          "kind": "number",
+          "nullable": false,
+          "optional": true,
+          "unique": false
+        },
+        "usageKey": {
+          "kind": "string",
+          "nullable": false,
+          "optional": true,
+          "unique": false
+        },
         "windowEnd": {
           "kind": "number",
           "nullable": false,
@@ -5997,6 +6189,13 @@
             "windowStart"
           ],
           "unique": false
+        },
+        "by_usage_key": {
+          "fields": [
+            "organizationId",
+            "usageKey"
+          ],
+          "unique": true
         }
       },
       "memory": false,
@@ -6250,6 +6449,13 @@
     "secrets": {
       "commitOrdered": false,
       "fields": {
+        "cipherVersion": {
+          "kind": "literal",
+          "nullable": false,
+          "optional": true,
+          "unique": false,
+          "literal": "2"
+        },
         "ciphertext": {
           "kind": "string",
           "nullable": false,
@@ -6381,6 +6587,12 @@
         },
         "error": {
           "kind": "string",
+          "nullable": false,
+          "optional": true,
+          "unique": false
+        },
+        "heartbeatAt": {
+          "kind": "number",
           "nullable": false,
           "optional": true,
           "unique": false
@@ -6912,6 +7124,49 @@
           "fields": [
             "target",
             "scopeKey"
+          ],
+          "unique": true
+        }
+      },
+      "memory": false,
+      "relations": {},
+      "shardMode": "global:d1"
+    },
+    "usageReceipts": {
+      "commitOrdered": false,
+      "fields": {
+        "createdAt": {
+          "kind": "number",
+          "nullable": false,
+          "optional": false,
+          "unique": false
+        },
+        "organizationId": {
+          "kind": "id",
+          "nullable": false,
+          "optional": false,
+          "unique": false,
+          "ref": "organizations"
+        },
+        "usageId": {
+          "kind": "id",
+          "nullable": false,
+          "optional": false,
+          "unique": false,
+          "ref": "platformUsage"
+        },
+        "usageKey": {
+          "kind": "string",
+          "nullable": false,
+          "optional": false,
+          "unique": false
+        }
+      },
+      "indexes": {
+        "by_org_key": {
+          "fields": [
+            "organizationId",
+            "usageKey"
           ],
           "unique": true
         }
