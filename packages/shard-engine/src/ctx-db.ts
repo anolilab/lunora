@@ -328,7 +328,7 @@ interface CtxDbOptions {
      *
      * Leave undefined to keep the legacy zero-cost behavior.
      */
-    cache?: ReactiveCache;
+    cache?: Pick<ReactiveCache, "invalidate" | "invalidateTable">;
 
     /**
      * Opt into change-data-capture: when `true`, every committed write appends a

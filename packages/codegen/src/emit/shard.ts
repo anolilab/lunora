@@ -1014,7 +1014,7 @@ ${ipReaderBootstrap}${sourceBootstrap}${ttlBootstrap}        }
     const prepareFunctionCall = lazyFunctions
         ? '            const preparation = this.prepareFunction(functionPath, "subscription");\n            if (preparation !== undefined) await preparation;\n'
         : "";
-    const subscriptionMethods = renderSubscriptionMethods(sensitiveArgs).replace("__PREPARE_FUNCTION__", prepareFunctionCall);
+    const subscriptionMethods = renderSubscriptionMethods(sensitiveArgs, lazyFunctions).replace("__PREPARE_FUNCTION__", prepareFunctionCall);
     const shardDispatchMethods = dispatchMethods(lazyFunctions);
 
     // Always bind through `db` (the shard ctx-db) — even for `.global()`

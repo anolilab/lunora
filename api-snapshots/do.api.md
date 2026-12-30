@@ -105,6 +105,19 @@ Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
+### `GuardedRun` (interface)
+
+```ts
+interface GuardedRun {
+    grant?: Readonly<Record<string, unknown>>;
+    identity: SubscriptionIdentity;
+    onRead: (table: string, idOrScan?: string, exact?: boolean) => void;
+    onReadRange: (range: KeyRange) => void;
+    readBookmark: string | undefined;
+    scope: QueryReadScope;
+}
+```
+
 ### `HibernatableWebSocket` (interface)
 
 ```ts
@@ -668,7 +681,7 @@ abstract class ShardDO {
     protected getCtxDbReadRangeHook(scope?: QueryReadScope): (range: KeyRange) => void;
     protected getCtxDbIndexUseHook(): (table: string, indexName: string) => void;
     protected ctxDbTuning(): {
-        cache?: ReactiveCache;
+        cache: Pick<ReactiveCache, "invalidate" | "invalidateTable">;
         companionMemo: CompanionMemo;
         maxRelationKeys?: number;
         onForeignKeyRead: (table: string) => void;
@@ -677,6 +690,8 @@ abstract class ShardDO {
     protected invalidateCompanionMemo(): void;
     protected migrationPassRan(): void;
     protected isCacheableQuery(_functionPath: string): boolean;
+    protected isGuardedQuery(_functionPath: string): boolean;
+    protected runGuardedHalf(functionPath: string, _args: Record<string, unknown>, _run: GuardedRun): Promise<unknown>;
     protected transactionLimits(): Partial<TransactionLimits>;
     protected transactionHeadroom(functionPath?: string): TransactionHeadroomTracker;
     protected subscriptionHeadroom(functionPath: string, identity?: SubscriptionIdentity): TransactionHeadroomTracker;
@@ -828,10 +843,12 @@ Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 ```ts
 interface SubscriptionOutcome {
+    body?: SubscriptionOutcome;
     identityTracked?: boolean;
     ranges?: Map<string, KeyRange[]>;
     result: unknown;
     tables: Set<string>;
+    verdict?: GuardVerdict;
 }
 ```
 
@@ -1198,6 +1215,19 @@ interface EvaluationInput {
     label?: string;
     name: string;
     score: number;
+}
+```
+
+### `GuardVerdict` (interface)
+
+```ts
+interface GuardVerdict {
+    readonly grant: Readonly<Record<string, unknown>>;
+    readonly grantKey: string;
+    readonly key: string;
+    readonly ranges: Map<string, KeyRange[]> | undefined;
+    readonly tables: ReadonlySet<string>;
+    readonly watched: boolean;
 }
 ```
 
