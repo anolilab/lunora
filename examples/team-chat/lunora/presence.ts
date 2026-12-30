@@ -5,7 +5,7 @@ import type { Doc as Document_ } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { mutation, query, v } from "./_generated/server";
 import { byUser, mutationLimiter } from "./limits";
-import { requireMember } from "./membership";
+import { member, requireMember } from "./membership";
 
 /**
  * Everyone with a presence row in this channel, stale rows included.
@@ -23,13 +23,8 @@ import { requireMember } from "./membership";
  */
 export const list = query
     .input({ channelId: v.string().max(128) })
+    .guard(member)
     .query(async ({ args: { channelId }, ctx }): Promise<Omit<Document_<"presence">, "sessionId">[]> => {
-        if (!ctx.auth.userId) {
-            return [];
-        }
-
-        await requireMember(ctx, channelId);
-
         const rows = await ctx.db
             .query("presence")
             .withIndex("by_channel_session", (q) => q.eq("channelId", channelId))

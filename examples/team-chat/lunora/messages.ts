@@ -5,7 +5,7 @@ import type { PaginationResult } from "lunorash/server";
 import type { Doc as Document_, Id } from "./_generated/dataModel";
 import { action, mutation, query, v } from "./_generated/server";
 import { actionLimiter, byUser, mutationLimiter } from "./limits";
-import { requireMember } from "./membership";
+import { member, requireMember } from "./membership";
 
 const ATTACHMENT_TTL_SECONDS = 3600;
 
@@ -49,13 +49,8 @@ export const list = query
         channelId: v.string().max(128),
         paginationOpts: v.object({ cursor: optionalCursor, endCursor: optionalCursor, numItems: v.number().int().min(1).max(PAGE_LIMIT) }),
     })
+    .guard(member)
     .query(async ({ args: { channelId, paginationOpts }, ctx }): Promise<PaginationResult<Document_<"messages">>> => {
-        if (!ctx.auth.userId) {
-            return { continueCursor: null, isDone: true, page: [] };
-        }
-
-        await requireMember(ctx, channelId);
-
         const { cursor, endCursor, numItems } = paginationOpts;
 
         return ctx.db.messages.findMany({
@@ -76,13 +71,8 @@ export const list = query
  */
 export const search = query
     .input({ channelId: v.string().max(128), text: v.string().max(200) })
+    .guard(member)
     .query(async ({ args: { channelId, text }, ctx }): Promise<Document_<"messages">[]> => {
-        if (!ctx.auth.userId) {
-            return [];
-        }
-
-        await requireMember(ctx, channelId);
-
         if (!text.trim()) {
             return [];
         }

@@ -4,6 +4,7 @@ import { rateLimit } from "lunorash/ratelimit";
 import type { Doc as Document_, Id } from "./_generated/dataModel";
 import { action, mutation, query, v } from "./_generated/server";
 import { actionLimiter, byUser, mutationLimiter } from "./limits";
+import { session } from "./membership";
 
 const AVATAR_TTL_SECONDS = 3600;
 const ALLOWED_AVATAR_TYPES = new Set(["image/avif", "image/jpeg", "image/png", "image/webp"]);
@@ -36,8 +37,8 @@ const avatarKeyFor = (userId: string): string => `files/avatars/${userId}`;
  * Every client subscribes to this query, so a per-evaluation URL here would
  * re-push the whole directory to everyone on every unrelated write.
  */
-export const list = query.query(async ({ ctx }): Promise<Document_<"profiles">[]> => {
-    if (!ctx.auth.userId) {
+export const list = query.guard(session).query(async ({ ctx, grant }): Promise<Document_<"profiles">[]> => {
+    if (!grant.signedIn) {
         return [];
     }
 

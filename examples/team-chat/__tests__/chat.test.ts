@@ -89,6 +89,17 @@ describe("team chat membership", () => {
         await expect(t.mutation(send, { channelId: "general", content: "hi" })).rejects.toThrow(SIGN_IN_RE);
     });
 
+    it("refuses a signed-out caller every member-only read", async () => {
+        expect.assertions(4);
+
+        await joined(ada, "general");
+
+        await expect(t.query(listMessages, { channelId: "general", paginationOpts: firstPage })).rejects.toThrow(SIGN_IN_RE);
+        await expect(t.query(search, { channelId: "general", text: "hi" })).rejects.toThrow(SIGN_IN_RE);
+        await expect(t.query(listPresence, { channelId: "general" })).rejects.toThrow(SIGN_IN_RE);
+        await expect(t.query(members, { channelId: "general" })).rejects.toThrow(SIGN_IN_RE);
+    });
+
     it("creates a channel once, slugged, and rejects the duplicate", async () => {
         expect.assertions(3);
 

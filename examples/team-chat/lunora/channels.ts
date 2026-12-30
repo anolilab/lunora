@@ -5,11 +5,11 @@ import type { Doc as Document_, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { mutation, query, v } from "./_generated/server";
 import { byUser, mutationLimiter } from "./limits";
-import { requireMember } from "./membership";
+import { member, session } from "./membership";
 
 /** Root-scoped, so no shard key: this is the list you read before you know which channel you want. */
-export const list = query.query(async ({ ctx }): Promise<Document_<"channels">[]> => {
-    if (!ctx.auth.userId) {
+export const list = query.guard(session).query(async ({ ctx, grant }): Promise<Document_<"channels">[]> => {
+    if (!grant.signedIn) {
         return [];
     }
 
@@ -141,13 +141,8 @@ export const membership = query
 /** Member ids and join times for a channel. Member-only, so a non-member cannot enumerate who is in it. */
 export const members = query
     .input({ channelId: v.string().max(128) })
+    .guard(member)
     .query(async ({ args: { channelId }, ctx }): Promise<{ joinedAt: number; userId: string }[]> => {
-        if (!ctx.auth.userId) {
-            return [];
-        }
-
-        await requireMember(ctx, channelId);
-
         const rows = await ctx.db
             .query("members")
             .withIndex("by_channel_user", (q) => q.eq("channelId", channelId))
