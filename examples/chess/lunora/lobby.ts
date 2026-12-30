@@ -79,7 +79,7 @@ export const create = mutation
         ctx.log.info("lobby opened", { isPrivate, userId });
 
         return ctx.db.insert("lobbies", {
-            createdAt: Date.now(),
+            createdAt: ctx.now,
             hostId: userId,
             inviteCode: isPrivate ? newInviteCode() : undefined,
             isOpen: true,
@@ -191,7 +191,7 @@ export const quickMatch = mutation.use(rateLimit(mutationLimiter, "write", byPla
 
     ctx.log.info("quick match opened a table", { userId });
 
-    return ctx.db.insert("lobbies", { createdAt: Date.now(), hostId: userId, isOpen: true, isPrivate: false });
+    return ctx.db.insert("lobbies", { createdAt: ctx.now, hostId: userId, isOpen: true, isPrivate: false });
 });
 
 /** Stand up. The host leaving closes the table; the guest leaving reopens the seat. */

@@ -91,7 +91,7 @@ export const generate = action
 export const store = internalMutation
     .input({ title: v.string(), summary: v.string(), feedbackIds: v.array(v.id("feedback")) })
     .mutation(async ({ args: { feedbackIds, summary, title }, ctx }): Promise<Id<"summaries">> =>
-        ctx.db.insert("summaries", { feedbackIds, generatedAt: Date.now(), summary, title }),
+        ctx.db.insert("summaries", { feedbackIds, generatedAt: ctx.now, summary, title }),
     );
 
 export const remove = mutation

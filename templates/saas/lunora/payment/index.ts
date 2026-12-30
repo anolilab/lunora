@@ -507,8 +507,11 @@ const PLATFORM_ADMIN_ROLES: ReadonlySet<string> = new Set(["admin"]);
  * the root shard. A tenant shard holds an empty copy of the billing tables, so a
  * read there would show "no subscriptions" rather than fail — refuse it as
  * `billingReference` does.
+ *
+ * A `.guard()` step, because every admin reads the same rows: a live query behind
+ * it runs once per write for all of them.
  */
-const requireBillingAdmin = async (ctx: { auth: { getIdentity: () => Promise<{ appRole?: string } | null> }; shardKey: string }): Promise<void> => {
+const billingAdmin = async ({ ctx }: { ctx: { auth: { getIdentity: () => Promise<{ appRole?: string } | null> }; shardKey: string } }): Promise<void> => {
     const identity = await ctx.auth.getIdentity();
 
     if (!identity) {
@@ -536,7 +539,7 @@ type BilledSubscriptionRow = SubscriptionRow & { organization?: Doc<"saas_organi
  * shows however many it has loaded. One read per page, over that page's ids; a
  * deleted organisation is left off and the table shows its id.
  */
-const withOrganizations = async (ctx: QueryCtx, rows: ReadonlyArray<SubscriptionRow>): Promise<BilledSubscriptionRow[]> => {
+const withOrganizations = async (ctx: Pick<QueryCtx, "db">, rows: ReadonlyArray<SubscriptionRow>): Promise<BilledSubscriptionRow[]> => {
     const ids = [...new Set(rows.map((row) => row.referenceId))];
 
     if (ids.length === 0) {
@@ -574,9 +577,8 @@ const pageCursor = v.optional(v.union(v.string(), v.null()));
  */
 export const adminSubscriptions = query
     .input({ paginationOpts: v.object({ cursor: pageCursor, endCursor: pageCursor, numItems: v.number() }) })
+    .guard(billingAdmin)
     .query(async ({ args: { paginationOpts }, ctx }): Promise<PaginationResult<BilledSubscriptionRow>> => {
-        await requireBillingAdmin(ctx);
-
         const numItems = Math.min(Math.max(Math.floor(paginationOpts.numItems), 1), ADMIN_SUBSCRIPTIONS_PAGE_MAX);
         const result = await ctx.db
             .query("payment_subscriptions")
@@ -602,9 +604,7 @@ const PAST_DUE_MAX = 100;
  * back to it; this reads them through the `by_state` index instead, a bounded
  * read however large the table is. `more` says the cap was hit.
  */
-export const adminPastDueSubscriptions = query.query(async ({ ctx }): Promise<{ more: boolean; rows: BilledSubscriptionRow[] }> => {
-    await requireBillingAdmin(ctx);
-
+export const adminPastDueSubscriptions = query.guard(billingAdmin).query(async ({ ctx }): Promise<{ more: boolean; rows: BilledSubscriptionRow[] }> => {
     const rows = await ctx.db
         .query("payment_subscriptions")
         .withIndex("by_state", (q) => q.eq("state", "past_due"))

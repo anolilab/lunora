@@ -92,6 +92,6 @@ export const create = mutation
             ownerId: userId,
             title,
             body,
-            createdAt: Date.now(),
+            createdAt: ctx.now,
         });
     });

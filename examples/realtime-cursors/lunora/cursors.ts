@@ -51,7 +51,7 @@ export const joinRoom = mutation
             .first();
 
         if (existing) {
-            await ctx.db.patch("cursors", existing._id, { name, color, lastSeen: Date.now() });
+            await ctx.db.patch("cursors", existing._id, { name, color, lastSeen: ctx.now });
 
             return;
         }
@@ -63,7 +63,7 @@ export const joinRoom = mutation
             color,
             x: 0,
             y: 0,
-            lastSeen: Date.now(),
+            lastSeen: ctx.now,
         });
     });
 
@@ -89,5 +89,5 @@ export const updateCursor = mutation
             return;
         }
 
-        await ctx.db.patch("cursors", existing._id, { x, y, lastSeen: Date.now() });
+        await ctx.db.patch("cursors", existing._id, { x, y, lastSeen: ctx.now });
     });

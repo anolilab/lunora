@@ -44,7 +44,7 @@ export const send = mutation
     .use(rateLimit(limiter, "send", byCaller))
     .input({ author: v.string().max(80), body: v.string().max(140) })
     .mutation(async ({ args: { author, body }, ctx }): Promise<Id<"messages">> => {
-        const id = await ctx.db.insert("messages", { author, body, postedAt: Date.now() });
+        const id = await ctx.db.insert("messages", { author, body, postedAt: ctx.now });
 
         ctx.log.info("message posted", { author, id });
 

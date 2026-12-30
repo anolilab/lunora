@@ -42,7 +42,7 @@ export default defineSchema({
 ```ts
 export const add = mutation
     .input({ text: v.string() })
-    .mutation(async ({ args: { text }, ctx }) => ctx.db.insert("todos", { text, done: false, createdAt: Date.now() }));
+    .mutation(async ({ args: { text }, ctx }) => ctx.db.insert("todos", { text, done: false, createdAt: ctx.now }));
 ```
 
 ### Optimistic client update (`src/client/App.tsx`)

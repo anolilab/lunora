@@ -66,7 +66,7 @@ const addMember = async (ctx: MutationCtx, channelId: string, userId: string): P
         .first();
 
     if (!existing) {
-        await ctx.db.insert("members", { channelId, joinedAt: Date.now(), userId });
+        await ctx.db.insert("members", { channelId, joinedAt: ctx.now, userId });
     }
 };
 

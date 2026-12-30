@@ -131,7 +131,7 @@ export const publish = mutation
             authorId: ctx.auth.userId,
             body,
             imageKey,
-            publishedAt: Date.now(),
+            publishedAt: ctx.now,
             title,
         });
     });

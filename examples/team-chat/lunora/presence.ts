@@ -73,13 +73,13 @@ export const heartbeat = mutation
         const existing = await ownPresence(ctx, channelId, sessionId, ctx.auth.userId);
 
         if (existing) {
-            await ctx.db.patch("presence", existing._id, { lastSeen: Date.now(), name });
+            await ctx.db.patch("presence", existing._id, { lastSeen: ctx.now, name });
 
             return;
         }
 
         ctx.log.info("presence joined", { channelId, sessionId });
-        await ctx.db.insert("presence", { channelId, lastSeen: Date.now(), name, sessionId, userId: ctx.auth.userId });
+        await ctx.db.insert("presence", { channelId, lastSeen: ctx.now, name, sessionId, userId: ctx.auth.userId });
     });
 
 /** Best-effort goodbye on tab close, so the roster updates without waiting out the TTL. */
