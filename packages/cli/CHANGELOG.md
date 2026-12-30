@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.583](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.582...@lunora/cli@1.0.0-alpha.583) (2026-12-30)
+
+- perf(templates): stop wrangler wrapping every function of a Lunora Worker (#2400)
+
 ## @lunora/cli [1.0.0-alpha.582](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.581...@lunora/cli@1.0.0-alpha.582) (2026-12-29)
 
 - feat(platform-node): self-host and build Lunora apps on Bun (#2374)

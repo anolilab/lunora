@@ -1,6 +1,6 @@
 {
     "name": "@lunora/testing",
-    "version": "1.0.0-alpha.363",
+    "version": "1.0.0-alpha.364",
     "description": "Testing toolkit for Lunora: an in-memory harness for queries, mutations, and actions",
     "keywords": [
         "cloudflare",
@@ -78,7 +78,7 @@
     },
     "devDependencies": {
         "@ai-sdk/provider-utils": "catalog:ai",
-        "@lunora/observability": "^1.0.0-alpha.226",
+        "@lunora/observability": "^1.0.0-alpha.227",
         "@lunora/ratelimit": "^1.0.0-alpha.206",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",

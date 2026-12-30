@@ -1,3 +1,7 @@
+## @lunora/observability [1.0.0-alpha.227](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.226...@lunora/observability@1.0.0-alpha.227) (2026-12-30)
+
+- perf(templates): stop wrangler wrapping every function of a Lunora Worker (#2400)
+
 ## @lunora/observability [1.0.0-alpha.226](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.225...@lunora/observability@1.0.0-alpha.226) (2026-12-29)
 
 - perf(server)!: let every ctx.db inherit its tables (#2381)
