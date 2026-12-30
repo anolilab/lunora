@@ -672,6 +672,26 @@ describe("a live query with a guard", () => {
         expect(lastData(ada)).toStrictEqual(["b", ["hello", "news"]]);
     });
 
+    it("runs no handler for a write to a row its where rules out", async () => {
+        expect.assertions(3);
+
+        const shard = await createShard({ ada: "member", bob: "member" });
+
+        shard.query = { body: async ({ db }) => db.count("messages", { channelId: "general" }), guard: roleGuard };
+
+        const [ada, bob] = [await shard.join("ada"), await shard.join("bob")];
+
+        shard.reset();
+        await shard.write((writer) => writer.insert("messages", { channelId: "random", hidden: false, text: "elsewhere" }));
+
+        expect(shard.ran).toStrictEqual({ body: [], guard: [] });
+
+        await shard.write(post("here"));
+
+        expect(shard.ran.body).toHaveLength(1);
+        expect([lastData(ada), lastData(bob)]).toStrictEqual([3, 3]);
+    });
+
     it("does not remember a refusal", async () => {
         expect.assertions(2);
 

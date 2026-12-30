@@ -220,7 +220,7 @@ describe("subscription point reads", () => {
         await expect(reruns(byId, async (database) => database.insert("pairs", { a: "1" }))).resolves.toBe(false);
     });
 
-    it("a get mixed with a predicated read of the same table stays whole-table", async () => {
+    it("a get mixed with a read that names no value of its rows stays whole-table", async () => {
         expect.assertions(2);
 
         const idA = await seed.insert("messages", { body: "a", channel: "c1" });
@@ -230,7 +230,7 @@ describe("subscription point reads", () => {
         const memo = await subscribe(async (database) => {
             await database.get("messages", idA);
 
-            return database.findMany("messages", { where: { channel: "c2" } });
+            return database.findMany("messages", { where: { channel: { gt: "c1" } } });
         });
 
         expect(memo.ranges?.has("messages") ?? false).toBe(false);

@@ -2,7 +2,8 @@
  * What a single query execution read, in the shape the refresh gate needs.
  *
  * Two channels feed it. `onReadRange` reports a read provably confined to one
- * contiguous index slice; `onRead` reports everything else — a row read by id,
+ * contiguous index slice, or to rows holding the values its `where` names
+ * (`KeyRange.match`); `onRead` reports everything else — a row read by id,
  * or the `SCAN_DEP` sentinel for a read that could not be narrowed at all.
  * An `onRead` flagged `exact` is a point read (`get`, `lookupById`) whose
  * result depends on that one row and nothing else; it is recorded as the
@@ -14,8 +15,8 @@
  *
  * A `*scan` read depends on rows the slice does not name, so a write outside the
  * slice can still change the result. An unflagged id read is no better: a
- * predicated `findMany` stamps the ids it matched, yet its result also depends
- * on rows that did NOT match and could start to. Only the reader knows a read
+ * `findMany` whose predicate names no value stamps the ids it matched, yet its
+ * result also depends on rows that did NOT match and could start to. Only the reader knows a read
  * was a pure point lookup, which is why `exact` is opt-in per call site and a
  * hook that drops the flag degrades to whole-table, never to a narrower set.
  *

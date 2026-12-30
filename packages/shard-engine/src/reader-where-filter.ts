@@ -210,4 +210,4 @@ const planWherePushdown = (predicate: RowPredicate, shape: Readonly<Record<strin
 };
 
 export type { WhereFilter, WherePrefilter, WherePushdown };
-export { isPushableWhere, planWherePushdown, topLevelConjuncts, whereFilter, whereOfFilter, wherePrefilter };
+export { isPushableWhere, operandTypeOf, planWherePushdown, topLevelConjuncts, whereFilter, whereOfFilter, wherePrefilter };

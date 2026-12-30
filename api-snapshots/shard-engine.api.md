@@ -1508,6 +1508,8 @@ interface KeyRange {
     hi: string;
     index: string;
     lo: string;
+    match?: RowMatch;
+    scan?: true;
     table: string;
 }
 ```
@@ -7510,6 +7512,15 @@ interface ResolvedLiveRetention {
 }
 ```
 
+### `RowMatch` (type)
+
+```ts
+type RowMatch = ReadonlyArray<{
+    field: string;
+    values: ReadonlyArray<Scalar>;
+}>;
+```
+
 ### `RowPredicate` (type)
 
 ```ts
@@ -7543,6 +7554,12 @@ const SEARCH_LANGUAGES: readonly [
     "none",
     "pt"
 ];
+```
+
+### `Scalar` (type)
+
+```ts
+type Scalar = boolean | number | string;
 ```
 
 ### `SchemaVersionRow` (interface)

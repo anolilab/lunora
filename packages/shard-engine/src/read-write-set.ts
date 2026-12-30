@@ -32,6 +32,8 @@
 
 import { compareStrings } from "./aggregate-tally";
 import { encodeIndexKey, encodeIndexValue, KEY_HIGH, KEY_SEPARATOR } from "./index-key-codec";
+import type { RowMatch } from "./row-match";
+import { couldMatch } from "./row-match";
 
 /** A half-open `[lo, hi)` slice of one index on one table. */
 interface KeyRange {
@@ -41,6 +43,18 @@ interface KeyRange {
     index: string;
     /** Inclusive lower bound (encoded). */
     lo: string;
+
+    /**
+     * Set by {@link matchRange}: the read depends on every row that satisfies this, wherever it sits on an index, so the
+     * bounds span the whole id index and written rows are judged by their values instead.
+     */
+    match?: RowMatch;
+
+    /**
+     * The read may have walked the whole table to find what it matches. Says nothing about what it depends on: it is for
+     * the full-scan statistics, which a whole-table dependency would otherwise have fed.
+     */
+    scan?: true;
     /** Table the index belongs to. */
     table: string;
 }
@@ -329,9 +343,48 @@ const withUnknownIndexKeys = (indexes: ReadonlyArray<{ name: string }>, keys: In
     ];
 };
 
-/** The position a row with `id` occupies on {@link ID_INDEX}. */
-const idIndexKey = (id: string): IndexKeyEntry => {
-    return { index: ID_INDEX, key: id };
+/**
+ * The written row behind an id key: its values before and after the write. Held beside the entry, not on it, because
+ * entries travel to relay shards as JSON; one that arrives there has no row, and so counts as touching every match.
+ */
+const writtenRows = new WeakMap<IndexKeyEntry, ReadonlyArray<Record<string, unknown>>>();
+
+/** The position a row with `id` occupies on {@link ID_INDEX}, with the `images` of it a write leaves behind and takes away. */
+const idIndexKey = (id: string, images?: ReadonlyArray<Record<string, unknown>>): IndexKeyEntry => {
+    const entry: IndexKeyEntry = { index: ID_INDEX, key: id };
+
+    if (images !== undefined) {
+        // Copied: an `after` trigger is handed the same object, and may change it before the batch is judged.
+        writtenRows.set(
+            entry,
+            images.map((image) => {
+                return { ...image };
+            }),
+        );
+    }
+
+    return entry;
+};
+
+/**
+ * The dependency of a read on every row of `table` that satisfies `match`, whether it exists yet or not. The bounds take in
+ * every id, so a consumer that knows nothing of `match` assumes too much rather than too little.
+ */
+const matchRange = (table: string, match: RowMatch, scan: boolean): KeyRange => {
+    return { hi: KEY_HIGH, index: ID_INDEX, lo: "", match, ...(scan ? { scan } : {}), table };
+};
+
+/** Whether a row written at `keys` satisfies one of `matches`, before the write or after it. A row nothing is known of does. */
+const keysTouchMatches = (matches: ReadonlyArray<RowMatch>, keys: ReadonlyArray<IndexKeyEntry>): boolean => {
+    if (matches.length === 0) {
+        return false;
+    }
+
+    const images = keys
+        .filter((entry) => entry.index === ID_INDEX)
+        .flatMap((entry): ReadonlyArray<Record<string, unknown> | undefined> => writtenRows.get(entry) ?? [undefined]);
+
+    return images.length === 0 || images.some((image) => image === undefined || matches.some((match) => couldMatch(image, match)));
 };
 
 /**
@@ -415,6 +468,10 @@ const groupByIndex = <T extends { index: string }, V>(items: ReadonlyArray<T>, v
 
 /** One-range form of {@link keysTouchRanges}, under the same rule: no key on its index counts as touched. */
 const keysTouchRange = (range: KeyRange, keys: ReadonlyArray<IndexKeyEntry>): boolean => {
+    if (range.match !== undefined) {
+        return keysTouchMatches([range.match], keys);
+    }
+
     let keyed = false;
 
     for (const entry of keys) {
@@ -438,7 +495,7 @@ const keysTouchRange = (range: KeyRange, keys: ReadonlyArray<IndexKeyEntry>): bo
  *
  * A query doing many `get`s carries one range per id, so ranges are merged per
  * index and each key binary-searched: a bulk write against a wide footprint
- * costs `(R + K) log R`, not `R * K`.
+ * costs `(R + K) log R`, not `R * K`. Reads by value are compared one by one.
  */
 const keysTouchRanges = (ranges: ReadonlyArray<KeyRange> | undefined, keys: ReadonlyArray<IndexKeyEntry> | undefined): boolean => {
     if (!ranges || ranges.length === 0 || !keys || keys.length === 0) {
@@ -451,15 +508,25 @@ const keysTouchRanges = (ranges: ReadonlyArray<KeyRange> | undefined, keys: Read
         return keysTouchRange(ranges[0] as KeyRange, keys);
     }
 
+    if (
+        keysTouchMatches(
+            ranges.flatMap(({ match }) => (match === undefined ? [] : [match])),
+            keys,
+        )
+    ) {
+        return true;
+    }
+
+    const slices = ranges.filter(({ match }) => match === undefined);
     const keysByIndex = groupByIndex(keys, (entry) => entry.key);
 
     // A range over an index the write produced no key for (unencodable
     // component) is unprovable, so it counts as touched.
-    if (ranges.some((range) => !keysByIndex.has(range.index))) {
+    if (slices.some((range) => !keysByIndex.has(range.index))) {
         return true;
     }
 
-    const rangesByIndex = groupByIndex(ranges, (range) => range);
+    const rangesByIndex = groupByIndex(slices, (range) => range);
 
     for (const [index, indexRanges] of rangesByIndex) {
         const merged = indexRanges.length === 1 ? indexRanges : mergeSorted(indexRanges);
@@ -472,5 +539,5 @@ const keysTouchRanges = (ranges: ReadonlyArray<KeyRange> | undefined, keys: Read
     return false;
 };
 
-export { buildIndexRange, idIndexKey, idRange, indexKeysForRow, isPointRange, keysTouchRanges, rangeContains, withUnknownIndexKeys };
+export { buildIndexRange, idIndexKey, idRange, indexKeysForRow, isPointRange, keysTouchRanges, matchRange, rangeContains, withUnknownIndexKeys };
 export type { IndexKeyEntry, KeyRange, StagedCondition };

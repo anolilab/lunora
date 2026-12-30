@@ -3922,7 +3922,8 @@ abstract class ShardDO {
      * table(s) it scanned. Independent of the per-dispatch
      * {@link QueryReadScope} (which only exists when the reactive cache is
      * enabled), so the causal signal is collected even on a cache-less shard.
-     * Stamped by `getCtxDbReadHook`.
+     * Stamped by `getCtxDbReadHook`, and by `getCtxDbReadRangeHook` for a count
+     * or a reduction it reports by value.
      */
     private currentScannedTables: Set<string> | undefined;
 
@@ -7998,7 +7999,7 @@ abstract class ShardDO {
         if (attribution) {
             // `attribution` is an out-parameter by design — the per-dispatch
             // sink `beginDispatch` minted and the dispatch tail reads back.
-            Object.assign(attribution, { cacheHit: !ran, readTables: tablesFromDeps(tracker.collect()) });
+            Object.assign(attribution, { cacheHit: !ran, readTables: footprint.tables });
         }
 
         return result;
@@ -8025,7 +8026,7 @@ abstract class ShardDO {
      * mirroring `executeSubscription`'s wiring (which hands a single
      * `ReadFootprint`'s `onRead`/`onReadRange` pair straight to `buildCtx`).
      * `ctx-db.ts`'s reader calls this `onRead` and `onReadRange` mutually
-     * exclusively per read — a provable index slice fires ONLY `onReadRange`,
+     * exclusively per read — a provable index slice or `where` value fires ONLY `onReadRange`,
      * everything else (by-id, scan, an unprovable slice) fires ONLY this
      * `onRead` — so folding the footprint's `onRead` in here is exactly the
      * "read this table outside a range" signal {@link ReadFootprint.ranges}
@@ -8064,10 +8065,13 @@ abstract class ShardDO {
      * degrades to the prior whole-table dependency — safe, just not
      * range-precise.
      */
-    // eslint-disable-next-line class-methods-use-this -- symmetry with `getCtxDbReadHook`: both are the scope-binding factories a generated `buildCtx` calls
     protected getCtxDbReadRangeHook(scope?: QueryReadScope): (range: KeyRange) => void {
         return (range) => {
             scope?.footprint.onReadRange(range);
+
+            if (range.scan === true) {
+                this.currentScannedTables?.add(range.table);
+            }
         };
     }
 

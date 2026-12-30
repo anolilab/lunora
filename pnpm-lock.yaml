@@ -6217,6 +6217,9 @@ importers:
       fallow:
         specifier: catalog:lint
         version: 3.59.1
+      fast-check:
+        specifier: catalog:test
+        version: 5.0.1
       typescript:
         specifier: 6.0.3
         version: 6.0.3

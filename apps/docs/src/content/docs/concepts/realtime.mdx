@@ -50,23 +50,38 @@ arrive by **re-running the query**.
 
 Each socket carries a `SocketAttachment` mapping `subId → SubscriptionQuery`,
 which survives hibernation. When a mutation writes through `ctx.db`, the write
-hook records the tables it touched (`recordChangedTable`). Once it commits, the
-shard re-executes every subscription that read one of those tables — under that
+hook records the rows it touched (`recordChangedTable`). Once it commits, the
+shard re-executes every subscription those rows could have changed — under that
 subscriber's own identity, never the writer's — and pushes the new result as a
 `data` frame when it differs from the last one that socket saw.
 
 Two consequences worth knowing:
 
 - **Row-level filtering is the query's job, not the router's.** A write to
-  `messages` refreshes every subscription that reads `messages`; each one then
+  `messages` refreshes the subscriptions that read `messages`; each one then
   returns only what its own handler (and its row-level security (RLS) policies) selects for that
-  subscriber. Nothing tries to match a mutation's row against a subscription's
-  args.
-- **Re-execution is not free.** A query that reads a hot table re-runs on every
-  write to it. The shard's opt-in reactive cache memoizes results by
-  `(functionPath, args, identity)` so identical subscribers don't each pay for
-  the handler, and a reconnecting client's `sinceSeq` skips the re-snapshot
-  entirely when nothing it reads has changed.
+  subscriber.
+- **Re-execution is not free, so name what you read.** A write is skipped for a
+  query that provably cannot have read the row, before the write or after it:
+    - `findMany`, `findFirst`, `count`, `aggregate` and `groupBy` with a `where` that
+      names a value, such as `{ assignee: userId }` or `{ status: { in: [...] } }`.
+      An RLS policy that names one counts too, and so does `{ _id: id }`.
+    - `ctx.db.query(...).withIndex(...)`, for the slice of the index it reads.
+    - `ctx.db.get(id)`, for that row.
+
+    Everything else re-runs on every write to the table: a read without a `where`, one
+    that names no value (`ne`, `gt`, or only inside `OR` or `NOT`), and a
+    `.filter(...)` without an index.
+    With 200 people each watching their own tasks, naming the person is the
+    difference between one re-run per write and 200.
+
+    In a `where`, text, ids, booleans and whole numbers can be compared this way, and an
+    `in` list of up to 100 of them. A query on a `.global()` table always re-runs.
+
+    The shard's opt-in reactive cache memoizes results by
+    `(functionPath, args, identity)` so identical subscribers don't each pay for
+    the handler, and a reconnecting client's `sinceSeq` skips the re-snapshot
+    entirely when nothing it reads has changed.
 
 A write re-runs a query **once** when its result does not depend on who asks, and
 once **per subscriber** when the handler reads `ctx.auth`, a membership check
