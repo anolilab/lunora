@@ -349,18 +349,20 @@ describe("emitted shard — live runs shared across identities", () => {
     });
 
     it("never shares an rls()-filtered run: each user receives only the rows its policy allows", async () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         const harness = createHarness();
 
         await harness.write(1);
         await harness.write(2);
 
-        const { delta, sockets } = await subscribeAllThenWrite("live:rls", 1, harness);
+        const { delta, sockets, write } = await subscribeAllThenWrite("live:rls", 2, harness);
 
-        expect(delta).toBe(USERS.length);
+        // Everyone but user-A, whose policy admits no 2, and each on their own though they are owed the same rows.
+        expect(delta).toBe(USERS.length - 1);
+        await expect(write(1)).resolves.toBe(1);
         expect(lastData(sockets[0] as FakeSocket)).toStrictEqual([1, 1]);
-        expect(sockets.slice(1).map((ws) => lastData(ws))).toStrictEqual(USERS.slice(1).map(() => [2]));
+        expect(sockets.slice(1).map((ws) => lastData(ws))).toStrictEqual(USERS.slice(1).map(() => [2, 2]));
     });
 
     it("never shares a mask()ed run", async () => {
