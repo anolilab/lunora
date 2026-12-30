@@ -43,7 +43,18 @@ export const createNodeHttpServer = async (options: NodeHttpServerOptions): Prom
         );
     }
 
-    return startHttpListener({ fetch: options.fetch, host, origin: configured, port: options.port ?? 0, takeUpgradeClient });
+    if (options.reusePort === true && process.platform !== "linux") {
+        throw new Error(`createNodeHttpServer: several listeners can share one port on Linux only, and this is ${process.platform}`);
+    }
+
+    return startHttpListener({
+        fetch: options.fetch,
+        host,
+        origin: configured,
+        port: options.port ?? 0,
+        reusePort: options.reusePort ?? false,
+        takeUpgradeClient,
+    });
 };
 
 /** Options for {@link createNodeHttpServer}. */
@@ -63,6 +74,12 @@ export interface NodeHttpServerOptions {
     origin?: string;
     /** Port to bind. `0` (the default) picks a free ephemeral port. */
     port?: number;
+
+    /**
+     * Let the other threads of this server listen on the same `port`; the system spreads new connections over them. Linux only,
+     * and refused elsewhere: macOS would send every connection to one of them. See `createNodeThreads`.
+     */
+    reusePort?: boolean;
 }
 
 export type { NodeHttpServer } from "./drivers/http-types";

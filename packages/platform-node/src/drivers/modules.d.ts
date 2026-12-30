@@ -49,9 +49,11 @@ declare module "bun" {
         idleTimeout: number;
         maxRequestBodySize: number;
         port: number;
+        reusePort: boolean;
         websocket: {
             backpressureLimit: number;
             close: (socket: ServerWebSocket<Data>, code: number, reason: string) => void;
+            drain: (socket: ServerWebSocket<Data>) => void;
             idleTimeout: number;
             maxPayloadLength: number;
             message: (socket: ServerWebSocket<Data>, message: Buffer | string) => void;

@@ -442,7 +442,7 @@ const startHttpListener: StartHttpListener = async (options) => {
 
     await new Promise<void>((resolve, reject) => {
         server.once("error", reject);
-        server.listen(options.port, host, () => {
+        server.listen({ host, port: options.port, reusePort: options.reusePort }, () => {
             server.off("error", reject);
             resolve();
         });

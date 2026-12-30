@@ -213,6 +213,7 @@ interface NodeHttpServerOptions {
     host?: string;
     origin?: string;
     port?: number;
+    reusePort?: boolean;
 }
 ```
 
@@ -493,6 +494,7 @@ interface NodeShardRegistryOptions {
     maxOpenShards?: number;
     onAlarm?: (shard: NodeShard) => Promise<void> | void;
     onFetch?: ((request: Request, shard: NodeShard) => Promise<Response> | Response) & ShardRequestTarget;
+    remote?: (key: string) => ShardStub | undefined;
 }
 ```
 
@@ -547,6 +549,31 @@ interface NodeSocketHost {
     restoreSocket: (id: string, attachment: unknown) => SocketHandle;
     simulateRecycle: () => void;
     socket: SocketHost;
+}
+```
+
+### `NodeThreads` (interface)
+
+```ts
+interface NodeThreads {
+    count: number;
+    drain: (parts: ReadonlyArray<Drainable>, options?: DrainOptions) => Promise<DrainResult>;
+    index: number;
+    onStop: (stop: (code: number) => void) => void;
+    ready: () => Promise<void>;
+    remote: (binding: string) => ((key: string) => ShardStub | undefined) | undefined;
+    serve: (binding: string, directory: DirectShardDirectory) => void;
+    stop: (code: number) => void;
+    stopped: (code: number) => Promise<number>;
+}
+```
+
+### `NodeThreadsOptions` (interface)
+
+```ts
+interface NodeThreadsOptions {
+    count: number;
+    entry: URL;
 }
 ```
 
@@ -725,6 +752,12 @@ const createNodeSocketHost: (database: SqliteDatabase) => NodeSocketHost;
 const createNodeSqlExec: (database: SqliteDatabase) => SqlCtxExec;
 ```
 
+### `createNodeThreads` (const)
+
+```ts
+const createNodeThreads: (options: NodeThreadsOptions) => NodeThreads;
+```
+
 ### `createNodeWorkflowHost` (const)
 
 ```ts
@@ -749,6 +782,21 @@ const createShardFetch: (instanceFor: (shard: NodeShard) => Promise<NodeDurableO
 
 ```ts
 const drainTogether: (parts: ReadonlyArray<Drainable>, options?: DrainOptions) => Promise<DrainResult>;
+```
+
+### `isPortFree` (const)
+
+```ts
+const isPortFree: ({ host, port }: {
+    host: string;
+    port: number;
+}) => Promise<boolean>;
+```
+
+### `parseThreadCount` (const)
+
+```ts
+const parseThreadCount: (value: string | undefined) => number | undefined;
 ```
 
 ## `@lunora/platform-node/conformance`

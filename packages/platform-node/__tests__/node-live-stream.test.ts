@@ -8,6 +8,7 @@ import { createNodeShardNamespace } from "../src/node-shard-namespace";
 import type { NodeShard } from "../src/node-shard-registry";
 import { createNodeShardRegistry } from "../src/node-shard-registry";
 import { createNodeShardState } from "../src/node-shard-state";
+import { directoryAcrossThreads } from "./helpers/across-threads";
 
 /**
  * A node app serving a live topic stream end to end, through the same HTTP
@@ -53,7 +54,7 @@ const shardEnv = { LUNORA_RELAY_SECRET: "node-live-test-relay-secret" };
 
 const ctx = { passThroughOnException: () => undefined, waitUntil: () => undefined };
 
-const startApp = async () => {
+const startApp = async (remote: boolean) => {
     // One ShardDO per shard, kept for the life of the process: a ShardDO built per
     // request would lose its `liveSubscribers` between connect and publish.
     const shardDos = new WeakMap<NodeShard, LiveTestShardDO>();
@@ -82,6 +83,7 @@ const startApp = async () => {
             return shardDoFor(shard).fetch(request);
         },
     });
+    const threads = directoryAcrossThreads(registry.directory);
     const worker = createWorker({
         httpRouter: {
             fetch: async (request: Request, env: { __lunoraCtx: LiveHttpContext }): Promise<Response> => {
@@ -129,14 +131,19 @@ const startApp = async () => {
 
             return userId === null ? null : { userId };
         },
-        shardDO: createNodeShardNamespace(registry.directory),
+        shardDO: createNodeShardNamespace(remote ? threads.directory : registry.directory),
     });
 
     const server = await createNodeHttpServer({
         fetch: (request) => worker.fetch(request, shardEnv, ctx),
     });
 
-    return { arrivals, close: () => server.close(), host: () => hosts[0], origin: server.origin, registry };
+    const close = async (): Promise<void> => {
+        await server.close();
+        threads.close();
+    };
+
+    return { arrivals, close, host: () => hosts[0], origin: server.origin, registry };
 };
 
 /** One SSE response: `readUntil` reads until `arrived` holds or the stream ends, and returns everything received so far. */
@@ -164,7 +171,10 @@ const frameReader = (response: Response) => {
     };
 };
 
-describe("live topic streams on the node host", () => {
+describe.each([
+    { place: "this thread", remote: false },
+    { place: "another thread", remote: true },
+])("live topic streams on the node host, its shard in $place", ({ remote }) => {
     let app: Awaited<ReturnType<typeof startApp>> | undefined;
 
     afterEach(async () => {
@@ -176,7 +186,7 @@ describe("live topic streams on the node host", () => {
     it("streams a published frame to the subscriber over SSE", async () => {
         expect.assertions(6);
 
-        app = await startApp();
+        app = await startApp(remote);
 
         const connect = await fetch(`${app.origin}/live/feed/connect`);
 
@@ -215,7 +225,7 @@ describe("live topic streams on the node host", () => {
     it("replays a retained topic's messages, from this host's SQLite, to a subscriber that joins after they were published", async () => {
         expect.assertions(3);
 
-        app = await startApp();
+        app = await startApp(remote);
 
         // Published while nobody follows the topic: only a retained topic keeps these.
         for (const headline of ["first", "second"]) {
@@ -251,7 +261,7 @@ describe("live topic streams on the node host", () => {
     it("serves a retained publish and subscribe that arrive while another request's transaction is open, once it commits", async () => {
         expect.assertions(3);
 
-        app = await startApp();
+        app = await startApp(remote);
 
         const connect = await fetch(`${app.origin}/live/feed/connect`);
         const connectionId = connect.headers.get("x-lunora-live-connection");
@@ -308,7 +318,7 @@ describe("live topic streams on the node host", () => {
     it("ends a user's subscription on a revoke, tells the stream, and leaves it open for the user's other topics", async () => {
         expect.assertions(4);
 
-        app = await startApp();
+        app = await startApp(remote);
 
         const caller = { "x-test-user": "u1" };
         const connect = await fetch(`${app.origin}/live/feed/connect`, { headers: caller });

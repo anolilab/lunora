@@ -290,6 +290,14 @@ export interface NodeShardRegistryOptions {
      * implementation kept alive just for tests.
      */
     onFetch?: ((request: Request, shard: NodeShard) => Promise<Response> | Response) & ShardRequestTarget;
+
+    /**
+     * The stub of a shard that lives in another thread, or `undefined` for one that lives here. Its requests then go there, and
+     * this registry refuses to open it: two registries holding one shard would each miss the other's writes. Every registry on
+     * one `directory` must give the same answer for a key, for as long as it is open. Needs a `directory`, which is how one
+     * thread learns of the shards the others created.
+     */
+    remote?: (key: string) => ShardStub | undefined;
 }
 
 /** An in-process shard registry: placement, hosting, and the fan-out key set. */
@@ -362,6 +370,10 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
         throw new Error(`@lunora/platform-node: maxOpenShards must be a positive whole number, and it is ${String(maxOpenShards)}`);
     }
 
+    if (options.remote !== undefined && options.directory === undefined) {
+        throw new Error("@lunora/platform-node: a shard registry with `remote` shards needs a `directory`, which the other threads share");
+    }
+
     /** Open shards, least recently used first: a use re-inserts the key, so insertion order is recency order. */
     const live = new Map<string, LiveShard>();
 
@@ -418,14 +430,17 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
     /** Deferred disposals that failed, held for the next drain() to report. */
     const lateCloseFailures: string[] = [];
 
-    if (options.directory !== undefined) {
-        mkdirSync(options.directory, { recursive: true });
-
-        for (const entry of readdirSync(options.directory)) {
+    const readStoredKeys = (directory: string): void => {
+        for (const entry of readdirSync(directory)) {
             if (entry.endsWith(SHARD_FILE_SUFFIX)) {
-                known.add(shardKeyForFile(options.directory, entry));
+                known.add(shardKeyForFile(directory, entry));
             }
         }
+    };
+
+    if (options.directory !== undefined) {
+        mkdirSync(options.directory, { recursive: true });
+        readStoredKeys(options.directory);
     }
 
     /** Run a shard's beforeClose callbacks, so an instance writes what it buffers while the database is still open. */
@@ -665,6 +680,10 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
             return existing.shard;
         }
 
+        if (options.remote?.(key) !== undefined) {
+            throw new Error(`@lunora/platform-node: shard ${key} lives in another thread, so this one does not open it`);
+        }
+
         const path = options.directory === undefined ? undefined : join(options.directory, `${encodeShardKey(key)}${SHARD_FILE_SUFFIX}`);
 
         // Built in two steps because the alarm hook needs the shard it belongs
@@ -742,6 +761,12 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
     };
 
     const stubFor = (key: string): ShardStub => {
+        const remote = options.remote?.(key);
+
+        if (remote !== undefined) {
+            return remote;
+        }
+
         return {
             fetch: async (request) => {
                 const shard = shardFor(key);
@@ -990,7 +1015,11 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
 
             for (const key of known) {
                 // Opening a shard re-arms its stored alarm; one with no alarm stays closed, so a restart opens only these.
-                if (!live.has(key) && hasPersistedAlarm(join(directory, `${encodeShardKey(key)}${SHARD_FILE_SUFFIX}`), key)) {
+                if (
+                    !live.has(key) &&
+                    options.remote?.(key) === undefined &&
+                    hasPersistedAlarm(join(directory, `${encodeShardKey(key)}${SHARD_FILE_SUFFIX}`), key)
+                ) {
                     // One unreadable shard fails only itself, as it would on its first request: the others still re-arm and the
                     // process still starts.
                     try {
@@ -1005,7 +1034,14 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
 
             return rearmed;
         },
-        listShardKeys: () => [...known],
+        listShardKeys: () => {
+            // Another thread can have created a shard since this one looked.
+            if (options.remote !== undefined && options.directory !== undefined) {
+                readStoredKeys(options.directory);
+            }
+
+            return [...known];
+        },
         shardFor,
         suspendAlarms: suspendAllAlarms,
     };

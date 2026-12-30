@@ -26,6 +26,8 @@ export interface HttpListenerOptions {
     origin: string | undefined;
     /** `0` for a free ephemeral port. */
     port: number;
+    /** Let other listeners bind the same port, so the system spreads connections over them. */
+    reusePort: boolean;
 
     /**
      * The client end an accepted upgrade's response carries. Handed in, not imported: the pending upgrades live in a module-level

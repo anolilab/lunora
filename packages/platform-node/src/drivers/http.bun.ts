@@ -172,6 +172,9 @@ class BunSocketTransport implements NodeSocketTransport {
 
     #socket: ServerWebSocket<BunSocketTransport> | undefined;
 
+    /** Told once Bun's buffer is empty: it reports that, not which frame has gone out. */
+    #waiting: (() => void)[] = [];
+
     public constructor(client: NodeClientEnd) {
         const { promise, resolve } = Promise.withResolvers<undefined>();
 
@@ -191,6 +194,13 @@ class BunSocketTransport implements NodeSocketTransport {
     public closed(code: number, reason: string): void {
         this.#onClose?.(code, Buffer.from(reason));
         this.#end(undefined);
+        this.#written();
+    }
+
+    public drained(): void {
+        if (this.bufferedAmount === 0) {
+            this.#written();
+        }
     }
 
     public on(event: "close" | "error" | "message", listener: (...parameters: never[]) => void): void {
@@ -211,17 +221,28 @@ class BunSocketTransport implements NodeSocketTransport {
         this.#onMessage?.(message, typeof message !== "string");
     }
 
-    public send(data: OutboundFrame): void {
+    public send(data: OutboundFrame, onWritten?: () => void): void {
         this.#socket?.send(data);
+
+        if (onWritten !== undefined) {
+            this.#waiting.push(onWritten);
+            this.drained();
+        }
     }
 
     public terminate(): void {
         this.#socket?.terminate();
     }
+
+    #written(): void {
+        for (const onWritten of this.#waiting.splice(0)) {
+            onWritten();
+        }
+    }
 }
 
 // eslint-disable-next-line @typescript-eslint/require-await -- `Bun.serve` listens before it returns; the Node driver has to wait for that
-const startHttpListener: StartHttpListener = async ({ fetch, host, origin: configured, port, takeUpgradeClient }) => {
+const startHttpListener: StartHttpListener = async ({ fetch, host, origin: configured, port, reusePort, takeUpgradeClient }) => {
     const requests = new OpenRequests();
     let draining = false;
     let stopped: Promise<void> | undefined;
@@ -361,6 +382,7 @@ const startHttpListener: StartHttpListener = async ({ fetch, host, origin: confi
         // The worker's own per-route body caps (`@lunora/runtime`) decide what is refused.
         maxRequestBodySize: Number.MAX_SAFE_INTEGER,
         port,
+        reusePort,
         websocket: {
             backpressureLimit: NO_BACKPRESSURE_LIMIT,
             close: (socket, code, reason) => {
@@ -370,6 +392,9 @@ const startHttpListener: StartHttpListener = async ({ fetch, host, origin: confi
             // The client's own keepalive decides when a silent socket is dead.
             idleTimeout: 0,
             maxPayloadLength: MAX_INBOUND_FRAME_BYTES,
+            drain: (socket) => {
+                socket.data.drained();
+            },
             message: (socket, message) => {
                 socket.data.received(message);
             },
