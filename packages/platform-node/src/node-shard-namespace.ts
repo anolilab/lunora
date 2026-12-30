@@ -4,8 +4,20 @@ import type { ShardNamespaceLike } from "@lunora/runtime";
 
 import { createShardRequest, requestFor } from "./shard-request";
 
-/** `stub` as the worker can call it: one from a directory other than the registry's may build on the `Request` it is given. */
-const callable = (stub: ShardStub): ShardStub => (stub.takesShardRequest === true ? stub : { fetch: (request) => stub.fetch(requestFor(stub, request)) });
+/**
+ * `stub` with the `fetch` of a Durable Object stub on Cloudflare, which takes a URL and an init as well as a `Request`: the worker
+ * sends requests, while the scheduler and an app's own code may do either. A stub from a directory other than the registry's may
+ * build on the `Request` it is given, so it gets the platform's own.
+ */
+const callable = (stub: ShardStub): ShardStub => {
+    const fetchStub = async (input: Request | URL | string, init?: RequestInit): Promise<Response> => {
+        const request = init === undefined && typeof input === "object" && !(input instanceof URL) ? input : new Request(input, init);
+
+        return stub.fetch(requestFor(stub, request));
+    };
+
+    return { fetch: fetchStub, takesShardRequest: stub.takesShardRequest };
+};
 
 /**
  * Present the node shard registry as the `ShardNamespaceLike` a worker is built
