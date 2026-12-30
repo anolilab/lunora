@@ -219,6 +219,9 @@ const WRANGLER = `{
     "$schema": "node_modules/wrangler/config-schema.json",
     "name": "__NAME__",
     "main": "src/server.ts",
+    // Wrangler otherwise wraps every function in a call that keeps its name, each time the function is created. Lunora
+    // creates hundreds per request, so that is about a fifth of a request's CPU.
+    "keep_names": false,
     "compatibility_date": "2026-10-01",
     "compatibility_flags": ["nodejs_compat"],
     "durable_objects": {

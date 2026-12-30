@@ -581,6 +581,24 @@ Size is not the only upload check. A Worker whose global scope takes more than
 1 second to evaluate is rejected with error 10021 however small it is; see
 [Worker startup CPU limit](/docs/startup-cpu-limit).
 
+### Turn off `keep_names`
+
+By default, wrangler wraps every function in the bundle in a small call that keeps
+the function's original name. The call runs each time the function is created, and
+Lunora creates hundreds of functions per request. Turning it off saves about a fifth
+of the CPU a request uses:
+
+```jsonc title="wrangler.jsonc"
+{
+    "keep_names": false,
+}
+```
+
+New projects have this set where wrangler bundles the Worker. An app built with Vite
+does not need it. Together with `minify`, function and class names in stack traces
+are shortened, so set `upload_source_maps` to read them. An error class of your own
+is reported under its `name`: set it if you group errors by type.
+
 ## Streaming logs
 
 Tail a deployed Worker's live logs with:

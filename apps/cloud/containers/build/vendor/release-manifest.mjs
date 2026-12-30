@@ -19,6 +19,7 @@ var NON_BINDING_FIELDS = /* @__PURE__ */ new Set([
   "account_id",
   "compatibility_date",
   "compatibility_flags",
+  "keep_names",
   "keep_vars",
   "main",
   "migrations",

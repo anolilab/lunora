@@ -146,12 +146,13 @@ describe("wranglerToAlchemy", () => {
         expect(unsupported).toContain("d1_databases[0] (not an object, so it was left out: correct or remove it)");
     });
 
-    it("reports minify and keep_vars, which the program does not set, instead of dropping them", () => {
+    it("reports minify, keep_names and keep_vars, which the program does not set, instead of dropping them", () => {
         expect.assertions(3);
 
-        const { source, unsupported } = wranglerToAlchemy({ ...BASE, keep_vars: true, minify: true } as WranglerConfigShape);
+        const { source, unsupported } = wranglerToAlchemy({ ...BASE, keep_names: false, keep_vars: true, minify: true } as WranglerConfigShape);
 
         expect(unsupported).toStrictEqual([
+            "keep_names (not emitted: the program does not set how the Worker is bundled)",
             "keep_vars (not emitted, and whether Alchemy keeps dashboard-set vars on deploy is not checked)",
             "minify (not emitted: the program does not set the Worker's bundle minification)",
         ]);

@@ -29,6 +29,9 @@ const repoRoot = (): string => {
     return directory;
 };
 
+/** Vite (or Astro through it) bundles these, and wrangler uploads the result as it is, so its bundler settings do not reach them. */
+const BUNDLED_BY_VITE = new Set(["astro", "saas", "solid-v2", "tanstack-start-react", "tanstack-start-solid", "vinext", "vinext-pages"]);
+
 const templatesRoot = join(repoRoot(), "templates");
 
 const templates = readdirSync(templatesRoot, { withFileTypes: true })
@@ -49,5 +52,14 @@ describe("template wrangler configs", () => {
         const config = parseJsonc(readFileSync(join(templatesRoot, template, "wrangler.jsonc"), "utf8")) as { version_metadata?: { binding?: string } };
 
         expect(config.version_metadata?.binding).toBe("CF_VERSION_METADATA");
+    });
+
+    // Wrangler's default wraps every function each time it is created, which costs a Lunora request about a fifth of its CPU.
+    it.each(templates.filter((template) => !BUNDLED_BY_VITE.has(template)))("%s turns keep_names off", (template) => {
+        expect.assertions(1);
+
+        const config = parseJsonc(readFileSync(join(templatesRoot, template, "wrangler.jsonc"), "utf8")) as { keep_names?: boolean };
+
+        expect(config.keep_names).toBe(false);
     });
 });
