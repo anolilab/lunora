@@ -65,6 +65,8 @@ const PROJECT_SLUG = "web";
 const SCRIPT_NAME = "acme-dev-web";
 const DOMAIN_HOSTNAME = "web.acme-dev.test";
 const DEPLOY_KEY_NAME = "dev-seed";
+/** A price the `pro` plan lists (`src/billing/plans.ts`). */
+const PRO_PRICE_ID = "price_pro_monthly";
 const GITHUB_REPO = "acme-dev/web";
 /** Fixed so `builds:recordPush`, which dedupes on (projectId, commitSha), treats a re-run as the same push. */
 const SEED_COMMIT_SHA = "5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed";
@@ -805,9 +807,15 @@ const seedBuild = async (
  * provider carries the organization, and `product` must be a price id the `pro` plan
  * lists or the entitlement will not resolve.
  *
+ * The subscription row is written first, past due, the way {@link seedBuildLogs} writes
+ * its rows. A webhook may name an owner only for a checkout `createCheckout` started,
+ * which needs the provider, or for a subscription already held for that owner. An event
+ * with neither is answered 200 and stored for nobody, so the plan is read back rather
+ * than the status trusted.
+ *
  * Skipped (not fatal) when the secret is absent.
  */
-const seedSubscription = async (organizationId: string): Promise<void> => {
+const seedSubscription = async (cookie: string, organizationId: string): Promise<void> => {
     const secret = await readDevVariable("CREEM_WEBHOOK_SECRET");
 
     if (secret === undefined || secret === "") {
@@ -817,6 +825,12 @@ const seedSubscription = async (organizationId: string): Promise<void> => {
     }
 
     const now = Date.now();
+    const subscriptionId = `sub_dev_seed_${organizationId}`;
+
+    await executeLocalSql(
+        `INSERT OR IGNORE INTO payment_subscriptions (id,_creationTime,createdAt,updatedAt,cancelAtPeriodEnd,priceId,provider,providerSubscriptionId,quantity,referenceId,state) VALUES ('${subscriptionId}',${String(now)},${String(now)},${String(now)},0,'${PRO_PRICE_ID}','creem','${subscriptionId}',1,'${organizationId}','past_due');`,
+    );
+
     const response = await postSignedWebhook(
         "/v1/billing/webhook",
         {
@@ -826,9 +840,9 @@ const seedSubscription = async (organizationId: string): Promise<void> => {
                 current_period_end_date: new Date(now + 30 * 24 * 3_600_000).toISOString(),
                 current_period_start_date: new Date(now).toISOString(),
                 customer: { id: "cust_dev_seed" },
-                id: "sub_dev_seed",
+                id: subscriptionId,
                 metadata: { referenceId: organizationId },
-                product: { id: "price_pro_monthly" },
+                product: { id: PRO_PRICE_ID },
                 status: "active",
             },
         },
@@ -838,7 +852,19 @@ const seedSubscription = async (organizationId: string): Promise<void> => {
         },
     );
 
-    console.info(`  billing     ${response.ok ? "pro subscription (synced via signed webhook)" : `(skipped — webhook returned ${String(response.status)})`}`);
+    if (!response.ok) {
+        console.info(`  billing     (skipped — webhook returned ${String(response.status)})`);
+
+        return;
+    }
+
+    const subscriptions = await rpc<{ providerSubscriptionId: string; state: string }[]>(cookie, "billing:subscription", { organizationId });
+
+    if (!subscriptions.some((row) => row.providerSubscriptionId === subscriptionId && row.state === "active")) {
+        throw new Error("the billing webhook was accepted, but it did not activate the organization's subscription");
+    }
+
+    console.info(`  billing     pro subscription (synced via signed webhook)`);
 };
 
 /**
@@ -909,8 +935,8 @@ const seedBuildLogs = async (
         .join(",");
 
     const sql = [
-        `INSERT OR IGNORE INTO buildLogs (_id,_creationTime,createdAt,buildId,level,line,organizationId) VALUES ${values};`,
-        `UPDATE builds SET status='successful', successfulAt=${String(now)}, updatedAt=${String(now)} WHERE _id='${build._id}';`,
+        `INSERT OR IGNORE INTO buildLogs (id,_creationTime,createdAt,buildId,level,line,organizationId) VALUES ${values};`,
+        `UPDATE builds SET status='successful', successfulAt=${String(now)}, updatedAt=${String(now)} WHERE id='${build._id}';`,
     ].join(" ");
 
     try {
@@ -939,7 +965,7 @@ const main = async (): Promise<void> => {
     await seedBuild(cookie, organizationId, projectId);
     await seedBuildLogs(cookie, organizationId, projectId);
     // Before the domain stage: it needs the entitlement this unlocks.
-    await seedSubscription(organizationId);
+    await seedSubscription(cookie, organizationId);
     await ensureDomain(cookie, organizationId, projectId);
 
     const deployKey = await ensureDeployKey(cookie, organizationId, projectId);
