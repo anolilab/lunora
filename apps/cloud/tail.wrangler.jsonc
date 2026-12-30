@@ -25,7 +25,9 @@
     "env": {
         "staging": {
             "workers_dev": true,
-            "vars": { "LUNORA_CONTROL_PLANE_URL": "https://staging.lunora.cloud" },
+            // The control plane is on the same workers.dev subdomain: see `wrangler.jsonc`.
+            "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+            "vars": { "LUNORA_CONTROL_PLANE_URL": "https://lunora-cloud-staging.lunora-staging.workers.dev" },
         },
         "production": {
             "workers_dev": true,

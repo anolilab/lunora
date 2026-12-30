@@ -26,6 +26,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 
 import { parse as parseJsonc } from "jsonc-parser";
 
@@ -49,16 +50,11 @@ interface Run {
     stdout: string;
 }
 
-const run = (command: string, args: ReadonlyArray<string>, input?: string): Run => {
-    const result = spawnSync(command, args, { cwd: appDirectory, encoding: "utf8", input });
+const run = (command: string, args: ReadonlyArray<string>, options: { env?: NodeJS.ProcessEnv; input?: string } = {}): Run => {
+    const result = spawnSync(command, args, { cwd: appDirectory, encoding: "utf8", env: options.env, input: options.input });
 
     return { code: result.status ?? 1, stderr: result.stderr, stdout: result.stdout };
 };
-
-const wrangler = (args: ReadonlyArray<string>): Run => run("pnpm", ["exec", "wrangler", ...args]);
-
-/** Splits a wrangler listing into tokens, so a stream name matches exactly and never as a substring. */
-const WHITESPACE = /\s+/u;
 
 /** Cloudflare error codes the account answers with when a feature is not on its plan. */
 const PLAN_BLOCKED_CODES = ["code: 1021", "code: 10121"];
@@ -67,17 +63,34 @@ const BUCKET_MISSING_CODE = "code: 10006";
 
 const isPlanBlocked = (output: string): boolean => PLAN_BLOCKED_CODES.some((code) => output.includes(code));
 
-const firstLine = (output: string): string =>
-    output
+const WRANGLER_ERROR = "[ERROR]";
+
+/**
+ * What went wrong, in one line. Wrangler prints a request that failed on one line and why on the next, and pnpm can print a
+ * warning of its own before either.
+ */
+const failureOf = (output: string): string => {
+    const lines = stripVTControlCharacters(output)
         .split("\n")
         .map((line) => line.trim())
-        .find((line) => line !== "") ?? "failed";
+        .filter((line) => line !== "");
+    const at = lines.findIndex((line) => line.includes(WRANGLER_ERROR));
+
+    if (at === -1) {
+        return lines.find((line) => !line.startsWith("[WARN]")) ?? "failed";
+    }
+
+    const message = (lines[at] ?? "").split(WRANGLER_ERROR).slice(1).join(WRANGLER_ERROR).trim();
+
+    return message.startsWith("A request to the Cloudflare API") ? (lines[at + 1] ?? message) : message;
+};
 
 interface CellConfig {
     d1_databases?: { database_id?: string; database_name?: string }[];
     dispatch_namespaces?: { namespace?: string }[];
     pipelines?: { stream?: string }[];
     r2_buckets?: { bucket_name?: string }[];
+    vars?: Record<string, unknown>;
 }
 
 const wranglerConfig = parseJsonc(readFileSync(resolve(appDirectory, "wrangler.jsonc"), "utf8")) as { env?: Record<string, CellConfig> } | undefined;
@@ -89,6 +102,18 @@ if (cell === undefined) {
     throw new Error(`no env.${environment} block`);
 }
 
+const accountId = cell.vars?.["CLOUDFLARE_ACCOUNT_ID"];
+
+if (typeof accountId !== "string" || accountId === "") {
+    console.error(`wrangler.jsonc has no env.${environment}.vars.CLOUDFLARE_ACCOUNT_ID, so there is no telling which account the cell lives in.`);
+    process.exitCode = 1;
+    throw new Error(`no account for ${environment}`);
+}
+
+/** Wrangler on the cell's own account: each cell has one, and a login that sees both makes wrangler refuse to pick. */
+const wrangler = (args: ReadonlyArray<string>): Run =>
+    run("pnpm", ["exec", "wrangler", ...args], { env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: accountId, WRANGLER_HIDE_BANNER: "true" } });
+
 const say = (line: string): void => {
     console.log(line);
 };
@@ -98,7 +123,7 @@ const d1IdFor = (name: string): { found: true; uuid: string } | { error?: string
     const list = wrangler(["d1", "list", "--json"]);
 
     if (list.code !== 0) {
-        return { error: firstLine(list.stderr), found: false };
+        return { error: failureOf(list.stderr), found: false };
     }
 
     let databases: { name: string; uuid: string }[];
@@ -106,7 +131,7 @@ const d1IdFor = (name: string): { found: true; uuid: string } | { error?: string
     try {
         databases = JSON.parse(list.stdout) as { name: string; uuid: string }[];
     } catch {
-        return { error: `\`wrangler d1 list --json\` did not print JSON: ${firstLine(list.stdout)}`, found: false };
+        return { error: `\`wrangler d1 list --json\` did not print JSON: ${failureOf(list.stdout)}`, found: false };
     }
 
     const existing = databases.find((entry) => entry.name === name);
@@ -162,7 +187,7 @@ const bootstrapD1 = (): void => {
         const created = wrangler(["d1", "create", name]);
 
         if (created.code !== 0) {
-            say(`  d1 ${name}: blocked — ${firstLine(created.stderr)}`);
+            say(`  d1 ${name}: blocked — ${failureOf(created.stderr)}`);
             continue;
         }
 
@@ -193,7 +218,7 @@ const bootstrapR2 = (): void => {
         }
 
         if (!`${info.stdout}${info.stderr}`.includes(BUCKET_MISSING_CODE)) {
-            say(`  r2 ${name}: blocked — ${firstLine(info.stderr)}`);
+            say(`  r2 ${name}: blocked — ${failureOf(info.stderr)}`);
             continue;
         }
 
@@ -204,9 +229,12 @@ const bootstrapR2 = (): void => {
 
         const created = wrangler(["r2", "bucket", "create", name]);
 
-        say(created.code === 0 ? `  r2 ${name}: created` : `  r2 ${name}: blocked — ${firstLine(created.stderr)}`);
+        say(created.code === 0 ? `  r2 ${name}: created` : `  r2 ${name}: blocked — ${failureOf(created.stderr)}`);
     }
 };
+
+/** Splits a wrangler listing into tokens, so a name matches exactly and never as a substring. */
+const NOT_A_NAME = /[^\w-]+/u;
 
 const bootstrapDispatchNamespaces = (): void => {
     for (const entry of cell.dispatch_namespaces ?? []) {
@@ -216,16 +244,20 @@ const bootstrapDispatchNamespaces = (): void => {
             continue;
         }
 
-        const get = wrangler(["dispatch-namespace", "get", name]);
-        const output = `${get.stdout}${get.stderr}`;
+        const list = wrangler(["dispatch-namespace", "list"]);
 
-        if (get.code === 0) {
-            say(`  dispatch namespace ${name}: exists`);
+        if (isPlanBlocked(`${list.stdout}${list.stderr}`)) {
+            say(`  dispatch namespace ${name}: blocked — Workers for Platforms is not on this account (buy it in the dashboard, then rerun)`);
             continue;
         }
 
-        if (isPlanBlocked(output)) {
-            say(`  dispatch namespace ${name}: blocked — Workers for Platforms is not on this account (buy it in the dashboard, then rerun)`);
+        if (list.code !== 0) {
+            say(`  dispatch namespace ${name}: blocked — ${failureOf(list.stderr)}`);
+            continue;
+        }
+
+        if (list.stdout.split(NOT_A_NAME).includes(name)) {
+            say(`  dispatch namespace ${name}: exists`);
             continue;
         }
 
@@ -236,32 +268,35 @@ const bootstrapDispatchNamespaces = (): void => {
 
         const created = wrangler(["dispatch-namespace", "create", name]);
 
-        say(created.code === 0 ? `  dispatch namespace ${name}: created` : `  dispatch namespace ${name}: blocked — ${firstLine(created.stderr)}`);
+        say(created.code === 0 ? `  dispatch namespace ${name}: created` : `  dispatch namespace ${name}: blocked — ${failureOf(created.stderr)}`);
     }
 };
 
-const bootstrapPipelines = (): void => {
-    for (const pipeline of cell.pipelines ?? []) {
-        const { stream } = pipeline;
+/** A stream's id. The binding takes the id, not the name the stream was created under. */
+const STREAM_ID = /^[\da-f]{32}$/u;
 
+const bootstrapPipelines = (): void => {
+    for (const { stream } of cell.pipelines ?? []) {
         if (stream === undefined) {
             continue;
         }
 
-        const list = wrangler(["pipelines", "list"]);
+        const list = wrangler(["pipelines", "streams", "list"]);
 
         if (isPlanBlocked(`${list.stdout}${list.stderr}`)) {
-            say(`  pipeline ${stream}: blocked — Workers Paid is required for pipelines`);
-            continue;
+            say(`  pipeline stream ${stream}: blocked — Workers Paid is required for pipelines`);
+        } else if (list.code !== 0) {
+            say(`  pipeline stream ${stream}: blocked — ${failureOf(list.stderr)}`);
+        } else if (!list.stdout.split(NOT_A_NAME).includes(stream)) {
+            // `pipelines setup` asks for the schema and the sink, so a missing stream is named, not created.
+            say(`  pipeline stream ${stream}: create by hand with \`pnpm exec wrangler pipelines setup\`, then bind its id in wrangler.jsonc`);
+        } else if (STREAM_ID.test(stream)) {
+            say(`  pipeline stream ${stream}: exists`);
+        } else {
+            say(
+                `  pipeline stream ${stream}: exists, but env.${environment}.pipelines binds its name — set \`stream\` to the id \`wrangler pipelines streams list\` shows`,
+            );
         }
-
-        // `pipelines setup` is interactive and has no non-interactive form here, so
-        // a missing pipeline is named, not created.
-        say(
-            list.code === 0 && list.stdout.split(WHITESPACE).includes(stream)
-                ? `  pipeline ${stream}: exists`
-                : `  pipeline ${stream}: create by hand with \`pnpm exec wrangler pipelines setup\`, then check its stream name`,
-        );
     }
 };
 
@@ -289,7 +324,7 @@ const REPO = (() => {
     const name = result.stdout.trim();
 
     if (result.code !== 0 || name === "") {
-        console.error(`could not resolve this checkout's GitHub repository (${firstLine(result.stderr)}); pass --repo owner/name`);
+        console.error(`could not resolve this checkout's GitHub repository (${failureOf(result.stderr)}); pass --repo owner/name`);
         process.exitCode = 1;
         throw new Error("GitHub repository not resolved");
     }
@@ -323,7 +358,7 @@ const existingSecretNames = (): Set<string> => {
     const result = run("gh", ["secret", "list", "--env", githubEnvironment, "--repo", REPO, "--json", "name", "--jq", ".[].name"]);
 
     if (result.code !== 0) {
-        throw new Error(`gh secret list --env ${githubEnvironment} failed: ${firstLine(result.stderr)}`);
+        throw new Error(`gh secret list --env ${githubEnvironment} failed: ${failureOf(result.stderr)}`);
     }
 
     return new Set(result.stdout.split("\n").filter((line) => line !== ""));
@@ -344,9 +379,9 @@ const bootstrapSecrets = (): void => {
         }
 
         // The value goes through stdin, never argv, and is not echoed.
-        const set = run("gh", ["secret", "set", name, "--env", githubEnvironment, "--repo", REPO], randomBytes(32).toString("hex"));
+        const set = run("gh", ["secret", "set", name, "--env", githubEnvironment, "--repo", REPO], { input: randomBytes(32).toString("hex") });
 
-        say(set.code === 0 ? `  secret ${name}: generated and set` : `  secret ${name}: failed — ${firstLine(set.stderr)}`);
+        say(set.code === 0 ? `  secret ${name}: generated and set` : `  secret ${name}: failed — ${failureOf(set.stderr)}`);
     }
 
     for (const name of PROVIDED_SECRETS) {

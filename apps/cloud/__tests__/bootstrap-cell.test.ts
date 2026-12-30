@@ -15,6 +15,16 @@ const SCRIPT = fileURLToPath(new URL("../scripts/bootstrap-cell.ts", import.meta
 describe("bootstrap:cell", () => {
     let bin: string;
 
+    /** A dry run of staging against a `pnpm` that answers `wrangler` with `script`, a shell `case` body over its arguments. */
+    const dryRun = (script: string): string => {
+        writeFileSync(join(bin, "pnpm"), `#!/bin/sh\nshift 2\ncase "$*" in\n${script}\nesac\n`, { mode: 0o755 });
+
+        return spawnSync(process.execPath, ["--experimental-strip-types", SCRIPT, "staging", "--dry-run", "--repo", "owner/name"], {
+            encoding: "utf8",
+            env: { PATH: bin },
+        }).stdout;
+    };
+
     beforeEach(() => {
         bin = mkdtempSync(join(tmpdir(), "bootstrap-cell-"));
         writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
@@ -36,5 +46,29 @@ describe("bootstrap:cell", () => {
 
         expect(run.stdout).toMatch(/d1 \S+: blocked — .*did not print JSON: a banner, not JSON/u);
         expect(run.stdout).toContain("Deploy gate:");
+    });
+
+    it("asks about the cell's own account, whichever ones the login can see", () => {
+        const stdout = dryRun(
+            '"dispatch-namespace list") echo "$CLOUDFLARE_ACCOUNT_ID is-the-account lunora-staging";;\n*) echo "$CLOUDFLARE_ACCOUNT_ID" >&2; exit 1;;',
+        );
+
+        expect(stdout).toContain("dispatch namespace lunora-staging: exists");
+        expect(stdout).toMatch(/r2 lunora-cloud-releases-staging: blocked — [\da-f]{32}\n/u);
+    });
+
+    it("reports why Cloudflare refused, not the warning or the request line before it", () => {
+        const stdout = dryRun(
+            String.raw`*) printf "[WARN] a pnpm setting is deprecated\n✘ [ERROR] A request to the Cloudflare API (/r2/buckets) failed.\n\n  Please enable R2 [code: 10042]\n" >&2; exit 1;;`,
+        );
+
+        expect(stdout).toContain("r2 lunora-cloud-releases-staging: blocked — Please enable R2 [code: 10042]");
+        expect(stdout).toContain("dispatch namespace lunora-staging: blocked — Please enable R2 [code: 10042]");
+    });
+
+    it("says a telemetry stream bound by its name needs its id", () => {
+        const stdout = dryRun(`"pipelines streams list") echo "│ lunora-cloud-telemetry-staging │ ${"0a".repeat(16)} │";;\n*) exit 1;;`);
+
+        expect(stdout).toMatch(/pipeline stream lunora-cloud-telemetry-staging: exists, but .* binds its name/u);
     });
 });

@@ -53,6 +53,8 @@
             // needs a staging zone to do it. Until one is attached, staging is
             // reachable on workers.dev and routes no tenant hostnames.
             "workers_dev": true,
+            // The control plane is on the same workers.dev subdomain: see `wrangler.jsonc`.
+            "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
             "dispatch_namespaces": [
                 {
                     "binding": "DISPATCHER",
@@ -65,7 +67,7 @@
                 { "binding": "PLATFORM_METRICS", "dataset": "lunora_platform_metrics_staging" },
             ],
             "vars": {
-                "CONTROL_PLANE_URL": "https://staging.lunora.cloud",
+                "CONTROL_PLANE_URL": "https://lunora-cloud-staging.lunora-staging.workers.dev",
                 "LUNORA_APP_DOMAIN": "staging.lunora.run",
                 "LUNORA_ENVIRONMENT": "staging",
                 "PLAN_MAX_STALE_HOURS": "48",
