@@ -5,6 +5,7 @@ import type { NodeServerEnd } from "../src/node-socket-pair";
 import { createNodeSocketPair, takeUpgradeClient, upgradeMarkerFor } from "../src/node-socket-pair";
 import { createShardRequest } from "../src/shard-request";
 import { connectThreads } from "./helpers/across-threads";
+import eventLoopTurns from "./helpers/event-loop-turns";
 
 /** A network socket whose writes finish only when the test says so. */
 class SlowTransport {
@@ -200,9 +201,7 @@ describe("a shard in another thread", () => {
 
         await until(() => produced >= 4);
         // Time for a fifth chunk to be asked for, if nothing held it back.
-        await new Promise((resolve) => {
-            setImmediate(resolve);
-        });
+        await eventLoopTurns();
 
         expect(produced).toBe(4);
 
@@ -252,9 +251,7 @@ describe("a shard in another thread", () => {
         // Nothing crosses any more: neither side still holds the upload.
         const sent = caller.sent + owner.sent;
 
-        await new Promise((resolve) => {
-            setTimeout(resolve, 20);
-        });
+        await eventLoopTurns();
 
         expect(caller.sent + owner.sent).toBe(sent);
     });

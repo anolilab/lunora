@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { MessageChannel } from "node:worker_threads";
 
 import { defineHostContractSuite } from "@lunora/platform/conformance";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { createNodeConformanceHost } from "../src/conformance";
 import type { Drainable } from "../src/drain-deadline";
@@ -16,6 +16,7 @@ import type { NodeThreads } from "../src/node-threads";
 import { isPortFree, joinThreads, parseThreadCount, threadOf } from "../src/node-threads";
 import type { ThreadPort } from "../src/thread-channel";
 import { directoryAcrossThreads } from "./helpers/across-threads";
+import eventLoopTurns from "./helpers/event-loop-turns";
 
 /** The members of a group of `count` threads, all in this one: each pair still talks over a real port. */
 const joinGroup = (count: number): NodeThreads[] => {
@@ -254,9 +255,7 @@ describe("a group of threads", () => {
             },
         );
 
-        await new Promise((resolve) => {
-            setTimeout(resolve, 50);
-        });
+        await eventLoopTurns();
 
         expect(drained).toBe(false);
 
@@ -287,9 +286,7 @@ describe("a group of threads", () => {
         const registry = createNodeShardRegistry({
             directory,
             onFetch: async () => {
-                await new Promise((resolve) => {
-                    setTimeout(resolve, 30);
-                });
+                await eventLoopTurns();
                 done = true;
 
                 return new Response("done");
@@ -406,9 +403,18 @@ describe("a group of threads", () => {
 
         await Promise.all(threads.map(async (thread) => thread.ready()));
 
+        // A delay past what a timer takes fires after 1 ms, on this clock as on the real one.
+        vi.useFakeTimers({ toFake: ["clearTimeout", "setTimeout"] });
+        onTestFinished(() => {
+            vi.useRealTimers();
+        });
+
         const drains = Promise.all([threads[0]?.drain([], { timeoutMs: 2_147_483_647 }), threads[1]?.drain([part], { timeoutMs: 2_147_483_647 })]);
 
-        setTimeout(finish, 50);
+        await eventLoopTurns();
+        vi.advanceTimersByTime(1000);
+        await eventLoopTurns();
+        finish();
 
         await expect(drains).resolves.toMatchObject([{ timedOut: false }, { timedOut: false }]);
     });
@@ -458,9 +464,7 @@ describe("a group of threads", () => {
 
         const again = first.ready().then(() => passed.push("first"));
 
-        await new Promise((resolve) => {
-            setTimeout(resolve, 20);
-        });
+        await eventLoopTurns();
 
         expect(passed).toStrictEqual([]);
 

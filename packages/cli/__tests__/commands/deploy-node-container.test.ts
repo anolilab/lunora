@@ -26,6 +26,14 @@ const PACKAGE_NODE_MODULES = join(dirname(fileURLToPath(import.meta.url)), "..",
 /** The `better-sqlite3` the workspace's platform-node runs on, linked into the artifact in place of the image's `npm install`. */
 const BETTER_SQLITE3 = dirname(createRequire(join(PACKAGE_NODE_MODULES, "@lunora", "platform-node", "package.json")).resolve("better-sqlite3/package.json"));
 
+/** Give a built server the one package its image installs. Bun's needs none: a leftover import then fails here as it would there. */
+const linkNativeModule = (artifact: string): void => {
+    if (process.versions["bun"] === undefined) {
+        mkdirSync(join(artifact, "node_modules"));
+        symlinkSync(BETTER_SQLITE3, join(artifact, "node_modules", "better-sqlite3"), "dir");
+    }
+};
+
 /** Values that must never reach a generated file, though the deploy runs with them in its environment and `.dev.vars`. */
 const SECRET_VALUES = { SESSION_SECRET: "session-value-7f3a91", STRIPE_KEY: "sk_test_value_4c2e88" };
 
@@ -491,10 +499,8 @@ describe("lunora deploy --target node", () => {
 
             artifact = join(workdir, NODE_DEPLOY_DIRECTORY);
 
-            // The Bun server is one file: nothing beside it, so a leftover import of a package fails here as it would in the image.
-            if (result.code === 0 && RUNTIME === "node") {
-                mkdirSync(join(artifact, "node_modules"));
-                symlinkSync(BETTER_SQLITE3, join(artifact, "node_modules", "better-sqlite3"), "dir");
+            if (result.code === 0) {
+                linkNativeModule(artifact);
             }
         }, SERVER_TEST_TIMEOUT);
 
@@ -753,10 +759,29 @@ describe("lunora deploy --target node", () => {
             async () => {
                 expect.assertions(6);
 
-                const data = dataDirectory();
-                const run = startServer(artifact, data, { ...RUN_ENV, LUNORA_THREADS: "3" });
+                // An app of its own, whose shards anyone may name: the shared one refuses that.
+                const open = newWorkdir();
+                const worker = join(open, "src", "worker.ts");
+
+                writeFixture(open);
+                writeFileSync(
+                    worker,
+                    readFileSync(worker, "utf8").replace(
+                        "createWorker({ shardDO: env.SHARD })",
+                        "createWorker({ allowUnauthenticatedShardAccess: true, shardDO: env.SHARD })",
+                    ),
+                    "utf8",
+                );
+                await deploy(open, { allowOpenShards: true, runtime: RUNTIME });
+
+                const server = join(open, NODE_DEPLOY_DIRECTORY);
+
+                linkNativeModule(server);
+
+                const data = join(open, "data");
+                const run = startServer(server, data, { ...RUN_ENV, LUNORA_THREADS: "3" });
                 const origin = await run.listening;
-                const second = await startRefused(artifact, data, { ...RUN_ENV, LUNORA_THREADS: "3", PORT: new URL(origin).port });
+                const second = await startRefused(server, data, { ...RUN_ENV, LUNORA_THREADS: "3", PORT: new URL(origin).port });
 
                 expect(second).toMatchObject({ outcome: "exit 1", stderr: expect.stringContaining("is in use") as string });
 
@@ -817,6 +842,8 @@ describe("lunora deploy --target node", () => {
                 expect(run.stdout().match(/lunora: listening on/gu)).toHaveLength(1);
                 // SQLite removes a database's WAL when its last connection closes, so none is left by a thread that was cut off.
                 expect(readdirSync(join(data, "SHARD")).filter((file) => file.endsWith("-wal"))).toStrictEqual([]);
+
+                rmSync(open, { force: true, recursive: true });
             },
             SERVER_TEST_TIMEOUT,
         );
