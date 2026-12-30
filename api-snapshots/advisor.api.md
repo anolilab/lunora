@@ -695,6 +695,17 @@ interface AdvisorProcedureProtection {
 }
 ```
 
+### `AdvisorQueryCallerCheck` (interface)
+
+```ts
+interface AdvisorQueryCallerCheck {
+    check: string;
+    exportName: string;
+    file: string;
+    line: number;
+}
+```
+
 ### `AdvisorQueryRead` (interface)
 
 ```ts
@@ -1229,6 +1240,7 @@ interface LintContext {
     privilegedDispatches?: ReadonlyArray<AdvisorPrivilegedDispatch>;
     procedureProtections?: ReadonlyArray<AdvisorProcedureProtection>;
     queries?: ReadonlyArray<AdvisorQueryRead>;
+    queryCallerChecks?: ReadonlyArray<AdvisorQueryCallerCheck>;
     queues?: ReadonlyArray<AdvisorQueue>;
     r2sqlCalls?: ReadonlyArray<AdvisorR2sqlCall>;
     ratelimitKeySelectors?: ReadonlyArray<AdvisorRatelimitKeySelector>;
@@ -1501,6 +1513,12 @@ const callSiteLabel: (scope: AdvisorCallSiteScope) => string;
 
 ```ts
 const callSiteMetadata: (scope: AdvisorCallSiteScope) => CallSiteMetadata;
+```
+
+### `callerCheckInQuery` (const)
+
+```ts
+const callerCheckInQuery: Lint;
 ```
 
 ### `circularFk` (const)

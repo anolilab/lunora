@@ -29,6 +29,7 @@ import authSessionFreshageZero from "./lints/static/auth-session-freshage-zero";
 import authTrustedOriginsWildcard from "./lints/static/auth-trusted-origins-wildcard";
 import browserAllowPrivateTargets from "./lints/static/browser-allow-private-targets";
 import browserUserUrlWithoutAllowlist from "./lints/static/browser-user-url-without-allowlist";
+import callerCheckInQuery from "./lints/static/caller-check-in-query";
 import circularFk from "./lints/static/circular-fk";
 import commitOrderedHardDelete from "./lints/static/commit-ordered-hard-delete";
 import containerInstanceKeyFromUserInput from "./lints/static/container-instance-key-from-user-input";
@@ -184,6 +185,7 @@ export { default as authSessionFreshageZero } from "./lints/static/auth-session-
 export { default as authTrustedOriginsWildcard } from "./lints/static/auth-trusted-origins-wildcard";
 export { default as browserAllowPrivateTargets } from "./lints/static/browser-allow-private-targets";
 export { default as browserUserUrlWithoutAllowlist } from "./lints/static/browser-user-url-without-allowlist";
+export { default as callerCheckInQuery } from "./lints/static/caller-check-in-query";
 export { default as circularFk } from "./lints/static/circular-fk";
 export { default as commitOrderedHardDelete } from "./lints/static/commit-ordered-hard-delete";
 export { default as containerInstanceKeyFromUserInput } from "./lints/static/container-instance-key-from-user-input";
@@ -307,6 +309,7 @@ export type { AdvisorPaymentWebhook } from "./payment-webhooks";
 export type { AdvisorPrivilegedDispatch } from "./privileged-dispatches";
 export type { AdvisorProcedureDocument, AdvisorProcedureProtection } from "./procedure-protections";
 export type { AdvisorQueryRead } from "./queries";
+export type { AdvisorQueryCallerCheck } from "./query-caller-checks";
 export type { AdvisorQueue, AdvisorQueueTuning, AdvisorTopic } from "./queues";
 export type { AdvisorR2sqlCall } from "./r2sql-calls";
 export type { AdvisorRatelimitKeySelector } from "./ratelimit-key-selectors";
@@ -443,6 +446,7 @@ export const STATIC_LINTS: ReadonlyArray<Lint> = [
     ratelimitMiddlewareFailOpen,
     flagGatesSecurityWithUnsafeDefault,
     flagReadInSubscription,
+    callerCheckInQuery,
     aiToolSideEffectPromptInjection,
     identityUndeclaredClaimTrusted,
     paymentWebhookWideTolerance,

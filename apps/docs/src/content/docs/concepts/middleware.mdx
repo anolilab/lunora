@@ -107,6 +107,10 @@ As a [live query](/docs/concepts/realtime), a guarded query runs its handler onc
 for all subscribers with an equal grant, not once per subscriber. A handler that
 reads its caller anyway, as an `rls()` step does, runs once per caller.
 
+Codegen never adds a guard for you, since moving a check decides who sees what.
+The [`caller_check_in_query`](/docs/concepts/advisors) advisory points out queries
+that look like they would gain from one.
+
 Guards are for queries. In a mutation or an action, check at the top of the
 handler or in a `.use()` step.
 

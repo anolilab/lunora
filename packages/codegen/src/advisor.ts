@@ -6,6 +6,7 @@ import type {
     AdvisorMutatorDeclaration,
     AdvisorNotifyCall,
     AdvisorNotifyConfig,
+    AdvisorQueryCallerCheck,
     AdvisorRelation,
     AdvisorSchema,
     AdvisorShape,
@@ -270,6 +271,7 @@ interface LintSchemaOptions {
     privilegedDispatches?: ReadonlyArray<PrivilegedDispatchIR>;
     procedureProtections?: ReadonlyArray<ProcedureMiddlewareIR>;
     queries?: ReadonlyArray<QueryReadIR>;
+    queryCallerChecks?: ReadonlyArray<AdvisorQueryCallerCheck>;
     queues?: ReadonlyArray<QueueIR>;
     r2sqlCalls?: ReadonlyArray<ContextPropertyCallIR>;
     ratelimitKeySelectors?: ReadonlyArray<RatelimitKeySelectorIR>;
