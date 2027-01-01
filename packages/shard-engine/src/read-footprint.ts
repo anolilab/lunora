@@ -2,8 +2,8 @@
  * What a single query execution read, in the shape the refresh gate needs.
  *
  * Two channels feed it. `onReadRange` reports a read provably confined to one
- * contiguous index slice, or to rows holding the values its `where` names
- * (`KeyRange.match`); `onRead` reports everything else — a row read by id,
+ * contiguous index slice, to rows its `where` or its read policy admits
+ * (`KeyRange.match`), or to both; `onRead` reports everything else — a row read by id,
  * or the `SCAN_DEP` sentinel for a read that could not be narrowed at all.
  * An `onRead` flagged `exact` is a point read (`get`, `lookupById`) whose
  * result depends on that one row and nothing else; it is recorded as the

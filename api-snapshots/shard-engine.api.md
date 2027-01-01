@@ -7233,6 +7233,12 @@ const REGION_HINTS: readonly [
 ];
 ```
 
+### `RangeOperator` (type)
+
+```ts
+type RangeOperator = "gt" | "gte" | "lt" | "lte";
+```
+
 ### `ReadQueueMessagesOptions` (interface)
 
 ```ts
@@ -7512,13 +7518,31 @@ interface ResolvedLiveRetention {
 }
 ```
 
+### `RowCondition` (type)
+
+```ts
+type RowCondition = {
+    anyOf: ReadonlyArray<RowMatch>;
+} | {
+    bound: number;
+    field: string;
+    operator: RangeOperator;
+} | {
+    excluded: ReadonlyArray<Scalar>;
+    field: string;
+} | {
+    field: string;
+    isNull: boolean;
+} | {
+    field: string;
+    values: ReadonlyArray<Scalar>;
+};
+```
+
 ### `RowMatch` (type)
 
 ```ts
-type RowMatch = ReadonlyArray<{
-    field: string;
-    values: ReadonlyArray<Scalar>;
-}>;
+type RowMatch = ReadonlyArray<RowCondition>;
 ```
 
 ### `RowPredicate` (type)

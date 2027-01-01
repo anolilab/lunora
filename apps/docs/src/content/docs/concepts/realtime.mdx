@@ -63,20 +63,29 @@ Two consequences worth knowing:
   subscriber.
 - **Re-execution is not free, so name what you read.** A write is skipped for a
   query that provably cannot have read the row, before the write or after it:
-    - `findMany`, `findFirst`, `count`, `aggregate` and `groupBy` with a `where` that
-      names a value, such as `{ assignee: userId }` or `{ status: { in: [...] } }`.
-      An RLS policy that names one counts too, and so does `{ _id: id }`.
+    - `findMany`, `findFirst`, `count`, `aggregate` and `groupBy` with a `where` the row
+      does not satisfy, such as `{ assignee: userId }`, `{ status: { in: [...] } }` or
+      `{ OR: [{ ownerId: userId }, { public: true }] }`. `{ _id: id }` counts too.
     - `ctx.db.query(...).withIndex(...)`, for the slice of the index it reads.
     - `ctx.db.get(id)`, for that row.
 
-    Everything else re-runs on every write to the table: a read without a `where`, one
-    that names no value (`ne`, `gt`, or only inside `OR` or `NOT`), and a
+    An RLS policy given as such a condition rules rows out in all of them. A condition on
+    a relation, such as `{ members: { some: { userId } } }`, does so for up to 100 related
+    rows, and a changed membership runs the query again.
+
+    Everything else re-runs on every write to the table: a read without a `where`, a
+    condition inside `NOT`, an `OR` with a branch that cannot be tested, a search, and a
     `.filter(...)` without an index.
     With 200 people each watching their own tasks, naming the person is the
     difference between one re-run per write and 200.
 
-    In a `where`, text, ids, booleans and whole numbers can be compared this way, and an
-    `in` list of up to 100 of them. A query on a `.global()` table always re-runs.
+    In a `where`, text, ids, booleans and whole numbers can be compared this way, with
+    `eq`, `ne`, `isNull`, and `in` or `notIn` lists of up to 100. `gt`, `gte`, `lt` and
+    `lte` work for whole numbers. A query on a `.global()` table always re-runs, and so does
+    one whose `lt` or `lte` is close to the current time, since it would ask for more by now.
+
+    A live query is run again by a write, never by the clock. One that asks for rows up to
+    `Date.now()` picks up a row whose time has come with the next write that runs it.
 
     The shard's opt-in reactive cache memoizes results by
     `(functionPath, args, identity)` so identical subscribers don't each pay for
