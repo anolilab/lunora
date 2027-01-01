@@ -278,6 +278,9 @@ const buildIndexRange = (
     return { hi, index, lo, table };
 };
 
+const isStructured = (value: unknown): boolean =>
+    value !== null && typeof value === "object" && !(value instanceof Date) && !(value instanceof ArrayBuffer) && !ArrayBuffer.isView(value);
+
 /**
  * Encode the index positions a row occupies, one entry per index whose key is
  * fully encodable. Indexes with an unencodable component are omitted — the
@@ -295,7 +298,8 @@ const indexKeysForRow = (
     const entries: IndexKeyEntry[] = [];
 
     for (const index of indexes) {
-        const key = encodeIndexKey(index.fields.map((field) => serialize(row[field])));
+        // An object is stored as tagged JSON, which orders otherwise than the JSON it serializes to here.
+        const key = index.fields.some((field) => isStructured(row[field])) ? undefined : encodeIndexKey(index.fields.map((field) => serialize(row[field])));
 
         if (key !== undefined) {
             entries.push({ index: index.name, key });

@@ -50,7 +50,7 @@
  * today, and {@link encodeIndexValue} would need a collation-aware branch if it
  * ever does.
  *
- * Values we cannot faithfully order (`undefined`, `NaN`, `±Infinity`) return
+ * Values we cannot faithfully order (`undefined`, `NaN`, `±Infinity`, malformed text) return
  * {@link UNENCODABLE}. Callers MUST treat that as "cannot narrow" and fall back
  * to the conservative whole-table dependency — never as "no match".
  */
@@ -75,6 +75,9 @@ const KEY_HIGH = "￿";
 
 /** Returned when a value has no faithful order-preserving encoding. */
 const UNENCODABLE = undefined;
+
+/** Whether `value` comes through JSON and SQLite as it is. Text with a NUL or a lone surrogate does not, and may show as U+FFFD. */
+const isExactText = (value: string): boolean => value.isWellFormed() && !value.includes("\0") && !value.includes("\uFFFD");
 
 /** UTF-8 bytes of `value` as lowercase hex — byte order == SQLite `BINARY` order. */
 const encodeString = (value: string): string => {
@@ -111,7 +114,7 @@ const encodeIndexValue = (value: unknown): string | undefined => {
     }
 
     if (typeof value === "string") {
-        return `2${encodeString(value)}`;
+        return isExactText(value) ? `2${encodeString(value)}` : UNENCODABLE;
     }
 
     return UNENCODABLE;
@@ -138,4 +141,4 @@ const encodeIndexKey = (values: ReadonlyArray<unknown>): string | undefined => {
     return parts.join(KEY_SEPARATOR);
 };
 
-export { encodeIndexKey, encodeIndexValue, KEY_HIGH, KEY_SEPARATOR };
+export { encodeIndexKey, encodeIndexValue, isExactText, KEY_HIGH, KEY_SEPARATOR };

@@ -12,6 +12,7 @@
  */
 import { effectiveKind } from "../../../shared/effective-kind";
 import { mergeWhere } from "./aggregates";
+import { isExactText } from "./index-key-codec";
 import type { RowPredicate } from "./reader-where-filter";
 import { operandTypeOf, topLevelConjuncts } from "./reader-where-filter";
 import type { RowComparison } from "./row-filter";
@@ -67,9 +68,7 @@ const isPlainUnion = (validator: ValidatorLike | undefined): boolean => {
  * JSON, and a number that is no safe integer goes through SQLite's own decimal parser.
  */
 const comparesExactly = (value: unknown): value is Scalar =>
-    typeof value === "boolean" ||
-    Number.isSafeInteger(value) ||
-    (typeof value === "string" && value.isWellFormed() && !value.includes("\0") && !value.includes("\uFFFD"));
+    typeof value === "boolean" || Number.isSafeInteger(value) || (typeof value === "string" && isExactText(value));
 
 const isComparableList = (list: unknown): list is Scalar[] =>
     Array.isArray(list) && list.length <= MAX_MATCH_VALUES && list.every((item) => comparesExactly(item));
@@ -296,5 +295,5 @@ const couldSatisfy = (row: Record<string, unknown>, condition: RowCondition): bo
 /** Whether `row` may satisfy `match`. `false` only when one of its values rules it out. */
 const couldMatch = (row: Record<string, unknown>, match: RowMatch): boolean => match.every((condition) => couldSatisfy(row, condition));
 
-export { couldMatch, filterMatch, requiredMatch, withOwnPredicates };
+export { couldMatch, filterMatch, isNearClock, requiredMatch, withOwnPredicates };
 export type { RowMatch };
