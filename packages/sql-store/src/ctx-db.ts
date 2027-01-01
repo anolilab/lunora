@@ -1234,6 +1234,13 @@ const readSqlCdcWatermark = async (exec: SqlCtxExec, dialect: SqlDialect): Promi
     return Number.isFinite(head) ? head : 0;
 };
 
+/**
+ * A copy of a stored `row` that shares nothing with it. Through the store's own codec, since `structuredClone` refuses a `URL`
+ * it can hold, and column by column as the store does it, since the codec limits how deep a value may nest.
+ */
+const copyOfStored = (row: Record<string, unknown> | undefined): Record<string, unknown> | undefined =>
+    row === undefined ? undefined : Object.fromEntries(Object.entries(row).map(([column, value]) => [column, decodeWire(encodeWire(value))]));
+
 /** Serialize a changelog post-image, tagging the leaves JSON cannot carry. Identity for a pure-JSON document. */
 const encodeCdcDocJson = (doc: Record<string, unknown>): string => JSON.stringify(needsWireEncoding(doc) ? encodeWire(doc) : doc);
 
@@ -3610,7 +3617,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         const { existing, merged, snapshot } = preparePatchRow(tableName, definition, id, patch, rawSnapshot, patchOptions);
 
         if (hasMatchingTrigger(tableName, "before", "update")) {
-            await fireTriggers("before", "update", { doc: { ...merged }, id, op: "update", previous: existing, table: tableName });
+            await fireTriggers("before", "update", { doc: { ...merged }, id, op: "update", previous: copyOfStored(existing), table: tableName });
         }
 
         await ensureBackfilledForTable(tableName);
@@ -4631,7 +4638,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             // `before` fires ahead of cascade resolution so a throwing guard
             // aborts the delete before any holder rows are touched.
             if (hasMatchingTrigger(tableName, "before", "delete")) {
-                await fireTriggers("before", "delete", { id, op: "delete", previous: existing ?? undefined, table: tableName });
+                await fireTriggers("before", "delete", { id, op: "delete", previous: copyOfStored(existing ?? undefined), table: tableName });
             }
 
             // A holder kept in a Durable Object has no table in this database, so
@@ -5823,7 +5830,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             assertStorableStrings(dialect.name, replaced);
 
             if (hasMatchingTrigger(tableName, "before", "update")) {
-                await fireTriggers("before", "update", { doc: { ...replaced }, id, op: "update", previous, table: tableName });
+                await fireTriggers("before", "update", { doc: { ...replaced }, id, op: "update", previous: copyOfStored(previous), table: tableName });
             }
 
             await ensureBackfilledForTable(tableName);

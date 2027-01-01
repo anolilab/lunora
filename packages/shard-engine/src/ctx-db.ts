@@ -38,7 +38,7 @@ import {
     searchPageScan,
     searchTermRange,
 } from "@lunora/search-core";
-import { decodeWire, stableWireKey } from "@lunora/wire";
+import { decodeWire, encodeWire, stableWireKey } from "@lunora/wire";
 import type { SQL } from "drizzle-orm";
 // Aliased: this module already uses `sql` for the workerd `SqlExec` (see `runSql`), so the drizzle tag is `dsql`.
 import { sql as dsql } from "drizzle-orm";
@@ -1799,12 +1799,15 @@ const applyOnUpdate = (
     return stamped;
 };
 
+/** A copy of a stored `row` that shares nothing with it. Through the store's own codec: `structuredClone` refuses a `URL` it can hold. */
+const copyOfStored = (row: Record<string, unknown>): Record<string, unknown> => decodeWire(encodeWire(row)) as Record<string, unknown>;
+
 /**
  * The row a `before` update trigger sees. A shallow copy keeps its top-level edits off the row; a stored image's columns
  * are final, and a trigger that changed a nested value in place did so on the mirror before the image was captured, so
  * it gets a deep copy there, or that change would land twice.
  */
-const beforeTriggerDocument = (row: Record<string, unknown>, stored: boolean): Record<string, unknown> => (stored ? structuredClone(row) : { ...row });
+const beforeTriggerDocument = (row: Record<string, unknown>, stored: boolean): Record<string, unknown> => (stored ? copyOfStored(row) : { ...row });
 
 /**
  * Reject `patch`/`replace` documents that carry an explicit `undefined` value.
@@ -4441,9 +4444,11 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             assertDeleteAllowed(verify, existing);
 
             // `before` fires ahead of cascade resolution so a throwing guard
-            // aborts the delete before any holder rows are touched.
+            // aborts the delete before any holder rows are touched. It gets a copy
+            // of the row: the cascade, the companions and the live queries all go
+            // by `existing`, which has to stay the row as stored.
             if (hasMatchingTrigger(tableName, "before", "delete")) {
-                await fireTriggers("before", "delete", { id, op: "delete", previous: existing, table: tableName });
+                await fireTriggers("before", "delete", { id, op: "delete", previous: copyOfStored(existing), table: tableName });
             }
 
             // Resolve declared `onDelete` actions on holder rows *before* the
@@ -5429,7 +5434,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // copy keeps `existing` the row as stored, which the companions' before-image and the broadcast's
             // `previous` (what a remote-write capture diffs against) both need.
             const mergedRow = {
-                ...(beforeTrigger ? structuredClone(existing) : existing),
+                ...(beforeTrigger ? copyOfStored(existing) : existing),
                 ...stripReservedPatchFields(effectivePatch),
                 ...commitSeqFields(tableName),
                 _id: id,
@@ -5461,7 +5466,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             assertPatchAllowed(patchOptions, existing, merged);
 
             if (beforeTrigger) {
-                await fireTriggers("before", "update", { doc: { ...merged }, id, op: "update", previous: existing, table: tableName });
+                await fireTriggers("before", "update", { doc: { ...merged }, id, op: "update", previous: copyOfStored(existing), table: tableName });
             }
 
             // After the `before` trigger, which may create the referenced parent.
@@ -6041,7 +6046,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                     doc: beforeTriggerDocument(replaced, asStored !== undefined),
                     id,
                     op: "update",
-                    previous,
+                    previous: copyOfStored(previous),
                     table: tableName,
                 });
             }
