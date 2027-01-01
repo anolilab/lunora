@@ -1,27 +1,39 @@
 /** What a getter of {@link defineReaders} calls: it is given the object the member was read on. */
 type Reader = (self: object) => unknown;
 
-/** Where an object keeps its readers. Enumerable, so a copy of its own enumerable keys carries it beside the getters that need it. */
-const READERS = Symbol("lunora.readers");
+interface SharedMember {
+    descriptor: PropertyDescriptor;
+
+    /**
+     * Where an object keeps its reader of this member. One key per member, so spreading another object's members over this
+     * one replaces no reader but theirs. Enumerable, so a copy of the own enumerable keys carries it beside the getter.
+     */
+    key: symbol;
+}
 
 /** One getter per member name, shared by every object that has the member. */
-const sharedGetters = new Map<string, PropertyDescriptor>();
+const sharedMembers = new Map<string, SharedMember>();
 
-const sharedGetter = (name: string): PropertyDescriptor => {
-    let descriptor = sharedGetters.get(name);
+const sharedMember = (name: string): SharedMember => {
+    let member = sharedMembers.get(name);
 
-    if (descriptor === undefined) {
-        descriptor = {
-            configurable: true,
-            enumerable: true,
-            get(this: Record<typeof READERS, Record<string, Reader>>): unknown {
-                return (this[READERS][name] as Reader)(this);
+    if (member === undefined) {
+        const key = Symbol(name);
+
+        member = {
+            descriptor: {
+                configurable: true,
+                enumerable: true,
+                get(this: Record<symbol, Reader>): unknown {
+                    return (this[key] as Reader)(this);
+                },
             },
+            key,
         };
-        sharedGetters.set(name, descriptor);
+        sharedMembers.set(name, member);
     }
 
-    return descriptor;
+    return member;
 };
 
 /**
@@ -32,10 +44,11 @@ const sharedGetter = (name: string): PropertyDescriptor => {
  * with it everything the getter closes over, which for a function context is the whole request.
  */
 const defineReaders = <T extends object, R extends Record<string, Reader>>(target: T, readers: R): T & { readonly [K in keyof R]: ReturnType<R[K]> } => {
-    Object.defineProperty(target, READERS, { configurable: true, enumerable: true, value: readers, writable: true });
+    for (const [name, read] of Object.entries(readers)) {
+        const { descriptor, key } = sharedMember(name);
 
-    for (const name of Object.keys(readers)) {
-        Object.defineProperty(target, name, sharedGetter(name));
+        Object.defineProperty(target, key, { configurable: true, enumerable: true, value: read, writable: true });
+        Object.defineProperty(target, name, descriptor);
     }
 
     return target as T & { readonly [K in keyof R]: ReturnType<R[K]> };

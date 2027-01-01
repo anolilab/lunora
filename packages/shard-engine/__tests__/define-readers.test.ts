@@ -48,6 +48,17 @@ describe("defineReaders", () => {
         expect({ ...context }.ip).toBe("second");
     });
 
+    it("keeps its readers when another object's members are spread over it", () => {
+        expect.assertions(2);
+
+        const auth = defineReaders({}, { userId: () => "u1" });
+        const context = defineReaders({ auth }, { ip: () => "address" });
+        const merged = Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(context), ...Object.getOwnPropertyDescriptors({ ...auth }) });
+
+        expect((merged as { ip: string }).ip).toBe("address");
+        expect((merged as { userId: string }).userId).toBe("u1");
+    });
+
     it("lets a young collection free what the readers close over", async () => {
         expect.assertions(2);
 
