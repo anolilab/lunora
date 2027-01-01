@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.279](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.278...@lunora/shard-engine@1.0.0-alpha.279) (2027-01-01)
+
+- fix(shard-engine): keep the stored row out of a before trigger's reach (#2404)
+
 ## @lunora/shard-engine [1.0.0-alpha.278](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.277...@lunora/shard-engine@1.0.0-alpha.278) (2027-01-01)
 
 - perf(shard-engine): rule a write out by OR, ranges, policies and memberships (#2403)
