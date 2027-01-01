@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.284](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.283...@lunora/shard-engine@1.0.0-alpha.284) (2027-01-01)
+
+- perf(codegen): let a young collection free a function's context (#2416)
+
 ## @lunora/shard-engine [1.0.0-alpha.283](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.282...@lunora/shard-engine@1.0.0-alpha.283) (2027-01-01)
 
 - perf(shard-engine): wake no live query for a write that changes nothing (#2410)

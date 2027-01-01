@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.373](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.372...@lunora/do@1.0.0-alpha.373) (2027-01-01)
+
+- perf(codegen): let a young collection free a function's context (#2416)
+
 ## @lunora/do [1.0.0-alpha.372](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.371...@lunora/do@1.0.0-alpha.372) (2026-12-30)
 
 - perf(shard-engine): skip a write a live query's where rules out (#2397)

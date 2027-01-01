@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.529](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.528...@lunora/codegen@1.0.0-alpha.529) (2027-01-01)
+
+- perf(codegen): let a young collection free a function's context (#2416)
+
 ## @lunora/codegen [1.0.0-alpha.528](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.527...@lunora/codegen@1.0.0-alpha.528) (2027-01-01)
 
 - fix(codegen): give a query or mutation its own ctx.now when an action calls it (#2412)
