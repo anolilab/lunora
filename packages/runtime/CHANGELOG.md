@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.353](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.352...@lunora/runtime@1.0.0-alpha.353) (2027-01-01)
+
+- fix(runtime): tell a shard the identity a route was given, not its edits (#2415)
+
 ## @lunora/runtime [1.0.0-alpha.352](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.351...@lunora/runtime@1.0.0-alpha.352) (2027-01-01)
 
 - perf(runtime): build less around a route and a shard answer (#2414)
