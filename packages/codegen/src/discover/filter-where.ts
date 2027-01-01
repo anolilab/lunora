@@ -9,6 +9,7 @@ import type { BinaryExpression, CallExpression, Node as TsNode } from "ts-morph"
 import { Node, SyntaxKind } from "ts-morph";
 
 import { unwrapExpression } from "./ast";
+import { declarationOf } from "./attribution";
 
 /** One comparison of a column with a value: the `where` operator that says it, and the value's source text. */
 interface Comparison {
@@ -63,7 +64,8 @@ const comparisonOf = (expression: BinaryExpression, row: string): Comparison | u
     const operator = left === undefined ? operators.flipped : operators.operator;
     const text = value.getText();
 
-    if (text === "undefined") {
+    // A variable can have that name as well, and is no value written out.
+    if (Node.isIdentifier(value) && text === "undefined" && declarationOf(value) === undefined) {
         return operator === "eq" || operator === "ne" ? { field, operator: "isNull", value: String(operator === "eq") } : undefined;
     }
 

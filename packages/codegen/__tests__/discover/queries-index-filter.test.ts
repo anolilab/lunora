@@ -169,6 +169,7 @@ describe("discoverQueries index and filter evidence", () => {
         ["a value that changes from row to row", "(row) => row.a === ++count"],
         ["a value behind a comma", '(row) => row.a === (log(), "x")'],
         ["a parameter of its own", '(row, wanted = "x") => row.a === wanted'],
+        ["a parameter that hides undefined", '(row, undefined = "x") => row.a === undefined'],
         ["a loose comparison", "(row) => row.a == 1"],
         ["a strict comparison with null", "(row) => row.a === null"],
         ["an ordering against nothing", "(row) => row.a < undefined"],
