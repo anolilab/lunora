@@ -4213,6 +4213,13 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         where: undefined | WhereInput,
         fields: ReadonlyArray<string | undefined> = [],
     ): void => {
+        // Outside of a live query nobody asks for more, and the rest is not free.
+        if (options.onReadRange === undefined) {
+            onRead(tableName, SCAN_DEP);
+
+            return;
+        }
+
         // A count up to now has more to take in with every write, whatever that wrote.
         const selecting = mayShift(where) ? undefined : whereFields(where);
         const uses = selecting && [...new Set([...fields.filter((field) => field !== undefined).map((field) => columnOf(field)), ...selecting])];
@@ -4807,7 +4814,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 }
             })();
             // Filled to its limit, the page ends at the last row read, and `predicate` holds where it starts.
-            const isFull = rows.length === fetchLimit && !mayShift(args.where) && !mayShift(args.baseWhere);
+            const isFull = options.onReadRange !== undefined && rows.length === fetchLimit && !mayShift(args.where) && !mayShift(args.baseWhere);
             const last = isFull ? rowToDocument(rows.at(-1)) : undefined;
             const stampsRows = stamp(windowMatch(orderKeys, readWindow(orderKeys, { last })));
 
