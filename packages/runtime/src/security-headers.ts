@@ -621,6 +621,53 @@ const applyResponseHeaders = (headers: Headers, request: Request, response: Resp
     }
 };
 
+/** A copy of `response` with `edit` applied to its headers. */
+const copyWithHeaders = (response: Response, edit: (headers: Headers) => void): Response => {
+    const headers = new Headers(response.headers);
+
+    edit(headers);
+
+    return new Response(response.body, { headers, status: response.status, statusText: response.statusText });
+};
+
+/**
+ * `response` with `edit` applied to its headers, or a copy of it when they are immutable, as those of a `fetch` result are.
+ * For a response that is sent once: one the app keeps to return again would keep the edit.
+ */
+const withHeaders = (response: Response, edit: (headers: Headers) => void): Response => {
+    try {
+        edit(response.headers);
+
+        return response;
+    } catch (error) {
+        // What immutable headers throw, on the first one set, so nothing was applied yet.
+        if (!(error instanceof TypeError)) {
+            throw error;
+        }
+
+        return copyWithHeaders(response, edit);
+    }
+};
+
+/**
+ * Whether headers set on `response` can reach no other request. A body can be sent once, so a response with one is not sent
+ * again; one without may be a constant the app returns every time.
+ *
+ * Bun turns a text body into a stream once `body` is read, and then sends it as one, so it is read only when a content type
+ * does not already tell there is a body. A constant with a content type and no body passes that test and keeps the baseline
+ * headers, which are the same for every request (but for HSTS, which a browser ignores over http). The CORS ones are not:
+ * they name the origin that asked.
+ */
+const isSentOnce = (response: Response, request: Request, resolved: ResolvedSecurity): boolean => {
+    if (response.bodyUsed) {
+        return false;
+    }
+
+    const variesByOrigin = resolved.cors.enabled && request.headers.has("origin");
+
+    return (!variesByOrigin && response.headers.has("content-type")) || response.body !== null;
+};
+
 /**
  * Apply baseline security headers and (for allowed cross-origin requests) CORS
  * headers to an outgoing response, without overwriting anything the inner
@@ -629,10 +676,6 @@ const applyResponseHeaders = (headers: Headers, request: Request, response: Resp
  * WebSocket upgrade responses (`status 101` / a `webSocket` field) are returned
  * untouched: re-wrapping them in a new `Response` would drop the socket and the
  * hibernation handshake.
- *
- * A response with a body gets the headers set on it: its body can be sent once, so
- * nothing else is still to send it. One without may be a constant the app returns
- * every time, and is copied, as is one with immutable headers (a `fetch` result).
  */
 const decorateResponse = (response: Response, request: Request, resolved: ResolvedSecurity): Response => {
     // `webSocket` is set on a Cloudflare upgrade Response (absent under Node's
@@ -641,26 +684,13 @@ const decorateResponse = (response: Response, request: Request, resolved: Resolv
         return response;
     }
 
-    if (response.body !== null && !response.bodyUsed) {
-        try {
-            applyResponseHeaders(response.headers, request, response, resolved);
+    const apply = (headers: Headers): void => {
+        applyResponseHeaders(headers, request, response, resolved);
+    };
 
-            return response;
-        } catch (error) {
-            // What immutable headers throw, on the first one set, so nothing was applied yet.
-            if (!(error instanceof TypeError)) {
-                throw error;
-            }
-        }
-    }
-
-    const headers = new Headers(response.headers);
-
-    applyResponseHeaders(headers, request, response, resolved);
-
-    return new Response(response.body, { headers, status: response.status, statusText: response.statusText });
+    return isSentOnce(response, request, resolved) ? withHeaders(response, apply) : copyWithHeaders(response, apply);
 };
 
 export type { CrossOriginOpenerPolicy, SecurityHeadersOptions } from "../../../shared/security-headers";
 export type { CorsOptions, CsrfOptions, ResolvedSecurity, SecurityOptions };
-export { decorateResponse, enforceOrigin, enforceWebSocketOrigin, handleCorsPreflight, resolveSecurity };
+export { decorateResponse, enforceOrigin, enforceWebSocketOrigin, handleCorsPreflight, resolveSecurity, withHeaders };

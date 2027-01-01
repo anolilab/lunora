@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { ExecutionContextLike, ResolvedIdentity } from "../src/create-worker";
+import type { ExecutionContextLike, HttpActionContext, ResolvedIdentity } from "../src/create-worker";
 import { createWorker } from "../src/create-worker";
 import { LunoraError } from "../src/errors";
 import { createSeenShardSpy } from "./helpers/shard-spy";
@@ -147,14 +147,17 @@ describe("lapsed credential over HTTP", () => {
     });
 
     it("reads a lapsed identity as anonymous in an `httpRouter` handler rather than refusing the page", async () => {
-        expect.assertions(2);
+        expect.assertions(4);
 
         const shard = createSeenShardSpy();
         let seenUserId: null | string | undefined;
         const worker = createWorker({
             httpRouter: {
-                fetch: (_request, env) => {
-                    seenUserId = (env as { __lunoraCtx: { auth: { userId: null | string } } }).__lunoraCtx.auth.userId;
+                fetch: async (_request, env) => {
+                    const ctx = (env as { __lunoraCtx: HttpActionContext }).__lunoraCtx;
+
+                    seenUserId = ctx.auth.userId;
+                    await ctx.runQuery({ __lunoraRef: "pages:get" });
 
                     return new Response("page");
                 },
@@ -169,5 +172,7 @@ describe("lapsed credential over HTTP", () => {
 
         expect(response.status).toBe(200);
         expect(seenUserId).toBeNull();
+        expect(shard.seen).toHaveLength(1);
+        expect([...(shard.seen[0] as Request).headers.keys()].filter((name) => /^x-lunora-(?:identity|userid)/u.test(name))).toStrictEqual([]);
     });
 });
