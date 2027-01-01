@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.282](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.281...@lunora/shard-engine@1.0.0-alpha.282) (2027-01-01)
+
+- perf(shard-engine): let a live count depend on the columns it uses (#2409)
+
 ## @lunora/shard-engine [1.0.0-alpha.281](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.280...@lunora/shard-engine@1.0.0-alpha.281) (2027-01-01)
 
 - perf(shard-engine): let a live list depend on the stretch it shows (#2408)
