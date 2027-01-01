@@ -3,6 +3,14 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2027-01-01T09:50:26.094Z",
+      "key": "@lunora/shard-engine@1.0.0-alpha.279"
+    },
+    {
+      "at": "2027-01-01T09:50:26.094Z",
+      "key": "@lunora/sql-store@1.0.0-alpha.281"
+    },
+    {
       "at": "2027-01-01T08:25:12.548Z",
       "key": "@lunora/shard-engine@1.0.0-alpha.278"
     },
@@ -393,16 +401,8 @@
     {
       "at": "2026-12-29T13:33:37.005Z",
       "key": "@lunora/jwt-auth@0.1.0-alpha.4"
-    },
-    {
-      "at": "2026-12-29T13:33:37.005Z",
-      "key": "@lunora/nuxt@1.0.0-alpha.310"
-    },
-    {
-      "at": "2026-12-29T13:33:37.005Z",
-      "key": "@lunora/payment@1.0.0-alpha.295"
     }
   ],
-  "updatedAt": "2027-01-01T08:25:12.549Z",
+  "updatedAt": "2027-01-01T09:50:26.095Z",
   "version": 1
 }
