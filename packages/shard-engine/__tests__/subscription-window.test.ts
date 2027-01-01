@@ -348,6 +348,36 @@ describe("a live list", () => {
         expect(writeTouchesMemo(memo, changed, keys)).toBe(true);
     });
 
+    it("runs again for any write when it shows what is due by now", async () => {
+        expect.assertions(3);
+
+        const ids: string[] = [];
+
+        for (const at of [1, 2, 3, 4]) {
+            // eslint-disable-next-line no-await-in-loop -- one after the other
+            ids.push(await open().insert("rows", { at, name: "a", room: "r" }));
+        }
+
+        const due = { at: { lte: Date.now() } };
+        const rename = (name: string) => async (database: DatabaseWriterLike) => database.patch("rows", ids[0] as string, { name });
+
+        await expect(reruns(async (database) => database.findMany("rows", { limit: 1, orderBy: [{ at: "desc" }], where: due }), rename("b"))).resolves.toBe(
+            true,
+        );
+        await expect(
+            reruns(
+                async (database) =>
+                    database
+                        .query("rows")
+                        .withIndex("by_room", (range) => range.eq("room", "r").lte("at", Date.now()))
+                        .order("desc")
+                        .take(1),
+                rename("c"),
+            ),
+        ).resolves.toBe(true);
+        await expect(reruns(async (database) => database.count("rows", due), rename("d"))).resolves.toBe(true);
+    });
+
     it("ends where it was full when its start is a value that stays", async () => {
         expect.assertions(2);
 

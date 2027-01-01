@@ -90,7 +90,7 @@ import rankPivotConditionSql from "./rank-sql";
 import type { ReactiveCache } from "./reactive-cache";
 import { UNVOUCHABLE_DEP } from "./read-footprint";
 import type { ReadWindow } from "./read-window";
-import { cutToWindow, mayDropRows, mayStageDropRows, readWindow, windowMatch } from "./read-window";
+import { cutToWindow, mayShift, mayStageShift, readWindow, windowMatch } from "./read-window";
 import type { IndexKeyEntry, KeyRange } from "./read-write-set";
 import { buildIndexRange, idIndexKey, indexKeysForRow, matchRange, withUnknownIndexKeys } from "./read-write-set";
 import type { KeysetStage, RowFilter } from "./reader-keyset";
@@ -1447,7 +1447,7 @@ const buildReader = (
         const range =
             stage.indexName === undefined ? undefined : buildIndexRange(tableName, stage.indexName, stage.indexFields, stage.sqlConditions, serializeSqlValue);
         // The row that filled the list marks its end only as long as the rows before it stay.
-        const fixed = window.last !== undefined && mayStageDropRows(stage) ? { ...window, last: undefined } : window;
+        const fixed = window.last !== undefined && mayStageShift(stage) ? { ...window, last: undefined } : window;
 
         onTerminal(
             range && cutToWindow(range, stage, orderKeys, fixed, serializeSqlValue),
@@ -4213,7 +4213,8 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         where: undefined | WhereInput,
         fields: ReadonlyArray<string | undefined> = [],
     ): void => {
-        const selecting = whereFields(where);
+        // A count up to now has more to take in with every write, whatever that wrote.
+        const selecting = mayShift(where) ? undefined : whereFields(where);
         const uses = selecting && [...new Set([...fields.filter((field) => field !== undefined).map((field) => columnOf(field)), ...selecting])];
 
         if (!reportMatchedRead(tableName, definition, where, { scan: true, uses })) {
@@ -4806,7 +4807,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 }
             })();
             // Filled to its limit, the page ends at the last row read, and `predicate` holds where it starts.
-            const isFull = rows.length === fetchLimit && !mayDropRows(args.where) && !mayDropRows(args.baseWhere);
+            const isFull = rows.length === fetchLimit && !mayShift(args.where) && !mayShift(args.baseWhere);
             const last = isFull ? rowToDocument(rows.at(-1)) : undefined;
             const stampsRows = stamp(windowMatch(orderKeys, readWindow(orderKeys, { last })));
 
