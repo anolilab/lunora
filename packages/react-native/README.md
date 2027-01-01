@@ -218,6 +218,26 @@ setupExpoFocusManager();
 setupExpoOnlineManager();
 ```
 
+### Reconnect when the app returns to the foreground
+
+A socket that was open when the app went to the background is often dead by the
+time it returns, and the client would find out only at its next heartbeat. Ask it
+to check its connections as soon as the app is active:
+
+```ts
+import { AppState } from "react-native";
+
+import { client } from "./lunora";
+
+AppState.addEventListener("change", (state) => {
+    if (state === "active") client.wake();
+});
+```
+
+`wake()` reconnects a socket that is waiting to retry, and replaces an open one
+that answers nothing within `wakeProbeTimeoutMs` (5 s by default). A live socket
+is left as it is. See [`@lunora/client`](../client) for the details.
+
 ## API
 
 ### `createLunoraClient(options)`

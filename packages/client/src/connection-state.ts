@@ -261,8 +261,18 @@ interface ShardConnection {
  */
 interface ManagedSocketState {
     connectTimer: ReturnType<typeof setTimeout> | undefined;
+
+    /**
+     * Ends the current socket the way the heartbeat does when it gives up on a silent one: the same teardown and
+     * the same report to the owner, so its reconnect takes over. Set while the socket is open, so a probe has
+     * nothing to act on before `open` or after the socket is gone.
+     */
+    giveUp?: () => void;
     heartbeatTimer: ReturnType<typeof setInterval> | undefined;
     lastFrameAt: number;
+
+    /** The deadline of a running probe (see `probeManagedSocket`); cleared by the next frame and by every way the socket ends. */
+    probeTimer?: ReturnType<typeof setTimeout>;
     socket: undefined | WebSocket;
 }
 

@@ -87,6 +87,55 @@ replicas. When a durable `queryCache` is configured, a re-`subscribe` also
 carries the last `sinceSeq` / `sinceEpoch` cursor so the server can resume from
 where the cache left off instead of re-sending a full snapshot.
 
+## After a sleep or a stay in the background
+
+A socket often looks open after a computer sleeps or a phone app returns from
+the background, although its peer is gone. The heartbeat finds out at the first
+tick more than 2.5 intervals after the last frame, which at the default 30 s is
+60 to 90 s after the peer went silent, so the app shows old data for that long.
+An app that knows it has just woken calls `client.wake()`:
+
+- a socket waiting for its next attempt reconnects at once, from the shortest
+  delay;
+- a socket that looks open is sent a ping. If no frame at all comes back within
+  `wakeProbeTimeoutMs` (5 s by default), the client replaces it the way the
+  heartbeat does, without waiting for a `close` event the dead peer may never
+  send. A pong or any other frame proves the socket alive;
+- a socket still connecting is left to its connect time-out.
+
+It covers every socket the client holds, including route and scheduled-jobs
+sockets, and is safe to call at any time and as often as you like: calls during a
+probe share it, and nothing happens when there is no socket. A live socket keeps
+its subscriptions, streams and pending calls. A replaced one resubscribes from
+each subscription's last cursor, so no update is lost or repeated. A durable
+stream resumes from its last chunk, and one that is not durable ends with
+`STREAM_DISCONNECTED`, as when the heartbeat replaces a socket. A mutation
+already sent is an HTTP request and is not affected; one issued while the socket
+is being replaced is queued or refused exactly as when the heartbeat replaces a
+socket. With no network yet, the new attempt fails and the normal backoff starts
+from the first delay.
+
+`wake()` does not reach HTTP live streams (`connectLiveStream`), which retry on
+the browser's `online` and visibility events only, and on a cross-tab follower it
+leaves the shard sockets to the leader tab.
+
+The browser's `online` event runs the same probe. A tab becoming visible only
+cuts short a waiting reconnect: tabs are shown much more often than a connection
+dies, and each probe costs a ping per socket. Call `wake()` from your own
+`visibilitychange` handler if you want the probe there.
+
+```ts
+// Electron, after the machine resumes from sleep
+powerMonitor.on("resume", () => client.wake());
+
+// React Native, when the app returns to the foreground
+import { AppState } from "react-native";
+
+AppState.addEventListener("change", (state) => {
+    if (state === "active") client.wake();
+});
+```
+
 ## Connection status
 
 `client.connectionStatus()` and `client.onConnectionStatus(listener)` report one
@@ -408,6 +457,8 @@ only required field. These fields set the defaults the client uses:
 - `connectTimeoutMs`: **Default:** 10 000 ms.
 - `rpcTimeoutMs`: **Default:** 30 000 ms.
 - `heartbeatIntervalMs`: **Default:** 30 000 ms.
+- `wakeProbeTimeoutMs`: how long `client.wake()` waits for any frame from an open socket before replacing it.
+  **Default:** 5000 ms. `0` makes `wake()` only cut short a waiting reconnect.
 - `keepWarmMs`: how long a live query stays subscribed after its last consumer leaves.
   **Default:** `0` (unsubscribe at once). See [Keeping a query warm](#keeping-a-query-warm).
 - `maxWarmQueries`: warm queries held per shard socket. **Default:** 8.

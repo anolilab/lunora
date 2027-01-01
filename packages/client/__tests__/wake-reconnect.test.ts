@@ -113,14 +113,15 @@ describe("reconnect wake", () => {
         expect(sockets).toHaveLength(2);
     });
 
-    it("leaves an open socket alone", () => {
+    it("leaves an open socket alone when a tab is shown", () => {
         expect.assertions(2);
 
         client = dropped();
         windowStub.dispatchEvent(new Event("online"));
         sockets[1]?.open();
-        windowStub.dispatchEvent(new Event("online"));
+        setVisibility("hidden");
         setVisibility("visible");
+        vi.advanceTimersByTime(BACKOFF_MS * 10);
 
         expect(sockets).toHaveLength(2);
         expect(sockets[1]?.readyState).toBe(1);

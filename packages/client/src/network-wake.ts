@@ -1,10 +1,10 @@
 /**
- * Call `listener` when the browser regains its network (`online`) or a hidden tab becomes visible. A reconnect
- * timer armed before a laptop slept or a phone lost its signal says nothing about the network now, so every
- * reconnect loop shortens its wait through this. Browser lifecycle events only: a runtime without a `document`
- * installs nothing. Returns the remover, which is safe to call twice.
+ * Call `listener` when the browser regains its network (`online`) or a hidden tab becomes visible, naming which.
+ * A reconnect timer armed before a laptop slept or a phone lost its signal says nothing about the network now, so
+ * every reconnect loop shortens its wait through this. Browser lifecycle events only: a runtime without a
+ * `document` installs nothing. Returns the remover, which is safe to call twice.
  */
-const onNetworkWake = (listener: () => void): (() => void) => {
+const onNetworkWake = (listener: (event: "online" | "visible") => void): (() => void) => {
     const target = globalThis as {
         addEventListener?: EventTarget["addEventListener"];
         document?: EventTarget & { visibilityState?: string };
@@ -18,15 +18,18 @@ const onNetworkWake = (listener: () => void): (() => void) => {
 
     const onVisibilityChange = (): void => {
         if (page.visibilityState !== "hidden") {
-            listener();
+            listener("visible");
         }
     };
+    const onOnline = (): void => {
+        listener("online");
+    };
 
-    target.addEventListener("online", listener);
+    target.addEventListener("online", onOnline);
     page.addEventListener("visibilitychange", onVisibilityChange);
 
     return (): void => {
-        target.removeEventListener?.("online", listener);
+        target.removeEventListener?.("online", onOnline);
         page.removeEventListener("visibilitychange", onVisibilityChange);
     };
 };

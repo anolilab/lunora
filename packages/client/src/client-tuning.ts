@@ -4,6 +4,9 @@ const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
 /** Default WS connect timeout (ms) — see `LunoraClientOptions.connectTimeoutMs`. */
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
 
+/** Default wait (ms) for a frame from a socket that `wake()` is checking. */
+const DEFAULT_WAKE_PROBE_TIMEOUT_MS = 5000;
+
 /** Longest a live-grant control POST may take, headers and body. Past it the POST is aborted so the chain behind it moves on. */
 const LIVE_CONTROL_TIMEOUT_MS = 10_000;
 
@@ -127,6 +130,7 @@ export {
     DEFAULT_POLLING_FALLBACK_INTERVAL_MS,
     DEFAULT_PRELOAD_KEEP_WARM_MS,
     DEFAULT_RPC_TIMEOUT_MS,
+    DEFAULT_WAKE_PROBE_TIMEOUT_MS,
     IDLE_SHARD_CLOSE_MS,
     LIVE_CONTROL_TIMEOUT_MS,
     MAX_AMBIGUOUS_SEND_ATTEMPTS,

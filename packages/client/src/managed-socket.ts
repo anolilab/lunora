@@ -10,8 +10,17 @@ interface ManagedSocketOptions {
     WebSocketImpl: typeof WebSocket | undefined;
 }
 
-/** Clear a connection's keepalive timer, if any. Safe to call repeatedly. */
+/**
+ * Clear a connection's keepalive timer and any running probe, if any. Every path that ends or replaces a socket
+ * calls this, so a probe never outlives the socket it asks about. Safe to call repeatedly.
+ */
 const stopHeartbeat = (conn: ManagedSocketState): void => {
+    if (conn.probeTimer !== undefined) {
+        clearTimeout(conn.probeTimer);
+        // eslint-disable-next-line no-param-reassign -- mutate the shared connection record to release the timer
+        conn.probeTimer = undefined;
+    }
+
     if (conn.heartbeatTimer !== undefined) {
         clearInterval(conn.heartbeatTimer);
         // eslint-disable-next-line no-param-reassign -- mutate the shared connection record to release the timer
@@ -43,6 +52,12 @@ const startHeartbeat = (conn: ManagedSocketState, heartbeatIntervalMs: number, o
 
         const { socket } = conn;
 
+        // After a sleep this tick is overdue and the last frame looks ancient, whatever the peer is doing. A probe
+        // started by `wake()` asks the peer itself, and its deadline ends it, so it decides.
+        if (conn.probeTimer !== undefined) {
+            return;
+        }
+
         if (Date.now() - conn.lastFrameAt > heartbeatIntervalMs * 2.5) {
             try {
                 socket.close();
@@ -62,6 +77,46 @@ const startHeartbeat = (conn: ManagedSocketState, heartbeatIntervalMs: number, o
             // handler will tear the heartbeat down.
         }
     }, heartbeatIntervalMs);
+};
+
+/**
+ * Ask an open socket to prove it is alive now, rather than at the heartbeat's next tick: send a ping and, if no
+ * frame of any kind arrives within `timeoutMs`, end the socket exactly as the heartbeat does when it gives up
+ * (close it without waiting for a `close` event a dead peer may never send, and report through the same path).
+ * `onGaveUp` runs after that report. A call while a probe runs shares it; one on a socket that is not open, or with
+ * a timeout of zero or less, does nothing.
+ */
+const probeManagedSocket = (conn: ManagedSocketState, timeoutMs: number, onGaveUp: () => void): void => {
+    const { giveUp, socket } = conn;
+
+    if (timeoutMs <= 0 || socket === undefined || giveUp === undefined || conn.probeTimer !== undefined) {
+        return;
+    }
+
+    try {
+        socket.send(WS_KEEPALIVE_PING);
+    } catch {
+        // A send that throws means the socket is already going away; the deadline below ends it if it does not.
+    }
+
+    // eslint-disable-next-line no-param-reassign -- store the timer on the shared connection record so `stopHeartbeat` can clear it
+    conn.probeTimer = setTimeout(() => {
+        // eslint-disable-next-line no-param-reassign -- the deadline has passed, so the record holds no probe
+        conn.probeTimer = undefined;
+
+        if (conn.socket !== socket) {
+            return;
+        }
+
+        try {
+            socket.close();
+        } catch {
+            /* a stuck socket may throw on close — the report below still arms reconnect */
+        }
+
+        giveUp();
+        onGaveUp();
+    }, timeoutMs);
 };
 
 /**
@@ -99,10 +154,13 @@ const openManagedSocket = (
     const socket = handlers.protocols === undefined ? new WebSocketImpl(url) : new WebSocketImpl(url, handlers.protocols);
 
     conn.socket = socket;
+    // A handle left by the previous socket must never be used on this one.
+    conn.giveUp = undefined;
 
     /** Generic teardown shared by every disconnect trigger below (timeout, close, error): stop the heartbeat and release this attempt's identity slot so a later real event on this same socket is ignored. */
     const teardown = (): void => {
         stopHeartbeat(conn);
+        conn.giveUp = undefined;
 
         if (conn.connectTimer !== undefined) {
             clearTimeout(conn.connectTimer);
@@ -116,6 +174,12 @@ const openManagedSocket = (
 
     /** The two-step disconnect sequence every trigger below runs: tear down this attempt's bookkeeping, then hand the (optional) close event to the caller. */
     const disconnect = (event?: { code?: number; reason?: string }): void => {
+        // A socket may fire `close` from inside the `close()` a give-up just made: that event reported the drop, so
+        // the give-up's own report finds the attempt already released.
+        if (conn.socket !== socket) {
+            return;
+        }
+
         teardown();
         handlers.onClose(event);
     };
@@ -173,6 +237,7 @@ const openManagedSocket = (
         // open callback). Only a socket still owned by the connection gets a heartbeat,
         // so a timer never outlives the socket it watches.
         if (conn.socket === socket) {
+            conn.giveUp = disconnect;
             startHeartbeat(conn, heartbeatIntervalMs, disconnect);
         }
     });
@@ -186,6 +251,12 @@ const openManagedSocket = (
         // Any inbound frame, including the non-JSON `lunora-pong`, proves the socket is
         // alive: stamp before delegating, for the heartbeat watchdog.
         conn.lastFrameAt = Date.now();
+
+        // The same proof answers a probe: it asked only whether anything arrives.
+        if (conn.probeTimer !== undefined) {
+            clearTimeout(conn.probeTimer);
+            conn.probeTimer = undefined;
+        }
 
         try {
             handlers.onMessage(event);
@@ -224,5 +295,5 @@ const openManagedSocket = (
     /* eslint-enable no-param-reassign */
 };
 
-export { openManagedSocket, stopHeartbeat };
+export { openManagedSocket, probeManagedSocket, stopHeartbeat };
 export type { ManagedSocketOptions };
