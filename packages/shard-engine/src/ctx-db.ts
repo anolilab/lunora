@@ -92,7 +92,7 @@ import { UNVOUCHABLE_DEP } from "./read-footprint";
 import type { ReadWindow } from "./read-window";
 import { cutToWindow, mayShift, mayStageShift, readWindow, windowMatch } from "./read-window";
 import type { IndexKeyEntry, KeyRange } from "./read-write-set";
-import { buildIndexRange, idIndexKey, indexKeysForRow, matchRange, withUnknownIndexKeys } from "./read-write-set";
+import { buildIndexRange, idIndexKey, indexKeysForRow, matchRange, UNCHANGED_KEYS, withUnknownIndexKeys } from "./read-write-set";
 import type { KeysetStage, RowFilter } from "./reader-keyset";
 import { compileOrderByText, doWhereTextStrategy, MIN_FILTER_BATCH, paginateStage, scanKeyset, selectPageSql } from "./reader-keyset";
 import { planWherePushdown } from "./reader-where-filter";
@@ -5554,10 +5554,14 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // and raise ConflictError instead of silently clobbering it (and
             // keeps `existing` — used for the aggregate/rank -prev steps — in
             // sync with what is actually on disk).
-            runGuardedWrite(sql, tableName, patchRowSql(tableName), [encodeDocJson(merged), id, existingJson]);
+            const mergedJson = encodeDocJson(merged);
+
+            runGuardedWrite(sql, tableName, patchRowSql(tableName), [mergedJson, id, existingJson]);
             // Both images: a patch that MOVES the row between index slices also touches the
             // slice it left, which only the before-image can name.
-            const indexKeys = noteStored(tableName, id, existing, merged);
+            const positions = noteStored(tableName, id, existing, merged);
+            // A patch that stored the row as it was changes no answer, whatever reads it.
+            const indexKeys = mergedJson === existingJson ? UNCHANGED_KEYS : positions;
 
             syncSearch(tableName, id, merged, existing);
             syncGeo(tableName, id, merged);
@@ -6140,8 +6144,11 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // trigger `await` raises ConflictError instead of being silently
             // clobbered (and keeps `previous` — used for the aggregate/rank
             // -prev steps — in sync with disk).
-            runGuardedWrite(sql, tableName, replaceRowSql(tableName), [creationTime, encodeDocJson(replaced), id, existingJson]);
-            const indexKeys = noteStored(tableName, id, previous, replaced);
+            const replacedJson = encodeDocJson(replaced);
+
+            runGuardedWrite(sql, tableName, replaceRowSql(tableName), [creationTime, replacedJson, id, existingJson]);
+            const positions = noteStored(tableName, id, previous, replaced);
+            const indexKeys = replacedJson === existingJson ? UNCHANGED_KEYS : positions;
 
             syncSearch(tableName, id, replaced, previous);
             syncGeo(tableName, id, replaced);

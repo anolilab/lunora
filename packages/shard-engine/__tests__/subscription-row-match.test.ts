@@ -558,7 +558,7 @@ describe("a live query whose where names a value", () => {
             const read: Read = async (database) => database.findMany("coded", { where });
 
             // eslint-disable-next-line no-await-in-loop -- one database, one case at a time
-            await expect(reruns(read, async (database) => database.patch("coded", one, { name: "changed" }))).resolves.toBe(true);
+            await expect(reruns(read, async (database) => database.patch("coded", one, { name: Object.keys(where).join(",") }))).resolves.toBe(true);
         }
 
         await expect(

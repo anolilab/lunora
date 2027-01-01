@@ -82,6 +82,9 @@ Two consequences worth knowing:
     An edit to any other column of a row they took in, such as its title, leaves them alone.
     One that compares with the current time runs again for every edit.
 
+    A `patch` or `replace` that stores a row exactly as it was runs no query again. A column with
+    `$onUpdateFn`, such as `updatedAt`, changes with every write, and so does the row.
+
     An RLS policy given as such a condition rules rows out in all of them. A condition on
     a relation, such as `{ members: { some: { userId } } }`, does so for up to 100 related
     rows, and a changed membership runs the query again.
