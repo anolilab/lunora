@@ -8,9 +8,9 @@
 import type { BinaryExpression, CallExpression, Node as TsNode } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
-import { memberAccessOf, unwrapExpression } from "./ast";
+import { unwrapExpression } from "./ast";
 
-/** One comparison of a column with a value, as `where` source: the operators by name, or a clause of its own. */
+/** One comparison of a column with a value: the `where` operator that says it, and the value's source text. */
 interface Comparison {
     field: string;
     operator: "eq" | "gt" | "gte" | "isNull" | "lt" | "lte" | "ne";
@@ -32,9 +32,8 @@ const OPERATORS: ReadonlyMap<SyntaxKind, { flipped: Comparison["operator"]; oper
 /** The column `node` reads off `row`: `row.status`. */
 const columnOf = (node: TsNode | undefined, row: string): string | undefined => {
     const access = unwrapExpression(node);
-    const column = Node.isPropertyAccessExpression(access) ? memberAccessOf(access) : undefined;
 
-    return Node.isIdentifier(column?.object) && column.object.getText() === row ? column.member : undefined;
+    return Node.isPropertyAccessExpression(access) && access.getExpression().getText() === row ? access.getName() : undefined;
 };
 
 const mentions = (node: TsNode, name: string): boolean =>
