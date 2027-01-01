@@ -112,10 +112,13 @@ overrides:
   # @anolilab/eslint-config pins eslint-plugin-import-x 4.16.2, which imports `makeRe`, an export
   # minimatch 11 removed. 4.20.4 no longer does, so the minimatch rule below can apply.
   eslint-plugin-import-x@<4.20.4: ^4.20.4
-  # js-beautify (via @vue/test-utils) takes glob 13; GHSA fix is 14.0.6+, with the same API.
-  glob@>=13.0.0 <14.0.6: ^14.0.6
+  # js-beautify (via @vue/test-utils) takes glob 13; the fixes end at 15.0.14, with the same API.
+  glob@>=13.0.0 <15.0.14: ^15.0.14
+  # @analogjs/vite-plugin-nitro pins esbuild 0.27.7, and satori fflate 0.7.3.
+  esbuild@>=0.27.3 <0.28.1: ^0.28.2
+  fflate@>=0.7.0 <0.7.5: ^0.7.5
   katex@>=0.11.0 <0.18.2: ^0.18.2
-  minimatch@>=7.0.0 <11.0.10: ^11.0.10
+  minimatch@>=7.0.0 <11.0.25: ^11.0.25
   # babel-plugin-jsx-dom-expressions takes parse5 7.
   parse5@>=7.0.0 <8.1.1: ^8.1.1
   # simple-plist (via Expo's xcode) takes plist 3; 5.0.1 patches GHSA-rwwr-mcmf-whxp.
@@ -124,6 +127,10 @@ overrides:
   semver@>=7.0.0 <7.8.6: ^7.8.6
   # @mapbox/node-pre-gyp (via nitropack's @vercel/nft) takes tar 7, which has no patched release.
   tar@<8.0.2: ^8.0.2
+  # @node-minify/terser pins terser 5.46.
+  terser@>=5.0.0 <5.51.3: ^5.51.4
+  # Several tools pin ws below 8.23.4, which carries the last of its fixes.
+  ws@>=8.0.0 <8.23.4: ^8.23.4
   # viem's abitype resolves zod 3, which carries the same advisory as old zod 4.
   zod@<4.6.6: ^4.6.6
 
