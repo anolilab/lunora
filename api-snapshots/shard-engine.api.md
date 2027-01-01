@@ -7094,6 +7094,12 @@ interface DurableStreamChunk {
 type DurableStreamStatus = "complete" | "error" | "running";
 ```
 
+### `Evaluate` (type)
+
+```ts
+type Evaluate = (row: Record<string, unknown>) => unknown;
+```
+
 ### `ExistsPushMode` (type)
 
 ```ts
@@ -7518,6 +7524,15 @@ interface ResolvedLiveRetention {
 }
 ```
 
+### `RowComparison` (interface)
+
+```ts
+interface RowComparison {
+    fields: ReadonlyArray<string>;
+    keeps: Evaluate;
+}
+```
+
 ### `RowCondition` (type)
 
 ```ts
@@ -7533,6 +7548,8 @@ type RowCondition = {
 } | {
     field: string;
     isNull: boolean;
+} | {
+    filters: ReadonlyArray<RowComparison>;
 } | {
     field: string;
     values: ReadonlyArray<Scalar>;

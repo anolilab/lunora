@@ -209,5 +209,5 @@ const planWherePushdown = (predicate: RowPredicate, shape: Readonly<Record<strin
     return pushable.length === 0 ? undefined : { exact: false, where: { AND: pushable } };
 };
 
-export type { WhereFilter, WherePrefilter, WherePushdown };
+export type { RowPredicate, WhereFilter, WherePrefilter, WherePushdown };
 export { isPushableWhere, operandTypeOf, planWherePushdown, topLevelConjuncts, whereFilter, whereOfFilter, wherePrefilter };

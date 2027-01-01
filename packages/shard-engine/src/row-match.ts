@@ -4,13 +4,18 @@
  * A live `findMany({ where: { assignee: "ada" } })` depends only on Ada's rows. A write to a row that is not hers, neither
  * before it nor after, cannot change the result, and comparing one value is far cheaper than running the query again.
  *
+ * A `.filter()` that only compares fields with literals is judged by what its source says (`./row-filter`).
+ *
  * This is NOT a second evaluator of `where`. It takes the conditions it can test exactly and ignores the rest of the
  * predicate, so it can only ever answer "impossible" or "possible". Anything it cannot compare exactly as SQLite does
  * is "possible", which costs one re-run; a wrong "impossible" would leave a subscriber on stale rows.
  */
 import { effectiveKind } from "../../../shared/effective-kind";
 import { mergeWhere } from "./aggregates";
+import type { RowPredicate } from "./reader-where-filter";
 import { operandTypeOf, topLevelConjuncts } from "./reader-where-filter";
+import type { RowComparison } from "./row-filter";
+import { comparisonOf } from "./row-filter";
 import type { ValidatorLike } from "./schema-types";
 import { isOperatorObject } from "./where-sql";
 import type { WhereInput } from "./where-types";
@@ -25,6 +30,7 @@ type RowCondition =
     | { bound: number; field: string; operator: RangeOperator }
     | { excluded: ReadonlyArray<Scalar>; field: string }
     | { field: string; isNull: boolean }
+    | { filters: ReadonlyArray<RowComparison> }
     | { field: string; values: ReadonlyArray<Scalar> };
 
 /** What a row must satisfy, all of it, to be read at all. Empty when any row might be. */
@@ -151,6 +157,26 @@ const matchOf = (where: WhereInput, shape: Readonly<Record<string, ValidatorLike
 const requiredMatch = (shape: Readonly<Record<string, ValidatorLike>>, baseWhere: undefined | WhereInput, where: undefined | WhereInput): RowMatch =>
     matchOf(mergeWhere(baseWhere, where) ?? {}, shape);
 
+/**
+ * What the `.filter()`s of a read require of a row, in the order the read asks them. The first that is no plain comparison
+ * ends the list, a policy too: it may fail the read on a row that a filter behind it would drop.
+ */
+const filterMatch = (filters: ReadonlyArray<RowPredicate>): RowMatch => {
+    const comparisons: RowComparison[] = [];
+
+    for (const filter of filters) {
+        const comparison = comparisonOf(filter);
+
+        if (comparison === undefined) {
+            break;
+        }
+
+        comparisons.push(comparison);
+    }
+
+    return comparisons.length === 0 ? [] : [{ filters: comparisons }];
+};
+
 const copyCondition = (value: unknown): unknown => {
     if (Array.isArray(value)) {
         return value.map((member) => copyCondition(member));
@@ -201,10 +227,37 @@ const isInRange = (held: number, operator: RangeOperator, bound: number): boolea
     }
 };
 
+/** Whether a read would hand out `field` of a written `row` as the row holds it. */
+const isAsStored = (row: Record<string, unknown>, field: string): boolean => {
+    const held = row[field];
+
+    // The row's own columns are never empty: an image without one just does not show it.
+    return held === undefined ? !field.startsWith("_") : held === null || Number.isFinite(held) || comparesExactly(held);
+};
+
+const couldPass = (row: Record<string, unknown>, filters: ReadonlyArray<RowComparison>): boolean => {
+    for (const { fields, keeps } of filters) {
+        // One that travelled to another shard as JSON has lost its function.
+        if (typeof keeps !== "function" || !fields.every((field) => isAsStored(row, field))) {
+            return true;
+        }
+
+        if (!keeps(row)) {
+            return false;
+        }
+    }
+
+    return true;
+};
+
 const couldSatisfy = (row: Record<string, unknown>, condition: RowCondition): boolean => {
     if ("anyOf" in condition) {
         // eslint-disable-next-line @typescript-eslint/no-use-before-define -- a branch is a whole match again
         return condition.anyOf.some((match) => couldMatch(row, match));
+    }
+
+    if ("filters" in condition) {
+        return couldPass(row, condition.filters);
     }
 
     const held = row[condition.field];
@@ -243,5 +296,5 @@ const couldSatisfy = (row: Record<string, unknown>, condition: RowCondition): bo
 /** Whether `row` may satisfy `match`. `false` only when one of its values rules it out. */
 const couldMatch = (row: Record<string, unknown>, match: RowMatch): boolean => match.every((condition) => couldSatisfy(row, condition));
 
-export { couldMatch, requiredMatch, withOwnPredicates };
+export { couldMatch, filterMatch, requiredMatch, withOwnPredicates };
 export type { RowMatch };

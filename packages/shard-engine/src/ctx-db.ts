@@ -117,7 +117,7 @@ import {
     transformOnlyDefinition,
 } from "./relations";
 import { guardWriter } from "./rls-guard";
-import { requiredMatch, withOwnPredicates } from "./row-match";
+import { filterMatch, requiredMatch, withOwnPredicates } from "./row-match";
 import { CHANGES_PROBE_SQL, deleteRowSql, insertRowSql, patchRowSql, replaceRowSql, rowProbeParams, rowProbeSql } from "./row-statements";
 import runSql from "./run-sql";
 import type {
@@ -1273,8 +1273,8 @@ const buildReader = (
     /** Builds a geohash companion from its current definition before a geo terminal reads it. */
     ensureGeoBackfilled: (tableName: string, index: GeoIndexDefinitionLike) => void,
     onIndexUse: IndexUseHook = () => undefined,
-    /** Hears of every terminal: the index slice it reads, when it is one, and the predicate its SQL applies besides. */
-    onTerminal: (range: KeyRange | undefined, where?: WhereInput) => void = () => undefined,
+    /** Hears of every terminal: the index slice it reads, when it is one, the predicate its SQL applies besides, and the filters asked in memory. */
+    onTerminal: (range: KeyRange | undefined, where?: WhereInput, filters?: ReadonlyArray<RowFilter>) => void = () => undefined,
     meterRows: (count: number) => void = () => undefined,
     snapshot?: QueryStage,
 ): TableReaderLike => {
@@ -1443,6 +1443,7 @@ const buildReader = (
         onTerminal(
             stage.indexName === undefined ? undefined : buildIndexRange(tableName, stage.indexName, stage.indexFields, stage.sqlConditions, serializeSqlValue),
             stage.pushedWhere,
+            stage.inMemoryFilters,
         );
     };
 
@@ -5679,11 +5680,14 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 tableName,
                 ensureGeoBackfilled,
                 onIndexUse,
-                (range, where) => {
+                (range, where, filters = []) => {
                     const match =
-                        where === undefined || options.onReadRange === undefined
+                        options.onReadRange === undefined
                             ? []
-                            : requiredMatch(requireTableDefinition(schema, tableName).shape, undefined, withOwnPredicates({ where }).where);
+                            : [
+                                  ...requiredMatch(requireTableDefinition(schema, tableName).shape, undefined, withOwnPredicates({ where }).where),
+                                  ...filterMatch(filters),
+                              ];
 
                     // A provable slice goes to the dedicated range channel; an
                     // unnarrowable read keeps the whole-table dep. Ranges are
