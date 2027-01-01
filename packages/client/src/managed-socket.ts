@@ -52,6 +52,12 @@ const startHeartbeat = (conn: ManagedSocketState, heartbeatIntervalMs: number, o
 
         const { socket } = conn;
 
+        // After a sleep this tick is overdue and the last frame looks ancient, whatever the peer is doing. A probe
+        // started by `wake()` asks the peer itself, and its deadline ends it, so it decides.
+        if (conn.probeTimer !== undefined) {
+            return;
+        }
+
         if (Date.now() - conn.lastFrameAt > heartbeatIntervalMs * 2.5) {
             try {
                 socket.close();
