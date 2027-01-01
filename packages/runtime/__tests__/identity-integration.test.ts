@@ -22,7 +22,7 @@ import type { ShardDOState } from "@lunora/do";
 import { ShardDO } from "@lunora/do";
 import { describe, expect, it } from "vitest";
 
-import type { ExecutionContextLike, ResolvedIdentity } from "../src/create-worker";
+import type { ExecutionContextLike, HttpActionContext, ResolvedIdentity } from "../src/create-worker";
 import { createWorker } from "../src/create-worker";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
 
@@ -149,5 +149,40 @@ describe("identity header integration (worker -> real ShardDO)", () => {
         const body: { result: { userId: string } } = await response.json();
 
         expect(body.result.userId).toBe("田中太郎");
+    });
+});
+
+describe("the identity a route's shard calls run as", () => {
+    it("is what the caller proved, not what the route made of the object it was handed", async () => {
+        expect.assertions(3);
+
+        const seen: unknown[] = [];
+        const worker = createWorker({
+            httpRouter: {
+                fetch: async (_request, env) => {
+                    const ctx = (env as { __lunoraCtx: HttpActionContext }).__lunoraCtx;
+                    const claims = (await ctx.auth.getIdentity()) as { email?: string; org: { role: string } };
+
+                    delete claims.email;
+                    claims.org.role = "owner";
+                    seen.push(await ctx.auth.getIdentity(), await ctx.runQuery({ __lunoraRef: "users:me" }), await ctx.runQuery({ __lunoraRef: "users:me" }));
+
+                    return new Response("profile");
+                },
+            },
+            resolveIdentity: () => {
+                return { email: "ada@example.com", org: { role: "member" }, userId: "u1" };
+            },
+            shardDO: createRealShardNamespace(),
+        });
+
+        await worker.fetch(new Request("https://app.example/profile"), {}, fakeContext);
+
+        const proved = { identity: { email: "ada@example.com", org: { role: "member" } }, userId: "u1" };
+
+        // The route keeps its own edits.
+        expect(seen[0]).toStrictEqual({ org: { role: "owner" } });
+        expect(seen[1]).toStrictEqual(proved);
+        expect(seen[2]).toStrictEqual(proved);
     });
 });

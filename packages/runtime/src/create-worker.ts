@@ -5642,10 +5642,11 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         const resolved = withoutLapsedCaller(await identifyCaller(request, env, publicResolveIdentity, call));
         const { caller, claims, identity, userId } = resolved;
         const waitUntil = (promise: Promise<unknown>): void => context.waitUntil?.(promise);
+        let forwarded = resolved;
         let builtHeaders: ReturnType<typeof forwardHeaders> | undefined;
         // Only a call to a shard needs these, and most routes (a page, a health check, a proxied asset) make none.
         const shardHeaders = (): ReturnType<typeof forwardHeaders> => {
-            builtHeaders ??= forwardHeaders(request, resolved, call);
+            builtHeaders ??= forwardHeaders(request, forwarded, call);
 
             return builtHeaders;
         };
@@ -5779,7 +5780,16 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
 
         return {
             auth: {
-                getIdentity: () => Promise.resolve(claims),
+                getIdentity: () => {
+                    // The handler gets the object itself and may edit it, but a shard is told what the caller proved, so the
+                    // claims are copied before the handler first sees them.
+                    if (claims !== null && forwarded === resolved) {
+                        // eslint-disable-next-line unicorn/prefer-structured-clone -- the header carries the claims as JSON, which drops a function `structuredClone` throws on
+                        forwarded = { ...resolved, claims: JSON.parse(JSON.stringify(claims)) as Record<string, unknown> };
+                    }
+
+                    return Promise.resolve(claims);
+                },
                 userId,
             },
             cache: context.cache,
