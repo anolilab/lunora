@@ -50,6 +50,7 @@ describe("the fields a filter compares with literals", () => {
         ["a name spelled with an escape", String.raw`(row) => \u0061rgs.owner === row.owner`],
         ["a pattern", "(row) => /a/.test(row.title)"],
         ["a bigint", "(row) => row.rank > 5n"],
+        ["an octal number of old", "(row) => row.rank === 010"],
         ["a hexadecimal number", "(row) => row.rank > 0x10"],
         ["a comma", "(row) => (row.a, row.b)"],
         ["a condition", "(row) => row.a ? row.b : row.c"],

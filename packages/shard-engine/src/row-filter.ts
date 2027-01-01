@@ -42,6 +42,9 @@ const TOKENS = [
 
 const SPACE = /\s/u;
 
+/** Outside of a module `010` is eight. */
+const OLD_OCTAL = /^0\d/u;
+
 /** Without `undefined`: a handler may have a variable of that name. Bundlers write the real one as `void 0`, which is taken. */
 const LITERAL_NAMES: ReadonlyMap<string, boolean | null> = new Map([
     ["false", false],
@@ -150,9 +153,15 @@ const parseComparison = (source: string): RowComparison | undefined => {
     }
 
     const parseNumber = (sign: number): Evaluate | undefined => {
-        const value = sign * Number(take("number") ?? Number.NaN);
+        const text = take("number");
 
-        return Number.isNaN(value) ? undefined : () => value;
+        if (text === undefined || OLD_OCTAL.test(text)) {
+            return undefined;
+        }
+
+        const value = sign * Number(text);
+
+        return () => value;
     };
 
     const parseName = (): Evaluate | undefined => {
