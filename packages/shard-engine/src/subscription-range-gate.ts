@@ -9,7 +9,7 @@
  */
 
 import type { IndexKeyEntry, KeyRange } from "./read-write-set";
-import { keysTouchRanges } from "./read-write-set";
+import { areUnchanged, keysTouchRanges } from "./read-write-set";
 
 /** The read footprint a live query was memoized with. */
 interface SubscriptionReadFootprint {
@@ -118,7 +118,9 @@ const writeTouchesMemo = (memo: SubscriptionReadFootprint, changed: Set<string>,
     }
 
     for (const table of changed) {
-        if (!memo.tables.has(table)) {
+        const keys = changedKeys.get(table);
+
+        if (!memo.tables.has(table) || areUnchanged(keys)) {
             continue;
         }
 
@@ -131,7 +133,7 @@ const writeTouchesMemo = (memo: SubscriptionReadFootprint, changed: Set<string>,
 
         // `keysTouchRanges` treats an undefined/empty key list as touched, so an
         // unknown write position keeps the subscription re-running.
-        if (keysTouchRanges(ranges, changedKeys.get(table))) {
+        if (keysTouchRanges(ranges, keys)) {
             return true;
         }
     }

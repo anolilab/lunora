@@ -238,3 +238,64 @@ describe("a live count or sum", () => {
         ).resolves.toBe(true);
     });
 });
+
+describe("a write that stores a row as it was", () => {
+    beforeEach(() => {
+        harness = createSqliteExec();
+        runShardMigrations(harness.sql, schema);
+    });
+
+    afterEach(() => {
+        harness.close();
+    });
+
+    const reads: [string, (id: string) => Read][] = [
+        ["a list", () => async (database) => database.findMany("tasks", { where: { status: "open" } })],
+        ["a list of everything", () => async (database) => database.findMany("tasks")],
+        ["a fluent read", () => async (database) => database.query("tasks").collect()],
+        ["a row by its id", (id) => async (database) => database.get("tasks", id)],
+        ["a count", () => async (database) => database.count("tasks")],
+    ];
+
+    it.each(reads)("runs %s again for a change, and not for none", async (_name, readOf) => {
+        expect.assertions(4);
+
+        const document = { place: { city: "x" }, status: "open", title: "a" };
+        const id = await open().insert("tasks", document);
+        const other = await open().insert("tasks", { ...document, title: "b" });
+        const read = readOf(id);
+
+        await expect(reruns(read, async (database) => database.patch("tasks", id, { place: { city: "x" }, title: "a" }))).resolves.toBe(false);
+        await expect(reruns(read, async (database) => database.replace("tasks", id, document))).resolves.toBe(false);
+        // One row that changed among others that did not.
+        await expect(
+            reruns(read, async (database) => {
+                await database.patch("tasks", other, { title: "b" });
+                await database.delete("tasks", id);
+            }),
+        ).resolves.toBe(true);
+        await expect(
+            reruns(read, async (database) => {
+                await database.insert("tasks", document);
+                await database.patch("tasks", other, { title: "b" });
+            }),
+        ).resolves.toBe(!_name.includes("by its id"));
+    });
+
+    it("still tells whoever keeps a copy of the rows elsewhere", async () => {
+        expect.assertions(1);
+
+        const id = await open().insert("tasks", { status: "open", title: "a" });
+        const told: string[] = [];
+
+        await open({
+            broadcast: () => told.push("broadcast"),
+            onRowStored: () => told.push("stored"),
+            onWrite: () => {
+                told.push("written");
+            },
+        }).patch("tasks", id, { title: "a" });
+
+        expect(told).toStrictEqual(["stored", "broadcast", "written"]);
+    });
+});

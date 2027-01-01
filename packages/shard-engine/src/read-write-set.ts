@@ -354,6 +354,16 @@ const withUnknownIndexKeys = (indexes: ReadonlyArray<{ name: string }>, keys: In
 };
 
 /**
+ * What stands in for the positions of a row that a write left exactly as it was. Not an empty list, which means that
+ * nothing is known. A consumer that does not know the name finds no key on its own index, and assumes too much.
+ */
+const UNCHANGED_KEYS: ReadonlyArray<IndexKeyEntry> = [{ index: "!unchanged", key: "" }];
+
+/** Whether `keys`, of everything a batch wrote to a table, name only rows it left exactly as they were. */
+const areUnchanged = (keys: ReadonlyArray<IndexKeyEntry> | undefined): boolean =>
+    keys !== undefined && keys.length > 0 && keys.every(({ index }) => index === UNCHANGED_KEYS[0]?.index);
+
+/**
  * The written row behind an id key: its values before and after the write. Held beside the entry, not on it, because
  * entries travel to relay shards as JSON; one that arrives there has no row, and so counts as touching every match.
  */
@@ -562,5 +572,17 @@ const keysTouchRanges = (ranges: ReadonlyArray<KeyRange> | undefined, keys: Read
     return false;
 };
 
-export { buildIndexRange, idIndexKey, idRange, indexKeysForRow, isPointRange, keysTouchRanges, matchRange, rangeContains, withUnknownIndexKeys };
+export {
+    areUnchanged,
+    buildIndexRange,
+    idIndexKey,
+    idRange,
+    indexKeysForRow,
+    isPointRange,
+    keysTouchRanges,
+    matchRange,
+    rangeContains,
+    UNCHANGED_KEYS,
+    withUnknownIndexKeys,
+};
 export type { IndexKeyEntry, KeyRange, StagedCondition };
