@@ -68,14 +68,16 @@ Two consequences worth knowing:
       `{ OR: [{ ownerId: userId }, { public: true }] }`. `{ _id: id }` counts too.
     - `ctx.db.query(...).withIndex(...)`, for the slice of the index it reads.
     - `ctx.db.get(id)`, for that row.
+    - `ctx.db.query(...).filter(...)`, for the rows it drops, when all it does is
+      [compare fields with values written out in it](/docs/concepts/filtering#live-queries).
 
     An RLS policy given as such a condition rules rows out in all of them. A condition on
     a relation, such as `{ members: { some: { userId } } }`, does so for up to 100 related
     rows, and a changed membership runs the query again.
 
     Everything else re-runs on every write to the table: a read without a `where`, a
-    condition inside `NOT`, an `OR` with a branch that cannot be tested, a search, and a
-    `.filter(...)` without an index.
+    condition inside `NOT`, an `OR` with a branch that cannot be tested, a search, and any
+    other `.filter(...)` without an index.
     With 200 people each watching their own tasks, naming the person is the
     difference between one re-run per write and 200.
 

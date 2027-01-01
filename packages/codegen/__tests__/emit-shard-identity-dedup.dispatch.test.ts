@@ -59,9 +59,14 @@ const runsOf = (path: string): number => runs.get(path) ?? 0;
 
 const lunora = initLunora.dataModel<Record<string, never>>().create();
 
+interface Reader {
+    collect: () => Promise<{ value: number }[]>;
+    filter: (predicate: (row: { value: number }) => boolean) => Reader;
+}
+
 interface Ctx {
     auth: { userId: null | string };
-    db: { query: (table: string) => { collect: () => Promise<{ value: number }[]> } };
+    db: { query: (table: string) => Reader };
     runQuery: (reference: { __lunoraRef: string }, args: Record<string, unknown>, options?: { untracked?: boolean }) => Promise<unknown>;
 }
 
@@ -157,6 +162,20 @@ const registerAll = (): void => {
             count("live:rls");
 
             return values(ctx);
+        }),
+    );
+
+    register(
+        "live:rlsFiltered",
+        query.use(rls(definePolicies([ownValue]) as never)).query(async ({ ctx }) => {
+            count("live:rlsFiltered");
+
+            const rows = await ctx.db
+                .query("draws")
+                .filter((row) => row.value !== 2)
+                .collect();
+
+            return rows.length;
         }),
     );
 
@@ -363,6 +382,17 @@ describe("emitted shard — live runs shared across identities", () => {
         await expect(write(1)).resolves.toBe(1);
         expect(lastData(sockets[0] as FakeSocket)).toStrictEqual([1, 1]);
         expect(sockets.slice(1).map((ws) => lastData(ws))).toStrictEqual(USERS.slice(1).map(() => [2, 2]));
+    });
+
+    it("leaves out a write a filter drops for everyone, and lets the policy decide about the others", async () => {
+        expect.assertions(3);
+
+        const { delta, sockets, write } = await subscribeAllThenWrite("live:rlsFiltered", 2);
+
+        // The policy lets everyone but user-A see a 2; the filter drops it for all.
+        expect(delta).toBe(0);
+        await expect(write(1)).resolves.toBe(1);
+        expect(sockets.map((ws) => lastData(ws))).toStrictEqual([1, 0, 0, 0]);
     });
 
     it("never shares a mask()ed run", async () => {

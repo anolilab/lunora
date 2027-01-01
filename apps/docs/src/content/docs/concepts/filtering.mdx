@@ -101,6 +101,34 @@ terminal (`.collect()`, `.first()`, `.take(n)`, `.unique()`, `.paginate()`).
 Applying `.take(n)` after a filter still reads whatever the index range
 produced, because the predicate has to run before the limit can be counted.
 
+## Live queries
+
+A live query runs again when a row it depends on is written. A `where` or an index range tells
+Lunora which rows those are, so that is where a condition does the most: SQL skips the other
+rows on the first load as well, and a write to one of them runs nothing again.
+
+A `.filter()` is a function, and Lunora can only tell which rows it drops when all it does is
+compare fields of the row with values written out in it:
+
+```ts
+export const openTasks = query.input({ team: v.id("teams") }).query(async ({ ctx, args }) =>
+    ctx.db
+        .query("tasks")
+        .withIndex("by_team", (q) => q.eq("team", args.team))
+        .filter((task) => task.status !== "archived" && task.parentId === undefined)
+        .collect(),
+);
+```
+
+A write to a row that such a filter drops, before the write and after, leaves the query alone.
+With any other filter, a write to the index range, or to the table when there is none, runs the
+query again. That goes for one that compares with an argument, the caller or a constant, calls a
+function or a method, looks into a nested value, or has a block body. Write those conditions as a
+`where` instead: `findMany({ where: { assignee: userId } })`.
+
+Lunora reads the filter as your bundler wrote it, so a development server, which bundles
+differently, may run a query again where production does not. The results are the same either way.
+
 ## An optional column that is not set
 
 An optional column (`v.optional(...)`) reads back absent when it has no value, but a `where` asks for
