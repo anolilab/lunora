@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.528](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.527...@lunora/codegen@1.0.0-alpha.528) (2027-01-01)
+
+- fix(codegen): give a query or mutation its own ctx.now when an action calls it (#2412)
+
 ## @lunora/codegen [1.0.0-alpha.527](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.526...@lunora/codegen@1.0.0-alpha.527) (2027-01-01)
 
 - feat(advisor): show the where a filter could be (#2405)

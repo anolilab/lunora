@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.352](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.351...@lunora/runtime@1.0.0-alpha.352) (2027-01-01)
+
+- perf(runtime): build less around a route and a shard answer (#2414)
+
 ## @lunora/runtime [1.0.0-alpha.351](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.350...@lunora/runtime@1.0.0-alpha.351) (2026-12-29)
 
 - perf(runtime): cut the work around every http route (#2383)

@@ -1,3 +1,7 @@
+## @lunora/platform-node [0.1.0-alpha.11](https://github.com/anolilab/lunora/compare/@lunora/platform-node@0.1.0-alpha.10...@lunora/platform-node@0.1.0-alpha.11) (2027-01-01)
+
+- perf(runtime): build less around a route and a shard answer (#2414)
+
 ## @lunora/platform-node [0.1.0-alpha.10](https://github.com/anolilab/lunora/compare/@lunora/platform-node@0.1.0-alpha.9...@lunora/platform-node@0.1.0-alpha.10) (2026-12-30)
 
 - feat(platform-node): spread a self-hosted server's shards over threads (#2401)
