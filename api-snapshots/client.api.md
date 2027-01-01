@@ -916,6 +916,7 @@ class LunoraClient {
     onConnectionStatus(listener: (status: ConnectionStatus) => void): Unsubscribe;
     shardConnectionStatus(shardKey?: string): ConnectionStatus;
     onShardConnectionStatus(shardKey: string | undefined, listener: (status: ConnectionStatus) => void): Unsubscribe;
+    wake(): void;
     syncStatus(): SyncStatus;
     onSyncStatus(listener: (status: SyncStatus) => void): Unsubscribe;
     pendingCount(): number;
@@ -1069,6 +1070,7 @@ interface LunoraClientOptions {
     releaseHiddenAfterMs?: number;
     rpcTimeoutMs?: number;
     url: string;
+    wakeProbeTimeoutMs?: number;
     WebSocket?: typeof WebSocket;
     wsTicket?: string | WsTokenProvider;
     wsToken?: string | WsTokenProvider;

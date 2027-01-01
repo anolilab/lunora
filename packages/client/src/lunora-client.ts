@@ -27,6 +27,7 @@ import {
     DEFAULT_POLLING_FALLBACK_INTERVAL_MS,
     DEFAULT_PRELOAD_KEEP_WARM_MS,
     DEFAULT_RPC_TIMEOUT_MS,
+    DEFAULT_WAKE_PROBE_TIMEOUT_MS,
     IDLE_SHARD_CLOSE_MS,
     LIVE_CONTROL_TIMEOUT_MS,
     MAX_AMBIGUOUS_SEND_ATTEMPTS,
@@ -59,7 +60,7 @@ import Listeners from "./listeners";
 import type { OptimisticUpdate } from "./local-store";
 import { createLocalStore } from "./local-store";
 import type { ManagedSocketOptions } from "./managed-socket";
-import { openManagedSocket, stopHeartbeat } from "./managed-socket";
+import { openManagedSocket, probeManagedSocket, stopHeartbeat } from "./managed-socket";
 import onNetworkWake from "./network-wake";
 import type { QueuedMutation } from "./offline-queue";
 import { OfflineQueue } from "./offline-queue";
@@ -907,6 +908,8 @@ class LunoraClient {
     private readonly connectTimeoutMs: number;
     /** Keepalive cadence (ms); `0` disables the heartbeat. See {@link LunoraClientOptions.heartbeatIntervalMs}. */
     private readonly heartbeatIntervalMs: number;
+    /** How long `wake()` waits for a frame from an open socket (ms); `0` disables the probe. See {@link LunoraClientOptions.wakeProbeTimeoutMs}. */
+    private readonly wakeProbeTimeoutMs: number;
     /** Deadline (ms) for one HTTP RPC round trip; `0` disables it. See {@link LunoraClientOptions.rpcTimeoutMs}. */
     private readonly rpcTimeoutMs: number;
     /** The socket-lifecycle inputs, built once after the constructor assigns them (none is reassigned later). */
@@ -1485,8 +1488,8 @@ class LunoraClient {
      */
     private readonly supplementaryBounces = new Set<() => void>();
 
-    /** Cuts short the pending reconnect of each supplementary socket; see `wakeConnections`. */
-    private readonly supplementaryWakes = new Set<() => void>();
+    /** Cuts short the pending reconnect of each supplementary socket, or with `probe` checks an open one; see `wakeConnections`. */
+    private readonly supplementaryWakes = new Set<(probe: boolean) => void>();
 
     /**
      * The in-flight offline-queue replay per shard (`connectionKey`), while one
@@ -1580,6 +1583,7 @@ class LunoraClient {
         this.bookmark = options.bookmarkStorage ?? createInMemoryBookmarkStorage();
         this.reconnectOptions = options.reconnect;
         this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
+        this.wakeProbeTimeoutMs = options.wakeProbeTimeoutMs ?? DEFAULT_WAKE_PROBE_TIMEOUT_MS;
         this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
         this.rpcTimeoutMs = options.rpcTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
         this.keepWarmMs = warmWindow(options.keepWarmMs);
@@ -2964,6 +2968,36 @@ class LunoraClient {
                 this.lastShardStatus.delete(key);
             }
         };
+    }
+
+    /**
+     * Have the connections checked now, for an app that has reason to doubt them: a laptop that just woke, a phone
+     * app that came back to the foreground, a network that changed. Call it as often as you like; it is safe at any
+     * time.
+     *
+     * For every socket the client holds, shard and supplementary (`connectWebSocket`, scheduled jobs) alike:
+     * one waiting for its next attempt reconnects at once, with the reconnect delay reset to `initialDelayMs`.
+     * One that looks open is sent a ping. When no frame at all comes back within `wakeProbeTimeoutMs` (default
+     * 5 s) the socket is replaced the way the heartbeat replaces a silent one, without waiting for a `close`
+     * event a dead peer may never send. A reply proves it alive: a pong, or any other frame. One still
+     * connecting is left to its own connect time-out.
+     *
+     * A socket that is alive keeps its subscriptions, streams and pending calls. A replaced one resubscribes from
+     * each subscription's last cursor, so no update is lost or repeated. A durable stream resumes from its last
+     * chunk; one that is not durable ends with `STREAM_DISCONNECTED`, as when the heartbeat replaces a socket. A
+     * mutation in flight is an HTTP request and is unaffected; one issued while the socket is being replaced is
+     * queued or refused as it is whenever the heartbeat replaces a socket. Calls made while a probe runs share it. With no network the new attempt fails
+     * and the normal backoff starts from the first delay.
+     * @example
+     * ```ts
+     * // Electron, after the machine resumes from sleep
+     * powerMonitor.on("resume", () => client.wake());
+     * // React Native, when the app returns to the foreground
+     * AppState.addEventListener("change", (state) => state === "active" && client.wake());
+     * ```
+     */
+    public wake(): void {
+        this.wakeConnections(true);
     }
 
     /**
@@ -4781,19 +4815,27 @@ class LunoraClient {
      * tab becomes visible. The backoff grows to 30 s, and a laptop that was asleep or a phone that was offline comes
      * back to a timer armed against a connection that no longer says anything about the network now. Browser
      * lifecycle events only: a runtime without a `document` installs nothing.
+     *
+     * `online` also probes the sockets that look open: the network just changed, so a socket opened before it is the
+     * likeliest to have lost its peer, and the probe is one ping per socket. A tab becoming visible does not: a tab is
+     * shown far more often than a connection dies, each show would cost every open socket a ping and a timer, and the
+     * heartbeat still finds a dead socket. It keeps the shortened reconnect wait. An app that wants the probe there
+     * calls {@link wake} from its own `visibilitychange` handler.
      */
     private installWakeListeners(): void {
-        this.releaseWakeListeners = onNetworkWake(() => {
-            this.wakeConnections();
+        this.releaseWakeListeners = onNetworkWake((event) => {
+            this.wakeConnections(event === "online");
         });
     }
 
     /**
      * Cut short the backoff of every shard and supplementary socket that is waiting to reconnect, and start over from
      * the shortest delay. Only a connection with a timer armed is touched: an open or connecting socket is already doing what a
-     * wake would ask for, and a parked one is reopened by {@link resumeParkedSockets}.
+     * wake would ask for, and a parked one is reopened by {@link resumeParkedSockets}. With `probe`, an open socket
+     * is also checked (see {@link wake}). Apps that reached this method by name before {@link wake} existed keep the
+     * behaviour they had: called with no argument it probes nothing.
      */
-    private wakeConnections(): void {
+    private wakeConnections(probe = false): void {
         if (this.closed) {
             return;
         }
@@ -4802,22 +4844,34 @@ class LunoraClient {
         // loop is leader-only.
         if (this.tabCoordinator === undefined || this.tabCoordinator.isLeader()) {
             for (const conn of this.connections.values()) {
-                // `ensureSocket` leaves an earlier timer armed, so a socket a subscribe has since started is `connecting`
-                // with a timer still set: resetting its backoff would shorten the next retry for nothing.
-                if (conn.wsState !== "idle" || conn.reconnectTimer === undefined || conn.parked === true) {
-                    continue;
+                if (probe && conn.wsState === "open") {
+                    probeManagedSocket(conn, this.wakeProbeTimeoutMs, () => {
+                        this.reconnectNow(conn);
+                    });
+                } else {
+                    this.reconnectNow(conn);
                 }
-
-                clearTimeout(conn.reconnectTimer);
-                conn.reconnectTimer = undefined;
-                conn.reconnect.reset();
-                this.ensureSocket(conn.shardKey);
             }
         }
 
         for (const wake of this.supplementaryWakes) {
-            wake();
+            wake(probe);
         }
+    }
+
+    /** Retry `conn` now, from the shortest delay, when it is waiting out a reconnect delay; any other state is left as it is. */
+    private reconnectNow(conn: ShardConnection): void {
+        // `ensureSocket` leaves an earlier timer armed, so a socket a subscribe has since started is `connecting`
+        // with a timer still set: resetting its backoff would shorten the next retry for nothing.
+        if (this.closed || conn.wsState !== "idle" || conn.reconnectTimer === undefined || conn.parked === true) {
+            return;
+        }
+
+        clearTimeout(conn.reconnectTimer);
+        // eslint-disable-next-line no-param-reassign -- mutate the shared ShardConnection state machine in place, as `handleDisconnect` does
+        conn.reconnectTimer = undefined;
+        conn.reconnect.reset();
+        this.ensureSocket(conn.shardKey);
     }
 
     /** Arm the release for a hidden tab; a no-op when the option is off, the tab is visible, or one is armed. */
@@ -7015,9 +7069,20 @@ class LunoraClient {
             scheduleReconnect();
         };
 
-        // `timer` is set only while a reconnect waits, so an open or connecting channel is left alone.
-        const wake = (): void => {
-            if (closed || this.closed || timer === undefined) {
+        // `timer` is set only while a reconnect waits. An open channel is probed when asked; a connecting one is left alone.
+        const wake = (probe = false): void => {
+            if (closed || this.closed) {
+                return;
+            }
+
+            if (timer === undefined) {
+                if (probe) {
+                    // The give-up re-arms the reconnect timer, which this wake then cuts short.
+                    probeManagedSocket(conn, this.wakeProbeTimeoutMs, () => {
+                        wake();
+                    });
+                }
+
                 return;
             }
 

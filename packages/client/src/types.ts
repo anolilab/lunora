@@ -843,6 +843,13 @@ export interface LunoraClientOptions {
      */
     rpcTimeoutMs?: number;
     url: string;
+
+    /**
+     * How long (ms) `client.wake()` waits for any frame from an open socket before it gives that socket up and
+     * opens a new one. The browser's `online` event runs the same probe. Defaults to 5000 (5s); set to `0` (or
+     * negative) to make `wake()` only cut short the reconnect delay of a socket that is waiting to retry.
+     */
+    wakeProbeTimeoutMs?: number;
     WebSocket?: typeof WebSocket;
 
     /**
