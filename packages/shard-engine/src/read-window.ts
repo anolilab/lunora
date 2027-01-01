@@ -13,7 +13,7 @@ import type { RowPredicate } from "./reader-where-filter";
 import { whereOfFilter } from "./reader-where-filter";
 import { comparisonOf } from "./row-filter";
 import type { RowMatch } from "./row-match";
-import { isNearClock } from "./row-match";
+import { isNearClock, mayBeToday } from "./row-match";
 import type { OrderKey } from "./schema-types";
 import { isOperatorObject } from "./where-sql";
 
@@ -54,11 +54,14 @@ const mayShift = (where: unknown): boolean =>
         }
 
         if (isOperatorObject(condition)) {
-            return [condition.gt, condition.gte, condition.lt, condition.lte].some((bound) => bound !== undefined && mayMove(bound));
+            return (
+                [condition.gt, condition.gte, condition.lt, condition.lte].some((bound) => bound !== undefined && mayMove(bound)) ||
+                [condition.eq, condition.ne, condition.in, condition.notIn].flat().some((value) => mayBeToday(value))
+            );
         }
 
-        // A condition on a relation, with any other inside.
-        return condition !== null && typeof condition === "object" && !(condition instanceof Date);
+        // An object is a condition on a relation, with any other inside.
+        return mayBeToday(condition) || (condition !== null && typeof condition === "object" && !(condition instanceof Date));
     });
 
 /** Whether the rows `stage` admits may become others by themselves, see {@link mayShift}. A filter that cannot be read may do anything. */
