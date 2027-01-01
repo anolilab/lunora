@@ -411,6 +411,7 @@ export const DOC_TOPICS: ReadonlyArray<{
             "When a bare filter is fine",
             "How the advisors catch this",
             "Composing",
+            "Live queries",
             "An optional column that is not set",
             "Inside an object column",
         ],
