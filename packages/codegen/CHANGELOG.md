@@ -1,3 +1,8 @@
+## @lunora/codegen [1.0.0-alpha.527](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.526...@lunora/codegen@1.0.0-alpha.527) (2027-01-01)
+
+- feat(advisor): show the where a filter could be (#2405)
+- perf(shard-engine): spare a live query the writes its filters drop (#2406)
+
 ## @lunora/codegen [1.0.0-alpha.526](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.525...@lunora/codegen@1.0.0-alpha.526) (2027-01-01)
 
 - perf(shard-engine): rule a write out by OR, ranges, policies and memberships (#2403)

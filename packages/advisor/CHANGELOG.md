@@ -1,3 +1,7 @@
+## @lunora/advisor [1.0.0-alpha.316](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.315...@lunora/advisor@1.0.0-alpha.316) (2027-01-01)
+
+- feat(advisor): show the where a filter could be (#2405)
+
 ## @lunora/advisor [1.0.0-alpha.315](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.314...@lunora/advisor@1.0.0-alpha.315) (2026-12-30)
 
 - feat(advisor): suggest a guard for a query that only checks its caller (#2393)
