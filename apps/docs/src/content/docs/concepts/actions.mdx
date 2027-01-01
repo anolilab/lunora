@@ -67,6 +67,8 @@ The handler receives `ctx: ActionCtx`. The main members from `@lunora/server` ar
 
 The handler also has `ctx.now` (the start time in epoch milliseconds), `ctx.random()`, `ctx.newId()`, `ctx.env` and `ctx.secrets`.
 
+`ctx.now` stays at the action's start time, however long the action runs. Each query or mutation it calls gets its own `ctx.now`, read when that call begins.
+
 An action does have a `ctx.db` writer, but it is **not** transactional: each write
 commits on its own and none of them roll back together. Use it for one-off writes,
 and route anything that must commit atomically through `runQuery` / `runMutation`,

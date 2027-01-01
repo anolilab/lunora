@@ -1479,6 +1479,8 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                                 db: { configurable: true, enumerable: true, value: mutationDatabase.db, writable: true },
                                 orm: { configurable: true, enumerable: true, value: mutationDatabase.orm, writable: true },
                                 fetch: { configurable: true, enumerable: true, value: refuseFetch, writable: true },
+                                // The action can have run for minutes: the mutation begins now, not when the action did.
+                                now: { configurable: true, enumerable: true, value: Date.now(), writable: true },
                                 random: { configurable: true, enumerable: true, value: mutationRandom, writable: true },
                                 scheduler: { configurable: true, enumerable: true, value: mutationScheduler, writable: true },
                                 storage: { configurable: true, enumerable: true, value: withDeferredDeletes(storage), writable: true },
@@ -1541,7 +1543,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
 
             // A query composed from a mutation or action runs on a QUERY view of
             // this ctx, so it behaves exactly as it does when called directly or
-            // live: same `db`, read hooks, trace and `now`, but every field that
+            // live: same `db`, read hooks and trace, but every field that
             // depends on the dispatch kind or the request origin is re-derived for a
             // query — no `ctx.origin`, storage with no origin fallback (and no
             // `deleteAfterCommit`), the unwrapped scheduler, no ActionCtx-only
@@ -1549,10 +1551,12 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             // that refuses a mutation or action. A new kind- or origin-dependent ctx field must
             // be overridden here too.
             // Copied by descriptor so the `ip` getter is carried over, not read.
-            // Built on the first composed call only; a query ctx never needs one.
+            // A mutation is one instant, so its queries share its `now` and one view, built on the first composed
+            // call. An action can run for minutes, so each query it composes gets a view that begins at the call.
+            // A query ctx never needs one.
             let queryContextAt: ((depth: number) => Record<string, unknown>) | undefined;
             const queryContext = (depth: number): Record<string, unknown> => {
-                if (queryContextAt === undefined) {
+                if (queryContextAt === undefined || contextKind === "action") {
                     const descriptors: PropertyDescriptorMap = Object.getOwnPropertyDescriptors(ctx);
                     delete descriptors.events;
                     // Writable and configurable, like the plain fields they replace.
@@ -1561,6 +1565,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                     const queryView = Object.defineProperties({}, {
                         ...descriptors,
                         fetch: field(refuseFetch),
+                        now: field(contextKind === "action" ? Date.now() : now),
                         origin: field(undefined),
                         // A composed query is not a mutation replay, so it must not advance the mutation's random sequence.
                         random: field(scoped((scope) => createStableRandomFactory(undefined, scope))),
