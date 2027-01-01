@@ -350,6 +350,11 @@ export const planFeatures = internalQuery
  */
 export const overview = query.query(async ({ ctx }): Promise<{ activity: Doc<"saas_activity">[]; projects: Doc<"saas_projects">[] }> => {
     const { organizationId } = await requireOrganization(ctx);
+    const projects = await ctx.db.saas_projects.findMany({
+        limit: SAAS_PROJECTS_PAGE,
+        orderBy: [{ slug: "asc" }],
+        where: { archivedAt: { isNull: true }, organizationId },
+    });
 
     return {
         activity: await ctx.db
@@ -357,12 +362,7 @@ export const overview = query.query(async ({ ctx }): Promise<{ activity: Doc<"sa
             .withIndex("byOrgCreatedAt", (q) => q.eq("organizationId", organizationId))
             .order("desc")
             .take(SAAS_ACTIVITY_PAGE),
-        // No index covers `archivedAt`, so the filter reads past archived rows until `take` has enough active ones.
-        projects: await ctx.db
-            .query(SAAS_PROJECTS_TABLE)
-            .withIndex("byOrgSlug", (q) => q.eq("organizationId", organizationId))
-            .filter((project) => project.archivedAt === undefined)
-            .take(SAAS_PROJECTS_PAGE),
+        projects: projects.page,
     };
 });
 

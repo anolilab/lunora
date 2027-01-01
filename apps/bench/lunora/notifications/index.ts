@@ -23,13 +23,14 @@ export const list = orgQuery
     .query(async ({ args, ctx }) => {
         const { organizationId } = await requireOrg(ctx);
         const pageSize = await ctx.flags.number("page_size", 25);
-        const feed = ctx.db
-            .query("notifications")
-            .withIndex("byOrgCreatedAt", (q) => q.eq("organizationId", organizationId))
-            .order("desc");
+        // The page is `pageSize` unread rows, not the unread part of the newest `pageSize`.
+        const { page } = await ctx.db.notifications.findMany({
+            limit: pageSize,
+            orderBy: [{ createdAt: "desc" }],
+            where: { organizationId, ...(args.unreadOnly ? { readAt: { isNull: true } } : {}) },
+        });
 
-        // Filtered before `take`, so the page is `pageSize` unread rows, not the unread part of the newest `pageSize`.
-        return (args.unreadOnly ? feed.filter((row) => row.readAt === undefined) : feed).take(pageSize);
+        return page;
     });
 
 export const markRead = orgMutation
