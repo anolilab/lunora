@@ -93,8 +93,8 @@ runtime:
 - **`index_utilization`** (runtime): a table full-scanned many times with no
   index, and the converse, an index with zero recorded reads.
 
-When a filter does nothing but compare columns, the two filter findings show the `where`
-that keeps the same rows, ready to paste into `findMany`:
+When a filter only compares columns with values written out in it, the two filter findings
+show the `where` that keeps the same rows, ready to paste into `findMany`:
 
 ```ts
 // .filter((task) => task.status !== "archived")
@@ -102,8 +102,9 @@ ctx.db.tasks.findMany({ where: { OR: [{ status: { ne: "archived" } }, { status: 
 ```
 
 The `status: null` part keeps the rows where the column is not set, as `!==` does. Leave it
-out when the column is required. A `where` takes no `undefined`, so leave out the key of an
-optional argument that was not given.
+out when the column is required. Take care when you write one with a variable: a `where`
+reads `null` as "not set", so `{ ownerId: userId }` with no user finds every row that has no
+owner.
 
 `lunora insights` surfaces the same thing from the latency side: a query that
 scans shows up as a latency outlier long before it shows up as an outage.

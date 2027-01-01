@@ -170,7 +170,7 @@ export interface QueryReadIR {
 
     /**
      * The `where` that says the same as the chain's `.filter()`s, as source text. `undefined` when there is no filter, or
-     * one does more than compare columns.
+     * one does more than compare columns with values written out in it.
      */
     filterWhere?: string;
     /** The chain calls `.filter(...)`. */

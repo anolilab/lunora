@@ -27,7 +27,7 @@ export interface AdvisorQueryRead {
 
     /**
      * The `where` that says the same as the chain's `.filter(...)`, as source text to show the author. `undefined` when
-     * there is no filter, or it does more than compare columns.
+     * there is no filter, or it does more than compare columns with values written out in it.
      */
     filterWhere?: string;
 

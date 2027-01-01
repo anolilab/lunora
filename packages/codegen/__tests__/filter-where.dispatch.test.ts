@@ -17,8 +17,6 @@ const schema = {
     tables: { rows: { indexes: [], shape: { open: optional("boolean"), size: optional("number"), status: optional("string") } } },
 } as unknown as SchemaLike;
 
-const args = { size: 2, status: "open" };
-
 /** Every combination of values, and of none. */
 const ROWS = [{ status: "open" }, { status: "archived" }, {}].flatMap((status) =>
     [{ size: 1 }, { size: 2 }, { size: 3 }, {}].flatMap((size) =>
@@ -30,10 +28,10 @@ const ROWS = [{ status: "open" }, { status: "archived" }, {}].flatMap((status) =
 
 const idsOf = (rows: ReadonlyArray<Record<string, unknown>>): Set<unknown> => new Set(rows.map((row) => row["_id"]));
 
-/** What `source` evaluates to, with the handler's `args` in scope. */
+/** What `source` evaluates to. */
 const evaluated = (source: string): unknown =>
     // eslint-disable-next-line @typescript-eslint/no-implied-eval, sonarjs/code-eval -- the text is the test's own
-    new Function("args", `return ${source};`)(args);
+    new Function(`return ${source};`)();
 
 const whereFor = (predicate: string): string | undefined => {
     const file = new Project({ useInMemoryFileSystem: true }).createSourceFile("query.ts", `reader.filter(${predicate});`);
@@ -72,7 +70,7 @@ describe("the where offered for a filter", () => {
         ["(row) => row.open !== true", 24],
         ["(row) => row.size > 1 && row.size < 3", 9],
         ["(row) => 2 <= row.size", 18],
-        ["(row) => row.size >= args.size && row.status === args.status", 6],
+        ['(row) => row.size >= 2 && row.status === "open"', 6],
         ['(row) => row.status !== "archived" && row.open !== false && row.size !== 1', 12],
     ])("keeps what %s keeps", async (predicate, count) => {
         expect.assertions(2);

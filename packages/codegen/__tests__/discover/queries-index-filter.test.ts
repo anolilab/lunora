@@ -141,7 +141,8 @@ describe("discoverQueries index and filter evidence", () => {
 
     it.each([
         ['(row) => row.status === "open"', '{ status: "open" }'],
-        ["(row) => row.owner === args.owner && row.size > 5", "{ owner: args.owner, size: { gt: 5 } }"],
+        ['(row) => row.owner === "ada" && row.size > -5', '{ owner: "ada", size: { gt: -5 } }'],
+        ['(row) => row.status === ("open" as const)', '{ status: "open" }'],
         ["(row) => 5 <= row.size", "{ size: { gte: 5 } }"],
         ["(row) => row.readAt === undefined", "{ readAt: { isNull: true } }"],
         ["(row) => undefined !== row.readAt", "{ readAt: { isNull: false } }"],
@@ -163,6 +164,11 @@ describe("discoverQueries index and filter evidence", () => {
         ["an alternative", "(row) => row.a === 1 || row.b === 2"],
         ["a comparison of two columns", "(row) => row.a === row.b"],
         ["a value made of the row", "(row) => row.a === keyOf(row)"],
+        ["an argument, which may be missing", "(row) => row.owner === args.owner"],
+        ["a variable, which may be null", "(row) => row.owner === userId"],
+        ["a value that changes from row to row", "(row) => row.a === ++count"],
+        ["a value behind a comma", '(row) => row.a === (log(), "x")'],
+        ["a parameter of its own", '(row, wanted = "x") => row.a === wanted'],
         ["a loose comparison", "(row) => row.a == 1"],
         ["a strict comparison with null", "(row) => row.a === null"],
         ["an ordering against nothing", "(row) => row.a < undefined"],
@@ -173,7 +179,7 @@ describe("discoverQueries index and filter evidence", () => {
         ["a block", "(row) => { return row.a === 1; }"],
         ["a pattern for the row", "({ a }) => a === 1"],
         ["a function from elsewhere", "isLive"],
-        ["a long value", `(row) => row.a === ${"x".repeat(61)}`],
+        ["a long value", `(row) => row.a === "${"x".repeat(61)}"`],
     ])("spells no where for %s", (_name, predicate) => {
         expect.assertions(1);
 
