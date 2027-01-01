@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { DatabaseWriterLike, SchemaLike } from "../src/ctx-db";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../src/ctx-db";
+import { createReadFootprint } from "../src/read-footprint";
 import type { AggregateIndexDefinitionLike, AggregateResult, RankIndexDefinitionLike } from "../src/schema-types";
+import type { ChangedKeys } from "../src/subscription-range-gate";
+import { recordChangedKeys, writeTouchesMemo } from "../src/subscription-range-gate";
 import createSqliteExec from "./_helpers/node-sqlite";
 
 /**
@@ -298,5 +301,55 @@ describe("ctx-db triggers — aggregates and rank", () => {
             await expect(writer.count("todos", { projectId: "p1" })).resolves.toBe(0);
             await expect(writer.count("todos", { projectId: "p2" })).resolves.toBe(1);
         });
+    });
+
+    it.each<[string, (writer: DatabaseWriterLike) => Promise<unknown>]>([
+        ["patch", async (writer) => writer.patch("todos", "t1", { projectId: "p2" })],
+        ["replace", async (writer) => writer.replace("todos", "t1", { projectId: "p2" })],
+        ["delete", async (writer) => writer.delete("todos", "t1")],
+    ])("a before trigger that changes the previous row of a %s misleads neither the counters nor a live query", async (_name, write) => {
+        expect.assertions(2);
+
+        const spoil = (op: "delete" | "update") => {
+            return {
+                handler: (_context: unknown, event: { previous?: Record<string, unknown> }) => {
+                    Object.assign(event.previous ?? {}, { projectId: "spoiled" });
+                },
+                op,
+                timing: "before" as const,
+            };
+        };
+        const schema: SchemaLike = {
+            tables: {
+                todos: {
+                    aggregateIndexes: [byProject],
+                    indexes: [],
+                    shape: { projectId: { kind: "string" } },
+                    triggerMap: { spoilDelete: spoil("delete"), spoilUpdate: spoil("update") },
+                },
+            },
+        };
+
+        await makeWriter(schema).insert("todos", { _id: "t1", projectId: "p1" }, { allowExplicitId: true });
+
+        const footprint = createReadFootprint();
+
+        await createShardContextDatabase({ onRead: footprint.onRead, onReadRange: footprint.onReadRange, schema, sql: harness.sql }).findMany("todos", {
+            where: { projectId: "p1" },
+        });
+
+        let keys: ChangedKeys | undefined;
+        const writer = createShardContextDatabase({
+            broadcast: ({ indexKeys, table }) => {
+                keys = recordChangedKeys(keys, table, indexKeys);
+            },
+            schema,
+            sql: harness.sql,
+        });
+
+        await write(writer);
+
+        await expect(writer.count("todos", { projectId: "p1" })).resolves.toBe(0);
+        expect(writeTouchesMemo({ ranges: footprint.ranges(), tables: footprint.tables }, new Set(["todos"]), keys)).toBe(true);
     });
 });

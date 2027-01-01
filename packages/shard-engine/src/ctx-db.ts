@@ -4441,9 +4441,11 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             assertDeleteAllowed(verify, existing);
 
             // `before` fires ahead of cascade resolution so a throwing guard
-            // aborts the delete before any holder rows are touched.
+            // aborts the delete before any holder rows are touched. It gets a copy
+            // of the row: the cascade, the companions and the live queries all go
+            // by `existing`, which has to stay the row as stored.
             if (hasMatchingTrigger(tableName, "before", "delete")) {
-                await fireTriggers("before", "delete", { id, op: "delete", previous: existing, table: tableName });
+                await fireTriggers("before", "delete", { id, op: "delete", previous: structuredClone(existing), table: tableName });
             }
 
             // Resolve declared `onDelete` actions on holder rows *before* the
@@ -5461,7 +5463,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             assertPatchAllowed(patchOptions, existing, merged);
 
             if (beforeTrigger) {
-                await fireTriggers("before", "update", { doc: { ...merged }, id, op: "update", previous: existing, table: tableName });
+                await fireTriggers("before", "update", { doc: { ...merged }, id, op: "update", previous: structuredClone(existing), table: tableName });
             }
 
             // After the `before` trigger, which may create the referenced parent.
@@ -6041,7 +6043,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                     doc: beforeTriggerDocument(replaced, asStored !== undefined),
                     id,
                     op: "update",
-                    previous,
+                    previous: structuredClone(previous),
                     table: tableName,
                 });
             }

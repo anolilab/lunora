@@ -3610,7 +3610,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         const { existing, merged, snapshot } = preparePatchRow(tableName, definition, id, patch, rawSnapshot, patchOptions);
 
         if (hasMatchingTrigger(tableName, "before", "update")) {
-            await fireTriggers("before", "update", { doc: { ...merged }, id, op: "update", previous: existing, table: tableName });
+            await fireTriggers("before", "update", { doc: { ...merged }, id, op: "update", previous: structuredClone(existing), table: tableName });
         }
 
         await ensureBackfilledForTable(tableName);
@@ -4631,7 +4631,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             // `before` fires ahead of cascade resolution so a throwing guard
             // aborts the delete before any holder rows are touched.
             if (hasMatchingTrigger(tableName, "before", "delete")) {
-                await fireTriggers("before", "delete", { id, op: "delete", previous: existing ?? undefined, table: tableName });
+                await fireTriggers("before", "delete", { id, op: "delete", previous: structuredClone(existing ?? undefined), table: tableName });
             }
 
             // A holder kept in a Durable Object has no table in this database, so
@@ -5823,7 +5823,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             assertStorableStrings(dialect.name, replaced);
 
             if (hasMatchingTrigger(tableName, "before", "update")) {
-                await fireTriggers("before", "update", { doc: { ...replaced }, id, op: "update", previous, table: tableName });
+                await fireTriggers("before", "update", { doc: { ...replaced }, id, op: "update", previous: structuredClone(previous), table: tableName });
             }
 
             await ensureBackfilledForTable(tableName);
