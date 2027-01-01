@@ -168,6 +168,12 @@ const openManagedSocket = (
 
     /** The two-step disconnect sequence every trigger below runs: tear down this attempt's bookkeeping, then hand the (optional) close event to the caller. */
     const disconnect = (event?: { code?: number; reason?: string }): void => {
+        // A socket may fire `close` from inside the `close()` a give-up just made: that event reported the drop, so
+        // the give-up's own report finds the attempt already released.
+        if (conn.socket !== socket) {
+            return;
+        }
+
         teardown();
         handlers.onClose(event);
     };
