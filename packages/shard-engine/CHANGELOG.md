@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.278](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.277...@lunora/shard-engine@1.0.0-alpha.278) (2027-01-01)
+
+- perf(shard-engine): rule a write out by OR, ranges, policies and memberships (#2403)
+
 ## @lunora/shard-engine [1.0.0-alpha.277](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.276...@lunora/shard-engine@1.0.0-alpha.277) (2026-12-30)
 
 - perf(shard-engine): skip a write a live query's where rules out (#2397)

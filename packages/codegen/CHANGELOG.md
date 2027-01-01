@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.526](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.525...@lunora/codegen@1.0.0-alpha.526) (2027-01-01)
+
+- perf(shard-engine): rule a write out by OR, ranges, policies and memberships (#2403)
+
 ## @lunora/codegen [1.0.0-alpha.525](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.524...@lunora/codegen@1.0.0-alpha.525) (2026-12-30)
 
 - feat(advisor): suggest a guard for a query that only checks its caller (#2393)
