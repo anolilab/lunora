@@ -324,13 +324,14 @@ describe("ctx-db triggers — aggregates and rank", () => {
                 todos: {
                     aggregateIndexes: [byProject],
                     indexes: [],
-                    shape: { projectId: { kind: "string" } },
+                    shape: { link: { _meta: { inner: { kind: "any" } }, kind: "optional" }, projectId: { kind: "string" } },
                     triggerMap: { spoilDelete: spoil("delete"), spoilUpdate: spoil("update") },
                 },
             },
         };
 
-        await makeWriter(schema).insert("todos", { _id: "t1", projectId: "p1" }, { allowExplicitId: true });
+        // A `URL` is a value the store holds and `structuredClone` refuses.
+        await makeWriter(schema).insert("todos", { _id: "t1", link: new URL("https://example.com"), projectId: "p1" }, { allowExplicitId: true });
 
         const footprint = createReadFootprint();
 
