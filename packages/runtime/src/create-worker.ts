@@ -103,7 +103,7 @@ import type { ImportSessionContext } from "./import-session";
 import { abortImport, commitImport, replaceImport, stageImport } from "./import-session";
 import type { RecordImportAudit } from "./import-stream";
 import { streamingImport } from "./import-stream";
-import type { CallTokenPolicy, IncomingCallsOptions, VerifiedCall } from "./incoming-calls";
+import type { CallTokenPolicy, IncomingCallsOptions } from "./incoming-calls";
 import { verifyIncomingCall } from "./incoming-calls";
 import { buildIntrospectionAdminRoutes } from "./introspection-admin-routes";
 import type { KvIntrospector } from "./kv-admin-routes";
@@ -131,7 +131,7 @@ import { buildRestRoutes } from "./rest-routes";
 import { buildScheduledAdminRoutes } from "./scheduled-admin-routes";
 import { runScheduledBackup } from "./scheduled-backup";
 import type { SecurityOptions } from "./security-headers";
-import { decorateResponse, enforceOrigin, enforceWebSocketOrigin, handleCorsPreflight, resolveSecurity } from "./security-headers";
+import { decorateResponse, enforceOrigin, enforceWebSocketOrigin, handleCorsPreflight, resolveSecurity, withHeaders } from "./security-headers";
 import type { AssetsFetcherLike } from "./spa-assets";
 import { serveSpaAsset, serveSpaShell } from "./spa-assets";
 import type { SqlMigrationApplier } from "./sql-migration-admin-routes";
@@ -2467,17 +2467,23 @@ const isUnderAuthBasePath = (pathname: string, basePath: string): boolean => {
     return pathname === base || pathname.startsWith(`${base}/`);
 };
 
-interface ForwardContext {
+/** Who a request speaks for. */
+interface ResolvedCaller {
     /** The calling app a verified service-call token named, or `null` on a request that carried none. Never an identity: `identity` stays anonymous for a service call. */
     caller: null | ServiceCaller;
     /** Identity claims minus `userId`, or `null` when anonymous / no extra claims. */
     claims: Record<string, unknown> | null;
-    /** Headers to forward to the shard (`content-type` + auth/cookie/bookmark/identity). */
-    headers: Record<string, string>;
     /** Full identity object returned by `resolveIdentity`, or `null` when anonymous. */
     identity: ResolvedIdentity | null;
+    /** The token id a re-delivered service dispatch is answered by. Set only where the token may dispatch. */
+    replayKey?: string;
     /** Resolved stable user id, or `null` when anonymous. */
     userId: null | string;
+}
+
+interface ForwardContext extends ResolvedCaller {
+    /** Headers to forward to the shard (`content-type` + auth/cookie/bookmark/identity). */
+    headers: Record<string, string>;
 }
 
 /**
@@ -2533,7 +2539,7 @@ const identityExpiryMs = (identity: ResolvedIdentity): number | undefined => {
 };
 
 /** Whether the resolved caller's credential declares an expiry that has already passed. */
-const hasLapsedCredential = ({ identity }: ForwardContext): boolean => identity !== null && isIdentityExpired(identityExpiryMs(identity));
+const hasLapsedCredential = ({ identity }: ResolvedCaller): boolean => identity !== null && isIdentityExpired(identityExpiryMs(identity));
 
 /**
  * Refuse a caller whose credential has lapsed, the HTTP counterpart of the
@@ -2549,10 +2555,12 @@ const assertLiveCredential = (resolved: ForwardContext): ForwardContext => {
     return resolved;
 };
 
-/**
- * The anonymous view of a forward context whose credential has lapsed: the
- * identity headers are dropped so nothing downstream runs as that caller.
- */
+/** `resolved`, or the anonymous caller in its place when its credential has lapsed, so nothing downstream runs as that user. */
+const withoutLapsedCaller = (resolved: ResolvedCaller): ResolvedCaller =>
+    // eslint-disable-next-line unicorn/no-null -- the public HttpActionContext anonymous sentinel is `null`
+    hasLapsedCredential(resolved) ? { caller: resolved.caller, claims: null, identity: null, userId: null } : resolved;
+
+/** The same as {@link withoutLapsedCaller} for a context whose headers are already built: the identity ones are dropped too. */
 const withoutLapsedCredential = (resolved: ForwardContext): ForwardContext => {
     if (!hasLapsedCredential(resolved)) {
         return resolved;
@@ -2564,8 +2572,7 @@ const withoutLapsedCredential = (resolved: ForwardContext): ForwardContext => {
     delete headers["x-lunora-identity-exp"];
     delete headers["x-lunora-userid"];
 
-    // eslint-disable-next-line unicorn/no-null -- the public HttpActionContext anonymous sentinel is `null`
-    return { caller: resolved.caller, claims: null, headers, identity: null, userId: null };
+    return { ...withoutLapsedCaller(resolved), headers };
 };
 
 /**
@@ -2612,7 +2619,7 @@ const queueNameOf = (batch: unknown): string => {
  * different one, and needs no eviction policy.
  *
  * Unlike the per-worker `adminGrants` WeakMap, this lives at **module**
- * scope, because `resolveForwardContext` does. That is safe for the same reason
+ * scope, because `withoutCallToken` does. That is safe for the same reason
  * the WeakMap is — the key is a `Request` identity, which no two isolated
  * requests share — but it does mean two composed workers in one isolate write to
  * the same map. The only way that matters is a re-entrant mount (an inner
@@ -2777,27 +2784,20 @@ const clientHeadersOf = (request: Request, replay: ReplayPolicy): Record<string,
     return replay === "drop" ? headers : Object.assign(headers, replayHeadersOf(request));
 };
 
-const resolveForwardContext = async (
+/** The headers that tell a shard who `resolved`, the caller of `request`, is. */
+const callerHeaders = (
     request: Request,
-    env: unknown,
-    resolveIdentity: WorkerOptions["resolveIdentity"],
+    { caller, claims, identity, replayKey, userId }: ResolvedCaller,
     // Deliberately required rather than optional-with-a-default: every call site
     // is inside `createWorker` with `options` in scope, and an omitted argument
     // here would silently drop a deployment's declared header on one route while
     // the others honoured it.
     trustedClientIpHeader: WorkerOptions["trustedClientIpHeader"],
-    // Defaults to the in-flight context recorded by `handle`. Passed explicitly
-    // only by callers that did not reach here through the `fetch` funnel.
-    context: ExecutionContextLike | undefined = executionContextByRequest.get(request),
-    // Passed by a caller that already parsed the request URL, so it is not parsed twice.
-    requestOrigin: string = new URL(request.url).origin,
-    // Set when a service-call token verified. The request is then the calling app's, not an end user's: nothing the
-    // caller sent as a credential or as replay state is forwarded, and the identity resolver is never consulted.
-    serviceCall?: { replayKey?: string; verified: VerifiedCall },
-    replay: ReplayPolicy = "forward",
-): Promise<ForwardContext> => {
+    requestOrigin: string,
+    replay: ReplayPolicy,
+): Record<string, string> => {
     // A service call forwards none of the caller's credentials or replay state: only the verified token speaks for it.
-    const headers: Record<string, string> = { "content-type": "application/json", ...(serviceCall === undefined ? clientHeadersOf(request, replay) : {}) };
+    const headers: Record<string, string> = { "content-type": "application/json", ...(caller === null ? clientHeadersOf(request, replay) : {}) };
 
     // Forward the caller's IP, but only where one can be believed: ON Cloudflare
     // the edge sets `CF-Connecting-IP` itself, overwriting any client-supplied
@@ -2820,36 +2820,27 @@ const resolveForwardContext = async (
     // asked for them — in dev, in a preview and in production alike.
     headers["x-lunora-origin"] = requestOrigin;
 
-    if (serviceCall !== undefined) {
+    if (caller !== null) {
         // Only the verified token names the caller; this header is never copied off a request. The replay key is the
         // token id, set over whatever the caller sent, so a re-delivered dispatch is answered from its stored result.
-        headers[CALLER_HEADER] = encodeCallerHeader(serviceCall.verified.caller);
+        headers[CALLER_HEADER] = encodeCallerHeader(caller);
 
-        if (serviceCall.replayKey !== undefined) {
-            headers["x-lunora-mutation-id"] = serviceCall.replayKey;
+        if (replayKey !== undefined) {
+            headers["x-lunora-mutation-id"] = replayKey;
         }
 
-        // eslint-disable-next-line unicorn/no-null -- `claims`/`identity`/`userId` feed the public HttpActionContext + authorize* callback contracts, whose anonymous sentinel is `null`
-        return { caller: serviceCall.verified.caller, claims: null, headers, identity: null, userId: null };
+        return headers;
     }
 
-    if (!resolveIdentity) {
-        // eslint-disable-next-line unicorn/no-null -- `claims`/`identity`/`userId` feed the public HttpActionContext + authorize* callback contracts, whose anonymous sentinel is `null`
-        return { caller: null, claims: null, headers, identity: null, userId: null };
-    }
-
-    const identity = await resolveIdentityOrUnavailable(resolveIdentity, request, env, context);
-
-    if (!identity || typeof identity.userId !== "string" || identity.userId.length === 0) {
-        // eslint-disable-next-line unicorn/no-null -- `claims`/`identity`/`userId` feed the public HttpActionContext + authorize* callback contracts, whose anonymous sentinel is `null`
-        return { caller: null, claims: null, headers, identity: null, userId: null };
+    if (identity === null || userId === null) {
+        return headers;
     }
 
     // Base64url-encoded when `userId` has any non-Latin-1 code unit — otherwise
     // forwarded unchanged. HTTP header values are WebIDL `ByteString`s, so a raw
     // id containing e.g. a CJK/emoji character would throw on `new Request(...)`
     // at the shard fetch below; see shared/identity-header.ts.
-    headers["x-lunora-userid"] = encodeUserIdHeader(identity.userId);
+    headers["x-lunora-userid"] = encodeUserIdHeader(userId);
 
     // Forward an optional token-expiry so the DO can drop a socket whose
     // credential has lapsed (the client then reconnects, re-resolving identity).
@@ -2861,13 +2852,6 @@ const resolveForwardContext = async (
         headers["x-lunora-identity-exp"] = String(expiresAtMs);
     }
 
-    // Strip `userId` so the DO doesn't see it twice. The rest of the identity
-    // (claims like email/name/roles) is JSON-encoded so handlers can read it
-    // via `ctx.auth.getIdentity()`.
-    const { userId, ...extra } = identity;
-    // eslint-disable-next-line unicorn/no-null -- `claims` is surfaced via the public HttpActionContext `getIdentity()` whose empty sentinel is `null`
-    const claims = Object.keys(extra).length > 0 ? extra : null;
-
     if (claims) {
         // UTF-8 -> base64url so any non-Latin-1 claim (a CJK/Cyrillic/Arabic name,
         // an emoji, …) stays a valid WebIDL `ByteString` header value. Decoded on
@@ -2876,8 +2860,7 @@ const resolveForwardContext = async (
         headers["x-lunora-identity"] = memoizedIdentityHeader(claims);
     }
 
-    // eslint-disable-next-line unicorn/no-null -- `caller` is null on a request that carried no service-call token
-    return { caller: null, claims, headers, identity, userId };
+    return headers;
 };
 
 /** Merge `kind`s the coordinator understands; anything else is rejected at the edge. */
@@ -3235,7 +3218,7 @@ type TokenPolicyCall = InboundCall & { callToken: CallTokenPolicy };
  * identity trio, plus the resolved client address.
  *
  * `x-lunora-client-ip` belongs here for the same reason the trio does — it is
- * stamped by `resolveForwardContext`, only where an address can be believed, and
+ * stamped by `callerHeaders`, only where an address can be believed, and
  * never copied off the caller. Leaving it out did not merely drop the client's
  * forgery (correct) but the SERVER's own resolved value (not), so `ctx.ip` read
  * `undefined` for every subscription and stream query while the same procedure
@@ -3247,7 +3230,7 @@ const SERVER_MINTED_HEADER_NAMES = ["x-lunora-userid", "x-lunora-identity", "x-l
 /**
  * SECURITY: strip any client-supplied copy of the server-minted headers from an
  * upgrade clone, then re-set the server's own values off
- * `resolveForwardContext`'s headers — an absent resolved value stays stripped, so
+ * `forwardContext`'s headers — an absent resolved value stays stripped, so
  * an anonymous caller can never smuggle a forged `x-lunora-userid` (or a chosen
  * `x-lunora-client-ip`) through to the DO.
  */
@@ -3930,82 +3913,114 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     const forHook = (request: Request): Request =>
         options.incomingCalls !== undefined && request.headers.has(CALL_TOKEN_HEADER) ? withoutCallToken(request, "copy") : request;
 
+    /** Who `request` speaks for: the calling app when it carries a service-call token that verifies, else the user `resolveIdentity` names. */
+    const identifyCaller = async (
+        request: Request,
+        env: unknown,
+        resolveIdentity: WorkerOptions["resolveIdentity"],
+        call: TokenPolicyCall,
+    ): Promise<ResolvedCaller> => {
+        // Before the identity resolver and independent of it, so an app with no `resolveIdentity` still verifies a
+        // token, and a verified one never reaches the resolver's `authorization` + `cookie` memo.
+        const verified = options.incomingCalls === undefined ? undefined : await verifyIncomingCall(request, env, options.incomingCalls, call.callToken);
+
+        if (verified !== undefined) {
+            const replayKey = call.callToken === "dispatch" ? verified.replayKey : undefined;
+
+            // eslint-disable-next-line unicorn/no-null -- `claims`/`identity`/`userId` feed the public HttpActionContext + authorize* callback contracts, whose anonymous sentinel is `null`
+            return { caller: verified.caller, claims: null, identity: null, replayKey, userId: null };
+        }
+
+        // `call.executionContext` is passed only by callers that did not reach here through the `fetch` funnel, whose own
+        // context `handle` recorded.
+        const identity =
+            resolveIdentity &&
+            (await resolveIdentityOrUnavailable(resolveIdentity, request, env, call.executionContext ?? executionContextByRequest.get(request)));
+
+        if (!identity || typeof identity.userId !== "string" || identity.userId.length === 0) {
+            // eslint-disable-next-line unicorn/no-null -- `claims`/`identity`/`userId` feed the public HttpActionContext + authorize* callback contracts, whose anonymous sentinel is `null`
+            return { caller: null, claims: null, identity: null, userId: null };
+        }
+
+        // Strip `userId` so the DO doesn't see it twice. The rest of the identity (claims like email/name/roles) is what
+        // handlers read via `ctx.auth.getIdentity()`.
+        const { userId, ...extra } = identity;
+
+        // eslint-disable-next-line unicorn/no-null -- the public `getIdentity()` sentinel for no claims is `null`, and `caller` is null on a request that carried no service-call token
+        return { caller: null, claims: Object.keys(extra).length > 0 ? extra : null, identity, userId };
+    };
+
+    /**
+     * Replace a named admin token in `headers`: its secret never leaves the worker. A verified one becomes a short-lived
+     * signal the shard checks with the root token; an unverified one is simply dropped, so the shard refuses it as it would
+     * any foreign bearer.
+     */
+    const withAdminSignal = async (request: Request, { authorization: _secret, ...rest }: Record<string, string>): Promise<Record<string, string>> => {
+        const tokenName = adminGrants.get(request)?.tokenName;
+
+        if (tokenName === undefined) {
+            return rest;
+        }
+
+        // Every signal re-verifies the token first, so a revoke that landed
+        // since the grant (or between fan-out calls) stops it, and caps the
+        // signal at the token's validity. A token that no longer verifies
+        // gets no signal, and the shard refuses the call.
+        const authorization = request.headers.get("authorization");
+        const signal = async (): Promise<string | undefined> => {
+            const key = effectiveAdminToken();
+            const grant = key === undefined ? undefined : await adminTokenVerifier.verify(authorization);
+
+            if (key === undefined || grant?.name !== tokenName) {
+                return undefined;
+            }
+
+            // Not `grant.until` alone: that is the cache window's end, which a late hit
+            // leaves too little of for the shard hop. The token's own expiry still caps it.
+            const now = Date.now();
+
+            return mintAdminSignal(
+                key,
+                tokenName,
+                now,
+                Math.min(Math.max(grant.until, now + ADMIN_SIGNAL_MIN_TTL_MS), grant.expiresAt ?? Number.POSITIVE_INFINITY),
+                // The shard checks a scope-gated op (`commitRemoteWrites`) itself, so the scopes ride the signal.
+                grant.scopes,
+            );
+        };
+        const first = await signal();
+        const headers = first === undefined ? rest : { ...rest, [ADMIN_SIGNAL_HEADER]: first };
+
+        // A fan-out can outlive one signal, so each shard call gets a fresh one.
+        refreshShardHeadersPerCall(headers, async ({ [ADMIN_SIGNAL_HEADER]: _stale, ...others }) => {
+            const fresh = await signal();
+
+            return fresh === undefined ? others : { ...others, [ADMIN_SIGNAL_HEADER]: fresh };
+        });
+
+        return headers;
+    };
+
+    /** The headers every dispatch of `request` to a shard carries. A promise only when a named admin token has to be replaced. */
+    const forwardHeaders = (request: Request, resolved: ResolvedCaller, call: TokenPolicyCall): Promise<Record<string, string>> | Record<string, string> => {
+        const headers = callerHeaders(request, resolved, options.trustedClientIpHeader, (call.url ?? new URL(request.url)).origin, call.replay ?? "forward");
+
+        if (options.functions !== undefined) {
+            headers[ORIGIN_PAYWALL_HEADER] = ORIGIN_PAYWALL_APPLIED;
+        }
+
+        return headers["authorization"] !== undefined && isNamedAdminBearer(request, effectiveAdminToken()) ? withAdminSignal(request, headers) : headers;
+    };
+
     const forwardContext = async (
         request: Request,
         env: unknown,
         resolveIdentity: WorkerOptions["resolveIdentity"],
         call: TokenPolicyCall,
     ): Promise<ForwardContext> => {
-        // Before the identity resolver and independent of it, so an app with no `resolveIdentity` still verifies a
-        // token, and a verified one never reaches the resolver's `authorization` + `cookie` memo.
-        const verified = options.incomingCalls === undefined ? undefined : await verifyIncomingCall(request, env, options.incomingCalls, call.callToken);
-        const resolved = await resolveForwardContext(
-            request,
-            env,
-            resolveIdentity,
-            options.trustedClientIpHeader,
-            call.executionContext,
-            call.url?.origin,
-            verified === undefined ? undefined : { ...(call.callToken === "dispatch" ? { replayKey: verified.replayKey } : {}), verified },
-            call.replay,
-        );
+        const resolved = await identifyCaller(request, env, resolveIdentity, call);
 
-        if (options.functions !== undefined) {
-            resolved.headers[ORIGIN_PAYWALL_HEADER] = ORIGIN_PAYWALL_APPLIED;
-        }
-
-        // A named admin token's secret never leaves the worker. A verified one is
-        // replaced by a short-lived signal the shard checks with the root token;
-        // an unverified one is simply dropped, so the shard refuses it as it would
-        // any foreign bearer.
-        if (resolved.headers["authorization"] !== undefined && isNamedAdminBearer(request, effectiveAdminToken())) {
-            delete resolved.headers["authorization"];
-
-            const tokenName = adminGrants.get(request)?.tokenName;
-
-            if (tokenName !== undefined) {
-                // Every signal re-verifies the token first, so a revoke that landed
-                // since the grant (or between fan-out calls) stops it, and caps the
-                // signal at the token's validity. A token that no longer verifies
-                // gets no signal, and the shard refuses the call.
-                const authorization = request.headers.get("authorization");
-                const signal = async (): Promise<string | undefined> => {
-                    const key = effectiveAdminToken();
-                    const grant = key === undefined ? undefined : await adminTokenVerifier.verify(authorization);
-
-                    if (key === undefined || grant?.name !== tokenName) {
-                        return undefined;
-                    }
-
-                    // Not `grant.until` alone: that is the cache window's end, which a late hit
-                    // leaves too little of for the shard hop. The token's own expiry still caps it.
-                    const now = Date.now();
-
-                    return mintAdminSignal(
-                        key,
-                        tokenName,
-                        now,
-                        Math.min(Math.max(grant.until, now + ADMIN_SIGNAL_MIN_TTL_MS), grant.expiresAt ?? Number.POSITIVE_INFINITY),
-                        // The shard checks a scope-gated op (`commitRemoteWrites`) itself, so the scopes ride the signal.
-                        grant.scopes,
-                    );
-                };
-                const first = await signal();
-
-                if (first !== undefined) {
-                    resolved.headers[ADMIN_SIGNAL_HEADER] = first;
-                }
-
-                // A fan-out can outlive one signal, so each shard call gets a fresh one.
-                refreshShardHeadersPerCall(resolved.headers, async ({ [ADMIN_SIGNAL_HEADER]: _stale, ...headers }) => {
-                    const fresh = await signal();
-
-                    return fresh === undefined ? headers : { ...headers, [ADMIN_SIGNAL_HEADER]: fresh };
-                });
-            }
-        }
-
-        return resolved;
+        return { ...resolved, headers: await forwardHeaders(request, resolved, call) };
     };
 
     /**
@@ -5623,12 +5638,19 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // lock a user with a stale cookie out of the very page that refreshes it.
         // A route that needs a caller answers its own 401 off `auth.userId`.
         // A route makes any number of `ctx.run*` calls, so none of them may carry the caller's replay key.
-        const resolved = withoutLapsedCredential(await forwardContext(request, env, publicResolveIdentity, { callToken: "route", replay: "drop", url }));
-        const { caller, claims, headers, identity, userId } = resolved;
+        const call: TokenPolicyCall = { callToken: "route", replay: "drop", url };
+        const resolved = withoutLapsedCaller(await identifyCaller(request, env, publicResolveIdentity, call));
+        const { caller, claims, identity, userId } = resolved;
+        const waitUntil = (promise: Promise<unknown>): void => context.waitUntil?.(promise);
+        let builtHeaders: ReturnType<typeof forwardHeaders> | undefined;
+        // Only a call to a shard needs these, and most routes (a page, a health check, a proxied asset) make none.
+        const shardHeaders = (): ReturnType<typeof forwardHeaders> => {
+            builtHeaders ??= forwardHeaders(request, resolved, call);
+
+            return builtHeaders;
+        };
 
         const shardCaller = { caller: caller ?? undefined, identity };
-
-        const sinkContext = buildSinkContext(env, request, (promise) => context.waitUntil?.(promise));
 
         const runOn =
             (shardKey: string) =>
@@ -5684,12 +5706,12 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                     // This widens visibility only. The shard reconstructs identity from
                     // the `x-lunora-*` headers independently of the flag, so the call
                     // still runs under the caller's RLS/ownership context; `headers` is
-                    // minted by `resolveForwardContext` from a fixed allowlist that never
+                    // minted by `callerHeaders` from a fixed allowlist that never
                     // copies `x-lunora-system` off the inbound request, so a client cannot
                     // forge it. The external client path (`/_lunora/rpc`, and SSR loaders
                     // that go through it) never passes here and stays gated.
-                    { ...headers, "x-lunora-system": "1" },
-                    sinkContext,
+                    { ...(await shardHeaders()), "x-lunora-system": "1" },
+                    buildSinkContext(env, request, waitUntil),
                 );
 
                 const payload: { error?: { code?: string; committed?: boolean; docsUrl?: string; message?: string }; result?: unknown } = await response.json();
@@ -5735,7 +5757,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                 }
             }
 
-            for (const [name, value] of Object.entries(headers)) {
+            for (const [name, value] of Object.entries(await shardHeaders())) {
                 forwardedHeaders.set(name, value);
             }
 
@@ -5973,7 +5995,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // Resolve the calling identity once: it both gates the shard and is
         // forwarded to the DO so the socket carries a verified userId (the basis
         // for trusted `onConnect`/`onDisconnect` lifecycle hooks). Mirrors the
-        // RPC path's `resolveForwardContext` → `authorize*` ordering.
+        // RPC path's `forwardContext` → `authorize*` ordering.
         // A browser offers its bearer as a `lunora.bearer.*` subprotocol (it cannot set
         // `Authorization` on an upgrade); only the identity lookup sees it as a header.
         // The clone is a new `Request`, so the in-flight execution context recorded
@@ -6041,7 +6063,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // clone *unconditionally* before re-setting the resolved values — otherwise
         // an anonymous caller could forge `x-lunora-userid` and, because the
         // resolved-anonymous path never overwrites it, spoof a verified identity on
-        // the socket. Only an authenticated `resolveForwardContext` result may set them.
+        // the socket. Only an authenticated `forwardContext` result may set them.
         const upgradeHeaders = withoutBearerProtocol(buildUpgradeHeaders(request, forwardedHeaders, effectiveAdminToken()), upgrade);
 
         // A named token's socket is admitted by a signal the shard checks with the root token, set here and nowhere else
@@ -6342,7 +6364,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
      * §5.3) runs the IDENTICAL shard dispatch + observability + bookmark logic
      * as the HTTP `/_lunora/rpc` path — same `forwardToShard`, same shard
      * routing, same error shape. The caller is responsible for having already
-     * resolved identity (`resolveForwardContext`) and run the authorization gate
+     * resolved identity (`forwardContext`) and run the authorization gate
      * (`authorizeRpcEnvelope`); this helper performs neither, so both call sites
      * keep those security steps explicit and in the same order.
      */
@@ -6431,19 +6453,14 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             // which is the difference between a bookmark that constrains the
             // next read and one that quietly does not.
             //
-            // `response.headers` is immutable on a `fetch` result, so this is
-            // the one place a rebuild is warranted; `statusText` is carried over
-            // explicitly because a bare `Response(body, { status })` drops it.
-            const stamped = new Response(response.body, { headers: response.headers, status: response.status, statusText: response.statusText });
-
-            stamped.headers.set("x-lunora-shard-key", encodeShardHeader(shardKey));
-            // The name the worker treats as the default shard, on every response. A client learns it from the first answer
-            // it gets, including one to a call that named a shard, so it can order named calls from then on.
-            stamped.headers.set("x-lunora-default-shard", defaultShardHeader);
-            // The unredacted error is for the sinks above, never the client.
-            stamped.headers.delete(ERROR_DETAIL_HEADER);
-
-            return stamped;
+            return withHeaders(response, (headers) => {
+                headers.set("x-lunora-shard-key", encodeShardHeader(shardKey));
+                // The name the worker treats as the default shard, on every response. A client learns it from the first answer
+                // it gets, including one to a call that named a shard, so it can order named calls from then on.
+                headers.set("x-lunora-default-shard", defaultShardHeader);
+                // The unredacted error is for the sinks above, never the client.
+                headers.delete(ERROR_DETAIL_HEADER);
+            });
         } catch (error) {
             emitRpcEvent(
                 observability,
@@ -6998,7 +7015,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             // Fan-out is not reachable here (see the docblock), so this dispatch is
             // always single-shard — which is exactly the envelope shape the reserved
             // relation reader must never be reached through. Checked BEFORE
-            // `resolveForwardContext` so a doomed call triggers no identity IO,
+            // `forwardContext` so a doomed call triggers no identity IO,
             // mirroring `handleRpc`'s ordering and keeping the byte-identical-result
             // contract honest (`/_lunora/rpc` answers 403 FORBIDDEN for this input).
             assertNotReservedRelationPath(functionPath);

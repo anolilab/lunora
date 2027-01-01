@@ -17,7 +17,7 @@ import worker from "./test-worker";
 
 describe("createWorker (workerd)", () => {
     it("forwards authorization, cookie, and x-d1-bookmark to the shard", async () => {
-        expect.assertions(5);
+        expect.assertions(8);
 
         const response = await SELF.fetch("https://app.test/_lunora/rpc", {
             body: JSON.stringify({ args: { limit: 5 }, functionPath: "messages:list" }),
@@ -35,6 +35,10 @@ describe("createWorker (workerd)", () => {
         });
 
         expect(response.status).toBe(200);
+        // A stub's answer has immutable headers here, so these show the worker stamped a copy of it.
+        expect(response.headers.get("x-lunora-shard-key")).toBe("__root__");
+        expect(response.headers.get("x-lunora-default-shard")).toBe("__root__");
+        expect(response.headers.get("x-content-type-options")).toBe("nosniff");
 
         const forwarded: {
             authorization: string | null;

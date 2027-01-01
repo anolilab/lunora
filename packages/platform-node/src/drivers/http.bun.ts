@@ -255,7 +255,7 @@ const startHttpListener: StartHttpListener = async ({ fetch, host, origin: confi
      * is here. Throws on a target no URL can hold, and when the client goes while a short body arrives.
      */
     const onOrigin = async (incoming: Request, onBody: () => void, onRefused: (drained: Promise<void>) => void): Promise<Request> => {
-        const { body, headers, method, signal, url } = incoming;
+        const { body, url } = incoming;
         // A target of `//host/path` is protocol-relative, so it takes the slow path, which drops the authority.
         const trusted = url.startsWith(origin) && url.charAt(origin.length) === "/" && url.charAt(origin.length + 1) !== "/";
 
@@ -263,6 +263,8 @@ const startHttpListener: StartHttpListener = async ({ fetch, host, origin: confi
             return incoming;
         }
 
+        // Read only here: Bun makes the signal when it is asked for, and the common request above needs none of these.
+        const { headers, method, signal } = incoming;
         const target = trusted ? url : requestUrl(targetOf(url), origin);
 
         if (body === null) {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { ExecutionContextLike, HttpActionContext } from "../src/create-worker";
 import { createWorker } from "../src/create-worker";
@@ -78,6 +78,39 @@ describe("replay headers on a request that composes its own dispatches", () => {
         expect(shard.forwarded.map((headers) => replayHeadersOn(headers))).toStrictEqual([[], [], []]);
         expect(shard.forwarded.map((headers) => headers.get("authorization"))).toStrictEqual(["Bearer t", "Bearer t", "Bearer t"]);
         expect(shard.forwarded.map((headers) => headers.get("cookie"))).toStrictEqual(["s=1", "s=1", "s=1"]);
+    });
+
+    it("builds a route's shard headers when it first calls a shard, and once", async () => {
+        expect.assertions(3);
+
+        const shard = recordingShard();
+        const worker = createWorker({
+            httpRouter: {
+                fetch: async (incoming: Request, env: unknown) => {
+                    const ctx = (env as { __lunoraCtx: HttpActionContext }).__lunoraCtx;
+
+                    if (new URL(incoming.url).pathname === "/checkout") {
+                        await ctx.runMutation({ __lunoraRef: "orders:create" });
+                        await ctx.runMutation({ __lunoraRef: "stock:decrement" });
+                    }
+
+                    return new Response("ok");
+                },
+            },
+            shardDO: shard.namespace,
+        });
+        const bookmarkReads = async (path: string): Promise<number> => {
+            const incoming = request(path);
+            const get = vi.spyOn(incoming.headers, "get");
+
+            await worker.fetch(incoming, {}, context);
+
+            return get.mock.calls.filter(([name]) => name === "x-d1-bookmark").length;
+        };
+
+        await expect(bookmarkReads("/health")).resolves.toBe(0);
+        await expect(bookmarkReads("/checkout")).resolves.toBe(1);
+        expect(shard.forwarded).toHaveLength(2);
     });
 
     it("forwards none of them on serverQuery, which an SSR loader calls repeatedly with one page request", async () => {

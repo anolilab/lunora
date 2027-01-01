@@ -185,6 +185,31 @@ describe("decorateResponse", () => {
         expect(() => decorateResponse(read, httpsRequest(), resolved)).toThrow(TypeError);
     });
 
+    it("does not read the body of a response whose content type tells it has one", () => {
+        expect.assertions(2);
+
+        const built = Response.json({ ok: true });
+        const body = vi.fn<() => null>(() => null);
+
+        Object.defineProperty(built, "body", { get: body });
+
+        expect(decorateResponse(built, httpsRequest({ headers: { origin: "https://app.example.com" } }), resolved)).toBe(built);
+        expect(body).not.toHaveBeenCalled();
+    });
+
+    it("keeps one origin's CORS headers off a bodiless constant that has a content type", () => {
+        expect.assertions(3);
+
+        const cors = resolveSecurity({ cors: { allowedOrigins: ["https://a.example.com", "https://b.example.com"] } });
+        const constant = new Response(null, { headers: { "content-type": "text/plain" }, status: 204 });
+        const allowedFor = (origin: string): null | string =>
+            decorateResponse(constant, httpsRequest({ headers: { origin } }), cors).headers.get("access-control-allow-origin");
+
+        expect(allowedFor("https://a.example.com")).toBe("https://a.example.com");
+        expect(allowedFor("https://b.example.com")).toBe("https://b.example.com");
+        expect(constant.headers.has("access-control-allow-origin")).toBe(false);
+    });
+
     it("takes crossOriginOpenerPolicy, or omits the header for false", () => {
         expect.hasAssertions();
 
@@ -725,6 +750,37 @@ describe("the headers a worker adds to its responses", () => {
         expect(response.headers.get("access-control-allow-origin")).toBe(ORIGIN);
         expect(response.headers.get("vary")?.toLowerCase()).toBe("accept, origin");
         await expect(response.json()).resolves.toStrictEqual({ result: null });
+    });
+
+    it("stamps the shard's own answer, or a copy of one with immutable headers", async () => {
+        expect.assertions(5);
+
+        const answering = async (answer: Response): Promise<Response> => {
+            const worker = createWorker({
+                shardDO: {
+                    get: () => {
+                        return { fetch: async () => answer };
+                    },
+                    idFromName: (name) => name,
+                },
+            });
+
+            return worker.fetch(httpsRequest({ body: JSON.stringify({ args: {}, functionPath: "users:get" }), method: "POST" }), {}, context);
+        };
+        const built = Response.json({ result: null }, { headers: { "x-lunora-error-detail": "internal" } });
+        const fetched = await fetch("data:application/json,{}");
+
+        expect(() => {
+            fetched.headers.set("x-test", "1");
+        }).toThrow(TypeError);
+
+        const stamped = await answering(built);
+        const copy = await answering(fetched);
+
+        expect(stamped).toBe(built);
+        expect(stamped.headers.has("x-lunora-error-detail")).toBe(false);
+        expect(copy.headers.get("x-lunora-default-shard")).toBe(stamped.headers.get("x-lunora-default-shard"));
+        await expect(copy.json()).resolves.toStrictEqual({});
     });
 
     it("leaves a response the app holds on to as it was", async () => {
