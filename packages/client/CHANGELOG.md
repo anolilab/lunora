@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.361](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.360...@lunora/client@1.0.0-alpha.361) (2027-01-01)
+
+- feat(client): let an app have its connections checked at once (#2411)
+
 ## @lunora/client [1.0.0-alpha.360](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.359...@lunora/client@1.0.0-alpha.360) (2026-12-29)
 
 - fix!: correct misreported failures and remove unused and duplicate code (#2361)

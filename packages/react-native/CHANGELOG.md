@@ -1,3 +1,7 @@
+## @lunora/react-native [0.1.0-alpha.3](https://github.com/anolilab/lunora/compare/@lunora/react-native@0.1.0-alpha.2...@lunora/react-native@0.1.0-alpha.3) (2027-01-01)
+
+- feat(client): let an app have its connections checked at once (#2411)
+
 ## @lunora/react-native [0.1.0-alpha.2](https://github.com/anolilab/lunora/compare/@lunora/react-native@0.1.0-alpha.1...@lunora/react-native@0.1.0-alpha.2) (2026-12-29)
 
 - fix!: correct misreported failures and remove unused and duplicate code (#2361)
