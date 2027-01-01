@@ -20,6 +20,7 @@ import { comparisonOf } from "./row-filter";
 import type { ValidatorLike } from "./schema-types";
 import { isOperatorObject } from "./where-sql";
 import type { WhereInput } from "./where-types";
+import { RELATION_EXISTS_KEY } from "./where-types";
 
 type Scalar = boolean | number | string;
 
@@ -51,6 +52,13 @@ const TIME_UNITS_MS = [1, 1000, 60_000, 3_600_000, 86_400_000];
  */
 const isNearClock = (bound: number, now: number): boolean => TIME_UNITS_MS.some((unit) => Math.abs(bound * unit - now) < TEN_YEARS_MS);
 
+/** `2027-01-31`, or a longer or shorter form of it. */
+const CALENDAR_DATE = /^\d{4}-\d{2}(?!\d)/u;
+
+/** Whether `value` may be today, or now: the same query asks for another one tomorrow, and for rows that equal it. */
+const mayBeToday = (value: unknown): boolean =>
+    typeof value === "number" ? isNearClock(value, Date.now()) : typeof value === "string" && CALENDAR_DATE.test(value);
+
 const RANGE_OPERATORS: ReadonlyArray<RangeOperator> = ["gt", "gte", "lt", "lte"];
 
 /** Whether each value a union column can hold is stored as itself, or is `null`. `operandTypeOf` answers for a column of one type. */
@@ -71,7 +79,7 @@ const comparesExactly = (value: unknown): value is Scalar =>
     typeof value === "boolean" || Number.isSafeInteger(value) || (typeof value === "string" && isExactText(value));
 
 const isComparableList = (list: unknown): list is Scalar[] =>
-    Array.isArray(list) && list.length <= MAX_MATCH_VALUES && list.every((item) => comparesExactly(item));
+    Array.isArray(list) && list.length <= MAX_MATCH_VALUES && list.every((item) => comparesExactly(item) && !mayBeToday(item));
 
 /** What an equality with `value` requires of a row. SQL reads one with `null` as a null check. */
 const equalTo = (field: string, value: unknown): RowMatch => {
@@ -79,7 +87,7 @@ const equalTo = (field: string, value: unknown): RowMatch => {
         return [{ field, isNull: true }];
     }
 
-    return comparesExactly(value) ? [{ field, values: [value] }] : [];
+    return comparesExactly(value) && !mayBeToday(value) ? [{ field, values: [value] }] : [];
 };
 
 const differentFrom = (field: string, value: unknown): RowMatch => {
@@ -87,7 +95,7 @@ const differentFrom = (field: string, value: unknown): RowMatch => {
         return [{ field, isNull: false }];
     }
 
-    return comparesExactly(value) ? [{ excluded: [value], field }] : [];
+    return comparesExactly(value) && !mayBeToday(value) ? [{ excluded: [value], field }] : [];
 };
 
 /** What one column's condition requires of a row, as far as it can be tested. `isNumber`: the column holds numbers and nothing else. */
@@ -174,6 +182,37 @@ const filterMatch = (filters: ReadonlyArray<RowPredicate>): RowMatch => {
     }
 
     return comparisons.length === 0 ? [] : [{ filters: comparisons }];
+};
+
+/** The column `field` is in: `address` for `address.city`. */
+const columnOf = (field: string): string => field.split(".", 1)[0] as string;
+
+/** The columns `where` looks at. `undefined` when it holds more than conditions on columns. */
+const whereFields = (where: undefined | WhereInput): ReadonlyArray<string> | undefined => {
+    // The marker of a relation the compiler joins.
+    if (where?.[RELATION_EXISTS_KEY] !== undefined) {
+        return undefined;
+    }
+
+    const fields: string[] = [];
+
+    for (const [key, condition] of Object.entries(where ?? {})) {
+        if (key === "AND" || key === "OR" || key === "NOT") {
+            for (const branch of Array.isArray(condition) ? condition : [condition]) {
+                const inner = whereFields((branch ?? {}) as WhereInput);
+
+                if (inner === undefined) {
+                    return undefined;
+                }
+
+                fields.push(...inner);
+            }
+        } else {
+            fields.push(columnOf(key));
+        }
+    }
+
+    return fields;
 };
 
 const copyCondition = (value: unknown): unknown => {
@@ -295,5 +334,5 @@ const couldSatisfy = (row: Record<string, unknown>, condition: RowCondition): bo
 /** Whether `row` may satisfy `match`. `false` only when one of its values rules it out. */
 const couldMatch = (row: Record<string, unknown>, match: RowMatch): boolean => match.every((condition) => couldSatisfy(row, condition));
 
-export { couldMatch, filterMatch, isNearClock, requiredMatch, withOwnPredicates };
+export { columnOf, couldMatch, filterMatch, isNearClock, mayBeToday, requiredMatch, whereFields, withOwnPredicates };
 export type { RowMatch };

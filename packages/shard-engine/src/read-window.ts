@@ -13,7 +13,7 @@ import type { RowPredicate } from "./reader-where-filter";
 import { whereOfFilter } from "./reader-where-filter";
 import { comparisonOf } from "./row-filter";
 import type { RowMatch } from "./row-match";
-import { isNearClock } from "./row-match";
+import { isNearClock, mayBeToday } from "./row-match";
 import type { OrderKey } from "./schema-types";
 import { isOperatorObject } from "./where-sql";
 
@@ -40,37 +40,38 @@ const readWindow = (
     };
 };
 
-/** Whether a lower bound may be a moment, which the same query would set later by now. Of text and the like, none can be told. */
+/** Whether a bound may be a moment, which the same query would set later by now. Of text and the like, none can be told. */
 const mayMove = (bound: unknown): boolean => (typeof bound === "number" ? isNearClock(bound, Date.now()) : bound !== null && typeof bound !== "boolean");
 
 /**
- * Whether `where` may let fewer rows in as time passes: `{ startsAt: { gte: Date.now() } }`. A list filled from it then loses
- * a row by itself, and the one behind its end moves up.
+ * Whether the rows `where` admits may become others as time passes: `{ startsAt: { gte: Date.now() } }`. A list filled from it
+ * loses rows by itself, and the ones behind its end move up. One up to now gains them, and shows them with the next write.
  */
-const mayDropRows = (where: unknown, isNegated = false): boolean =>
+const mayShift = (where: unknown): boolean =>
     Object.entries(where ?? {}).some(([key, condition]: [string, unknown]) => {
         if (key === "AND" || key === "OR" || key === "NOT") {
-            const branches: unknown[] = Array.isArray(condition) ? condition : [condition];
-
-            return branches.some((branch) => mayDropRows(branch, (key === "NOT") !== isNegated));
+            return Array.isArray(condition) ? condition.some((branch) => mayShift(branch)) : mayShift(condition);
         }
 
         if (isOperatorObject(condition)) {
-            return (isNegated ? [condition.lt, condition.lte] : [condition.gt, condition.gte]).some((bound) => bound !== undefined && mayMove(bound));
+            return (
+                [condition.gt, condition.gte, condition.lt, condition.lte].some((bound) => bound !== undefined && mayMove(bound)) ||
+                [condition.eq, condition.ne, condition.in, condition.notIn].flat().some((value) => mayBeToday(value))
+            );
         }
 
-        // A condition on a relation, with any other inside.
-        return condition !== null && typeof condition === "object" && !(condition instanceof Date);
+        // An object is a condition on a relation, with any other inside.
+        return mayBeToday(condition) || (condition !== null && typeof condition === "object" && !(condition instanceof Date));
     });
 
-/** Whether the rows `stage` admits may become fewer by themselves, see {@link mayDropRows}. A filter that cannot be read may do anything. */
-const mayStageDropRows = (stage: KeysetStage & { inMemoryFilters: ReadonlyArray<RowPredicate>; pushedWhere?: unknown }): boolean =>
-    stage.sqlConditions.some(({ comparator, value }) => comparator.startsWith(">") && mayMove(value)) ||
-    mayDropRows(stage.pushedWhere) ||
+/** Whether the rows `stage` admits may become others by themselves, see {@link mayShift}. A filter that cannot be read may do anything. */
+const mayStageShift = (stage: KeysetStage & { inMemoryFilters: ReadonlyArray<RowPredicate>; pushedWhere?: unknown }): boolean =>
+    stage.sqlConditions.some(({ comparator, value }) => comparator !== "=" && mayMove(value)) ||
+    mayShift(stage.pushedWhere) ||
     stage.inMemoryFilters.some((filter) => {
         const where = whereOfFilter(filter);
 
-        return where === undefined ? comparisonOf(filter) === undefined : mayDropRows(where);
+        return where === undefined ? comparisonOf(filter) === undefined : mayShift(where);
     });
 
 /** `range`, the slice of an index a read was staged over, cut to the `window` of it that was read. */
@@ -144,4 +145,4 @@ const windowMatch = (orderKeys: ReadonlyArray<OrderKey>, { after, last, until }:
 };
 
 export type { ReadWindow };
-export { cutToWindow, mayDropRows, mayStageDropRows, readWindow, windowMatch };
+export { cutToWindow, mayShift, mayStageShift, readWindow, windowMatch };

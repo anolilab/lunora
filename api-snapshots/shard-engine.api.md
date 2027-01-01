@@ -1511,6 +1511,7 @@ interface KeyRange {
     match?: RowMatch;
     scan?: true;
     table: string;
+    uses?: ReadonlyArray<string>;
 }
 ```
 
