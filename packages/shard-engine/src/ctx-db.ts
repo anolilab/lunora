@@ -89,6 +89,8 @@ import { encodePartitionKey, RANK_TIEBREAK, rankTableName, resolveRankPartition,
 import rankPivotConditionSql from "./rank-sql";
 import type { ReactiveCache } from "./reactive-cache";
 import { UNVOUCHABLE_DEP } from "./read-footprint";
+import type { ReadWindow } from "./read-window";
+import { cutToWindow, mayDropRows, mayStageDropRows, readWindow, windowMatch } from "./read-window";
 import type { IndexKeyEntry, KeyRange } from "./read-write-set";
 import { buildIndexRange, idIndexKey, indexKeysForRow, matchRange, withUnknownIndexKeys } from "./read-write-set";
 import type { KeysetStage, RowFilter } from "./reader-keyset";
@@ -117,6 +119,7 @@ import {
     transformOnlyDefinition,
 } from "./relations";
 import { guardWriter } from "./rls-guard";
+import type { RowMatch } from "./row-match";
 import { filterMatch, requiredMatch, withOwnPredicates } from "./row-match";
 import { CHANGES_PROBE_SQL, deleteRowSql, insertRowSql, patchRowSql, replaceRowSql, rowProbeParams, rowProbeSql } from "./row-statements";
 import runSql from "./run-sql";
@@ -132,6 +135,7 @@ import type {
     InsertVerifier,
     MutationDelta,
     NestedWith,
+    OrderKey,
     PaginationOptions,
     PatchVerifier,
     PatchWriteOptions,
@@ -1273,8 +1277,8 @@ const buildReader = (
     /** Builds a geohash companion from its current definition before a geo terminal reads it. */
     ensureGeoBackfilled: (tableName: string, index: GeoIndexDefinitionLike) => void,
     onIndexUse: IndexUseHook = () => undefined,
-    /** Hears of every terminal: the index slice it reads, when it is one, the predicate its SQL applies besides, and the filters asked in memory. */
-    onTerminal: (range: KeyRange | undefined, where?: WhereInput, filters?: ReadonlyArray<RowFilter>) => void = () => undefined,
+    /** Hears of every terminal: the index slice it reads, when it is one, the predicate its SQL applies besides, the filters asked in memory, and the window of its order no slice describes. */
+    onTerminal: (range: KeyRange | undefined, where?: WhereInput, filters?: ReadonlyArray<RowFilter>, window?: RowMatch) => void = () => undefined,
     meterRows: (count: number) => void = () => undefined,
     snapshot?: QueryStage,
 ): TableReaderLike => {
@@ -1432,7 +1436,7 @@ const buildReader = (
      * read either way. Anything not provably confined reports `undefined`,
      * which the caller turns back into the conservative whole-table dep.
      */
-    const stampTerminal = (): void => {
+    const stampTerminal = (orderKeys: ReadonlyArray<OrderKey> = [], window: ReadWindow = {}): void => {
         // A search ranks a row by what the others hold, so no row can be ruled out of it.
         if (stage.search || stage.geo) {
             onTerminal(undefined);
@@ -1440,16 +1444,35 @@ const buildReader = (
             return;
         }
 
+        const range =
+            stage.indexName === undefined ? undefined : buildIndexRange(tableName, stage.indexName, stage.indexFields, stage.sqlConditions, serializeSqlValue);
+        // The row that filled the list marks its end only as long as the rows before it stay.
+        const fixed = window.last !== undefined && mayStageDropRows(stage) ? { ...window, last: undefined } : window;
+
         onTerminal(
-            stage.indexName === undefined ? undefined : buildIndexRange(tableName, stage.indexName, stage.indexFields, stage.sqlConditions, serializeSqlValue),
+            range && cutToWindow(range, stage, orderKeys, fixed, serializeSqlValue),
             stage.pushedWhere,
             stage.inMemoryFilters,
+            range === undefined ? windowMatch(orderKeys, fixed) : [],
         );
     };
 
-    const runFetch = (limit: number | undefined): Record<string, unknown>[] => {
-        stampTerminal();
+    /** Run `scan`, a keyset read, and stamp the window it covered. One that fails depended on the whole staged range. */
+    const stamping = <T extends { orderKeys: ReadonlyArray<OrderKey>; window: ReadWindow }>(scan: () => T): T => {
+        try {
+            const read = scan();
 
+            stampTerminal(read.orderKeys, read.window);
+
+            return read;
+        } catch (error) {
+            stampTerminal();
+
+            throw error;
+        }
+    };
+
+    const runFetch = (limit: number | undefined): Record<string, unknown>[] => {
         // The fluent reader stamps ONE range dep for the whole read rather than
         // a dep per row, so the read-hook meter cannot see its size — charge
         // the rows here instead. `.filter()` predicates run in memory, so the
@@ -1458,6 +1481,8 @@ const buildReader = (
         let scanned = 0;
         const rows = ((): Record<string, unknown>[] => {
             if (stage.search) {
+                stampTerminal();
+
                 const found = runSearchFetch(limit);
 
                 scanned = searchScanned;
@@ -1466,6 +1491,7 @@ const buildReader = (
             }
 
             if (stage.geo) {
+                stampTerminal();
                 ensureGeoBackfilled(tableName, stage.geo.definition);
 
                 return runGeoTerminalScored(sql, tableName, stage, scopeCondition(), allFilters(), limit, (count) => {
@@ -1473,21 +1499,16 @@ const buildReader = (
                 }).map((entry) => entry.document);
             }
 
-            return scanKeyset(
-                sql,
-                tableName,
-                tableDefinition,
-                stage,
-                scopeConditionText(),
-                {
-                    filters: allFilters(),
-                    selective: stage.inMemoryFilters.length > 0,
-                    want: limit === undefined ? undefined : Math.max(0, Math.floor(limit)),
-                },
-                (count) => {
-                    scanned += count;
-                },
-            ).documents;
+            const scan = {
+                filters: allFilters(),
+                selective: stage.inMemoryFilters.length > 0,
+                want: limit === undefined ? undefined : Math.max(0, Math.floor(limit)),
+            };
+            const countScanned = (count: number): void => {
+                scanned += count;
+            };
+
+            return stamping(() => scanKeyset(sql, tableName, tableDefinition, stage, scopeConditionText(), scan, countScanned)).documents;
         })();
 
         meterRows(Math.max(scanned, rows.length));
@@ -1642,7 +1663,9 @@ const buildReader = (
             // since `runFetch`'s one is not in play on this path.
             let scanned = 0;
 
-            stampTerminal();
+            if (stage.search || stage.geo) {
+                stampTerminal();
+            }
 
             if (stage.search) {
                 const searchPage = paginateSearchStage(options);
@@ -1656,23 +1679,25 @@ const buildReader = (
                 throw new LunoraError("INTERNAL", "pagination is not supported on geo queries; use .take(n) or .collect()");
             }
 
-            const page = paginateStage(
-                sql,
-                tableName,
-                tableDefinition,
-                stage,
-                options,
-                scopeConditionText(),
-                { all: allFilters(), selective: stage.inMemoryFilters.length > 0 },
-                (count) => {
-                    scanned += count;
-                },
+            const { result } = stamping(() =>
+                paginateStage(
+                    sql,
+                    tableName,
+                    tableDefinition,
+                    stage,
+                    options,
+                    scopeConditionText(),
+                    { all: allFilters(), selective: stage.inMemoryFilters.length > 0 },
+                    (count) => {
+                        scanned += count;
+                    },
+                ),
             );
 
             // A filtered page can read past the rows it returns — charge whichever is larger.
-            meterRows(Math.max(scanned, page.page.length));
+            meterRows(Math.max(scanned, result.page.length));
 
-            return page;
+            return result;
         },
         // eslint-disable-next-line @typescript-eslint/require-await -- TableReaderLike returns Promises (the D1 twin awaits real I/O); the DO impl is synchronous over local SQLite
         async take(limit) {
@@ -4136,8 +4161,13 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
      * test, nor on a host that takes no ranges, which files them as whole-table scans. `where` is the predicate SQL applies,
      * its relations resolved: by then "one of my projects" names the ids, and what named them is a read of its own.
      */
-    const reportMatchedRead = (tableName: string, definition: TableDefinitionLike, where: undefined | WhereInput, scan = false): boolean => {
-        const match = options.onReadRange === undefined ? [] : requiredMatch(definition.shape, undefined, where);
+    const reportMatchedRead = (
+        tableName: string,
+        definition: TableDefinitionLike,
+        where: undefined | WhereInput,
+        { scan = false, window = [] }: { scan?: boolean; window?: RowMatch } = {},
+    ): boolean => {
+        const match = options.onReadRange === undefined ? [] : [...requiredMatch(definition.shape, undefined, where), ...window];
 
         if (match.length === 0) {
             return false;
@@ -4149,15 +4179,22 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     };
 
     /** Stamp a `findMany` as a whole, and say whether each row it returns has to be stamped as well. */
-    const stampPageRead = (tableName: string, definition: TableDefinitionLike, args: QueryArgs, where: undefined | WhereInput): boolean => {
-        // Without a predicate every write to the table can flip the result.
-        if (!args.where && !args.baseWhere) {
-            onRead(tableName, SCAN_DEP);
+    const stampPageRead = (
+        tableName: string,
+        definition: TableDefinitionLike,
+        args: QueryArgs,
+        { predicate, window }: { predicate: undefined | WhereInput; window: RowMatch },
+    ): boolean => {
+        const hasPredicate = args.where !== undefined || args.baseWhere !== undefined;
 
+        if (reportMatchedRead(tableName, definition, predicate, { scan: !hasPredicate, window })) {
             return false;
         }
 
-        if (reportMatchedRead(tableName, definition, where)) {
+        // Without a predicate every write to the table can flip the result.
+        if (!hasPredicate) {
+            onRead(tableName, SCAN_DEP);
+
             return false;
         }
 
@@ -4168,7 +4205,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
     /** Stamp a count or a reduction, which depends on every row it could have taken in and not only on those it did. */
     const stampAggregateRead = (tableName: string, definition: TableDefinitionLike, where: undefined | WhereInput): void => {
-        if (!reportMatchedRead(tableName, definition, where, true)) {
+        if (!reportMatchedRead(tableName, definition, where, { scan: true })) {
             onRead(tableName, SCAN_DEP);
         }
     };
@@ -4211,7 +4248,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
         const statement = selectPageSql(tableName, whereCondition, compileOrderByText(orderKeys), fetchLimit);
 
-        return { limit, orderKeys, predicate, statement };
+        return { fetchLimit, limit, orderKeys, predicate, statement };
     };
 
     const writer: DatabaseWriterLike = {
@@ -4743,10 +4780,24 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
             const findManyDefinition = requireTableDefinition(schema, tableName);
 
-            const { limit, orderKeys, predicate, statement } = await resolving(tableName, compileFindMany(tableName, findManyDefinition, args, onRead));
-            const stampsRows = stampPageRead(tableName, findManyDefinition, args, predicate);
+            const { fetchLimit, limit, orderKeys, predicate, statement } = await resolving(
+                tableName,
+                compileFindMany(tableName, findManyDefinition, args, onRead),
+            );
+            const stamp = (window: RowMatch): boolean => stampPageRead(tableName, findManyDefinition, args, { predicate, window });
+            const rows = ((): Record<string, unknown>[] => {
+                try {
+                    return runSql(sql, statement.text, ...statement.params).toArray();
+                } catch (error) {
+                    stamp([]);
 
-            const rows = runSql(sql, statement.text, ...statement.params).toArray();
+                    throw error;
+                }
+            })();
+            // Filled to its limit, the page ends at the last row read, and `predicate` holds where it starts.
+            const isFull = rows.length === fetchLimit && !mayDropRows(args.where) && !mayDropRows(args.baseWhere);
+            const last = isFull ? rowToDocument(rows.at(-1)) : undefined;
+            const stampsRows = stamp(windowMatch(orderKeys, readWindow(orderKeys, { last })));
 
             // The read meter counts concrete-id stamps, so rows that get none have
             // to be charged here, and those that do must not be charged twice.
@@ -5680,13 +5731,14 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 tableName,
                 ensureGeoBackfilled,
                 onIndexUse,
-                (range, where, filters = []) => {
+                (range, where, filters = [], window = []) => {
                     const match =
                         options.onReadRange === undefined
                             ? []
                             : [
                                   ...requiredMatch(requireTableDefinition(schema, tableName).shape, undefined, withOwnPredicates({ where }).where),
                                   ...filterMatch(filters),
+                                  ...window,
                               ];
 
                     // A provable slice goes to the dedicated range channel; an

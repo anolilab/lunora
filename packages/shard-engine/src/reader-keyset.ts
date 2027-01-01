@@ -19,6 +19,8 @@ import {
     tiebreakDirectionFor,
     uniqueIndexFields,
 } from "./query-args";
+import type { ReadWindow } from "./read-window";
+import { readWindow } from "./read-window";
 import runSql from "./run-sql";
 import type { NullPlacement, OrderKey, PaginationOptions, QueryPage, TableDefinitionLike } from "./schema-types";
 import type { TextFragment } from "./where-fragments";
@@ -253,7 +255,7 @@ const firstBatch = (scan: KeysetScan): number | undefined => {
  * rows passed or a short batch shows the range is spent. So a read whose
  * filters pass every row costs `want` rows and one statement, and one whose
  * filters reject most of the range never reads it all up front.
- * @returns the rows, and the order keys their cursors encode with
+ * @returns the rows, the order keys their cursors encode with, and the stretch of the range they came from
  */
 const scanKeyset = (
     sql: SqlExec,
@@ -263,7 +265,7 @@ const scanKeyset = (
     scope: TextFragment | undefined,
     scan: KeysetScan,
     onScanned: (count: number) => void,
-): { documents: Record<string, unknown>[]; orderKeys: OrderKey[] } => {
+): { documents: Record<string, unknown>[]; orderKeys: OrderKey[]; window: ReadWindow } => {
     const orderKeys = paginateOrderKeys(stage, definition);
     const order = compileOrderByText(orderKeys);
     const documents: Record<string, unknown>[] = [];
@@ -272,7 +274,7 @@ const scanKeyset = (
     let limit = firstBatch(scan);
 
     if (want === 0) {
-        return { documents, orderKeys };
+        return { documents, orderKeys, window: readWindow(orderKeys, scan) };
     }
 
     for (;;) {
@@ -288,12 +290,12 @@ const scanKeyset = (
             last = rowToDocument(row) as Record<string, unknown>;
 
             if (filters.every((predicate) => predicate(last)) && documents.push(last) === want) {
-                return { documents, orderKeys };
+                return { documents, orderKeys, window: readWindow(orderKeys, { ...scan, last }) };
             }
         }
 
         if (limit === undefined || rows.length < limit) {
-            return { documents, orderKeys };
+            return { documents, orderKeys, window: readWindow(orderKeys, scan) };
         }
 
         seek = encodeCursor(last, orderKeys);
@@ -325,13 +327,13 @@ const paginateStage = (
     scope: TextFragment | undefined,
     filters: { all: ReadonlyArray<RowFilter>; selective: boolean },
     onScanned: (count: number) => void,
-): QueryPage => {
+): { orderKeys: OrderKey[]; result: QueryPage; window: ReadWindow } => {
     const numberItems = Math.max(0, Math.floor(options.numItems));
 
     // A cursor is always a non-empty base64 string, so a string distinguishes a
     // bounded page from the open-ended one (null/omitted).
     if (typeof options.endCursor === "string") {
-        const { documents, orderKeys } = scanKeyset(
+        const { documents, orderKeys, window } = scanKeyset(
             sql,
             tableName,
             definition,
@@ -344,16 +346,18 @@ const paginateStage = (
         // its target size can split this range in two at a stable midpoint.
         const middle = documents.length >= 2 ? documents[Math.floor(documents.length / 2) - 1] : undefined;
 
-        return {
+        const result = {
             continueCursor: options.endCursor,
             isDone: true,
             page: documents,
             // eslint-disable-next-line unicorn/no-null -- splitCursor is `null | string`; null marks "too small to split" so the client can read the field unconditionally
             splitCursor: middle ? encodeCursor(middle, orderKeys) : null,
         };
+
+        return { orderKeys, result, window };
     }
 
-    const { documents, orderKeys } = scanKeyset(
+    const { documents, orderKeys, window } = scanKeyset(
         sql,
         tableName,
         definition,
@@ -366,12 +370,14 @@ const paginateStage = (
     const page = hasMore ? documents.slice(0, numberItems) : documents;
     const last = page.at(-1);
 
-    return {
+    const result = {
         // eslint-disable-next-line unicorn/no-null -- QueryPage.continueCursor is `null | string`: null is the documented "no further page" cursor on the wire
         continueCursor: hasMore && last ? encodeCursor(last, orderKeys) : null,
         isDone: !hasMore,
         page,
     };
+
+    return { orderKeys, result, window };
 };
 
 export type { KeysetStage, RowFilter };
