@@ -120,7 +120,7 @@ import {
 } from "./relations";
 import { guardWriter } from "./rls-guard";
 import type { RowMatch } from "./row-match";
-import { filterMatch, requiredMatch, withOwnPredicates } from "./row-match";
+import { columnOf, filterMatch, requiredMatch, whereFields, withOwnPredicates } from "./row-match";
 import { CHANGES_PROBE_SQL, deleteRowSql, insertRowSql, patchRowSql, replaceRowSql, rowProbeParams, rowProbeSql } from "./row-statements";
 import runSql from "./run-sql";
 import type {
@@ -4165,15 +4165,15 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         tableName: string,
         definition: TableDefinitionLike,
         where: undefined | WhereInput,
-        { scan = false, window = [] }: { scan?: boolean; window?: RowMatch } = {},
+        { scan, uses, window = [] }: { scan?: boolean; uses?: ReadonlyArray<string>; window?: RowMatch } = {},
     ): boolean => {
         const match = options.onReadRange === undefined ? [] : [...requiredMatch(definition.shape, undefined, where), ...window];
 
-        if (match.length === 0) {
+        if (options.onReadRange === undefined || (match.length === 0 && uses === undefined)) {
             return false;
         }
 
-        onReadRange(matchRange(tableName, match, scan));
+        onReadRange(matchRange(tableName, match, { scan, uses }));
 
         return true;
     };
@@ -4203,9 +4203,20 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         return true;
     };
 
-    /** Stamp a count or a reduction, which depends on every row it could have taken in and not only on those it did. */
-    const stampAggregateRead = (tableName: string, definition: TableDefinitionLike, where: undefined | WhereInput): void => {
-        if (!reportMatchedRead(tableName, definition, where, { scan: true })) {
+    /**
+     * Stamp a count or a reduction over `fields`, which depends on every row it could have taken in and not only on those it
+     * did, but of each on no more than the columns it reduces and selects by.
+     */
+    const stampAggregateRead = (
+        tableName: string,
+        definition: TableDefinitionLike,
+        where: undefined | WhereInput,
+        fields: ReadonlyArray<string | undefined> = [],
+    ): void => {
+        const selecting = whereFields(where);
+        const uses = selecting && [...new Set([...fields.filter((field) => field !== undefined).map((field) => columnOf(field)), ...selecting])];
+
+        if (!reportMatchedRead(tableName, definition, where, { scan: true, uses })) {
             onRead(tableName, SCAN_DEP);
         }
     };
@@ -4300,7 +4311,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // relation filter and would otherwise silently over-aggregate.
             const resolved = await resolving(tableName, resolveAggregateRelations(effective, tableName, aggOptions.relationBaseWhere));
 
-            stampAggregateRead(tableName, definition, resolved);
+            stampAggregateRead(tableName, definition, resolved, [aggOptions.field]);
 
             const hasRelation = resolved !== effective;
 
@@ -4951,7 +4962,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // relation filter and would otherwise silently over-aggregate.
             const resolved = await resolving(tableName, resolveAggregateRelations(effective, tableName, groupOptions.relationBaseWhere));
 
-            stampAggregateRead(tableName, definition, resolved);
+            stampAggregateRead(tableName, definition, resolved, [...groupOptions.by, agg.field]);
 
             const hasRelation = resolved !== effective;
 
@@ -5749,7 +5760,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                     if (range) {
                         onReadRange(match.length === 0 ? range : { ...range, match });
                     } else if (match.length > 0) {
-                        onReadRange(matchRange(tableName, match, true));
+                        onReadRange(matchRange(tableName, match, { scan: true }));
                     } else {
                         onRead(tableName, SCAN_DEP);
                     }

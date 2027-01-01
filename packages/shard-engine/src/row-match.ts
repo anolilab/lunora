@@ -20,6 +20,7 @@ import { comparisonOf } from "./row-filter";
 import type { ValidatorLike } from "./schema-types";
 import { isOperatorObject } from "./where-sql";
 import type { WhereInput } from "./where-types";
+import { RELATION_EXISTS_KEY } from "./where-types";
 
 type Scalar = boolean | number | string;
 
@@ -176,6 +177,37 @@ const filterMatch = (filters: ReadonlyArray<RowPredicate>): RowMatch => {
     return comparisons.length === 0 ? [] : [{ filters: comparisons }];
 };
 
+/** The column `field` is in: `address` for `address.city`. */
+const columnOf = (field: string): string => field.split(".", 1)[0] as string;
+
+/** The columns `where` looks at. `undefined` when it holds more than conditions on columns. */
+const whereFields = (where: undefined | WhereInput): ReadonlyArray<string> | undefined => {
+    // The marker of a relation the compiler joins.
+    if (where?.[RELATION_EXISTS_KEY] !== undefined) {
+        return undefined;
+    }
+
+    const fields: string[] = [];
+
+    for (const [key, condition] of Object.entries(where ?? {})) {
+        if (key === "AND" || key === "OR" || key === "NOT") {
+            for (const branch of Array.isArray(condition) ? condition : [condition]) {
+                const inner = whereFields((branch ?? {}) as WhereInput);
+
+                if (inner === undefined) {
+                    return undefined;
+                }
+
+                fields.push(...inner);
+            }
+        } else {
+            fields.push(columnOf(key));
+        }
+    }
+
+    return fields;
+};
+
 const copyCondition = (value: unknown): unknown => {
     if (Array.isArray(value)) {
         return value.map((member) => copyCondition(member));
@@ -295,5 +327,5 @@ const couldSatisfy = (row: Record<string, unknown>, condition: RowCondition): bo
 /** Whether `row` may satisfy `match`. `false` only when one of its values rules it out. */
 const couldMatch = (row: Record<string, unknown>, match: RowMatch): boolean => match.every((condition) => couldSatisfy(row, condition));
 
-export { couldMatch, filterMatch, isNearClock, requiredMatch, withOwnPredicates };
+export { columnOf, couldMatch, filterMatch, isNearClock, requiredMatch, whereFields, withOwnPredicates };
 export type { RowMatch };

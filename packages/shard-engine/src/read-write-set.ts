@@ -57,6 +57,12 @@ interface KeyRange {
     scan?: true;
     /** Table the index belongs to. */
     table: string;
+
+    /**
+     * Every column the read looks at, when it answers with something made of them and not with the rows themselves. A write
+     * that leaves all of them as they were in a row it found there changes no such answer.
+     */
+    uses?: ReadonlyArray<string>;
 }
 
 /** One index position a written row occupies. */
@@ -374,17 +380,39 @@ const idIndexKey = (id: string, images?: ReadonlyArray<Record<string, unknown>>)
  * The dependency of a read on every row of `table` that satisfies `match`, whether it exists yet or not. The bounds take in
  * every id, so a consumer that knows nothing of `match` assumes too much rather than too little.
  */
-const matchRange = (table: string, match: RowMatch, scan: boolean): KeyRange => {
-    return { hi: KEY_HIGH, index: ID_INDEX, lo: "", match, ...(scan ? { scan } : {}), table };
+const matchRange = (table: string, match: RowMatch, { scan = false, uses }: { scan?: boolean; uses?: ReadonlyArray<string> } = {}): KeyRange => {
+    return { hi: KEY_HIGH, index: ID_INDEX, lo: "", match, ...(scan ? { scan } : {}), table, ...(uses === undefined ? {} : { uses }) };
 };
 
-/** Whether a row written at `keys` may satisfy `match`, before the write or after it. A row nothing is known of may. */
-const keysTouchMatch = (match: RowMatch, keys: ReadonlyArray<IndexKeyEntry>): boolean => {
-    const images = keys
-        .filter((entry) => entry.index === ID_INDEX)
-        .flatMap((entry): ReadonlyArray<Record<string, unknown> | undefined> => writtenRows.get(entry) ?? [undefined]);
+/** Whether a column that went from `before` to `after` reads the same to SQL, which takes a missing value for `null`. */
+const isSameValue = (before: unknown, after: unknown): boolean => Object.is(before ?? undefined, after ?? undefined);
 
-    return images.length === 0 || images.some((image) => image === undefined || couldMatch(image, match));
+/**
+ * Whether a row written at `keys` may satisfy `match`, before the write or after it, and differs in what the read uses of
+ * it. A row nothing is known of may, and does.
+ */
+const keysTouchMatch = (match: RowMatch, uses: ReadonlyArray<string> | undefined, keys: ReadonlyArray<IndexKeyEntry>): boolean => {
+    const rows = keys.filter((entry) => entry.index === ID_INDEX);
+
+    return (
+        rows.length === 0 ||
+        rows.some((entry) => {
+            const images = writtenRows.get(entry);
+
+            if (images === undefined) {
+                return true;
+            }
+
+            const [before, after] = images;
+
+            // One image is a row that came or went.
+            if (uses !== undefined && before !== undefined && after !== undefined && uses.every((field) => isSameValue(before[field], after[field]))) {
+                return false;
+            }
+
+            return images.some((image) => couldMatch(image, match));
+        })
+    );
 };
 
 /**
@@ -468,7 +496,7 @@ const groupByIndex = <T extends { index: string }, V>(items: ReadonlyArray<T>, v
 
 /** One-range form of {@link keysTouchRanges}, under the same rule: no key on its index counts as touched. */
 const keysTouchRange = (range: KeyRange, keys: ReadonlyArray<IndexKeyEntry>): boolean => {
-    if (range.match !== undefined && !keysTouchMatch(range.match, keys)) {
+    if (range.match !== undefined && !keysTouchMatch(range.match, range.uses, keys)) {
         return false;
     }
 

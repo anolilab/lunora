@@ -78,6 +78,9 @@ Two consequences worth knowing:
     The end is left open when the list may lose rows by itself, such as the next five events from
     `Date.now()` on, or with a `.filter(...)` Lunora cannot read.
 
+    `count`, `aggregate` and `groupBy` depend on the columns in their `where`, `field` and `by`.
+    An edit to any other column of a row they took in, such as its title, leaves them alone.
+
     An RLS policy given as such a condition rules rows out in all of them. A condition on
     a relation, such as `{ members: { some: { userId } } }`, does so for up to 100 related
     rows, and a changed membership runs the query again.
