@@ -3,6 +3,14 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2027-01-01T20:52:54.815Z",
+      "key": "@lunora/client@1.0.0-alpha.361"
+    },
+    {
+      "at": "2027-01-01T20:52:54.815Z",
+      "key": "@lunora/react-native@0.1.0-alpha.3"
+    },
+    {
       "at": "2027-01-01T18:53:17.807Z",
       "key": "@lunora/shard-engine@1.0.0-alpha.283"
     },
@@ -393,16 +401,8 @@
     {
       "at": "2026-12-29T13:33:37.005Z",
       "key": "@lunora/platform-node@0.1.0-alpha.5"
-    },
-    {
-      "at": "2026-12-29T13:33:37.005Z",
-      "key": "@lunora/cli@1.0.0-alpha.578"
-    },
-    {
-      "at": "2026-12-29T13:33:37.005Z",
-      "key": "@lunora/cloudflare-access@1.0.0-alpha.265"
     }
   ],
-  "updatedAt": "2027-01-01T18:53:17.807Z",
+  "updatedAt": "2027-01-01T20:52:54.816Z",
   "version": 1
 }
