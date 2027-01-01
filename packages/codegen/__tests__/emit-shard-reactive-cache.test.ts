@@ -174,7 +174,7 @@ describe("emitShard — ctx.ip marks the reactive-cache read scope", () => {
 
         const emitted = emitShard({ schema: { tables: [], vectorIndexes: [] } });
 
-        expect(emitted).toContain("get ip() {\n                    return readIp();");
+        expect(emitted).toContain("\n                ip: readIp,\n");
         expect(emitted).toContain(
             "const readIp = (): string | undefined => {\n                noteCallerRead();\n                options.scope?.markIpRead();",
         );
@@ -198,7 +198,7 @@ describe("emitShard — a read the shard cannot watch marks the reactive-cache r
     it("marks it for the time, a random draw, a new id, a secret and a flag", () => {
         expect.assertions(6);
 
-        expect(emitted).toContain("get now() {\n                    options.scope?.markUntracked();");
+        expect(emitted).toContain("now: () => {\n                    options.scope?.markUntracked();");
         expect(emitted).not.toContain("\n                now,\n");
         expect(emitted).toContain('newId: contextKind === "query" ? perCall(');
         expect(emitted).toContain(': perCall(createStableRandomFactory(undefined, ""))');

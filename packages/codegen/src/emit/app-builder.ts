@@ -397,31 +397,19 @@ ${
 
 /** Emitted into both global writer factories: the cross-shard relation capabilities. */
 const CROSS_SHARD_SOURCE = `                          const crossShard = origin
-                              ? createCrossShardRelationCapabilities({
-                                    env: env as unknown as Record<string, unknown>,
-                                    shardNamespace: this.shardSelector?.(env),
-                                    get identity() {
-                                        return request?.identity;
-                                    },
-                                    origin,
-                                    get userId() {
-                                        return request?.userId ?? undefined;
-                                    },
-                                })
+                              ? createCrossShardRelationCapabilities(
+                                    defineReaders(
+                                        { env: env as unknown as Record<string, unknown>, origin, shardNamespace: this.shardSelector?.(env) },
+                                        { identity: () => request?.identity, userId: () => request?.userId ?? undefined },
+                                    ),
+                                )
                               : undefined;`;
 
-/** Emitted into both global writer factories: the request's caller, behind getters. */
-const AUTH_GETTERS_SOURCE = `                              // Getters, like the cross-shard identity above: reading the
+/** Emitted into both global writer factories: the request's caller, read only when asked for. */
+const AUTH_GETTERS_SOURCE = `                              // Read through, like the cross-shard identity above: reading the
                               // request's caller marks the live query as caller-dependent, so
                               // it may happen only when a \`.serverDefault\` column is stamped.
-                              auth: {
-                                  get identity() {
-                                      return request?.identity ?? null;
-                                  },
-                                  get userId() {
-                                      return request?.userId ?? null;
-                                  },
-                              },`;
+                              auth: defineReaders({}, { identity: () => request?.identity ?? null, userId: () => request?.userId ?? null }),`;
 
 /**
  * A \`.global()\` table's \`defineTrigger\` handlers get their \`ctx.scheduler\` from the writer's own option; absent a
@@ -458,15 +446,13 @@ const buildGlobalWriterMethod = (options: ResolvedAppOptions): string => {
     const crossDatabaseReaderEntry = hasNamedDatabases
         ? `
                               crossDatabaseReader: createCrossDatabaseReader(schema as unknown as D1CtxDbOptions["schema"], (name) =>
-                                  this.globalWriter(name)(rawEnv, {
-                                      bookmark: name === "default" && request?.bookmark !== undefined ? request.bookmark : "first-primary",
-                                      get identity() {
-                                          return request?.identity;
-                                      },
-                                      get userId() {
-                                          return request?.userId ?? undefined;
-                                      },
-                                  }),
+                                  this.globalWriter(name)(
+                                      rawEnv,
+                                      defineReaders(
+                                          { bookmark: name === "default" && request?.bookmark !== undefined ? request.bookmark : "first-primary" },
+                                          { identity: () => request?.identity, userId: () => request?.userId ?? undefined },
+                                      ),
+                                  ),
                               ),`
         : "";
     const schedulerEntry = schedulerEntryForOptions(options, "D1CtxDbOptions");

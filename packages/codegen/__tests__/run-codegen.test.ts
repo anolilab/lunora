@@ -1288,7 +1288,7 @@ export const mySubs = action({ args: { reference: v.string() }, handler: async (
             const result = runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] });
 
             expect(result.generated.shard).toContain('import { paymentsFromContext } from "@lunora/payment"');
-            expect(result.generated.shard).toContain("get payments(): LunoraPayment {");
+            expect(result.generated.shard).toContain("payments: (self: object): LunoraPayment => {");
             expect(result.generated.shard).toContain("paymentStub");
             expect(result.generated.server).toContain('readonly payments: import("@lunora/payment").LunoraPayment;');
         });
@@ -5203,7 +5203,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             expect(output).toContain("config.payment");
             expect(output).toContain("const paymentsByContext = new WeakMap<object, LunoraPayment>();");
             expect(output).toContain("payments = config.payment");
-            expect(output).toContain("paymentsByContext.set(this, payments);");
+            expect(output).toContain("paymentsByContext.set(self, payments);");
 
             // The money-moving facade methods are stubbed too — not left as `undefined` behind the cast.
             for (const method of ["cancelPayment", "capturePayment", "refundPayment"]) {

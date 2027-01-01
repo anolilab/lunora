@@ -65,7 +65,7 @@ describe("service call identity", () => {
             expect(shard).toContain("const services = createServices(env, LUNORA_SERVICES);");
             expect(shard).not.toContain("serviceCaller");
             expect(shard).not.toContain("getCurrentCaller");
-            expect(shard).not.toContain("get caller()");
+            expect(shard).not.toContain("readServiceCaller");
             expect(server).not.toContain("ServiceCaller");
             expect(generated("app.ts")).not.toContain("options.incomingCalls");
             expect(resolveServiceBindings(workdir)[0]?.identity).toBeUndefined();
@@ -226,7 +226,7 @@ describe("service call identity", () => {
             expect(server.match(/readonly caller: ServiceCaller \| null;/gu)).toHaveLength(3);
             expect(server).toContain(`import type { ServiceCaller } from`);
             expect(shard).toContain("this.getCurrentCaller()");
-            expect(shard).toContain("get caller()");
+            expect(shard).toContain("caller: readServiceCaller,");
             expect(generated("app.ts")).toContain(`options.incomingCalls = { accept: ["dashboard","reports"], app: "dashboard" };`);
             expect(shard).not.toContain("callerDepth");
         });

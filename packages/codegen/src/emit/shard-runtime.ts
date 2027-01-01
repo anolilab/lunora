@@ -843,14 +843,14 @@ const emitPaymentFragments = (
 `,
         configField: `\n    payment?: (env: Record<string, unknown>) => PaymentsFromContextOptions;`,
         contextField: `
-                get payments(): LunoraPayment {
-                    let payments = paymentsByContext.get(this);
+                payments: (self: object): LunoraPayment => {
+                    let payments = paymentsByContext.get(self);
 
                     if (payments === undefined) {
                         payments = config.payment
-                            ? paymentsFromContext({ auth: { userId: readUserId() ?? null }, db: this.db as unknown as LunoraPaymentDbLike }, config.payment(env))
+                            ? paymentsFromContext({ auth: { userId: readUserId() ?? null }, db: (self as { db: unknown }).db as LunoraPaymentDbLike }, config.payment(env))
                             : paymentStub;
-                        paymentsByContext.set(this, payments);
+                        paymentsByContext.set(self, payments);
                     }
 
                     return payments;

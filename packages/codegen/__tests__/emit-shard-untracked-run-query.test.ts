@@ -29,7 +29,7 @@ describe("emitShard — untracked ctx.runQuery", () => {
         expect.assertions(2);
 
         const emitted = shard();
-        const branch = emitted.slice(emitted.indexOf("target.runQuery ="));
+        const branch = emitted.slice(emitted.indexOf("const runQuery = ("), emitted.indexOf("return { contextAt, run: {"));
 
         // The whole point: no `onRead`/`onReadRange` on the sub-context, so the
         // sub-query's reads never reach the subscription's footprint.
@@ -93,6 +93,21 @@ describe("emitShard — untracked ctx.runQuery", () => {
             'return dispatchRun("mutation", reference.__lunoraRef, fnArgs, ridesSpan ? contextAt(depth + 1) : mutationCtx, depth, kind, async (work) => this.runMutationTransaction(mutationCtx, work, spanCaller));',
         );
         expect(emitted).not.toContain('dispatchRun("mutation", reference.__lunoraRef, fnArgs, target, kind,');
-        expect(emitted).toContain("installRun(ctx, contextKind, options.runDepth ?? 0);");
+        expect(emitted).toContain("...createRun(() => ctx, contextKind, options.runDepth ?? 0).run,");
+    });
+});
+
+describe("emitShard — what a function context leaves in memory", () => {
+    it("writes no getter into buildCtx and assigns no function to a finished ctx", () => {
+        expect.assertions(3);
+
+        const emitted = emitShard({ hasFlags: true, schema: { tables: [], vectorIndexes: [] } });
+        const buildContext = emitted.slice(emitted.indexOf("private buildCtx("), emitted.indexOf("return ctx;"));
+
+        expect(buildContext).toContain("defineReaders(");
+        // V8 keeps either one in the object's hidden class, which outlives the request until a full collection, and with it
+        // everything the function can reach (see `defineReaders`).
+        expect(buildContext).not.toMatch(/\bget \w+\(\)/u);
+        expect(buildContext).not.toMatch(/\bctx\.\w+ = /u);
     });
 });

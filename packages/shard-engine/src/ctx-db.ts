@@ -56,6 +56,7 @@ import { createCompanionSync } from "./ctx-db-companions";
 import { isMemoryTable } from "./ctx-db-memory";
 import type { RankPageDeps } from "./ctx-db-rank-page";
 import { computeRankPage } from "./ctx-db-rank-page";
+import defineReaders from "./define-readers";
 import { PRIMARY_READ, SCAN_DEP } from "./dependency-tracker";
 import { runDrizzle } from "./do-exec";
 import {
@@ -3650,13 +3651,8 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     const hasMatchingTrigger = (tableName: string, timing: TriggerTimingLike, op: TriggerOpLike): boolean =>
         triggerMatchers.has(`${tableName} ${timing} ${op}`);
 
-    const triggerContext: TriggerContextLike = {
-        // A getter, so a trigger that writes nothing builds no writer.
-        get db() {
-            return nestedWriter();
-        },
-        scheduler,
-    };
+    // `db` is read through, so a trigger that writes nothing builds no writer.
+    const triggerContext: TriggerContextLike = defineReaders({ scheduler }, { db: nestedWriter });
 
     /** Fire matching triggers with a depth guard against runaway self-triggering. */
     const fireTriggers = async (timing: TriggerTimingLike, op: TriggerOpLike, event: TriggerEventLike): Promise<void> => {
