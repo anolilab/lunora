@@ -668,35 +668,37 @@ describe("what a written row can rule out", () => {
         expect(couldMatch({}, [{ field: "_id", values: ["ada"] }])).toBe(true);
     });
 
-    it("not by a time after the one the query ran at, which it would let in by now", () => {
-        expect.assertions(7);
+    it("not by an upper bound that may come from the clock, which a later run would move", () => {
+        expect.assertions(9);
 
-        const start = Date.UTC(2026, 0, 1);
+        const day = 24 * 60 * 60 * 1000;
+        const midnight = Date.UTC(2026, 0, 2);
 
-        vi.useFakeTimers({ now: start });
+        vi.useFakeTimers({ now: midnight - 60_000 });
         onTestFinished(() => {
             vi.useRealTimers();
         });
 
-        const isPossible = (where: WhereInput, size: number): boolean => couldMatch({ size }, requiredMatch(shape, undefined, where));
-        const published = { size: { lte: start } };
-        const publishedInSeconds = { size: { lt: start / 1000 } };
-        const match = requiredMatch(shape, undefined, published);
-        const day = 24 * 60 * 60 * 1000;
+        // Asked for what is due before the coming midnight, a minute before it. Two minutes later that is the next one.
+        const dueToday = requiredMatch(shape, undefined, { size: { lt: midnight } });
 
-        vi.setSystemTime(start + day);
+        vi.setSystemTime(midnight + 60_000);
 
-        expect(couldMatch({ size: start + day }, match)).toBe(true);
-        expect(couldMatch({ size: start + 2 * day }, match)).toBe(false);
+        expect(couldMatch({ size: midnight + day / 2 }, dueToday)).toBe(true);
 
-        // The handler read the clock a moment before the read was recorded.
-        expect(isPossible({ size: { lte: start + day - 500 } }, start + day)).toBe(true);
-        expect(isPossible({ size: { lt: (start + day) / 1000 } }, (start + day) / 1000)).toBe(true);
-        expect(isPossible(publishedInSeconds, (start + 2 * day) / 1000)).toBe(false);
+        const now = Date.now();
+
+        // In milliseconds, seconds, minutes, hours and days.
+        for (const unit of [1, 1000, 60_000, 3_600_000, day]) {
+            expect(requiredMatch(shape, undefined, { size: { lte: Math.floor(now / unit) } })).toStrictEqual([]);
+        }
+
+        // Nor by alternatives, one of which is such a bound.
+        expect(requiredMatch(shape, undefined, { OR: [{ assignee: "ada" }, { size: { lte: now } }] })).toStrictEqual([]);
 
         // A lower bound does not let more in as time passes, and a small number is no time.
-        expect(isPossible({ size: { gt: start + day } }, start)).toBe(false);
-        expect(isPossible({ size: { lte: 5 } }, 6)).toBe(false);
+        expect(couldMatch({ size: now - day }, requiredMatch(shape, undefined, { size: { gt: now } }))).toBe(false);
+        expect(couldMatch({ size: 6 }, requiredMatch(shape, undefined, { size: { lte: 5 } }))).toBe(false);
     });
 
     it.each([

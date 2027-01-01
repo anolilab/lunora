@@ -22,7 +22,7 @@ type RangeOperator = "gt" | "gte" | "lt" | "lte";
 /** One condition a row must satisfy to be read at all. */
 type RowCondition =
     | { anyOf: ReadonlyArray<RowMatch> }
-    | { asOf?: number; bound: number; field: string; operator: RangeOperator }
+    | { bound: number; field: string; operator: RangeOperator }
     | { excluded: ReadonlyArray<Scalar>; field: string }
     | { field: string; isNull: boolean }
     | { field: string; values: ReadonlyArray<Scalar> };
@@ -35,21 +35,14 @@ const MAX_MATCH_VALUES = 100;
 
 const TEN_YEARS_MS = 10 * 365 * 24 * 60 * 60 * 1000;
 
-/** How long a handler may take from reading the clock to reading rows by it. */
-const CLOCK_SLACK_MS = 60_000;
+/** Milliseconds in each unit a time is commonly stored in: a millisecond, a second, a minute, an hour and a day. */
+const TIME_UNITS_MS = [1, 1000, 60_000, 3_600_000, 86_400_000];
 
 /**
- * Whether `bound` may have been taken from the clock, in milliseconds or seconds: `{ publishAt: { lte: Date.now() } }`. By
- * the time a row is written the same query would ask with a later one.
+ * Whether `bound` may have been taken from the clock: `{ publishAt: { lte: Date.now() } }`, or the coming midnight. By the
+ * time a row is written the same query would ask with another one, and how far on cannot be told from the number.
  */
-const isNearClock = (bound: number, now: number): boolean => Math.abs(bound - now) < TEN_YEARS_MS || Math.abs(bound * 1000 - now) < TEN_YEARS_MS;
-
-/** `bound` as a query run now would have it, had it taken it from the clock at `asOf`. */
-const movedWithClock = (bound: number, asOf: number): number => {
-    const elapsed = Math.max(0, Date.now() - asOf) + CLOCK_SLACK_MS;
-
-    return bound + (Math.abs(bound - asOf) < TEN_YEARS_MS ? elapsed : elapsed / 1000);
-};
+const isNearClock = (bound: number, now: number): boolean => TIME_UNITS_MS.some((unit) => Math.abs(bound * unit - now) < TEN_YEARS_MS);
 
 const RANGE_OPERATORS: ReadonlyArray<RangeOperator> = ["gt", "gte", "lt", "lte"];
 
@@ -115,11 +108,8 @@ const conditionsOf = (field: string, condition: unknown, isNumber: boolean): Row
                 return [];
             }
 
-            const now = Date.now();
             // A later lower bound only lets fewer rows in, so the one the query had stays right.
-            const moves = (operator === "lt" || operator === "lte") && isNearClock(bound, now);
-
-            return [{ ...(moves ? { asOf: now } : {}), bound, field, operator }];
+            return (operator === "lt" || operator === "lte") && isNearClock(bound, Date.now()) ? [] : [{ bound, field, operator }];
         }),
     ];
 };
@@ -245,9 +235,9 @@ const couldSatisfy = (row: Record<string, unknown>, condition: RowCondition): bo
         return !condition.excluded.includes(held);
     }
 
-    const { asOf, bound, operator } = condition;
+    const { bound, operator } = condition;
 
-    return typeof held !== "number" || isInRange(held, operator, asOf === undefined ? bound : movedWithClock(bound, asOf));
+    return typeof held !== "number" || isInRange(held, operator, bound);
 };
 
 /** Whether `row` may satisfy `match`. `false` only when one of its values rules it out. */
