@@ -1234,9 +1234,12 @@ const readSqlCdcWatermark = async (exec: SqlCtxExec, dialect: SqlDialect): Promi
     return Number.isFinite(head) ? head : 0;
 };
 
-/** A copy of a stored `row` that shares nothing with it. Through the store's own codec: `structuredClone` refuses a `URL` it can hold. */
+/**
+ * A copy of a stored `row` that shares nothing with it. Through the store's own codec, since `structuredClone` refuses a `URL`
+ * it can hold, and column by column as the store does it, since the codec limits how deep a value may nest.
+ */
 const copyOfStored = (row: Record<string, unknown> | undefined): Record<string, unknown> | undefined =>
-    row === undefined ? undefined : (decodeWire(encodeWire(row)) as Record<string, unknown>);
+    row === undefined ? undefined : Object.fromEntries(Object.entries(row).map(([column, value]) => [column, decodeWire(encodeWire(value))]));
 
 /** Serialize a changelog post-image, tagging the leaves JSON cannot carry. Identity for a pure-JSON document. */
 const encodeCdcDocJson = (doc: Record<string, unknown>): string => JSON.stringify(needsWireEncoding(doc) ? encodeWire(doc) : doc);

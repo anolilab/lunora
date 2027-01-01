@@ -6,7 +6,10 @@ import { createSqliteHarness, makeSqliteDialect } from "./_helpers/sqlite";
 
 const text = { _meta: { column: { notNull: true } }, kind: "string" } as ValidatorLike;
 
-const link = { _meta: { column: { notNull: true }, inner: { _meta: { column: { notNull: true } }, kind: "any" } }, kind: "optional" } as ValidatorLike;
+/** A column that holds anything, or nothing. */
+const anything = { _meta: { column: { notNull: true }, inner: { _meta: { column: { notNull: true } }, kind: "any" } }, kind: "optional" } as ValidatorLike;
+
+const nested = (depth: number): unknown => (depth === 0 ? 0 : { child: nested(depth - 1) });
 
 /** A trigger that changes the previous row it is handed. */
 const spoil = (op: string) => {
@@ -24,7 +27,7 @@ const schema = {
         todos: {
             aggregateIndexes: [{ by: ["project"], name: "byProject", on: "todos", op: "count" }],
             indexes: [],
-            shape: { link, project: text },
+            shape: { deep: anything, link: anything, project: text },
             shardMode: { kind: "global" },
             triggerMap: { spoilDelete: spoil("delete"), spoilUpdate: spoil("update") },
         },
@@ -52,8 +55,8 @@ describe("createSqlCtxDb before triggers", () => {
         expect.assertions(2);
 
         const writer = createSqlCtxDb({ dialect: makeSqliteDialect(), exec: harness.exec, schema });
-        // A `URL` is a value the store holds and `structuredClone` refuses.
-        const id = await writer.insert("todos", { link: new URL("https://example.com"), project: "a" });
+        // A `URL` is a value the store holds and `structuredClone` refuses, and a value may nest as deep as its codec goes.
+        const id = await writer.insert("todos", { deep: nested(64), link: new URL("https://example.com"), project: "a" });
 
         await expect(writer.count("todos", { project: "a" })).resolves.toBe(1);
 
