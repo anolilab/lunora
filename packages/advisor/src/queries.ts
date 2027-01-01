@@ -25,6 +25,12 @@ export interface AdvisorQueryRead {
      */
     filtersPrimaryKey?: boolean;
 
+    /**
+     * The `where` that says the same as the chain's `.filter(...)`, as source text to show the author. `undefined` when
+     * there is no filter, or it does more than compare columns.
+     */
+    filterWhere?: string;
+
     /** True when the chain calls `.filter(...)`. */
     hasFilter: boolean;
     /** True when the chain narrows with `.withIndex(...)` or `.withSearchIndex(...)`. */

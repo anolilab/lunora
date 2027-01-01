@@ -238,6 +238,20 @@ export const queryReadLocation = (read: Pick<AdvisorQueryRead, "file" | "line">)
     read.line > 0 ? `${read.file}:${read.line.toString()}` : read.file;
 
 /**
+ * What to write instead of a read's `.filter()`, as a sentence to end a finding's `detail` with. Empty when the filter does
+ * more than compare columns. An index range keeps its place in the same `where`.
+ */
+export const whereAdvice = (read: Pick<AdvisorQueryRead, "filterWhere" | "index" | "table">): string => {
+    if (read.filterWhere === undefined) {
+        return "";
+    }
+
+    const range = read.index === undefined ? "" : ", together with the conditions of the index range";
+
+    return ` SQL can apply this filter itself, without loading the rows it drops: \`ctx.db.${read.table}.findMany({ where: ${read.filterWhere} })\`${range}.`;
+};
+
+/**
  * Where a finding's detail places a call site: `` `send` (messages:12) `` for an
  * export, `` `openInvoice` (accounts/signup:9; a helper called by `a`, `b`) ``
  * for a helper — so every lint names the exported functions a helper's site runs

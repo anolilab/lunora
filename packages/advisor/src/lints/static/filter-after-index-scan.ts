@@ -1,6 +1,6 @@
 import emit from "../../finding";
 import type { Lint } from "../../types";
-import { callSiteFields, indexFieldsLookup, queryReadLocation } from "../helpers";
+import { callSiteFields, indexFieldsLookup, queryReadLocation, whereAdvice } from "../helpers";
 import { openRangeSweepReads, uncoveredFilterFields } from "../sweeps";
 
 /**
@@ -30,7 +30,7 @@ const filterAfterIndexScan: Lint = {
     level: "INFO",
     name: "filter_after_index_scan",
     remediation:
-        "Add the filtered field to the index the read uses, so the range covers it, or confirm the predicate cannot be expressed as an index range and keep the filter.",
+        "Add the filtered field to the index the read uses, so the range covers it. When no index range can express the predicate, write it as a `where` in `findMany`, and keep the filter only for what a `where` cannot express either.",
     run: (context) => {
         const findings = [];
         const indexFieldsOf = indexFieldsLookup(context.schema);
@@ -58,7 +58,7 @@ const filterAfterIndexScan: Lint = {
             findings.push(
                 emit(filterAfterIndexScan, {
                     cacheKey: `filter_after_index_scan:${read.file}:${read.line.toString()}:${read.table}`,
-                    detail: `Query on "${read.table}" at ${queryReadLocation(read)} narrows with index "${read.index.name}" and then filters on ${uncovered.map((field) => `"${field}"`).join(", ")}, which the index does not cover. The filter reads every row the index range returns and keeps only those that match.`,
+                    detail: `Query on "${read.table}" at ${queryReadLocation(read)} narrows with index "${read.index.name}" and then filters on ${uncovered.map((field) => `"${field}"`).join(", ")}, which the index does not cover. The filter reads every row the index range returns and keeps only those that match.${whereAdvice(read)}`,
                     metadata: { ...callSiteFields(read), filteredFields: uncovered, indexName: read.index.name, table: read.table },
                 }),
             );

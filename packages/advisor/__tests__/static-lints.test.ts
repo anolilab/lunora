@@ -504,6 +504,15 @@ describe("filter_without_index", () => {
         expect(findings[0]?.metadata).toMatchObject({ file: "messages", line: 7, table: "posts" });
     });
 
+    it("shows the where that says the same, when there is one", () => {
+        expect.assertions(2);
+
+        const detailOf = (filterWhere?: string): string | undefined => filterWithoutIndex.run(queryContext([read({ filterWhere, table: "posts" })]))[0]?.detail;
+
+        expect(detailOf('{ status: "open" }')).toContain('`ctx.db.posts.findMany({ where: { status: "open" } })`.');
+        expect(detailOf()).not.toContain("findMany");
+    });
+
     it("passes when the read narrows with an index", () => {
         expect.assertions(1);
 

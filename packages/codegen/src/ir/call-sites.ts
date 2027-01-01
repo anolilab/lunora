@@ -167,6 +167,12 @@ export interface QueryReadIR {
      * addresses directly. Absent is treated as "not a primary-key filter".
      */
     filtersPrimaryKey?: boolean;
+
+    /**
+     * The `where` that says the same as the chain's `.filter()`s, as source text. `undefined` when there is no filter, or
+     * one does more than compare columns.
+     */
+    filterWhere?: string;
     /** The chain calls `.filter(...)`. */
     hasFilter: boolean;
     /** The chain narrows with `.withIndex(...)` or `.withSearchIndex(...)`. */

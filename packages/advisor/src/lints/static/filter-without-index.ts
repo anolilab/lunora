@@ -1,6 +1,6 @@
 import emit from "../../finding";
 import type { Lint } from "../../types";
-import { callSiteFields, queryReadLocation, shardKindsByTable } from "../helpers";
+import { callSiteFields, queryReadLocation, shardKindsByTable, whereAdvice } from "../helpers";
 
 /**
  * Flags a query read that calls `.filter()` without first narrowing with
@@ -21,7 +21,8 @@ const filterWithoutIndex: Lint = {
     facing: "EXTERNAL",
     level: "WARN",
     name: "filter_without_index",
-    remediation: 'Narrow the read with `.withIndex("name", (q) => q.eq(...))` first, then `.filter()` only for what the index cannot express.',
+    remediation:
+        'Narrow the read with `.withIndex("name", (q) => q.eq(...))` first, then a `where` in `findMany` for what the index cannot express, and `.filter()` only for what neither can.',
     run: (context) => {
         const findings = [];
         const shardKindByTable = shardKindsByTable(context.schema);
@@ -53,7 +54,7 @@ const filterWithoutIndex: Lint = {
                 findings.push(
                     emit(filterWithoutIndex, {
                         cacheKey,
-                        detail: `Query on "${read.table}" at ${location} calls .filter() without an index. "${read.table}" is \`.shardBy()\`, so the read is already scoped to one shard rather than the whole table — this is bounded by one tenant's row count, not the dataset. Add an index if that per-shard count grows large.`,
+                        detail: `Query on "${read.table}" at ${location} calls .filter() without an index. "${read.table}" is \`.shardBy()\`, so the read is already scoped to one shard rather than the whole table — this is bounded by one tenant's row count, not the dataset. Add an index if that per-shard count grows large.${whereAdvice(read)}`,
                         level: "INFO",
                         metadata,
                     }),
@@ -77,7 +78,7 @@ const filterWithoutIndex: Lint = {
             findings.push(
                 emit(filterWithoutIndex, {
                     cacheKey,
-                    detail: `Query on "${read.table}" at ${location} calls .filter() without an index — ${scope}.`,
+                    detail: `Query on "${read.table}" at ${location} calls .filter() without an index — ${scope}.${whereAdvice(read)}`,
                     metadata,
                 }),
             );

@@ -6,6 +6,7 @@ import type { FunctionIR, QueryReadIR } from "../ir";
 import { collectCallRows } from "./ast";
 import { callSiteScopeOf, withCallerVisibility } from "./attribution";
 import { isDatabaseMethodCall } from "./database-calls";
+import whereOfFilters from "./filter-where";
 
 /**
  * Chain methods that narrow a read so it is not a full scan.
@@ -298,6 +299,7 @@ const discoverQueries = (project: Project, lunoraDirectory: string, functions: R
             file,
             filterFields: hasFilter ? filterFieldsOfChain(filters) : undefined,
             filtersPrimaryKey: hasFilter && filtersPrimaryKeyOf(calls),
+            filterWhere: whereOfFilters(filters),
             hasFilter,
             hasIndex: methods.some((method) => INDEX_METHODS.has(method)),
             index: indexOf(calls.find((chained) => methodNameOf(chained) === "withIndex")),
