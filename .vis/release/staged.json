@@ -3,6 +3,10 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2027-01-01T11:38:37.319Z",
+      "key": "@lunora/shard-engine@1.0.0-alpha.281"
+    },
+    {
       "at": "2027-01-01T11:04:37.579Z",
       "key": "@lunora/advisor@1.0.0-alpha.316"
     },
@@ -397,12 +401,8 @@
     {
       "at": "2026-12-29T13:33:37.005Z",
       "key": "@lunora/platform-cloudflare@1.0.0-alpha.130"
-    },
-    {
-      "at": "2026-12-29T13:33:37.005Z",
-      "key": "@lunora/do@1.0.0-alpha.365"
     }
   ],
-  "updatedAt": "2027-01-01T11:04:37.580Z",
+  "updatedAt": "2027-01-01T11:38:37.320Z",
   "version": 1
 }
