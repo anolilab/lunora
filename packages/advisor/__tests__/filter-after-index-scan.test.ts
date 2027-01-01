@@ -39,6 +39,16 @@ describe("filter_after_index_scan", () => {
         expect(findings[0]?.metadata).toMatchObject({ filteredFields: ["expiresAt"], indexName: "by_owner" });
     });
 
+    it("shows the where that says the same, when there is one", () => {
+        expect.assertions(2);
+
+        const [spelled] = filterAfterIndexScan.run(context([read({ filterWhere: "{ expiresAt: { lt: 9 } }" })]));
+        const [unspelled] = filterAfterIndexScan.run(context([read()]));
+
+        expect(spelled?.detail).toContain("`ctx.db.sessions.findMany({ where: { expiresAt: { lt: 9 } } })`, together with the conditions of the index range.");
+        expect(unspelled?.detail).not.toContain("findMany");
+    });
+
     it("says nothing when every filtered field is in the index", () => {
         expect.assertions(1);
 

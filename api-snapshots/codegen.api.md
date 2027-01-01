@@ -837,6 +837,7 @@ interface QueryReadIR {
     file: string;
     filterFields?: string[];
     filtersPrimaryKey?: boolean;
+    filterWhere?: string;
     hasFilter: boolean;
     hasIndex: boolean;
     index?: {

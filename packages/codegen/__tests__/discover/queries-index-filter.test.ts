@@ -139,6 +139,66 @@ describe("discoverQueries index and filter evidence", () => {
         expect(readIn("blockReturns")?.index?.bounds).toStrictEqual(["lt"]);
     });
 
+    it.each([
+        ['(row) => row.status === "open"', '{ status: "open" }'],
+        ['(row) => row.owner === "ada" && row.size > -5', '{ owner: "ada", size: { gt: -5 } }'],
+        ['(row) => row.status === ("open" as const)', '{ status: "open" }'],
+        ["(row) => 5 <= row.size", "{ size: { gte: 5 } }"],
+        ["(row) => row.readAt === undefined", "{ readAt: { isNull: true } }"],
+        ["(row) => undefined !== row.readAt", "{ readAt: { isNull: false } }"],
+        ['(row) => row.status !== "archived"', '{ OR: [{ status: { ne: "archived" } }, { status: null }] }'],
+        ["(row) => row.size > 1 && row.size < 5", "{ AND: [{ size: { gt: 1 } }, { size: { lt: 5 } }] }"],
+        ['(row) => row.a !== "x" && row.b !== "y"', '{ AND: [{ OR: [{ a: { ne: "x" } }, { a: null }] }, { OR: [{ b: { ne: "y" } }, { b: null }] }] }'],
+    ])("spells %s as the where %s", (predicate, where) => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(workdir, "lunora", "sessions.ts"),
+            `export const one = query({ args: {}, handler: (ctx, args) => ctx.db.query("sessions").filter(${predicate}).collect() });`,
+        );
+
+        expect(readIn("one")?.filterWhere).toBe(where);
+    });
+
+    it.each([
+        ["an alternative", "(row) => row.a === 1 || row.b === 2"],
+        ["a comparison of two columns", "(row) => row.a === row.b"],
+        ["a value made of the row", "(row) => row.a === keyOf(row)"],
+        ["an argument, which may be missing", "(row) => row.owner === args.owner"],
+        ["a variable, which may be null", "(row) => row.owner === userId"],
+        ["a value that changes from row to row", "(row) => row.a === ++count"],
+        ["a value behind a comma", '(row) => row.a === (log(), "x")'],
+        ["a parameter of its own", '(row, wanted = "x") => row.a === wanted'],
+        ["a parameter that hides undefined", '(row, undefined = "x") => row.a === undefined'],
+        ["a loose comparison", "(row) => row.a == 1"],
+        ["a strict comparison with null", "(row) => row.a === null"],
+        ["an ordering against nothing", "(row) => row.a < undefined"],
+        ["the row's id", "(row) => row._id === args.id"],
+        ["a nested value", "(row) => row.a.b === 1"],
+        ["a call", '(row) => row.a.includes("x")'],
+        ["a bare column", "(row) => row.open"],
+        ["a block", "(row) => { return row.a === 1; }"],
+        ["a pattern for the row", "({ a }) => a === 1"],
+        ["a function from elsewhere", "isLive"],
+        ["a long value", `(row) => row.a === "${"x".repeat(61)}"`],
+    ])("spells no where for %s", (_name, predicate) => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(workdir, "lunora", "sessions.ts"),
+            `export const one = query({ args: {}, handler: (ctx, args) => ctx.db.query("sessions").filter(${predicate}).collect() });`,
+        );
+
+        expect(readIn("one")?.filterWhere).toBeUndefined();
+    });
+
+    it("spells every filter of a chain, and none when one of them cannot be", () => {
+        expect.assertions(2);
+
+        expect(readIn("uncoveredFilter")?.filterWhere).toBe('{ expiresAt: { lt: 9 }, ownerId: "a" }');
+        expect(readIn("twoFilters")?.filterWhere).toBeUndefined();
+    });
+
     it("reads a field named with a literal element access, as well as a property access", () => {
         expect.assertions(1);
 
