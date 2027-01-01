@@ -166,10 +166,15 @@ const buildSchedulerImports = ({ hasGlobal, hasHyperdriveGlobal, hasScheduler, u
           ]
         : [];
 
+/** The global writers read the request's caller through `defineReaders`. */
+const buildGlobalWriterImports = ({ hasGlobal, hasHyperdriveGlobal, useUmbrella }: ResolvedAppOptions): string[] =>
+    hasGlobal || hasHyperdriveGlobal ? [`import { defineReaders } from "${useUmbrella ? "lunorash/do" : "@lunora/do"}";`] : [];
+
 /** Import lines — only what the enabled capabilities need. Add-ons via `@lunora/*`; the runtime via the umbrella subpath when the app depends on `lunora`. */
 const buildImportLines = (options: ResolvedAppOptions): string[] => {
     const { hasAccess, hasAuth, hasGlobal, hasHyperdriveGlobal, hasKvIntrospector, hasQueue, hasStorage, hasWorkflow } = options;
     return [
+        ...buildGlobalWriterImports(options),
         ...(hasAuth
             ? [
                   `import type { AuthBackfills, AuthNamespaceLike, LunoraAuth, LunoraAuthOptions } from "@lunora/auth";`,

@@ -58,10 +58,8 @@ const serviceCallerFragments = (
         : "";
     const serviceCallerField = hasIncomingCalls
         ? `
-                // A getter, for the same reason \`ip\` is: reading it marks this function as caller-dependent.
-                get caller() {
-                    return readServiceCaller();
-                },`
+                // Read through, for the same reason \`ip\` is: reading it marks this function as caller-dependent.
+                caller: readServiceCaller,`
         : "";
 
     return { serviceCallerField, serviceCallerLocal, serviceCallerReader, serviceCallerSpread };
@@ -411,81 +409,17 @@ ${notifyBuild}
                 };
             };
 
-            const ctx: Record<string, unknown> = {
-                auth: {
-                    getIdentity: async () => readIdentity() ?? null,
-                    get userId() {
-                        return readUserId() ?? null;
-                    },
-                },
-                db,
-                // \`ctx.newId()\`: a replay of the same top-level mutation gets the same ids. A nested or
-                // subscription-driven build (\`options.identity\`) is not a replay.
-                // A replay key only means something inside the caller's dedup namespace; without one the call is not
-                // deduplicated, so its ids stay random.
-                // \`ctx.random()\` shares the replay key and scope, so a replay reproduces both sequences.
-                // A query is never replayed, so its ids skip \`scoped\` (whose first draw reads the caller) and stay random.
-                newId: contextKind === "query" ? perCall(createStableIdFactory(undefined, "")) : scoped((scope) => createStableIdFactory(stableKey, scope)),
-                // Only a mutation is a replay the key reproduces; a query or action carrying the header draws Math.random,
-                // and never goes through \`scoped\`, whose first draw reads the caller.
-                random: contextKind === "mutation" ? scoped((scope) => createStableRandomFactory(stableKey, scope)) : perCall(createStableRandomFactory(undefined, "")),
-                shardKey: this.currentShardKey(),
-                // Instrumented \`fetch\`: a CLIENT span per outbound call plus W3C
-                // \`traceparent\` propagation, so time spent in a downstream service
-                // is visible and its spans join this trace. Degrades to the bare
-                // global when no sink is configured. Not built for a query or a
-                // mutation: those refuse network I/O (see \`refuseFetch\`).
-                fetch: contextKind === "query" || contextKind === "mutation" ? refuseFetch : this.makeFetch(logFunctionPath, traceAnchor, observability, options.sensitive),
-                // A GETTER, not a plain field, so the reactive cache can tell a
-                // handler that reads the caller's address from the majority that
-                // never do. \`ctx.ip\` is per-request state the memo must be keyed
-                // by — otherwise two anonymous callers share one entry and the
-                // second is served the first's address — but keying every entry
-                // by address would shard the cache per client for every query.
-                // Reading it here marks the dispatch's scope; \`runCachedQuery\`
-                // folds the address into the key for this function from then on.
-                get ip() {
-                    return readIp();
-                },${serviceCallerField}
-                log,
-                metrics,
-                // A getter for the reason \`ip\` is one: only a handler that reads the time has a result that ages.
-                get now() {
-                    options.scope?.markUntracked();
-
-                    return now;
-                },
-                // The same request origin the storage fallback above uses, handed
-                // to the handler so code that signs its own URLs (a copy-in
-                // \`createStorage\`) can fall back to it too. \`undefined\` for a
-                // query and for a deferred dispatch, for the reasons given there.
-                origin: requestOrigin,${databaseContextField}
-                scheduler,
-                span,
-                storage: contextStorage,
-                trace,${vectorsContextField}${everyContextField}${paymentsContextField}${containersContextField}${workflowsContextField}${queuesContextField}${topicsContextField}${agentsContextField}${sensitiveAdmitField}
-            };
-${isActionLine}${actionOnlyBlock}${eventsBlock}
-${
-    lazyFunctions
-        ? `            const captureScope = (): (() => void) => {
-                const requestScope = this.captureRequestScope();
-                return () => this.restoreRequestScope(requestScope);
-            };
-
-`
-        : ""
-}            // Installs \`run*\` on \`target\` and returns the ctx to hand a call that runs at a given
-            // depth: the same fields, with \`run*\` that call back into \`target\`'s own and name their
-            // depth. \`target\` stays the one ctx that is watched for unawaited work and that
+            // The \`run*\` of the ctx \`targetOf\` answers, and the ctx to hand a call that runs at a given
+            // depth: the same fields, with \`run*\` that call back into the target's own and name their
+            // depth. The target stays the one ctx that is watched for unawaited work and that
             // \`mutationContexts\` and the deferral queues are keyed by. Parallel calls share a level.
-            const installRun = (target: Record<string, unknown>, kind: typeof contextKind, base: number): ((depth: number) => Record<string, unknown>) => {
+            const createRun = (targetOf: () => Record<string, unknown>, kind: typeof contextKind, base: number) => {
                 const levels = new Map<number, Record<string, unknown>>();
                 const runFrom = (name: "runAction" | "runMutation" | "runQuery", depth: number): PropertyDescriptor => ({
                     configurable: true,
                     enumerable: true,
                     value: (reference: FunctionReference, fnArgs: Record<string, unknown>, runOptions?: { untracked?: boolean }) =>
-                        (target[name] as (...args: unknown[]) => Promise<unknown>)(reference, fnArgs, runOptions, depth),
+                        (targetOf()[name] as (...args: unknown[]) => Promise<unknown>)(reference, fnArgs, runOptions, depth),
                     writable: true,
                 });
                 const contextAt = (depth: number): Record<string, unknown> => {
@@ -493,7 +427,7 @@ ${
 
                     if (level === undefined) {
                         level = Object.defineProperties({}, {
-                            ...Object.getOwnPropertyDescriptors(target),
+                            ...Object.getOwnPropertyDescriptors(targetOf()),
                             runAction: runFrom("runAction", depth),
                             runMutation: runFrom("runMutation", depth),
                             runQuery: runFrom("runQuery", depth),
@@ -504,7 +438,7 @@ ${
                     return level;
                 };
 
-                target.runAction = (reference: FunctionReference, fnArgs: Record<string, unknown>, _runOptions?: unknown, depth = base) => {
+                const runAction = (reference: FunctionReference, fnArgs: Record<string, unknown>, _runOptions?: unknown, depth = base) => {
                     // The callee runs inside this invocation, so its marked arguments are scrubbed here too.
                     this.admitSensitiveArgs(options.sensitive, reference.__lunoraRef, fnArgs);
 
@@ -513,11 +447,12 @@ ${
                 // The composed mutation runs under the SAME wrapper the top-level RPC
                 // uses, so "do the transactional work in a mutation and call it from the
                 // action" — the recipe the docs give for atomicity — actually is atomic.
-                target.runMutation = (reference: FunctionReference, fnArgs: Record<string, unknown>, _runOptions?: unknown, depth = base) => {
+                const runMutation = (reference: FunctionReference, fnArgs: Record<string, unknown>, _runOptions?: unknown, depth = base) => {
                     this.admitSensitiveArgs(options.sensitive, reference.__lunoraRef, fnArgs);
                     // An action can start sibling mutations concurrently. Each owns its
                     // context and deferral queues; only calls from an admitted mutation
                     // inherit that mutation's transaction.
+                    const target = targetOf();
                     const mutationCtx: Record<string, unknown> = this.mutationContexts.has(target)
                         ? target
                         : (() => {
@@ -568,7 +503,7 @@ ${
                 // re-set, and an RLS-scoped sub-query would then read as the wrong user
                 // from the wrong address. A tracked call runs on
                 // \`contextAt\` from a query, and on \`queryContext\` below from any other kind.
-                target.runQuery = (reference: FunctionReference, fnArgs: Record<string, unknown>, runOptions?: { untracked?: boolean }, depth = base) => {
+                const runQuery = (reference: FunctionReference, fnArgs: Record<string, unknown>, runOptions?: { untracked?: boolean }, depth = base) => {
                     this.admitSensitiveArgs(options.sensitive, reference.__lunoraRef, fnArgs);
 
                     return dispatchRun(
@@ -585,10 +520,78 @@ ${
                     );
                 };
 
+                return { contextAt, run: { runAction, runMutation, runQuery } };
+            };
+            const installRun = (target: Record<string, unknown>, kind: typeof contextKind, base: number): ((depth: number) => Record<string, unknown>) => {
+                const { contextAt, run } = createRun(() => target, kind, base);
+
+                Object.assign(target, run);
+
                 return contextAt;
             };
+            // Built with its \`run*\`, and with getters from \`defineReaders\`. V8 records a getter written here, and a function
+            // assigned to the object later, in the object's hidden class, which only a full collection frees: either one
+            // would keep this whole request in memory until then.
+            const ctx: Record<string, unknown> = defineReaders({
+                auth: defineReaders({ getIdentity: async () => readIdentity() ?? null }, { userId: () => readUserId() ?? null }),
+                db,
+                // \`ctx.newId()\`: a replay of the same top-level mutation gets the same ids. A nested or
+                // subscription-driven build (\`options.identity\`) is not a replay.
+                // A replay key only means something inside the caller's dedup namespace; without one the call is not
+                // deduplicated, so its ids stay random.
+                // \`ctx.random()\` shares the replay key and scope, so a replay reproduces both sequences.
+                // A query is never replayed, so its ids skip \`scoped\` (whose first draw reads the caller) and stay random.
+                newId: contextKind === "query" ? perCall(createStableIdFactory(undefined, "")) : scoped((scope) => createStableIdFactory(stableKey, scope)),
+                // Only a mutation is a replay the key reproduces; a query or action carrying the header draws Math.random,
+                // and never goes through \`scoped\`, whose first draw reads the caller.
+                random: contextKind === "mutation" ? scoped((scope) => createStableRandomFactory(stableKey, scope)) : perCall(createStableRandomFactory(undefined, "")),
+                shardKey: this.currentShardKey(),
+                // Instrumented \`fetch\`: a CLIENT span per outbound call plus W3C
+                // \`traceparent\` propagation, so time spent in a downstream service
+                // is visible and its spans join this trace. Degrades to the bare
+                // global when no sink is configured. Not built for a query or a
+                // mutation: those refuse network I/O (see \`refuseFetch\`).
+                fetch: contextKind === "query" || contextKind === "mutation" ? refuseFetch : this.makeFetch(logFunctionPath, traceAnchor, observability, options.sensitive),
+                log,
+                metrics,
+                // The same request origin the storage fallback above uses, handed
+                // to the handler so code that signs its own URLs (a copy-in
+                // \`createStorage\`) can fall back to it too. \`undefined\` for a
+                // query and for a deferred dispatch, for the reasons given there.
+                origin: requestOrigin,${databaseContextField}
+                scheduler,
+                span,
+                storage: contextStorage,
+                trace,${vectorsContextField}${everyContextField}${containersContextField}${workflowsContextField}${queuesContextField}${topicsContextField}${agentsContextField}${sensitiveAdmitField}
+                ...createRun(() => ctx, contextKind, options.runDepth ?? 0).run,
+            }, {
+                // READ THROUGH, not a plain field, so the reactive cache can tell a
+                // handler that reads the caller's address from the majority that
+                // never do. \`ctx.ip\` is per-request state the memo must be keyed
+                // by — otherwise two anonymous callers share one entry and the
+                // second is served the first's address — but keying every entry
+                // by address would shard the cache per client for every query.
+                // Reading it here marks the dispatch's scope; \`runCachedQuery\`
+                // folds the address into the key for this function from then on.
+                ip: readIp,${serviceCallerField}
+                // For the reason \`ip\` is: only a handler that reads the time has a result that ages.
+                now: () => {
+                    options.scope?.markUntracked();
 
-            // A query composed from a mutation or action runs on a QUERY view of
+                    return now;
+                },${paymentsContextField}
+            });
+${isActionLine}${actionOnlyBlock}${eventsBlock}
+${
+    lazyFunctions
+        ? `            const captureScope = (): (() => void) => {
+                const requestScope = this.captureRequestScope();
+                return () => this.restoreRequestScope(requestScope);
+            };
+
+`
+        : ""
+}            // A query composed from a mutation or action runs on a QUERY view of
             // this ctx, so it behaves exactly as it does when called directly or
             // live: same \`db\`, read hooks and trace, but every field that
             // depends on the dispatch kind or the request origin is re-derived for a
@@ -626,7 +629,6 @@ ${actionOnlyFields.map((field) => `                    delete descriptors.${fiel
 
             // On a \`--remote-data\` mirror, the calls a rolled-back capture cannot hold back are refused here.
             this.guardRemoteSideEffects(ctx, contextKind);
-            installRun(ctx, contextKind, options.runDepth ?? 0);
 
             return ctx;
         }`;

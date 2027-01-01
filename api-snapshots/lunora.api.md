@@ -3695,6 +3695,10 @@ Re-exported from `@lunora/do` — signature tracked at its source.
 
 Re-exported from `@lunora/platform-cloudflare` — signature tracked at its source.
 
+### `defineReaders` (const)
+
+Re-exported from `@lunora/shard-engine` — signature tracked at its source.
+
 ### `exportShardRows` (const)
 
 Re-exported from `@lunora/shard-engine` — signature tracked at its source.

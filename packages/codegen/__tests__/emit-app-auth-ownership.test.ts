@@ -123,6 +123,7 @@ const stubsFor = (source: string) => {
         "./functions.js": "export const LUNORA_FUNCTIONS = {};",
         "./shard.js": "export const createShardDO = () => class ShardDO {};",
         "@lunora/d1": d1Stub,
+        "@lunora/do": `export const defineReaders = (target, readers) => Object.defineProperties(target, Object.fromEntries(Object.entries(readers).map(([name, read]) => [name, { enumerable: true, get() { return read(this); } }])));`,
         "@lunora/runtime": runtimeStub,
     };
 

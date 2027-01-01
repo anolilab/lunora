@@ -2,7 +2,7 @@
 // Run `lunora codegen` to regenerate.
 
 import type { AdvisoryFinding, DatabaseWriterLike, DataMigrationLike, DispatchBookmark, ExportRow, GuardedRun, ImportShardResult, KeyRange, MaskPoliciesResult, MigrationRunResult, QueryReadScope, RelatedPage, RunShardApplyCdcArgs, RunShardExportArgs, RunShardFindRelatedArgs, RunShardImportArgs, RunShardMigrationArgs, RlsPoliciesResult, RunShardRankBeforeArgs, RunShardRankPageArgs, RunShardWriteArgs, RunShardWriteResult, SchedulerLike, SensitiveScope, TransactionHeadroomTracker, SchemaLike, ShardDOState, DeliveryAuthorization, ShardRankPageResult, SqlExec, StorageRulesResult, StudioFeaturesResult, SubscriptionIdentity, SystemReaderStorageLike, TelemetrySink, TransactionCaller } from "@lunora/do";
-import { applyCdcChanges, createStableIdFactory, createStableRandomFactory, buildReprojectionMigration, createReadFootprint, createGlobalDatabaseRouter, createShardCtxDb, exportShardRows, importShardRows, markUnvouchableReads, runDataMigration, runShardMigrations, serveRelationFanout, ShardDO as ShardDOBase } from "@lunora/do";
+import { applyCdcChanges, createStableIdFactory, createStableRandomFactory, buildReprojectionMigration, createReadFootprint, createGlobalDatabaseRouter, createShardCtxDb, defineReaders, exportShardRows, importShardRows, markUnvouchableReads, runDataMigration, runShardMigrations, serveRelationFanout, ShardDO as ShardDOBase } from "@lunora/do";
 import { asBucketStorage, beginDeferredDeletes, beginDeferredSchedules, createSecrets, flushDeferredDeletes, LunoraError, withDeferredDeletes, withDeferredSchedules } from "@lunora/server";
 import type { FacadeEntry } from "@lunora/server";
 import { bindOrm, createTableFacades, installTableFacades } from "@lunora/server";
@@ -1359,32 +1359,20 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             const bookmark = options.readBookmark ?? this.getInboundBookmark();
             let writeBookmark: string | undefined;
             const globalWriteSession = {};
-            const globalRequest = {
+            const globalRequest = defineReaders({
                 ...this.globalCdcOptions(config.cdc ?? false),
                 ...(bookmark === undefined ? {} : { bookmark }),
-                get identity(): Record<string, unknown> | undefined {
-                    return readIdentity();
-                },
                 onBookmark: (bookmarkValue: string | undefined) => { writeBookmark = bookmarkValue; if (options.bookmarks !== undefined) { options.bookmarks.value = bookmarkValue; } },
                 onWrite: (table: string, settledLate?: boolean) => { if (settledLate === true) { this.recordLateGlobalWrite(table); } else { this.recordGlobalWrite(table, writeBookmark, globalWriteSession); } },
                 shardKey: this.currentShardKey(),
-                get userId(): string | undefined {
-                    return readUserId();
-                },
-            };
+            }, { identity: readIdentity, userId: readUserId });
             const globalDb: DatabaseWriterLike = this.handlerGlobalDb(config.d1?.(env, globalRequest) ?? globalDbStub);
-            const namedGlobalRequest = {
+            const namedGlobalRequest = defineReaders({
                 bookmark: "first-primary",
                 cdc: false,
                 shardKey: this.currentShardKey(),
-                get identity(): Record<string, unknown> | undefined {
-                    return readIdentity();
-                },
                 onWrite: (table: string, settledLate?: boolean) => { if (settledLate === true) { this.recordLateGlobalWrite(table); } else { this.recordGlobalWrite(table, undefined, globalWriteSession); } },
-                get userId(): string | undefined {
-                    return readUserId();
-                },
-            };
+            }, { identity: readIdentity, userId: readUserId });
             const globalDatabases: Record<string, DatabaseWriterLike> = {
                 audit: this.handlerGlobalDb(config.d1Databases?.["audit"]?.(env, namedGlobalRequest) ?? globalDbStub),
             };
@@ -1399,14 +1387,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             const makeDatabaseContext = (scheduler: SchedulerLike, kind: string | undefined) => {
                 const db: DatabaseWriterLike = this.handlerDb(this.instrumentDb(createShardCtxDb({
                 ...this.ctxDbTuning(),
-                auth: {
-                    get identity() {
-                        return readIdentity() ?? null;
-                    },
-                    get userId() {
-                        return readUserId() ?? null;
-                    },
-                },
+                auth: defineReaders({}, { identity: () => readIdentity() ?? null, userId: () => readUserId() ?? null }),
                 broadcast: (delta, write) => {
                     this.recordRemoteWriteDelta(delta, write);
                     if (writeBookmark !== undefined && (schema as unknown as SchemaLike).tables[delta.table]?.shardMode?.kind === "global") {
@@ -1529,74 +1510,17 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 };
             };
 
-            const ctx: Record<string, unknown> = {
-                auth: {
-                    getIdentity: async () => readIdentity() ?? null,
-                    get userId() {
-                        return readUserId() ?? null;
-                    },
-                },
-                db,
-                // `ctx.newId()`: a replay of the same top-level mutation gets the same ids. A nested or
-                // subscription-driven build (`options.identity`) is not a replay.
-                // A replay key only means something inside the caller's dedup namespace; without one the call is not
-                // deduplicated, so its ids stay random.
-                // `ctx.random()` shares the replay key and scope, so a replay reproduces both sequences.
-                // A query is never replayed, so its ids skip `scoped` (whose first draw reads the caller) and stay random.
-                newId: contextKind === "query" ? perCall(createStableIdFactory(undefined, "")) : scoped((scope) => createStableIdFactory(stableKey, scope)),
-                // Only a mutation is a replay the key reproduces; a query or action carrying the header draws Math.random,
-                // and never goes through `scoped`, whose first draw reads the caller.
-                random: contextKind === "mutation" ? scoped((scope) => createStableRandomFactory(stableKey, scope)) : perCall(createStableRandomFactory(undefined, "")),
-                shardKey: this.currentShardKey(),
-                // Instrumented `fetch`: a CLIENT span per outbound call plus W3C
-                // `traceparent` propagation, so time spent in a downstream service
-                // is visible and its spans join this trace. Degrades to the bare
-                // global when no sink is configured. Not built for a query or a
-                // mutation: those refuse network I/O (see `refuseFetch`).
-                fetch: contextKind === "query" || contextKind === "mutation" ? refuseFetch : this.makeFetch(logFunctionPath, traceAnchor, observability, options.sensitive),
-                // A GETTER, not a plain field, so the reactive cache can tell a
-                // handler that reads the caller's address from the majority that
-                // never do. `ctx.ip` is per-request state the memo must be keyed
-                // by — otherwise two anonymous callers share one entry and the
-                // second is served the first's address — but keying every entry
-                // by address would shard the cache per client for every query.
-                // Reading it here marks the dispatch's scope; `runCachedQuery`
-                // folds the address into the key for this function from then on.
-                get ip() {
-                    return readIp();
-                },
-                log,
-                metrics,
-                // A getter for the reason `ip` is one: only a handler that reads the time has a result that ages.
-                get now() {
-                    options.scope?.markUntracked();
-
-                    return now;
-                },
-                // The same request origin the storage fallback above uses, handed
-                // to the handler so code that signs its own URLs (a copy-in
-                // `createStorage`) can fall back to it too. `undefined` for a
-                // query and for a deferred dispatch, for the reasons given there.
-                origin: requestOrigin,
-                orm: databaseContext.orm,
-                scheduler,
-                span,
-                storage: contextStorage,
-                trace,
-                secrets,
-            };
-
-            // Installs `run*` on `target` and returns the ctx to hand a call that runs at a given
-            // depth: the same fields, with `run*` that call back into `target`'s own and name their
-            // depth. `target` stays the one ctx that is watched for unawaited work and that
+            // The `run*` of the ctx `targetOf` answers, and the ctx to hand a call that runs at a given
+            // depth: the same fields, with `run*` that call back into the target's own and name their
+            // depth. The target stays the one ctx that is watched for unawaited work and that
             // `mutationContexts` and the deferral queues are keyed by. Parallel calls share a level.
-            const installRun = (target: Record<string, unknown>, kind: typeof contextKind, base: number): ((depth: number) => Record<string, unknown>) => {
+            const createRun = (targetOf: () => Record<string, unknown>, kind: typeof contextKind, base: number) => {
                 const levels = new Map<number, Record<string, unknown>>();
                 const runFrom = (name: "runAction" | "runMutation" | "runQuery", depth: number): PropertyDescriptor => ({
                     configurable: true,
                     enumerable: true,
                     value: (reference: FunctionReference, fnArgs: Record<string, unknown>, runOptions?: { untracked?: boolean }) =>
-                        (target[name] as (...args: unknown[]) => Promise<unknown>)(reference, fnArgs, runOptions, depth),
+                        (targetOf()[name] as (...args: unknown[]) => Promise<unknown>)(reference, fnArgs, runOptions, depth),
                     writable: true,
                 });
                 const contextAt = (depth: number): Record<string, unknown> => {
@@ -1604,7 +1528,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
 
                     if (level === undefined) {
                         level = Object.defineProperties({}, {
-                            ...Object.getOwnPropertyDescriptors(target),
+                            ...Object.getOwnPropertyDescriptors(targetOf()),
                             runAction: runFrom("runAction", depth),
                             runMutation: runFrom("runMutation", depth),
                             runQuery: runFrom("runQuery", depth),
@@ -1615,7 +1539,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                     return level;
                 };
 
-                target.runAction = (reference: FunctionReference, fnArgs: Record<string, unknown>, _runOptions?: unknown, depth = base) => {
+                const runAction = (reference: FunctionReference, fnArgs: Record<string, unknown>, _runOptions?: unknown, depth = base) => {
                     // The callee runs inside this invocation, so its marked arguments are scrubbed here too.
                     this.admitSensitiveArgs(options.sensitive, reference.__lunoraRef, fnArgs);
 
@@ -1624,11 +1548,12 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 // The composed mutation runs under the SAME wrapper the top-level RPC
                 // uses, so "do the transactional work in a mutation and call it from the
                 // action" — the recipe the docs give for atomicity — actually is atomic.
-                target.runMutation = (reference: FunctionReference, fnArgs: Record<string, unknown>, _runOptions?: unknown, depth = base) => {
+                const runMutation = (reference: FunctionReference, fnArgs: Record<string, unknown>, _runOptions?: unknown, depth = base) => {
                     this.admitSensitiveArgs(options.sensitive, reference.__lunoraRef, fnArgs);
                     // An action can start sibling mutations concurrently. Each owns its
                     // context and deferral queues; only calls from an admitted mutation
                     // inherit that mutation's transaction.
+                    const target = targetOf();
                     const mutationCtx: Record<string, unknown> = this.mutationContexts.has(target)
                         ? target
                         : (() => {
@@ -1680,7 +1605,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 // re-set, and an RLS-scoped sub-query would then read as the wrong user
                 // from the wrong address. A tracked call runs on
                 // `contextAt` from a query, and on `queryContext` below from any other kind.
-                target.runQuery = (reference: FunctionReference, fnArgs: Record<string, unknown>, runOptions?: { untracked?: boolean }, depth = base) => {
+                const runQuery = (reference: FunctionReference, fnArgs: Record<string, unknown>, runOptions?: { untracked?: boolean }, depth = base) => {
                     this.admitSensitiveArgs(options.sensitive, reference.__lunoraRef, fnArgs);
 
                     return dispatchRun(
@@ -1697,8 +1622,69 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                     );
                 };
 
+                return { contextAt, run: { runAction, runMutation, runQuery } };
+            };
+            const installRun = (target: Record<string, unknown>, kind: typeof contextKind, base: number): ((depth: number) => Record<string, unknown>) => {
+                const { contextAt, run } = createRun(() => target, kind, base);
+
+                Object.assign(target, run);
+
                 return contextAt;
             };
+            // Built with its `run*`, and with getters from `defineReaders`. V8 records a getter written here, and a function
+            // assigned to the object later, in the object's hidden class, which only a full collection frees: either one
+            // would keep this whole request in memory until then.
+            const ctx: Record<string, unknown> = defineReaders({
+                auth: defineReaders({ getIdentity: async () => readIdentity() ?? null }, { userId: () => readUserId() ?? null }),
+                db,
+                // `ctx.newId()`: a replay of the same top-level mutation gets the same ids. A nested or
+                // subscription-driven build (`options.identity`) is not a replay.
+                // A replay key only means something inside the caller's dedup namespace; without one the call is not
+                // deduplicated, so its ids stay random.
+                // `ctx.random()` shares the replay key and scope, so a replay reproduces both sequences.
+                // A query is never replayed, so its ids skip `scoped` (whose first draw reads the caller) and stay random.
+                newId: contextKind === "query" ? perCall(createStableIdFactory(undefined, "")) : scoped((scope) => createStableIdFactory(stableKey, scope)),
+                // Only a mutation is a replay the key reproduces; a query or action carrying the header draws Math.random,
+                // and never goes through `scoped`, whose first draw reads the caller.
+                random: contextKind === "mutation" ? scoped((scope) => createStableRandomFactory(stableKey, scope)) : perCall(createStableRandomFactory(undefined, "")),
+                shardKey: this.currentShardKey(),
+                // Instrumented `fetch`: a CLIENT span per outbound call plus W3C
+                // `traceparent` propagation, so time spent in a downstream service
+                // is visible and its spans join this trace. Degrades to the bare
+                // global when no sink is configured. Not built for a query or a
+                // mutation: those refuse network I/O (see `refuseFetch`).
+                fetch: contextKind === "query" || contextKind === "mutation" ? refuseFetch : this.makeFetch(logFunctionPath, traceAnchor, observability, options.sensitive),
+                log,
+                metrics,
+                // The same request origin the storage fallback above uses, handed
+                // to the handler so code that signs its own URLs (a copy-in
+                // `createStorage`) can fall back to it too. `undefined` for a
+                // query and for a deferred dispatch, for the reasons given there.
+                origin: requestOrigin,
+                orm: databaseContext.orm,
+                scheduler,
+                span,
+                storage: contextStorage,
+                trace,
+                secrets,
+                ...createRun(() => ctx, contextKind, options.runDepth ?? 0).run,
+            }, {
+                // READ THROUGH, not a plain field, so the reactive cache can tell a
+                // handler that reads the caller's address from the majority that
+                // never do. `ctx.ip` is per-request state the memo must be keyed
+                // by — otherwise two anonymous callers share one entry and the
+                // second is served the first's address — but keying every entry
+                // by address would shard the cache per client for every query.
+                // Reading it here marks the dispatch's scope; `runCachedQuery`
+                // folds the address into the key for this function from then on.
+                ip: readIp,
+                // For the reason `ip` is: only a handler that reads the time has a result that ages.
+                now: () => {
+                    options.scope?.markUntracked();
+
+                    return now;
+                },
+            });
 
             // A query composed from a mutation or action runs on a QUERY view of
             // this ctx, so it behaves exactly as it does when called directly or
@@ -1738,7 +1724,6 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
 
             // On a `--remote-data` mirror, the calls a rolled-back capture cannot hold back are refused here.
             this.guardRemoteSideEffects(ctx, contextKind);
-            installRun(ctx, contextKind, options.runDepth ?? 0);
 
             return ctx;
         }

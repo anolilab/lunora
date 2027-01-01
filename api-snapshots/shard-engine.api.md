@@ -4978,6 +4978,14 @@ const decodeFloat64SqlKey: (raw: string) => number | undefined;
 const deferScheduleOutbox: (sql: SqlExec, id: string, attempts: number, nextAttemptAt: number) => void;
 ```
 
+### `defineReaders` (const)
+
+```ts
+const defineReaders: <T extends object, R extends Record<string, Reader>>(target: T, readers: R) => T & {
+    readonly [K in keyof R]: ReturnType<R[K]>;
+};
+```
+
 ### `deleteGlobalShapeSnapshot` (const)
 
 ```ts
@@ -7259,6 +7267,12 @@ interface ReadQueueMessagesOptions {
 
 ```ts
 type ReadShapeCdcKeys = (sql: SqlExec, table: string, sinceSeq: number, upTo: number) => CdcChangeKey[];
+```
+
+### `Reader` (type)
+
+```ts
+type Reader = (self: object) => unknown;
 ```
 
 ### `RegionHint` (type)

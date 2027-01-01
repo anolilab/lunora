@@ -184,6 +184,7 @@ export type {
     RunDataMigrationOptions,
 } from "./data-migration";
 export { DATA_MIGRATION_STATE_TABLE, readMigrationStatus, runDataMigration } from "./data-migration";
+export { default as defineReaders } from "./define-readers";
 export type { DependencyTracker } from "./dependency-tracker";
 export { createDependencyTracker, depKey, SCAN_DEP, tableFromDepKey } from "./dependency-tracker";
 export {

@@ -64,7 +64,7 @@ describe("hyperdrive-shape fixture", () => {
         // INLINE literal carrying one is an excess-property error. All four call
         // sites (the dispatch path, the data migration and both shape overrides)
         // therefore go through a named local, which widens to the literal's own type and is assignable.
-        expect([...shard.matchAll(/const globalRequest = \{/gu)]).toHaveLength(4);
+        expect([...shard.matchAll(/const globalRequest = (?:defineReaders\()?\{/gu)]).toHaveLength(4);
         expect(shard).not.toMatch(/hyperdriveGlobal\?\.\(env, \{/u);
     });
 });

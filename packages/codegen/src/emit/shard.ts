@@ -457,7 +457,7 @@ ${declaredStreams.map((stream) => `            [${JSON.stringify(stream.id)}, ()
     }
     const importLines = [
         `import type { ${doTypeImports.join(", ")} } from "${base.do}";`,
-        `import { applyCdcChanges, createStableIdFactory, createStableRandomFactory, ${hasShardSearchIndexes ? "backfillSearchIndexes, " : ""}${hasVectorIndexes ? "backfillVectorIndexes, " : ""}buildReprojectionMigration, ${hasMemoryTables ? "clearMemoryTables, " : ""}${shapeGuardImport}createReadFootprint, ${hasGlobalTables ? "createGlobalDatabaseRouter, " : ""}createShardCtxDb, exportShardRows, ${hasVectorIndexes ? "guardVectors, " : ""}importShardRows, ${hasSourcedTables ? "isSourceDue, pullExternalSourceIncrementalTick, pullExternalSourceTick, " : ""}markUnvouchableReads, ${hasShardedVectors ? "ROOT_SHARD_NAME, " : ""}runDataMigration, runShardMigrations, ${relationFanout.importFragment}ShardDO as ShardDOBase } from "${base.do}";`,
+        `import { applyCdcChanges, createStableIdFactory, createStableRandomFactory, ${hasShardSearchIndexes ? "backfillSearchIndexes, " : ""}${hasVectorIndexes ? "backfillVectorIndexes, " : ""}buildReprojectionMigration, ${hasMemoryTables ? "clearMemoryTables, " : ""}${shapeGuardImport}createReadFootprint, ${hasGlobalTables ? "createGlobalDatabaseRouter, " : ""}createShardCtxDb, defineReaders, exportShardRows, ${hasVectorIndexes ? "guardVectors, " : ""}importShardRows, ${hasSourcedTables ? "isSourceDue, pullExternalSourceIncrementalTick, pullExternalSourceTick, " : ""}markUnvouchableReads, ${hasShardedVectors ? "ROOT_SHARD_NAME, " : ""}runDataMigration, runShardMigrations, ${relationFanout.importFragment}ShardDO as ShardDOBase } from "${base.do}";`,
         // `TraceRefLike` rides along with the source imports: the poll override
         // takes the alarm's trace so its contained failures are correlated, and
         // `@lunora/do` projects it structurally rather than re-exporting the
@@ -594,14 +594,7 @@ ${declaredStreams.map((stream) => `            [${JSON.stringify(stream.id)}, ()
     // never the client. Getters, so only a write that actually stamps such a
     // column counts as reading the caller (see `readIdentity` in `buildCtx`).
     const authField = `
-                auth: {
-                    get identity() {
-                        return readIdentity() ?? null;
-                    },
-                    get userId() {
-                        return readUserId() ?? null;
-                    },
-                },`;
+                auth: defineReaders({}, { identity: () => readIdentity() ?? null, userId: () => readUserId() ?? null }),`;
     // `ctxDbTuning()` FIRST, so every per-request option below still wins. It
     // carries the reactive cache (row + index-range invalidation — without it a
     // write only invalidates table-wide) and the two relation knobs
@@ -709,18 +702,12 @@ ${broadcastBody}
     const namedGlobalWriters =
         namedDatabases.length === 0
             ? ""
-            : `            const namedGlobalRequest = {
+            : `            const namedGlobalRequest = defineReaders({
                 bookmark: "first-primary",
                 cdc: false,
                 shardKey: this.currentShardKey(),
-                get identity(): Record<string, unknown> | undefined {
-                    return readIdentity();
-                },
                 onWrite: (table: string, settledLate?: boolean) => { if (settledLate === true) { this.recordLateGlobalWrite(table); } else { this.recordGlobalWrite(table, undefined, globalWriteSession); } },
-                get userId(): string | undefined {
-                    return readUserId();
-                },
-            };
+            }, { identity: readIdentity, userId: readUserId });
             const globalDatabases: Record<string, DatabaseWriterLike> = {
 ${namedDatabases.map((name) => `                ${renderObjectKey(name)}: this.handlerGlobalDb(config.d1Databases?.[${JSON.stringify(name)}]?.(env, namedGlobalRequest) ?? globalDbStub),`).join("\n")}
             };
@@ -755,19 +742,13 @@ ${namedDatabases.map((name) => `                ${renderObjectKey(name)}: this.h
         ? `            const bookmark = options.readBookmark ?? this.getInboundBookmark();
             let writeBookmark: string | undefined;
             const globalWriteSession = {};
-            const globalRequest = {
+            const globalRequest = defineReaders({
                 ...this.globalCdcOptions(config.cdc ?? false),
                 ...(bookmark === undefined ? {} : { bookmark }),
-                get identity(): Record<string, unknown> | undefined {
-                    return readIdentity();
-                },
                 onBookmark: (bookmarkValue: string | undefined) => { writeBookmark = bookmarkValue; if (options.bookmarks !== undefined) { options.bookmarks.value = bookmarkValue; } },
                 onWrite: (table: string, settledLate?: boolean) => { if (settledLate === true) { this.recordLateGlobalWrite(table); } else { this.recordGlobalWrite(table, writeBookmark, globalWriteSession); } },
                 shardKey: this.currentShardKey(),
-                get userId(): string | undefined {
-                    return readUserId();
-                },
-            };\n            const globalDb: DatabaseWriterLike = this.handlerGlobalDb(${globalDatabaseThunk}?.(env, globalRequest) ?? globalDbStub);\n${namedGlobalWriters}`
+            }, { identity: readIdentity, userId: readUserId });\n            const globalDb: DatabaseWriterLike = this.handlerGlobalDb(${globalDatabaseThunk}?.(env, globalRequest) ?? globalDbStub);\n${namedGlobalWriters}`
         : "";
 
     const globalShapeReaderOverride =

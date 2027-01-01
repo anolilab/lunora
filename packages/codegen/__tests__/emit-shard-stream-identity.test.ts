@@ -56,16 +56,16 @@ describe("emitted executeStream identity", () => {
         const shard = emit();
         // The ctx object literal itself — sliced, because `getCurrentIp()` DOES
         // legitimately appear above it, inside the `/rpc` fallback.
-        const literal = shard.slice(shard.indexOf("const ctx: Record<string, unknown> = {"));
+        const literal = shard.slice(shard.indexOf("const ctx: Record<string, unknown> = defineReaders({"));
 
         // `getCurrentIp()` reads the per-request field a CONCURRENT dispatch owns.
         // A subscription refresh runs inside the writing dispatch's flush, before
         // its `endDispatch`, so reading it here would hand every subscriber the
         // mutating caller's IP. The ctx takes the already-resolved value — the
         // getter returns it through the marking reader and nothing else.
-        expect(literal).toContain("\n                    return readIp();\n                },\n");
+        expect(literal).toContain("\n                ip: readIp,\n");
         expect(shard).toContain("options.scope?.markIpRead();\n\n                return caller.ip;");
-        expect(literal.slice(0, literal.indexOf("\n            };"))).not.toContain("getCurrentIp");
+        expect(literal.slice(0, literal.indexOf("\n            });"))).not.toContain("getCurrentIp");
         // One expression on one discriminant, resolving all three members
         // together — parallel per-field ternaries are how `ip` was forgotten.
         expect(shard).toContain("const caller: SubscriptionIdentity = options.identity ?? (() => {");
