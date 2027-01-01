@@ -61,6 +61,13 @@ const rankIndexFieldsUnchanged = (index: RankIndexDefinitionLike, previous: Reco
     return fields.every((field) => readFieldPath(previous, field) === readFieldPath(next, field));
 };
 
+/** The same for an aggregate index: whether `previous` and `next` add the same to the same group. */
+const aggregateIndexFieldsUnchanged = (index: AggregateIndexDefinitionLike, previous: Record<string, unknown>, next: Record<string, unknown>): boolean => {
+    const fields = [...(index.by ?? []), ...(index.field === undefined ? [] : [index.field]), ...Object.keys(index.where ?? {})];
+
+    return fields.every((field) => readFieldPath(previous, field) === readFieldPath(next, field));
+};
+
 /** The rank companion's column list: `__id__, __partition__, __sort_k<i>__…`. */
 const rankColumnsSql = (index: RankIndexDefinitionLike): SQL =>
     dsql.join(
@@ -596,6 +603,16 @@ const createCompanionSync = (deps: CompanionSyncDeps): CompanionSync => {
         // companions became live-only.
         if (next !== undefined && op !== "count" && matchesWhere(next)) {
             coerceAggregateNumber(next[field]);
+        }
+
+        // Taking a value out and putting it back is not nothing: a sum of fractions drifts, and a group of one moves to the end.
+        if (
+            previous &&
+            next &&
+            isLiveForCompanion(previous, softField) === isLiveForCompanion(next, softField) &&
+            aggregateIndexFieldsUnchanged(index, previous, next)
+        ) {
+            return;
         }
 
         const removes = previous && qualifies(previous) ? previous : undefined;

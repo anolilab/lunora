@@ -90,9 +90,9 @@ import rankPivotConditionSql from "./rank-sql";
 import type { ReactiveCache } from "./reactive-cache";
 import { UNVOUCHABLE_DEP } from "./read-footprint";
 import type { ReadWindow } from "./read-window";
-import { cutToWindow, mayDropRows, mayStageDropRows, readWindow, windowMatch } from "./read-window";
+import { cutToWindow, mayShift, mayStageShift, readWindow, windowMatch } from "./read-window";
 import type { IndexKeyEntry, KeyRange } from "./read-write-set";
-import { buildIndexRange, idIndexKey, indexKeysForRow, matchRange, withUnknownIndexKeys } from "./read-write-set";
+import { buildIndexRange, idIndexKey, indexKeysForRow, matchRange, UNCHANGED_KEYS, withUnknownIndexKeys } from "./read-write-set";
 import type { KeysetStage, RowFilter } from "./reader-keyset";
 import { compileOrderByText, doWhereTextStrategy, MIN_FILTER_BATCH, paginateStage, scanKeyset, selectPageSql } from "./reader-keyset";
 import { planWherePushdown } from "./reader-where-filter";
@@ -120,7 +120,7 @@ import {
 } from "./relations";
 import { guardWriter } from "./rls-guard";
 import type { RowMatch } from "./row-match";
-import { filterMatch, requiredMatch, withOwnPredicates } from "./row-match";
+import { columnOf, filterMatch, requiredMatch, whereFields, withOwnPredicates } from "./row-match";
 import { CHANGES_PROBE_SQL, deleteRowSql, insertRowSql, patchRowSql, replaceRowSql, rowProbeParams, rowProbeSql } from "./row-statements";
 import runSql from "./run-sql";
 import type {
@@ -1447,7 +1447,7 @@ const buildReader = (
         const range =
             stage.indexName === undefined ? undefined : buildIndexRange(tableName, stage.indexName, stage.indexFields, stage.sqlConditions, serializeSqlValue);
         // The row that filled the list marks its end only as long as the rows before it stay.
-        const fixed = window.last !== undefined && mayStageDropRows(stage) ? { ...window, last: undefined } : window;
+        const fixed = window.last !== undefined && mayStageShift(stage) ? { ...window, last: undefined } : window;
 
         onTerminal(
             range && cutToWindow(range, stage, orderKeys, fixed, serializeSqlValue),
@@ -4165,15 +4165,15 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         tableName: string,
         definition: TableDefinitionLike,
         where: undefined | WhereInput,
-        { scan = false, window = [] }: { scan?: boolean; window?: RowMatch } = {},
+        { scan, uses, window = [] }: { scan?: boolean; uses?: ReadonlyArray<string>; window?: RowMatch } = {},
     ): boolean => {
         const match = options.onReadRange === undefined ? [] : [...requiredMatch(definition.shape, undefined, where), ...window];
 
-        if (match.length === 0) {
+        if (options.onReadRange === undefined || (match.length === 0 && uses === undefined)) {
             return false;
         }
 
-        onReadRange(matchRange(tableName, match, scan));
+        onReadRange(matchRange(tableName, match, { scan, uses }));
 
         return true;
     };
@@ -4203,9 +4203,28 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         return true;
     };
 
-    /** Stamp a count or a reduction, which depends on every row it could have taken in and not only on those it did. */
-    const stampAggregateRead = (tableName: string, definition: TableDefinitionLike, where: undefined | WhereInput): void => {
-        if (!reportMatchedRead(tableName, definition, where, { scan: true })) {
+    /**
+     * Stamp a count or a reduction over `fields`, which depends on every row it could have taken in and not only on those it
+     * did, but of each on no more than the columns it reduces and selects by.
+     */
+    const stampAggregateRead = (
+        tableName: string,
+        definition: TableDefinitionLike,
+        where: undefined | WhereInput,
+        fields: ReadonlyArray<string | undefined> = [],
+    ): void => {
+        // Outside of a live query nobody asks for more, and the rest is not free.
+        if (options.onReadRange === undefined) {
+            onRead(tableName, SCAN_DEP);
+
+            return;
+        }
+
+        // A count up to now has more to take in with every write, whatever that wrote.
+        const selecting = mayShift(where) ? undefined : whereFields(where);
+        const uses = selecting && [...new Set([...fields.filter((field) => field !== undefined).map((field) => columnOf(field)), ...selecting])];
+
+        if (!reportMatchedRead(tableName, definition, where, { scan: true, uses })) {
             onRead(tableName, SCAN_DEP);
         }
     };
@@ -4300,7 +4319,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // relation filter and would otherwise silently over-aggregate.
             const resolved = await resolving(tableName, resolveAggregateRelations(effective, tableName, aggOptions.relationBaseWhere));
 
-            stampAggregateRead(tableName, definition, resolved);
+            stampAggregateRead(tableName, definition, resolved, [aggOptions.field]);
 
             const hasRelation = resolved !== effective;
 
@@ -4795,7 +4814,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 }
             })();
             // Filled to its limit, the page ends at the last row read, and `predicate` holds where it starts.
-            const isFull = rows.length === fetchLimit && !mayDropRows(args.where) && !mayDropRows(args.baseWhere);
+            const isFull = options.onReadRange !== undefined && rows.length === fetchLimit && !mayShift(args.where) && !mayShift(args.baseWhere);
             const last = isFull ? rowToDocument(rows.at(-1)) : undefined;
             const stampsRows = stamp(windowMatch(orderKeys, readWindow(orderKeys, { last })));
 
@@ -4951,7 +4970,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // relation filter and would otherwise silently over-aggregate.
             const resolved = await resolving(tableName, resolveAggregateRelations(effective, tableName, groupOptions.relationBaseWhere));
 
-            stampAggregateRead(tableName, definition, resolved);
+            stampAggregateRead(tableName, definition, resolved, [...groupOptions.by, agg.field]);
 
             const hasRelation = resolved !== effective;
 
@@ -5535,10 +5554,14 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // and raise ConflictError instead of silently clobbering it (and
             // keeps `existing` — used for the aggregate/rank -prev steps — in
             // sync with what is actually on disk).
-            runGuardedWrite(sql, tableName, patchRowSql(tableName), [encodeDocJson(merged), id, existingJson]);
+            const mergedJson = encodeDocJson(merged);
+
+            runGuardedWrite(sql, tableName, patchRowSql(tableName), [mergedJson, id, existingJson]);
             // Both images: a patch that MOVES the row between index slices also touches the
             // slice it left, which only the before-image can name.
-            const indexKeys = noteStored(tableName, id, existing, merged);
+            const positions = noteStored(tableName, id, existing, merged);
+            // A patch that stored the row as it was changes no answer, whatever reads it.
+            const indexKeys = mergedJson === existingJson ? UNCHANGED_KEYS : positions;
 
             syncSearch(tableName, id, merged, existing);
             syncGeo(tableName, id, merged);
@@ -5749,7 +5772,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                     if (range) {
                         onReadRange(match.length === 0 ? range : { ...range, match });
                     } else if (match.length > 0) {
-                        onReadRange(matchRange(tableName, match, true));
+                        onReadRange(matchRange(tableName, match, { scan: true }));
                     } else {
                         onRead(tableName, SCAN_DEP);
                     }
@@ -6121,8 +6144,11 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // trigger `await` raises ConflictError instead of being silently
             // clobbered (and keeps `previous` — used for the aggregate/rank
             // -prev steps — in sync with disk).
-            runGuardedWrite(sql, tableName, replaceRowSql(tableName), [creationTime, encodeDocJson(replaced), id, existingJson]);
-            const indexKeys = noteStored(tableName, id, previous, replaced);
+            const replacedJson = encodeDocJson(replaced);
+
+            runGuardedWrite(sql, tableName, replaceRowSql(tableName), [creationTime, replacedJson, id, existingJson]);
+            const positions = noteStored(tableName, id, previous, replaced);
+            const indexKeys = replacedJson === existingJson ? UNCHANGED_KEYS : positions;
 
             syncSearch(tableName, id, replaced, previous);
             syncGeo(tableName, id, replaced);

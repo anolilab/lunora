@@ -75,8 +75,15 @@ Two consequences worth knowing:
     the last one of `.take(50)` leaves it alone, and so does a new row at the top for every
     later page of `.paginate()`. This works in the order of an index, in creation order, and in
     `findMany` when the first `orderBy` field holds numbers.
-    The end is left open when the list may lose rows by itself, such as the next five events from
-    `Date.now()` on, or with a `.filter(...)` Lunora cannot read.
+    The end is left open when a condition compares with the current time, such as the next five
+    events from `Date.now()` on, or with a `.filter(...)` Lunora cannot read.
+
+    `count`, `aggregate` and `groupBy` depend on the columns in their `where`, `field` and `by`.
+    An edit to any other column of a row they took in, such as its title, leaves them alone.
+    One that compares with the current time runs again for every edit.
+
+    A `patch` or `replace` that stores a row exactly as it was runs no query again. A column with
+    `$onUpdateFn`, such as `updatedAt`, changes with every write, and so does the row.
 
     An RLS policy given as such a condition rules rows out in all of them. A condition on
     a relation, such as `{ members: { some: { userId } } }`, does so for up to 100 related
@@ -91,7 +98,8 @@ Two consequences worth knowing:
     In a `where`, text, ids, booleans and whole numbers can be compared this way, with
     `eq`, `ne`, `isNull`, and `in` or `notIn` lists of up to 100. `gt`, `gte`, `lt` and
     `lte` work for whole numbers. A query on a `.global()` table always re-runs, and so does
-    one whose `lt` or `lte` is close to the current time, since it would ask for more by now.
+    one whose `where` has an `lt` or `lte` close to the current time, or asks for a day by its date
+    or number, since it would ask for other rows by now.
 
     A live query is run again by a write, never by the clock. One that asks for rows up to
     `Date.now()` picks up a row whose time has come with the next write that runs it.

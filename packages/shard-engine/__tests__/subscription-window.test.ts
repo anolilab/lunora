@@ -348,6 +348,75 @@ describe("a live list", () => {
         expect(writeTouchesMemo(memo, changed, keys)).toBe(true);
     });
 
+    it("runs again for any write when it shows what is due by now", async () => {
+        expect.assertions(3);
+
+        const ids: string[] = [];
+
+        for (const at of [1, 2, 3, 4]) {
+            // eslint-disable-next-line no-await-in-loop -- one after the other
+            ids.push(await open().insert("rows", { at, name: "a", room: "r" }));
+        }
+
+        const due = { at: { lte: Date.now() } };
+        const rename = (name: string) => async (database: DatabaseWriterLike) => database.patch("rows", ids[0] as string, { name });
+
+        await expect(reruns(async (database) => database.findMany("rows", { limit: 1, orderBy: [{ at: "desc" }], where: due }), rename("b"))).resolves.toBe(
+            true,
+        );
+        await expect(
+            reruns(
+                async (database) =>
+                    database
+                        .query("rows")
+                        .withIndex("by_room", (range) => range.eq("room", "r").lte("at", Date.now()))
+                        .order("desc")
+                        .take(1),
+                rename("c"),
+            ),
+        ).resolves.toBe(true);
+        await expect(reruns(async (database) => database.count("rows", due), rename("d"))).resolves.toBe(true);
+    });
+
+    it.each<[string, () => number | string, keyof { at: number; name: string }]>([
+        ["a number of days", () => Math.floor(Date.now() / 86_400_000), "at"],
+        ["a calendar date", () => new Date().toISOString().slice(0, 10), "name"],
+    ])("of today, by %s, runs again for the rows of the next day, and for any write to the old ones", async (_name, today, field) => {
+        expect.assertions(6);
+
+        vi.useFakeTimers({ now: START, toFake: ["Date"] });
+        onTestFinished(() => {
+            vi.useRealTimers();
+        });
+
+        const row = (): Record<string, unknown> => {
+            return { at: 1, name: "a", room: "r", [field]: today() };
+        };
+        const id = await open().insert("rows", row());
+        const reads: Read[] = [
+            async (database) => database.findMany("rows", { where: { [field]: today() } }),
+            async (database) => database.findMany("rows", { where: { [field]: { in: [today()] } } }),
+            async (database) => database.count("rows", { [field]: { eq: today() } }),
+        ];
+
+        for (const [index, read] of reads.entries()) {
+            vi.setSystemTime(START);
+
+            // eslint-disable-next-line no-await-in-loop -- one database, one read at a time
+            const { memo } = await subscribe(read);
+
+            vi.setSystemTime(START + 86_400_000);
+
+            // eslint-disable-next-line no-await-in-loop -- one database, one write at a time
+            const edit = await flushOf(async (database) => database.patch("rows", id, { rank: index + 1 }));
+            // eslint-disable-next-line no-await-in-loop -- one database, one write at a time
+            const next = await flushOf(async (database) => database.insert("rows", row()));
+
+            expect(writeTouchesMemo(memo, edit.changed, edit.keys)).toBe(true);
+            expect(writeTouchesMemo(memo, next.changed, next.keys)).toBe(true);
+        }
+    });
+
     it("ends where it was full when its start is a value that stays", async () => {
         expect.assertions(2);
 

@@ -9,7 +9,7 @@
  */
 
 import type { IndexKeyEntry, KeyRange } from "./read-write-set";
-import { keysTouchRanges } from "./read-write-set";
+import { areUnchanged, keysTouchRanges } from "./read-write-set";
 
 /** The read footprint a live query was memoized with. */
 interface SubscriptionReadFootprint {
@@ -36,6 +36,11 @@ const MAX_TRACKED_KEYS_PER_TABLE = 1000;
  * per written row is quadratic. `target` must be owned by the batch, never a caller's array.
  */
 const appendCapped = (target: IndexKeyEntry[], entries: ReadonlyArray<IndexKeyEntry>): IndexKeyEntry[] | undefined => {
+    // Rows left as they were say no more together than one does, and must not use up the cap.
+    if (target.length > 0 && areUnchanged(entries)) {
+        return target;
+    }
+
     for (const entry of entries) {
         target.push(entry);
     }
@@ -118,7 +123,9 @@ const writeTouchesMemo = (memo: SubscriptionReadFootprint, changed: Set<string>,
     }
 
     for (const table of changed) {
-        if (!memo.tables.has(table)) {
+        const keys = changedKeys.get(table);
+
+        if (!memo.tables.has(table) || areUnchanged(keys)) {
             continue;
         }
 
@@ -131,7 +138,7 @@ const writeTouchesMemo = (memo: SubscriptionReadFootprint, changed: Set<string>,
 
         // `keysTouchRanges` treats an undefined/empty key list as touched, so an
         // unknown write position keeps the subscription re-running.
-        if (keysTouchRanges(ranges, changedKeys.get(table))) {
+        if (keysTouchRanges(ranges, keys)) {
             return true;
         }
     }
