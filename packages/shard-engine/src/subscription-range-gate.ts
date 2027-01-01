@@ -36,6 +36,11 @@ const MAX_TRACKED_KEYS_PER_TABLE = 1000;
  * per written row is quadratic. `target` must be owned by the batch, never a caller's array.
  */
 const appendCapped = (target: IndexKeyEntry[], entries: ReadonlyArray<IndexKeyEntry>): IndexKeyEntry[] | undefined => {
+    // Rows left as they were say no more together than one does, and must not use up the cap.
+    if (target.length > 0 && areUnchanged(entries)) {
+        return target;
+    }
+
     for (const entry of entries) {
         target.push(entry);
     }

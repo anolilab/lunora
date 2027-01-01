@@ -8,7 +8,7 @@ import type { DatabaseWriterLike, SchemaLike } from "../src/ctx-db";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../src/ctx-db";
 import { createReadFootprint } from "../src/read-footprint";
 import type { ChangedKeys, SubscriptionReadFootprint } from "../src/subscription-range-gate";
-import { recordChangedKeys, writeTouchesMemo } from "../src/subscription-range-gate";
+import { mergeChangedKeys, recordChangedKeys, writeTouchesMemo } from "../src/subscription-range-gate";
 import type { WhereInput } from "../src/where-types";
 import createSqliteExec from "./_helpers/node-sqlite";
 
@@ -280,6 +280,27 @@ describe("a write that stores a row as it was", () => {
                 await database.patch("tasks", other, { title: "b" });
             }),
         ).resolves.toBe(!_name.includes("by its id"));
+    });
+
+    it("runs nothing again for more of them than a batch keeps track of, and does for one change among them", async () => {
+        expect.assertions(4);
+
+        const id = await open().insert("tasks", { status: "open", title: "a" });
+        const { memo } = await subscribe(async (database) => database.findMany("tasks"));
+        const { changed, keys: unchanged } = await flushOf(async (database) => database.patch("tasks", id, { title: "a" }));
+        const { keys: edited } = await flushOf(async (database) => database.patch("tasks", id, { title: "b" }));
+        let recorded: ChangedKeys | undefined;
+        let merged: ChangedKeys | undefined;
+
+        for (let count = 0; count < 1100; count += 1) {
+            recorded = recordChangedKeys(recorded, "tasks", unchanged?.get("tasks"));
+            merged = mergeChangedKeys(merged, unchanged, changed);
+        }
+
+        expect(writeTouchesMemo(memo, changed, recorded)).toBe(false);
+        expect(writeTouchesMemo(memo, changed, merged)).toBe(false);
+        expect(writeTouchesMemo(memo, changed, recordChangedKeys(recorded, "tasks", edited?.get("tasks")))).toBe(true);
+        expect(writeTouchesMemo(memo, changed, mergeChangedKeys(merged, edited, changed))).toBe(true);
     });
 
     it("still tells whoever keeps a copy of the rows elsewhere", async () => {
