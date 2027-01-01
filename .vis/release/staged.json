@@ -3,6 +3,18 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2027-01-01T22:18:06.252Z",
+      "key": "@lunora/codegen@1.0.0-alpha.528"
+    },
+    {
+      "at": "2027-01-01T22:18:06.252Z",
+      "key": "@lunora/runtime@1.0.0-alpha.352"
+    },
+    {
+      "at": "2027-01-01T22:18:06.252Z",
+      "key": "@lunora/platform-node@0.1.0-alpha.11"
+    },
+    {
       "at": "2027-01-01T20:52:54.815Z",
       "key": "@lunora/client@1.0.0-alpha.361"
     },
@@ -389,20 +401,8 @@
     {
       "at": "2026-12-29T13:33:37.005Z",
       "key": "@lunora/browser@0.1.0-alpha.2"
-    },
-    {
-      "at": "2026-12-29T13:33:37.005Z",
-      "key": "@lunora/x402@1.0.0-alpha.121"
-    },
-    {
-      "at": "2026-12-29T13:33:37.005Z",
-      "key": "@lunora/mcp@1.0.0-alpha.315"
-    },
-    {
-      "at": "2026-12-29T13:33:37.005Z",
-      "key": "@lunora/platform-node@0.1.0-alpha.5"
     }
   ],
-  "updatedAt": "2027-01-01T20:52:54.816Z",
+  "updatedAt": "2027-01-01T22:18:06.253Z",
   "version": 1
 }
