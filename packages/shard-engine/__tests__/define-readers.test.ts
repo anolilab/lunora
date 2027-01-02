@@ -65,9 +65,13 @@ describe("defineReaders", () => {
         setFlagsFromString("--expose-gc");
 
         const gc = runInNewContext("gc") as (options?: { type: "minor" }) => void;
-        const OBJECTS = 2000;
+        const OBJECTS = 1000;
+        const ROUNDS = 8;
 
-        /** KB each object still holds after two young collections. Every one closes over about 2 KB. */
+        /**
+         * KB each object still holds after two young collections, in the worst of the rounds: what a young collection leaves
+         * depends on where in a round one falls. Every object closes over about 2 KB.
+         */
         const keptBy = async (build: (payload: number[]) => object): Promise<number> => {
             const churn = async (): Promise<void> => {
                 for (let index = 0; index < OBJECTS; index += 1) {
@@ -83,15 +87,22 @@ describe("defineReaders", () => {
             };
 
             await churn();
-            gc();
 
-            const before = getHeapStatistics().used_heap_size;
+            let worst = 0;
 
-            await churn();
-            gc({ type: "minor" });
-            gc({ type: "minor" });
+            for (let round = 0; round < ROUNDS; round += 1) {
+                gc();
 
-            return (getHeapStatistics().used_heap_size - before) / 1024 / OBJECTS;
+                const before = getHeapStatistics().used_heap_size;
+
+                // eslint-disable-next-line no-await-in-loop -- rounds share one heap
+                await churn();
+                gc({ type: "minor" });
+                gc({ type: "minor" });
+                worst = Math.max(worst, (getHeapStatistics().used_heap_size - before) / 1024 / OBJECTS);
+            }
+
+            return worst;
         };
 
         const shared = await keptBy((payload) => defineReaders({}, { now: () => payload.length }));
