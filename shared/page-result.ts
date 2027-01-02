@@ -49,6 +49,15 @@ const PAGE_FIELD = "page";
 const PAGE_DELTA_CAPABILITY = "pageDelta";
 
 /**
+ * The `connect`-frame capability token a client sends to say it takes the fields beside `page` from a delta run's last
+ * frame (`envelope`).
+ *
+ * Its own token because every client that announces {@link PAGE_DELTA_CAPABILITY} alone keeps those fields as they are:
+ * sent a run whose `continueCursor` moved, it would page on from the old one, and the server would not correct it.
+ */
+const PAGE_ENVELOPE_CAPABILITY = "pageEnvelope";
+
+/**
  * The row list inside a live query result, or `undefined` when it holds none.
  *
  * Two accepted shapes:
@@ -154,4 +163,4 @@ const insertionIndexFor = (list: ReadonlyArray<Record<string, unknown>>, row: Re
     return list.length;
 };
 
-export { CREATION_FIELD, ID_FIELD, insertionIndexFor, PAGE_DELTA_CAPABILITY, PAGE_FIELD, rowListOf };
+export { CREATION_FIELD, ID_FIELD, insertionIndexFor, PAGE_DELTA_CAPABILITY, PAGE_ENVELOPE_CAPABILITY, PAGE_FIELD, rowListOf };

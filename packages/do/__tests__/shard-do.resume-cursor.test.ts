@@ -82,7 +82,7 @@ class GatedSubscriptionShard extends FixedSubscriptionShard {
             subId,
             { result, tables: this.tables },
             { cursor: 1, epoch: undefined, generation },
-            { clientWatermark: undefined, pageDeltas: false },
+            { clientWatermark: undefined, pageDeltas: false, pageEnvelopes: false },
         );
     }
 

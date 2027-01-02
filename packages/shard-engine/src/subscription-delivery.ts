@@ -7,7 +7,7 @@
 
 import { encodeWire, isPlainObject, needsWireEncoding, stableStringify } from "@lunora/wire";
 
-import { ID_FIELD, insertionIndexFor, PAGE_DELTA_CAPABILITY, PAGE_FIELD } from "../../../shared/page-result";
+import { ID_FIELD, insertionIndexFor, PAGE_DELTA_CAPABILITY, PAGE_ENVELOPE_CAPABILITY, PAGE_FIELD } from "../../../shared/page-result";
 import { ADMIN_WILDCARD, UNVOUCHABLE_DEP } from "./read-footprint";
 import type { MutationDelta } from "./types";
 
@@ -117,6 +117,12 @@ const survivorsKeepOrder = (previous: RowIndex, next: RowIndex): boolean => {
 /** A diff delta paired with its pre-serialized `delta` frame body (`JSON.stringify(delta)`). */
 type FramedDelta = { delta: MutationDelta; frame: string };
 
+/** The row deltas one change decomposes into, and the JSON of the fields beside `page` when those changed too. */
+interface FramedRun {
+    envelope: string | undefined;
+    framed: FramedDelta[];
+}
+
 /**
  * Collect `delete` deltas for every prev row absent from `next`, in prev order.
  * Each delete's `frame` is byte-identical to `JSON.stringify({key, op, table})`.
@@ -178,11 +184,11 @@ const collectUpsertDeltas = (previous: RowIndex, next: RowIndex, deltaTable: str
  * row-diffable at all.
  *
  * Both sides must carry a list of the same KIND — two bare arrays, or two
- * `{ page: [...] }` results. For the paginated pair everything outside `page`
- * must also be byte-identical: a row-delta stream can only describe rows, so a
- * moved `continueCursor` or a flipped `isDone` (how a paginated client decides
- * whether to keep loading) has no way to reach the client and must force the
- * snapshot instead.
+ * `{ page: [...] }` results. For the paginated pair a change outside `page`, such
+ * as the `continueCursor` every new row moves in a newest-first window, comes back
+ * as `envelope`: a row delta cannot describe it, so it needs a client that takes it
+ * beside the rows ({@link PAGE_ENVELOPE_CAPABILITY}). Without one (`pageEnvelopes`)
+ * the pair is not diffable and the snapshot goes out instead.
  *
  * The envelope comparison runs on the WIRE form with keys sorted, so it is
  * insensitive to property order — `previous` was parsed back out of the last
@@ -190,9 +196,9 @@ const collectUpsertDeltas = (previous: RowIndex, next: RowIndex, deltaTable: str
  * cursor is compared the way the frame would carry it. `previous` is already
  * encoded; `next` is encoded here, the same asymmetry the per-row fingerprints
  * use.
- * @returns the previous and next row lists, or `undefined` when the pair is not diffable
+ * @returns the previous and next row lists, and the JSON of a changed envelope, or `undefined` when the pair is not diffable
  */
-const diffableLists = (previous: unknown, next: unknown): undefined | { next: unknown[]; previous: unknown[] } => {
+const diffableLists = (previous: unknown, next: unknown, pageEnvelopes: boolean): undefined | { envelope?: string; next: unknown[]; previous: unknown[] } => {
     if (Array.isArray(previous) && Array.isArray(next)) {
         return { next: next as unknown[], previous: previous as unknown[] };
     }
@@ -211,11 +217,14 @@ const diffableLists = (previous: unknown, next: unknown): undefined | { next: un
     const withoutPage = (value: Record<string, unknown>): Record<string, unknown> =>
         Object.fromEntries(Object.entries(value).filter(([key]) => key !== PAGE_FIELD));
 
-    if (stableStringify(withoutPage(previous)) !== stableStringify(encodeWire(withoutPage(next)))) {
-        return undefined;
+    const lists = { next: nextPage as unknown[], previous: previousPage as unknown[] };
+    const nextEnvelope = encodeWire(withoutPage(next));
+
+    if (stableStringify(withoutPage(previous)) === stableStringify(nextEnvelope)) {
+        return lists;
     }
 
-    return { next: nextPage as unknown[], previous: previousPage as unknown[] };
+    return pageEnvelopes ? { ...lists, envelope: JSON.stringify(nextEnvelope) } : undefined;
 };
 
 /**
@@ -270,7 +279,7 @@ const clientOrderMatches = (previous: RowIndex, next: RowIndex, framed: Readonly
  * Returns `undefined` (the value is not expressible as row deltas at all)
  * unless ALL of these hold:
  *
- * 1. Both sides carry a row list of the same kind, with an identical envelope when paginated (see {@link diffableLists}).
+ * 1. Both sides carry a row list of the same kind, with an envelope the client can follow when paginated (see {@link diffableLists}).
  * 2. Every row in both lists is a plain object carrying a string `_id`.
  * 3. Order preservation — rows present in BOTH lists appear in the same relative order.
  * 4. Insert placement — a merging client lands any inserted row where the server has it (see {@link clientOrderMatches}).
@@ -287,7 +296,7 @@ const clientOrderMatches = (previous: RowIndex, next: RowIndex, framed: Readonly
  * sees a transient over-length page.
  * @returns the changed rows with their frame bodies, or `undefined` when the change is not expressible as row deltas
  */
-const collectFramedDeltas = (previousJson: string, nextResult: unknown, table: string): FramedDelta[] | undefined => {
+const collectFramedDeltas = (previousJson: string, nextResult: unknown, table: string, pageEnvelopes: boolean): FramedRun | undefined => {
     let parsed: unknown;
 
     try {
@@ -296,9 +305,8 @@ const collectFramedDeltas = (previousJson: string, nextResult: unknown, table: s
         return undefined;
     }
 
-    // (1): both sides must carry a row list of the same kind, and a paginated
-    // pair must agree on everything outside the page.
-    const lists = diffableLists(parsed, nextResult);
+    // (1): both sides must carry a row list of the same kind.
+    const lists = diffableLists(parsed, nextResult, pageEnvelopes);
 
     if (lists === undefined) {
         return undefined;
@@ -326,7 +334,7 @@ const collectFramedDeltas = (previousJson: string, nextResult: unknown, table: s
     // it needs the deltas themselves; a mismatch discards them and sends the
     // snapshot, which is the only encoding that can carry an order the delta
     // protocol cannot express.
-    return clientOrderMatches(previous, next, framed) ? framed : undefined;
+    return clientOrderMatches(previous, next, framed) ? { envelope: lists.envelope, framed } : undefined;
 };
 
 /**
@@ -337,18 +345,28 @@ const collectFramedDeltas = (previousJson: string, nextResult: unknown, table: s
  * on every run, not by the result a handler may return again after editing it in
  * place — and weakly, so an entry lives exactly as long as that outcome.
  */
-const framedDeltaMemo = new WeakMap<object, Map<string, Map<string, FramedDelta[] | undefined>>>();
+const framedDeltaMemo = new WeakMap<object, Map<string, Map<string, FramedRun | undefined>>>();
 
-const sharedFramedDeltas = (previousJson: string, nextResult: unknown, table: string, diffKey: object | undefined): FramedDelta[] | undefined => {
+/** {@link framedDeltaMemo} for sockets that announced {@link PAGE_ENVELOPE_CAPABILITY}: the two can share a run, but not its diff. */
+const envelopeDeltaMemo = new WeakMap<object, Map<string, Map<string, FramedRun | undefined>>>();
+
+const sharedFramedDeltas = (
+    previousJson: string,
+    nextResult: unknown,
+    table: string,
+    diffKey: object | undefined,
+    pageEnvelopes: boolean,
+): FramedRun | undefined => {
     if (diffKey === undefined) {
-        return collectFramedDeltas(previousJson, nextResult, table);
+        return collectFramedDeltas(previousJson, nextResult, table, pageEnvelopes);
     }
 
-    let byTable = framedDeltaMemo.get(diffKey);
+    const memo = pageEnvelopes ? envelopeDeltaMemo : framedDeltaMemo;
+    let byTable = memo.get(diffKey);
 
     if (byTable === undefined) {
         byTable = new Map();
-        framedDeltaMemo.set(diffKey, byTable);
+        memo.set(diffKey, byTable);
     }
 
     let byBaseline = byTable.get(table);
@@ -362,11 +380,11 @@ const sharedFramedDeltas = (previousJson: string, nextResult: unknown, table: st
         return byBaseline.get(previousJson);
     }
 
-    const framed = collectFramedDeltas(previousJson, nextResult, table);
+    const run = collectFramedDeltas(previousJson, nextResult, table, pageEnvelopes);
 
-    byBaseline.set(previousJson, framed);
+    byBaseline.set(previousJson, run);
 
-    return framed;
+    return run;
 };
 
 /**
@@ -385,7 +403,7 @@ const sharedFramedDeltas = (previousJson: string, nextResult: unknown, table: st
  * @returns the per-row deltas, or `undefined` when the change is not expressible as row deltas
  */
 const subscriptionListDeltas = (previousJson: string, nextResult: unknown, table: string, frames?: string[]): MutationDelta[] | undefined => {
-    const framed = collectFramedDeltas(previousJson, nextResult, table);
+    const framed = collectFramedDeltas(previousJson, nextResult, table, false)?.framed;
 
     if (framed === undefined) {
         return undefined;
@@ -456,6 +474,8 @@ interface SubscriptionFrameInput {
      * rather than a tuning knob; see that constant for why.
      */
     pageDeltas?: boolean;
+    /** Whether this socket announced {@link PAGE_ENVELOPE_CAPABILITY}. Absent, a page whose other fields changed goes out as a snapshot. */
+    pageEnvelopes?: boolean;
     /** The wire form of the value last DELIVERED for this subscription; `undefined` on a first send. */
     previousJson?: string;
     /** `JSON.stringify(encodeWire(nextResult))` — the exact `data` frame payload, built once by the caller. */
@@ -504,7 +524,7 @@ interface SubscriptionFrameInput {
  * @returns the frames to send in order; always at least one unless the diff found no changed rows
  */
 const subscriptionFrames = (input: SubscriptionFrameInput): string[] => {
-    const { cursorSuffix, lastMutationId, nextResult, pageDeltas, previousJson, snapshotJson, subId, table } = input;
+    const { cursorSuffix, lastMutationId, nextResult, pageDeltas, pageEnvelopes, previousJson, snapshotJson, subId, table } = input;
     const idJson = JSON.stringify(subId);
     const watermarkSuffix = lastMutationId === undefined ? "" : `,"lastMutationId":${String(lastMutationId)}`;
     const suffix = watermarkSuffix + cursorSuffix;
@@ -514,7 +534,7 @@ const subscriptionFrames = (input: SubscriptionFrameInput): string[] => {
     // result is additionally gated on the socket having announced that it can
     // merge into `page`; without that the diff is never even attempted.
     const diffable = previousJson !== undefined && (pageDeltas === true || Array.isArray(nextResult));
-    const framed = diffable ? sharedFramedDeltas(previousJson, nextResult, table, input.diffKey) : undefined;
+    const run = diffable ? sharedFramedDeltas(previousJson, nextResult, table, input.diffKey, pageEnvelopes === true) : undefined;
 
     // An EMPTY diff must still put a frame on the wire, so the two are handled
     // together. The caller only suppresses a push when the new snapshot is
@@ -526,10 +546,12 @@ const subscriptionFrames = (input: SubscriptionFrameInput): string[] => {
     // this flush's `cursor`/`epoch`/`lastMutationId`, stranding its resume
     // position and leaving a pending optimistic layer masked until some later
     // visible change. One snapshot in a rare case is the cheap, honest answer.
-    if (framed === undefined || framed.length === 0) {
+    if (run === undefined || run.framed.length === 0) {
         return [snapshot];
     }
 
+    const { envelope, framed } = run;
+    const envelopeSuffix = envelope === undefined ? "" : `,"envelope":${envelope}`;
     const deltas: string[] = [];
     let total = 0;
 
@@ -546,7 +568,8 @@ const subscriptionFrames = (input: SubscriptionFrameInput): string[] => {
         // A non-final frame says so, so the client holds it until the run's last frame arrives.
         // The last frame carries no flag, which is why a shard that stops stamping cursors still
         // commits its runs.
-        const runTail = isLast ? suffix : `${watermarkSuffix},"more":true`;
+        // So does a changed envelope: the cursor says the client holds the whole value, which the envelope is part of.
+        const runTail = isLast ? envelopeSuffix + suffix : `${watermarkSuffix},"more":true`;
         const delta = `{"type":"delta","id":${idJson},"delta":${frame}${runTail}}`;
 
         total += delta.length;

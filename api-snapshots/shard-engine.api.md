@@ -3649,6 +3649,7 @@ interface SocketAttachment {
     ip?: string;
     liveGrants?: Record<string, string>;
     pageDeltas?: boolean;
+    pageEnvelopes?: boolean;
     pendingSince?: number;
     refreshBatch?: boolean;
     revalidateAt?: number;
@@ -7729,6 +7730,7 @@ interface SubscriptionFrameInput {
     lastMutationId?: number;
     nextResult: unknown;
     pageDeltas?: boolean;
+    pageEnvelopes?: boolean;
     previousJson?: string;
     snapshotJson: string;
     subId: string;

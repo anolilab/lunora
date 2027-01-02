@@ -1097,6 +1097,12 @@ export interface ServerDataMessage {
     cursor?: number;
     data?: unknown;
     delta?: unknown;
+
+    /**
+     * On the last frame of a delta run, the fields beside `page` of a paginated value (`isDone`, `continueCursor`), when
+     * the change moved any. They replace the held ones as a whole. Sent only to a client that announced `pageEnvelope`.
+     */
+    envelope?: unknown;
     /** The CDC epoch this frame's cursor belongs to (see {@link CachedQuery.serverEpoch}). */
     epoch?: string;
 

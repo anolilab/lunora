@@ -5,7 +5,7 @@ import { MAX_BATCH_ENTRIES } from "../../../shared/batch-wire";
 import { evictOldestEntry } from "../../../shared/evict-oldest";
 import { encodeExpectedSubjectHeader, EXPECT_SUBJECT_HEADER } from "../../../shared/identity-header";
 import { LIVE_RETENTION_SSE_ONLY_CODE, LIVE_REVOKED_CODE } from "../../../shared/live-stream";
-import { PAGE_DELTA_CAPABILITY } from "../../../shared/page-result";
+import { PAGE_DELTA_CAPABILITY, PAGE_ENVELOPE_CAPABILITY } from "../../../shared/page-result";
 import { REFRESH_BATCH_CAPABILITY } from "../../../shared/refresh-batch";
 import { onSessionChanged, sessionSourceDeclared } from "../../../shared/session-change";
 import { CLAIMS_FINGERPRINT_PATH, IDENTITY_CHANGED_CLOSE_REASON, IDENTITY_STALE_CLOSE_CODE, SOCKET_REAUTH_PATH } from "../../../shared/socket-reauth";
@@ -534,6 +534,8 @@ type ReplayIdentityVerdict = { credential: ReplayCredential; verdict: "match" } 
  * `PAGE_DELTA_CAPABILITY` says `applyDelta` can merge a row delta into the
  * `page` of a `.paginate()` result, so the server may answer a paginated live
  * query with row deltas instead of re-sending the whole page on every write.
+ * `PAGE_ENVELOPE_CAPABILITY` extends that to a write that also moves the page's
+ * `continueCursor` or `isDone`, as every new row in a newest-first window does.
  *
  * Strictly additive: a server that does not recognise a token ignores it and
  * keeps sending what it always did. `REFRESH_BATCH_CAPABILITY` says the client
@@ -542,7 +544,7 @@ type ReplayIdentityVerdict = { credential: ReplayCredential; verdict: "match" } 
  * The tokens come from `shared/` rather than
  * being retyped here, so a mismatch with the server's gate is impossible.
  */
-const CLIENT_CAPABILITIES = [PAGE_DELTA_CAPABILITY, REFRESH_BATCH_CAPABILITY] as const;
+const CLIENT_CAPABILITIES = [PAGE_DELTA_CAPABILITY, PAGE_ENVELOPE_CAPABILITY, REFRESH_BATCH_CAPABILITY] as const;
 
 /**
  * Whether a frame arriving inside a `batchStart` bracket waits for its `batchEnd`:

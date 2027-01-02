@@ -3658,6 +3658,7 @@ interface ServerDataMessage {
     cursor?: number;
     data?: unknown;
     delta?: unknown;
+    envelope?: unknown;
     epoch?: string;
     id: string;
     lastMutationId?: number;
