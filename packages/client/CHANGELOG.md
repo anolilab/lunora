@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.362](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.361...@lunora/client@1.0.0-alpha.362) (2027-01-02)
+
+- feat(client): send a new row in a newest-first page as a small update (#2418)
+
 ## @lunora/client [1.0.0-alpha.361](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.360...@lunora/client@1.0.0-alpha.361) (2027-01-01)
 
 - feat(client): let an app have its connections checked at once (#2411)

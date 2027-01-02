@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.374](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.373...@lunora/do@1.0.0-alpha.374) (2027-01-02)
+
+- feat(client): send a new row in a newest-first page as a small update (#2418)
+
 ## @lunora/do [1.0.0-alpha.373](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.372...@lunora/do@1.0.0-alpha.373) (2027-01-01)
 
 - perf(codegen): let a young collection free a function's context (#2416)
