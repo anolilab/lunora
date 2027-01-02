@@ -2,37 +2,13 @@
  * In a newest-first page every new row also moves `continueCursor`. A client that announced `pageEnvelope` gets the rows
  * as deltas with the moved fields beside them; one that did not gets the page again.
  */
-import type { SocketAttachment, SubscriptionEnvelope } from "@lunora/shard-engine";
+import type { SubscriptionEnvelope } from "@lunora/shard-engine";
 import { describe, expect, it } from "vitest";
 
 import type { ShardDOState, SubscriptionOutcome } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
-
-interface FakeWebSocket {
-    attachment: SocketAttachment | undefined;
-    close: () => void;
-    deserializeAttachment: () => unknown;
-    send: (data: string) => void;
-    sent: string[];
-    serializeAttachment: (value: unknown) => void;
-}
-
-const createFakeWebSocket = (): FakeWebSocket => {
-    return {
-        attachment: undefined,
-        close() {},
-        deserializeAttachment() {
-            return this.attachment;
-        },
-        send(data: string) {
-            this.sent.push(data);
-        },
-        sent: [],
-        serializeAttachment(value: unknown) {
-            this.attachment = value as SocketAttachment | undefined;
-        },
-    };
-};
+import type { FakeWebSocket } from "./_helpers/fake-websocket";
+import { createFakeWebSocket } from "./_helpers/fake-websocket";
 
 const createFakeState = (): ShardDOState => {
     const sockets: FakeWebSocket[] = [];
