@@ -6,12 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import Database from "#sqlite";
 
-import claimRuntime from "../src/claim-runtime";
+import { claimRuntime } from "../src/claim-runtime";
 import { createNodeGlobalStore } from "../src/node-global-store";
 import { createNodeShardKvStore } from "../src/node-kv-store";
 import { createNodeMailHost } from "../src/node-mail-host";
 import { createNodeQueueHost } from "../src/node-queue-host";
 import { createNodeShardRegistry } from "../src/node-shard-registry";
+import prepareDatabase from "../src/prepare-database";
 
 const HERE = process.versions["bun"] === undefined ? "Node" : "Bun";
 const ELSEWHERE = HERE === "Node" ? "Bun" : "Node";
@@ -206,5 +207,53 @@ describe(claimRuntime, () => {
         }).not.toThrow();
 
         database.close();
+    });
+
+    it("records again after the transaction it recorded in was rolled back", () => {
+        expect.assertions(2);
+
+        const database = new Database(join(directory, "a.sqlite3"));
+        const recorded = (): unknown[] => database.prepare("SELECT name FROM sqlite_master WHERE name = '_lunora_runtime'").all();
+
+        expect(() => {
+            database.transaction(() => {
+                claimRuntime(database);
+                throw new Error("rolled back");
+            })();
+        }).toThrow("rolled back");
+
+        claimRuntime(database);
+
+        expect(recorded()).toHaveLength(1);
+
+        database.close();
+    });
+
+    it("switches a new file to WAL before it writes the record, and a refused one not at all", () => {
+        expect.assertions(3);
+
+        const fresh = new Database(join(directory, "fresh.sqlite3"));
+        const pragma = vi.spyOn(fresh, "pragma");
+        const transaction = vi.spyOn(fresh, "transaction");
+
+        prepareDatabase(fresh);
+
+        // In the journal a new file starts with, the record alone waits for the drive twice.
+        expect(pragma.mock.invocationCallOrder[pragma.mock.calls.findIndex(([source]) => source === "journal_mode = WAL")]).toBeLessThan(
+            transaction.mock.invocationCallOrder[0] as number,
+        );
+
+        fresh.close();
+
+        const other = new Database(join(directory, "other.sqlite3"));
+
+        claimRuntime(other, ELSEWHERE);
+
+        expect(() => {
+            prepareDatabase(other);
+        }).toThrow(`was written by a server running on ${ELSEWHERE}`);
+        expect(other.pragma("journal_mode", { simple: true })).toBe("delete");
+
+        other.close();
     });
 });

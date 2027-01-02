@@ -1,4 +1,4 @@
-import claimRuntime from "./claim-runtime";
+import { claimRuntime, refuseOtherRuntime } from "./claim-runtime";
 import type { SqliteDatabase } from "./drivers/sqlite-types";
 
 /**
@@ -15,15 +15,21 @@ const CHECKPOINT_PAGES = 4000;
  * `NORMAL` means a committed write survives this process crashing, and the last ones before a power cut or a kernel crash can be
  * lost, without corrupting the file. SQLite refuses to change it inside a transaction, so a connection handed over in one keeps
  * what it has.
+ *
+ * The claim is written once the file is in WAL mode. Written before, in the journal a new file starts with, it waits for the
+ * drive twice more, and the whole process with it: every shard opened for the first time held up all the others. A file to be
+ * refused is refused first, so it is not switched either.
  */
 const prepareDatabase = (database: SqliteDatabase): void => {
-    claimRuntime(database);
+    refuseOtherRuntime(database);
     database.pragma("journal_mode = WAL");
     database.pragma(`wal_autocheckpoint = ${String(CHECKPOINT_PAGES)}`);
 
     if (!database.inTransaction) {
         database.pragma("synchronous = NORMAL");
     }
+
+    claimRuntime(database);
 };
 
 export default prepareDatabase;

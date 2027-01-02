@@ -7,8 +7,13 @@ type Runtime = "Bun" | "Node";
 /** A table rather than SQLite's `application_id`, which is taken already in a database a caller brings. */
 const RECORD = "_lunora_runtime";
 
+/** Which runtime wrote a database, by connection: nothing changes the record, and a shard's hosts each ask for it on one. */
+const writers = new WeakMap<SqliteDatabase, Runtime>();
+
+const thisRuntime = (): Runtime => (process.versions["bun"] === undefined ? "Node" : "Bun");
+
 /** Which runtime wrote `database`, or `undefined` for one with nothing of Lunora's in it yet. */
-const writtenBy = (database: SqliteDatabase): Runtime | undefined => {
+const readWriter = (database: SqliteDatabase): Runtime | undefined => {
     const tables = database.prepare<[], { name: string }>(String.raw`SELECT name FROM sqlite_master WHERE name LIKE '\_lunora\_%' ESCAPE '\'`).all();
 
     if (tables.some(({ name }) => name === RECORD)) {
@@ -23,30 +28,36 @@ const writtenBy = (database: SqliteDatabase): Runtime | undefined => {
     return tables.some(({ name }) => name !== RECORD) ? "Node" : undefined;
 };
 
-/** Record `runtime` in a new file. Returns what the record then says: a server on the other runtime may have been first. */
-const record = (database: SqliteDatabase, runtime: Runtime): Runtime => {
+const writtenBy = (database: SqliteDatabase): Runtime | undefined => {
+    const writer = writers.get(database) ?? readWriter(database);
+
+    // A record written in a caller's transaction may still be rolled back.
+    if (writer !== undefined && !database.inTransaction) {
+        writers.set(database, writer);
+    }
+
+    return writer;
+};
+
+/** Record `runtime` in a new file, unless a server on the other runtime was first. */
+const record = (database: SqliteDatabase, runtime: Runtime): void => {
     database
         .transaction(() => {
             database.exec(`CREATE TABLE IF NOT EXISTS ${RECORD} (id INTEGER PRIMARY KEY CHECK (id = 1), runtime TEXT NOT NULL)`);
             database.prepare(`INSERT OR IGNORE INTO ${RECORD} (id, runtime) VALUES (1, ?)`).run(runtime);
         })
         .immediate();
-
-    return writtenBy(database) ?? runtime;
 };
 
 /**
- * Record that this runtime writes `database`, and refuse one the other runtime wrote.
+ * Refuse a `database` the other runtime wrote, without writing to it. One with no record passes.
  *
  * The host keeps structured values (KV entries, job arguments, socket attachments) as `node:v8` serializes them, and Node and Bun
  * each have a format the other cannot read. Without the refusal a server moved to the other runtime starts, serves every document,
  * and fails each of those values when it comes up: a scheduled job, long after the switch, is retried and then lost.
- *
- * Every host calls this before it creates a table, since a `_lunora_` table without a record reads as an old file. It writes only
- * to a file with neither, so a read-only connection to one of this runtime's files passes.
  */
-const claimRuntime = (database: SqliteDatabase, runtime: Runtime = process.versions["bun"] === undefined ? "Node" : "Bun"): void => {
-    const writer = writtenBy(database) ?? record(database, runtime);
+const refuseOtherRuntime = (database: SqliteDatabase, runtime: Runtime = thisRuntime()): void => {
+    const writer = writtenBy(database) ?? runtime;
 
     if (writer !== runtime) {
         throw new LunoraError(
@@ -59,4 +70,18 @@ const claimRuntime = (database: SqliteDatabase, runtime: Runtime = process.versi
     }
 };
 
-export default claimRuntime;
+/**
+ * Record that this runtime writes `database`, and refuse one the other runtime wrote ({@link refuseOtherRuntime}).
+ *
+ * Every host calls this before it creates a table, since a `_lunora_` table without a record reads as an old file. It writes only
+ * to a file with neither, so a read-only connection to one of this runtime's files passes.
+ */
+const claimRuntime = (database: SqliteDatabase, runtime: Runtime = thisRuntime()): void => {
+    if (writtenBy(database) === undefined) {
+        record(database, runtime);
+    }
+
+    refuseOtherRuntime(database, runtime);
+};
+
+export { claimRuntime, refuseOtherRuntime };

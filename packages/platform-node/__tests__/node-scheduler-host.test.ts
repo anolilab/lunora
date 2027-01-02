@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import Database from "#sqlite";
 
-import claimRuntime from "../src/claim-runtime";
+import { claimRuntime } from "../src/claim-runtime";
 import type { SqliteDatabase, SqliteStatement } from "../src/drivers/sqlite-types";
 import { createNodeSchedulerHost } from "../src/node-scheduler-host";
 import { createNodeShardHost } from "../src/node-shard-host";
