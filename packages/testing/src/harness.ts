@@ -463,8 +463,13 @@ interface HarnessView {
     runScheduledJob: (kind: "action" | "mutation", reference: unknown, args: unknown) => Promise<unknown>;
 }
 
-/** The clock the current top-level harness call reads through `ctx.now`. */
-const runClock = new AsyncLocalStorage<number>();
+/** A call that begins at the harness clock. */
+const startRun = (now: number): { began: number; now: number } => {
+    return { began: now, now };
+};
+
+/** The clock of the current harness call: what `ctx.now` reads, and the harness clock when the call began. */
+const runClock = new AsyncLocalStorage<{ began: number; now: number }>();
 
 /**
  * Production encodes every registered dispatch result on the shard, sends it as JSON and decodes it
@@ -531,7 +536,7 @@ const buildSubscribe = (
 
         // Every (re-)evaluation is its own run: it reads the clock as of that run.
         const runQuery = (): Promise<unknown> =>
-            runClock.run(clock(), () => {
+            runClock.run(startRun(clock()), () => {
                 if (registeredFunctionKind(referenceOrInline)) {
                     return runRegistered("query", referenceOrInline as never, queryContext, args, false);
                 }
@@ -778,10 +783,18 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
     const currentNow = (): number => options?.now ?? Date.now();
     const schedulerSeedNow = currentNow();
 
-    // Each top-level call runs under its own clock (see `runClock`). Nested calls inherit
+    // Each top-level call runs under its own clock (see `runClock`). What a mutation or a query composes inherits
     // it, overlapping calls keep their own, and a synchronous throw restores it.
     const inRun = <F extends (...args: never[]) => unknown>(run: F): F =>
-        ((...args: never[]) => runClock.run(currentNow(), () => (run as (...callArgs: never[]) => unknown)(...args))) as F;
+        ((...args: never[]) => runClock.run(startRun(currentNow()), () => (run as (...callArgs: never[]) => unknown)(...args))) as F;
+    // A call an action composes begins when the action makes it, as in production: an action can run for minutes. It is
+    // counted from the action's own start, so a scheduled action stays on its virtual clock.
+    const atCallTime = <R>(body: () => R): R => {
+        const began = currentNow();
+        const run = runClock.getStore();
+
+        return runClock.run({ began, now: run === undefined ? began : run.now + (began - run.began) }, body);
+    };
     // One recorder per harness (shared by the query/mutation/action contexts, so a
     // `ctx.runMutation` from a query accumulates onto the same wide event the real
     // runtime would — a composed call reuses the outer dispatch's span).
@@ -794,12 +807,11 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
 
     // One scheduler and one virtual clock for every shard and view.
     const { controls: schedulerControls, scheduler: fakeScheduler } = createFakeScheduler(
-        // The whole job runs under the fire time's clock, so `ctx.now` and every composed
-        // `ctx.runQuery` / `ctx.runMutation` read the same virtual instant. No identity or caller: a
-        // scheduled dispatch is not the call that scheduled it.
+        // The job begins at its fire time, a virtual instant. No identity or caller: a scheduled
+        // dispatch is not the call that scheduled it.
         (kind, reference, shardKey, args, nowMs) =>
             // eslint-disable-next-line @typescript-eslint/no-use-before-define, unicorn/no-null -- invoked only by a sweep, after construction completes; `null` is the anonymous sentinel of both
-            runClock.run(nowMs, () => createView(null, null, shardKey).runScheduledJob(kind, reference, args)),
+            runClock.run({ began: currentNow(), now: nowMs }, () => createView(null, null, shardKey).runScheduledJob(kind, reference, args)),
         functionRegistryMap,
         schedulerSeedNow,
     );
@@ -852,7 +864,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
         const queryContext: CallerSurface & NotifySurfaces & QueryCtx = {
             ...base,
             get now(): number {
-                return runClock.getStore() ?? currentNow();
+                return runClock.getStore()?.now ?? currentNow();
             },
 
             runQuery: ((reference: never, args: never) =>
@@ -868,7 +880,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             ...eventSurfaces,
             ...sendSurfaces,
             get now(): number {
-                return runClock.getStore() ?? currentNow();
+                return runClock.getStore()?.now ?? currentNow();
             },
 
             runMutation: ((reference: never, args: never) =>
@@ -902,7 +914,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             ...sendSurfaces,
             fetch: options?.fetch ?? (stubProxy("fetch", "fetch") as ActionCtx["fetch"]),
             get now(): number {
-                return runClock.getStore() ?? currentNow();
+                return runClock.getStore()?.now ?? currentNow();
             },
 
             runAction: ((reference: never, args: never) =>
@@ -917,15 +929,18 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             // behind — the opposite of the atomicity the documented "do the
             // transactional work in a mutation and call it from the action" recipe
             // promises.
-            runMutation: ((reference: never, args: never) =>
-                runMutationEntry(() =>
-                    // eslint-disable-next-line @typescript-eslint/no-use-before-define -- lazy closure: invoked only when a handler calls ctx.runMutation, after construction completes
-                    runInternal("mutation", reference, mutationContext, args),
-                ) as Promise<never>) as unknown as MutationCtx["runMutation"],
+            runMutation: ((reference: never, args: never) => {
+                // eslint-disable-next-line @typescript-eslint/no-use-before-define -- lazy closure: invoked only when a handler calls ctx.runMutation, after construction completes
+                const body = (): Promise<unknown> => runInternal("mutation", reference, mutationContext, args);
+
+                return atCallTime(() => runMutationEntry(body)) as Promise<never>;
+            }) as unknown as MutationCtx["runMutation"],
 
             runQuery: ((reference: never, args: never) =>
-                // eslint-disable-next-line @typescript-eslint/no-use-before-define -- lazy closure: invoked only when a handler calls ctx.runQuery, after construction completes
-                runInternal("query", reference, queryContext, args) as Promise<never>) as unknown as QueryCtx["runQuery"],
+                atCallTime(() =>
+                    // eslint-disable-next-line @typescript-eslint/no-use-before-define -- lazy closure: invoked only when a handler calls ctx.runQuery, after construction completes
+                    runInternal("query", reference, queryContext, args),
+                ) as Promise<never>) as unknown as QueryCtx["runQuery"],
             scheduler,
             secrets: stubProxy("secrets") as ActionCtx["secrets"],
             services: servicesContext(options?.services),
@@ -1022,7 +1037,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
                 return undefined;
             }
 
-            return runClock.run(currentNow(), () => createView(identity, caller, targetShard).dispatch(kind, registered, wireRoundTrip(args ?? {})));
+            return runClock.run(startRun(currentNow()), () => createView(identity, caller, targetShard).dispatch(kind, registered, wireRoundTrip(args ?? {})));
         };
 
         const http: TestHarness["http"] = (router, path, init) =>

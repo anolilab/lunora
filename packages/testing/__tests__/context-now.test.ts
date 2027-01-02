@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { lunoraTest } from "../src/index";
 import trackHarnesses from "./harness-tracker";
 
-const { mutation } = initLunora.dataModel().create();
+const { action, mutation, query } = initLunora.dataModel().create();
 
 const schema = defineSchema({
     stamps: defineTable({ at: v.number() }),
@@ -65,6 +65,72 @@ describe("ctx.now in the harness", () => {
         const t = start();
 
         await expect(t.mutation(twice, {})).resolves.toStrictEqual([1000, 1000]);
+    });
+
+    describe("of a call an action composes", () => {
+        const now = query.input({}).query(({ ctx }) => ctx.now);
+        const mutationNow = mutation.input({}).mutation(({ ctx }) => ctx.now);
+
+        /** Calls each function at its start and again after ten seconds of work. */
+        const working = action.input({}).action(async ({ ctx }) => {
+            const before = [await ctx.runMutation(mutationNow, {}), await ctx.runQuery(now, {})];
+
+            vi.setSystemTime(Date.now() + 10_000);
+
+            return { after: [await ctx.runMutation(mutationNow, {}), await ctx.runQuery(now, {})], before, own: ctx.now };
+        });
+
+        it("begins at the call, while the action keeps its own start", async () => {
+            expect.assertions(1);
+
+            vi.useFakeTimers({ now: 1000, toFake: ["Date"] });
+
+            await expect(start().action(working, {})).resolves.toStrictEqual({ after: [11_000, 11_000], before: [1000, 1000], own: 1000 });
+        });
+
+        it("counts from the fire time in a scheduled action", async () => {
+            expect.assertions(1);
+
+            vi.useFakeTimers({ now: 1000, toFake: ["Date"] });
+
+            const seen: unknown[] = [];
+            const scheduled = action.input({}).action(async ({ ctx }) => {
+                seen.push(await ctx.runMutation(mutationNow, {}));
+                vi.setSystemTime(Date.now() + 10_000);
+                seen.push(await ctx.runMutation(mutationNow, {}), ctx.now);
+            });
+            const t = start({ functions: { "jobs:scheduled": scheduled } });
+
+            await t.run(async (ctx) => {
+                await ctx.scheduler.runAfter(60_000, "jobs:scheduled", {});
+            });
+            await t.scheduler.advance(60_000);
+
+            expect(seen).toStrictEqual([61_000, 71_000, 61_000]);
+        });
+
+        it("keeps a fixed options.now", async () => {
+            expect.assertions(1);
+
+            vi.useFakeTimers({ now: 1000, toFake: ["Date"] });
+
+            await expect(start({ now: 42 }).action(working, {})).resolves.toStrictEqual({ after: [42, 42], before: [42, 42], own: 42 });
+        });
+    });
+
+    it("shares the clock of a mutation with what it composes", async () => {
+        expect.assertions(1);
+
+        vi.useFakeTimers({ now: 1000, toFake: ["Date"] });
+
+        const inner = mutation.input({}).mutation(({ ctx }) => ctx.now);
+        const outer = mutation.input({}).mutation(async ({ ctx }) => {
+            vi.setSystemTime(7000);
+
+            return [ctx.now, await ctx.runMutation(inner, {})];
+        });
+
+        await expect(start().mutation(outer, {})).resolves.toStrictEqual([1000, 1000]);
     });
 
     it("keeps a fixed options.now for every context", async () => {
