@@ -1,3 +1,7 @@
+## @lunora/platform-node [0.1.0-alpha.12](https://github.com/anolilab/lunora/compare/@lunora/platform-node@0.1.0-alpha.11...@lunora/platform-node@0.1.0-alpha.12) (2027-01-02)
+
+- perf(platform-node): open a new shard with fewer waits for the drive (#2420)
+
 ## @lunora/platform-node [0.1.0-alpha.11](https://github.com/anolilab/lunora/compare/@lunora/platform-node@0.1.0-alpha.10...@lunora/platform-node@0.1.0-alpha.11) (2027-01-01)
 
 - perf(runtime): build less around a route and a shard answer (#2414)

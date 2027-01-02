@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.286](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.285...@lunora/shard-engine@1.0.0-alpha.286) (2027-01-02)
+
+- perf(shard-engine): skip the ddl a waking shard does not need (#2419)
+
 ## @lunora/shard-engine [1.0.0-alpha.285](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.284...@lunora/shard-engine@1.0.0-alpha.285) (2027-01-02)
 
 - feat(client): send a new row in a newest-first page as a small update (#2418)
