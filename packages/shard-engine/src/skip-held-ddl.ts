@@ -58,8 +58,8 @@ const forget = (held: HeldObjects, statement: string): void => {
 
 /**
  * `sql` without the `CREATE … IF NOT EXISTS` of a table or index that `held` lists. SQLite does nothing for one either, but
- * it prepares it first, and a shard ran one for every table and index of its schema each time it woke. `held` is kept right
- * as statements drop things.
+ * it prepares it first, and a waking shard has one for every table and index of its schema. `held` is kept right as
+ * statements drop things.
  */
 const skipHeldDdl = (sql: SqlExec, held: HeldObjects): SqlExec => {
     const exec = <Row = Record<string, unknown>>(query: string, ...params: unknown[]): SqlCursor<Row> => {

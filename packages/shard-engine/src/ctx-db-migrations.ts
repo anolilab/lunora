@@ -9,8 +9,9 @@
  * the CDC log/epoch (when enabled) and the always-present idempotency table.
  *
  * Every statement is `IF NOT EXISTS`, so the whole pass is idempotent and safe
- * to call on every cold start, which skips those that would find their object there. Global (`.global()`) tables live in D1, not the
- * DO, so they're skipped here.
+ * to call on every cold start. One whose object is already there is not run at
+ * all (see `skipHeldDdl`). Global (`.global()`) tables live in D1, not the DO,
+ * so they're skipped here.
  */
 
 import { LunoraError } from "@lunora/errors";
