@@ -41,7 +41,7 @@ import type { MessageBatchLike } from "@lunora/platform";
 import { defineQueue } from "@lunora/queue";
 
 import { setEnvironmentValues } from "../../../shared/dev-environment";
-import claimRuntime from "./claim-runtime";
+import { claimRuntime } from "./claim-runtime";
 import type { SqliteDatabase, SqliteStatement } from "./drivers/sqlite-types";
 import { allowReservedQueueName, createNodeQueueHost, preparedSendOf, RESERVED_MAIL_QUEUE_NAME as MAIL_QUEUE_NAME } from "./node-queue-host";
 

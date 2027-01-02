@@ -13,7 +13,7 @@ import { deserialize, serialize } from "node:v8";
 
 import type { ShardKvListOptions, ShardKvStore } from "@lunora/platform";
 
-import claimRuntime from "./claim-runtime";
+import { claimRuntime } from "./claim-runtime";
 import type { SqliteDatabase, SqliteStatement } from "./drivers/sqlite-types";
 
 /**

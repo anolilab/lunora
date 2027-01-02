@@ -35,7 +35,7 @@ import { LunoraError } from "@lunora/errors";
 import type { SocketHandle, SocketHost } from "@lunora/platform";
 import { findSocketTagBudgetViolation } from "@lunora/platform";
 
-import claimRuntime from "./claim-runtime";
+import { claimRuntime } from "./claim-runtime";
 import type { SqliteDatabase } from "./drivers/sqlite-types";
 import type { NodeServerEnd } from "./node-socket-pair";
 import { createNodeSocketPair, NodeClientEnd, upgradeMarkerFor } from "./node-socket-pair";

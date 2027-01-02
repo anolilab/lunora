@@ -54,7 +54,7 @@ import type { ScheduledJob, ScheduledJobRecord, ScheduledJobStatus, ScheduleOpti
 import isValidCronExpression from "@lunora/scheduler/validate";
 import { parse } from "@visulima/cron-parser/cloudflare";
 
-import claimRuntime from "./claim-runtime";
+import { claimRuntime } from "./claim-runtime";
 import type { SqliteDatabase } from "./drivers/sqlite-types";
 
 /**
