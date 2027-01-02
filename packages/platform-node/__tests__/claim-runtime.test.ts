@@ -195,16 +195,17 @@ describe(claimRuntime, () => {
         database.close();
     });
 
-    it("sets a queue up inside a transaction the caller has open", () => {
-        expect.assertions(1);
+    it.each(["wal", "delete"])("sets a queue up inside a transaction the caller has open, in journal mode %s", (mode) => {
+        expect.assertions(2);
 
         const database = new Database(join(directory, "queue.sqlite3"));
 
-        database.pragma("journal_mode = WAL");
+        database.pragma(`journal_mode = ${mode}`);
 
         expect(() => {
             database.transaction(() => createNodeQueueHost(database, { onBatch: () => undefined, queues: {} }))();
         }).not.toThrow();
+        expect(database.pragma("journal_mode", { simple: true })).toBe(mode);
 
         database.close();
     });
@@ -255,5 +256,25 @@ describe(claimRuntime, () => {
         expect(other.pragma("journal_mode", { simple: true })).toBe("delete");
 
         other.close();
+    });
+
+    it("opens a new file another process is switching to WAL at the same moment", () => {
+        expect.assertions(3);
+
+        const database = new Database(join(directory, "shared.sqlite3"));
+        const pragma = vi.spyOn(database, "pragma").mockImplementationOnce(() => {
+            throw Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" });
+        });
+
+        prepareDatabase(database);
+        pragma.mockRestore();
+
+        expect(database.pragma("journal_mode", { simple: true })).toBe("wal");
+        expect(database.pragma("synchronous", { simple: true })).toBe(1);
+        expect(() => {
+            claimRuntime(database, ELSEWHERE);
+        }).toThrow(`was written by a server running on ${HERE}`);
+
+        database.close();
     });
 });
