@@ -192,6 +192,23 @@ describe("subscriptionFrames — a page whose other fields change too", () => {
         expect(value).toStrictEqual({ ...newest(101), total: 101n });
     });
 
+    it("sends the snapshot when an update in the same run would make the client misplace the new row", () => {
+        expect.assertions(2);
+
+        const text = "long enough that the two rows cost less than the page";
+        const rest = Array.from({ length: 10 }, (_, index) => {
+            return { _creationTime: 2, _id: `r${String(index)}`, text };
+        });
+        // `_creationTime` as a query computed it: moving `a` past the others turns the list the client holds from ascending
+        // to descending before the insert reaches it.
+        const previous = { continueCursor: "1", isDone: false, page: [{ _creationTime: 1, _id: "a", text }, ...rest] };
+        const next = { continueCursor: "2", isDone: false, page: [{ _creationTime: 3, _id: "a", text }, { _creationTime: 1.5, _id: "n", text }, ...rest] };
+        const { frames, value } = deliver(previous, next);
+
+        expect(typesOf(frames)).toStrictEqual(["data"]);
+        expect(value).toStrictEqual(next);
+    });
+
     it("sends the snapshot when only the other fields changed", () => {
         expect.assertions(2);
 

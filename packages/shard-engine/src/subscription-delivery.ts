@@ -245,28 +245,32 @@ const diffableLists = (previous: unknown, next: unknown, pageEnvelopes: boolean)
  * `update` lands in place at an index the client has wrong, and nothing
  * reconciles until a reconnect or a forced snapshot.
  *
- * So replay the inserts here — against the same shared helper the client will
- * use — and report whether the resulting order matches. Only ids are replayed:
- * the row VALUES are exact by construction (each delta carries the full new
- * row), so order is the only thing in doubt.
+ * So replay the run here — against the same shared helper the client will
+ * use — and report whether the resulting order matches. Updates are replayed in
+ * their turn too: one that changes a row's `_creationTime` changes where the
+ * client puts a later insert. Only ids are compared: the row VALUES are exact by
+ * construction (each delta carries the full new row), so order is the only thing
+ * in doubt.
  * @returns `true` when the client's merge will reproduce the server's row order
  */
 const clientOrderMatches = (previous: RowIndex, next: RowIndex, framed: ReadonlyArray<FramedDelta>): boolean => {
-    const inserts = framed.filter(({ delta }) => delta.op === "insert");
-
     // No insert, no ambiguity — updates and deletes are placed by id.
-    if (inserts.length === 0) {
+    if (!framed.some(({ delta }) => delta.op === "insert")) {
         return true;
     }
 
     // Start from the surviving prev rows in prev order (what the client holds
-    // once the deletes have been applied), then splice each insert in.
+    // once the deletes have been applied), then apply the rest in frame order.
     const rows: Record<string, unknown>[] = previous.order.filter((id) => next.byId.has(id)).map((id) => previous.byId.get(id) as Record<string, unknown>);
 
-    for (const { delta } of inserts) {
+    for (const { delta } of framed) {
         const row = delta.row as Record<string, unknown>;
 
-        rows.splice(insertionIndexFor(rows, row), 0, row);
+        if (delta.op === "insert") {
+            rows.splice(insertionIndexFor(rows, row), 0, row);
+        } else if (delta.op === "update") {
+            rows[rows.findIndex((held) => held[ID_FIELD] === delta.key)] = row;
+        }
     }
 
     return rows.length === next.order.length && rows.every((row, index) => row[ID_FIELD] === next.order[index]);
