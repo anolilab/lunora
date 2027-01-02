@@ -9,7 +9,7 @@
  * the CDC log/epoch (when enabled) and the always-present idempotency table.
  *
  * Every statement is `IF NOT EXISTS`, so the whole pass is idempotent and safe
- * to call on every cold start. Global (`.global()`) tables live in D1, not the
+ * to call on every cold start, which skips those that would find their object there. Global (`.global()`) tables live in D1, not the
  * DO, so they're skipped here.
  */
 
@@ -56,6 +56,7 @@ import { ftsCompanionDdl } from "./fts-companion";
 import { rankTableName, sortColumnName } from "./rank";
 import { migrateReactorState } from "./reactor-state";
 import { recordSchemaVersion } from "./schema-history";
+import skipHeldDdl from "./skip-held-ddl";
 
 /** One index row from `sqlite_master`, folded for case-insensitive lookup. */
 interface IndexCatalogEntry {
@@ -77,6 +78,9 @@ interface MigrationCatalog {
     existingFtsTable: string | undefined;
     indexes: IndexCatalog;
     ledgerExists: boolean;
+
+    /** Every table, by folded name. */
+    tables: Set<string>;
 }
 
 /** One framework-created index as the ledger records it. */
@@ -113,8 +117,7 @@ const isFtsVirtualTableSql = (statement: null | string): boolean =>
 /** Read `sqlite_master` once for the entire migration pass. */
 const loadMigrationCatalog = (sql: SqlExec): MigrationCatalog => {
     const indexes: IndexCatalog = new Map();
-    const ledgerFolded = foldIdentifier(INDEX_LEDGER_TABLE);
-    let ledgerExists = false;
+    const tables = new Set<string>();
     let existingFtsTable: string | undefined;
 
     for (const row of runDrizzle<{ name: string; sql: null | string; tbl_name: string; type: string }>(
@@ -124,9 +127,7 @@ const loadMigrationCatalog = (sql: SqlExec): MigrationCatalog => {
         if (row.type === "index") {
             indexes.set(foldIdentifier(row.name), { name: row.name, sql: row.sql, tableFolded: foldIdentifier(row.tbl_name) });
         } else if (row.type === "table") {
-            if (foldIdentifier(row.name) === ledgerFolded) {
-                ledgerExists = true;
-            }
+            tables.add(foldIdentifier(row.name));
 
             if (existingFtsTable === undefined && isFtsVirtualTableSql(row.sql)) {
                 existingFtsTable = row.name;
@@ -134,7 +135,7 @@ const loadMigrationCatalog = (sql: SqlExec): MigrationCatalog => {
         }
     }
 
-    return { existingFtsTable, indexes, ledgerExists };
+    return { existingFtsTable, indexes, ledgerExists: tables.has(foldIdentifier(INDEX_LEDGER_TABLE)), tables };
 };
 
 /**
@@ -727,23 +728,27 @@ export const runShardMigrations = (
     // uniqueness guards, and ledger adoption do not scan the catalog O(indexes)
     // times on every cold start.
     const migrationCatalog = loadMigrationCatalog(sql);
+    const guarded = skipHeldDdl(sql, {
+        indexes: new Map([...migrationCatalog.indexes].map(([name, { tableFolded }]) => [name, tableFolded])),
+        tables: migrationCatalog.tables,
+    });
 
     // Before any table: the search backfill records its progress here, and it
     // runs inside the per-table pass below.
-    migrateSearchState(sql);
+    migrateSearchState(guarded);
 
     const ledger = ensureIndexLedger(
-        sql,
+        guarded,
         migrationCatalog,
         shardTableEntries.map(([tableName]) => tableName),
     );
-    const pass: IndexPass = { catalog: migrationCatalog.indexes, ledger, sql };
+    const pass: IndexPass = { catalog: migrationCatalog.indexes, ledger, sql: guarded };
 
     const declaredCompanions: string[] = [];
 
     for (const [tableName, definition] of shardTableEntries) {
         runDrizzle(
-            sql,
+            guarded,
             dsql`CREATE TABLE IF NOT EXISTS ${dsql.identifier(tableName)} (
                 id TEXT PRIMARY KEY,
                 _creationTime REAL NOT NULL,
@@ -759,9 +764,9 @@ export const runShardMigrations = (
         createIndexTracked(pass, `${tableName}${BY_CREATION_INDEX_SUFFIX}`, tableName, INDEX_SORT_KEYS, false);
 
         migrateSecondaryIndexes(pass, tableName, definition, blocked);
-        migrateSearchIndexes(sql, tableName, definition, migrationCatalog.existingFtsTable);
+        migrateSearchIndexes(guarded, tableName, definition, migrationCatalog.existingFtsTable);
         migrateGeoIndexes(pass, tableName, definition);
-        migrateAggregateIndexes(sql, tableName, definition);
+        migrateAggregateIndexes(guarded, tableName, definition);
         migrateRankIndexes(pass, tableName, definition);
 
         declaredCompanions.push(
@@ -773,30 +778,30 @@ export const runShardMigrations = (
 
     // After the pass, so it can prune every rebuild marker whose companion the
     // schema no longer declares.
-    migrateCompanionState(sql, declaredCompanions);
+    migrateCompanionState(guarded, declaredCompanions);
 
     if (options.cdc) {
         // The row-history index is only worth its storage when a table actually
         // seeks one row's changelog — i.e. when some table opted into
         // `.dropStalePatches()`.
-        migrateCdcLog(sql, { rowHistoryIndex: Object.values(schema.tables).some((table) => table.dropStalePatchesMode === true) });
+        migrateCdcLog(guarded, { rowHistoryIndex: Object.values(schema.tables).some((table) => table.dropStalePatchesMode === true) });
         // The epoch row lives next to the log so a reconnecting subscriber can
         // prove timeline continuity; created upfront (the row itself is minted
         // lazily by `readCdcEpoch` on first frame).
-        migrateCdcMeta(sql);
+        migrateCdcMeta(guarded);
         // Custom mutators imply CDC, so the per-client watermark table rides the
         // same gate: it holds the monotonic `last_mutation_id` the poke protocol
         // echoes back so the client's outbox can drop confirmed pending writes.
-        migrateClientWatermark(sql);
+        migrateClientWatermark(guarded);
         // An op-log-backed (poke-live) shape diffs against `__cdc_log`, so it
         // cannot exist without CDC either — the durable poke-baseline cursor
         // rides the same gate as the log it indexes into.
-        migrateShapePokeCursor(sql);
+        migrateShapePokeCursor(guarded);
         // Same gate, same reason, for the RELAYED half of that fan-out: an
         // owner's cohort/proxy registry. It lives in SQLite because an owner in
         // relay mode holds no sockets of its own and is evictable between
         // writes — see `ctx-db-relay-shapes.ts`.
-        migrateRelayShapes(sql);
+        migrateRelayShapes(guarded);
     }
 
     // Gated on the schema, not on a runtime flag: the `_commitSeq` counter is
@@ -805,18 +810,18 @@ export const runShardMigrations = (
     // the table set is the whole probe — `.commitOrdered()` is a static schema
     // fact, unlike CDC (a host option).
     if (Object.values(schema.tables).some((table) => table.commitOrderedMode === true)) {
-        migrateCommitSeq(sql);
+        migrateCommitSeq(guarded);
     }
 
     // Always present: a reactor's baseline must survive hibernation, and a
     // `.reactor` can be declared without any schema change — so the table has to
     // exist before the first flush, not when a schema flag says so. Empty (and
     // free) on a shard that declares none.
-    migrateReactorState(sql);
+    migrateReactorState(guarded);
 
     // Always present: the mutation-replay dedup table is independent of CDC and
     // costs nothing until the first id-bearing mutation writes to it.
-    migrateIdempotency(sql);
+    migrateIdempotency(guarded);
 
     // Always present, and always NEXT TO the dedup table: the outbox is what makes
     // that table honest. A dedup row says "this mutation succeeded"; without the
@@ -824,22 +829,22 @@ export const runShardMigrations = (
     // never reached the SchedulerDO. A `ctx.scheduler` call needs no schema change
     // to appear, so the table must exist before the first mutation makes one. Empty
     // (and free) on a shard that schedules nothing.
-    migrateScheduleOutbox(sql);
+    migrateScheduleOutbox(guarded);
 
     // Always present: a write of a vectorized table records itself here, and the
     // operator's list reads it on any shard. Empty (and free) without a vector index.
-    migrateVectorSync(sql);
+    migrateVectorSync(guarded);
 
     // Always present: the durable per-socket baseline for `.global()`-shape diff
     // pokes. Independent of CDC (global shapes are polled, not poke-live) and
     // empty until the first global shape is seeded, so a non-global DO pays
     // nothing — but persisting it lets the poll-loop diff survive hibernation.
-    migrateGlobalShapeSnapshot(sql);
+    migrateGlobalShapeSnapshot(guarded);
 
     // Always present: a `.stream()` procedure can be declared `durable` without
     // a schema change, so the transcript tables have to exist before the first
     // one runs. Empty (and free) on a shard that never opens a durable stream.
-    migrateDurableStreams(sql);
+    migrateDurableStreams(guarded);
 
     return blocked ?? [];
 };
