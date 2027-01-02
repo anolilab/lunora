@@ -7,13 +7,10 @@ type Runtime = "Bun" | "Node";
 /** A table rather than SQLite's `application_id`, which is taken already in a database a caller brings. */
 const RECORD = "_lunora_runtime";
 
-/** Which runtime wrote a database, by connection: nothing changes the record, and a shard's hosts each ask for it on one. */
-const writers = new WeakMap<SqliteDatabase, Runtime>();
-
 const thisRuntime = (): Runtime => (process.versions["bun"] === undefined ? "Node" : "Bun");
 
 /** Which runtime wrote `database`, or `undefined` for one with nothing of Lunora's in it yet. */
-const readWriter = (database: SqliteDatabase): Runtime | undefined => {
+const writtenBy = (database: SqliteDatabase): Runtime | undefined => {
     const tables = database.prepare<[], { name: string }>(String.raw`SELECT name FROM sqlite_master WHERE name LIKE '\_lunora\_%' ESCAPE '\'`).all();
 
     if (tables.some(({ name }) => name === RECORD)) {
@@ -28,17 +25,6 @@ const readWriter = (database: SqliteDatabase): Runtime | undefined => {
     return tables.some(({ name }) => name !== RECORD) ? "Node" : undefined;
 };
 
-const writtenBy = (database: SqliteDatabase): Runtime | undefined => {
-    const writer = writers.get(database) ?? readWriter(database);
-
-    // A record written in a caller's transaction may still be rolled back.
-    if (writer !== undefined && !database.inTransaction) {
-        writers.set(database, writer);
-    }
-
-    return writer;
-};
-
 /** Record `runtime` in a new file, unless a server on the other runtime was first. */
 const record = (database: SqliteDatabase, runtime: Runtime): void => {
     database
@@ -50,16 +36,17 @@ const record = (database: SqliteDatabase, runtime: Runtime): void => {
 };
 
 /**
- * Refuse a `database` the other runtime wrote, without writing to it. One with no record passes.
+ * Refuse a `database` the other runtime wrote, without writing to it. Returns whether it is this runtime's already: one with
+ * nothing of Lunora's in it yet is not, and still has to be claimed.
  *
  * The host keeps structured values (KV entries, job arguments, socket attachments) as `node:v8` serializes them, and Node and Bun
  * each have a format the other cannot read. Without the refusal a server moved to the other runtime starts, serves every document,
  * and fails each of those values when it comes up: a scheduled job, long after the switch, is retried and then lost.
  */
-const refuseOtherRuntime = (database: SqliteDatabase, runtime: Runtime = thisRuntime()): void => {
-    const writer = writtenBy(database) ?? runtime;
+const refuseOtherRuntime = (database: SqliteDatabase, runtime: Runtime = thisRuntime()): boolean => {
+    const writer = writtenBy(database);
 
-    if (writer !== runtime) {
+    if (writer !== undefined && writer !== runtime) {
         throw new LunoraError(
             "INTERNAL",
             `${database.name} was written by a server running on ${writer}, and this one runs on ${runtime}. The two store structured values in formats the other cannot read.`,
@@ -68,6 +55,8 @@ const refuseOtherRuntime = (database: SqliteDatabase, runtime: Runtime = thisRun
             },
         );
     }
+
+    return writer !== undefined;
 };
 
 /**
@@ -77,11 +66,11 @@ const refuseOtherRuntime = (database: SqliteDatabase, runtime: Runtime = thisRun
  * to a file with neither, so a read-only connection to one of this runtime's files passes.
  */
 const claimRuntime = (database: SqliteDatabase, runtime: Runtime = thisRuntime()): void => {
-    if (writtenBy(database) === undefined) {
+    if (!refuseOtherRuntime(database, runtime)) {
         record(database, runtime);
+        // The other runtime may have recorded itself first.
+        refuseOtherRuntime(database, runtime);
     }
-
-    refuseOtherRuntime(database, runtime);
 };
 
 export { claimRuntime, refuseOtherRuntime };
