@@ -151,9 +151,9 @@ const mergeRows = (list: ReadonlyArray<unknown>, delta: MutationDelta): undefine
  *
  * Mergeable shapes: an array of id-bearing row objects, or a `.paginate()`
  * result wrapping one in `page` (see `rowListOf`). A paginated value keeps its
- * other fields and comes back as a new object with a new `page` — the server
- * only sends row deltas for that shape when everything outside the page is
- * unchanged, so the merged value matches the snapshot it chose not to send.
+ * other fields and comes back as a new object with a new `page`. When those
+ * fields changed too, the frame carries them and {@link resolveDataPayload} puts
+ * them in, so the merged value matches the snapshot the server chose not to send.
  * @returns the merged value, or `undefined` when the delta cannot be applied
  */
 const applyDelta = (current: unknown, delta: MutationDelta): Record<string, unknown> | undefined | unknown[] => {
@@ -216,7 +216,14 @@ export const resolveDataPayload = (message: ServerDataMessage, serverBase: unkno
         // A base we hold and cannot splice into is the dangerous case: publishing the
         // raw row envelope over a real result would never be reconciled, because a
         // frame carrying a cursor advances past it. Ask for a snapshot instead.
-        return applyDelta(serverBase, delta) ?? UNMERGEABLE_DELTA;
+        const merged = applyDelta(serverBase, delta) ?? UNMERGEABLE_DELTA;
+
+        if (message.envelope === undefined || merged === UNMERGEABLE_DELTA) {
+            return merged;
+        }
+
+        // Only a `{ page, … }` value has fields beside its rows, so on anything else the two sides hold different values.
+        return Array.isArray(merged) ? UNMERGEABLE_DELTA : { ...(decodeWire(message.envelope) as Record<string, unknown>), [PAGE_FIELD]: merged[PAGE_FIELD] };
     }
 
     // An opaque payload, such as a full result sent verbatim, replaces the base.

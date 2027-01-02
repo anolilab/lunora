@@ -669,6 +669,7 @@ token ignores it, so the field is additive in both directions.
 | Token          | The client guarantees                                                                          |
 | -------------- | ---------------------------------------------------------------------------------------------- |
 | `pageDelta`    | It can merge a `delta` frame's `RowOp` into the `page` array of a paginated query result.      |
+| `pageEnvelope` | It takes the fields beside `page` from a delta run's last frame. Needs `pageDelta` as well.    |
 | `refreshBatch` | It holds the frames between `batchStart` and `batchEnd` and applies them as one update (§5.5). |
 
 **`pageDelta` in detail.** A paginated read (`.paginate()`) returns
@@ -681,10 +682,26 @@ value with the raw delta object. Announcing `pageDelta` lets the server send one
 
 A conforming `pageDelta` client applies a delta to a paginated value by merging
 the `RowOp` into `page` **by `_id`**, exactly as it would for a bare array
-result, and returning the surrounding fields unchanged. The server only sends
-page deltas when every field outside `page` is byte-identical to the last
-delivered value, so a moved `continueCursor` or a flipped `isDone` always arrives
-as a full `data` snapshot instead.
+result, and returning the surrounding fields unchanged. To a client that announced
+`pageDelta` alone the server only sends page deltas when every field outside `page`
+is byte-identical to the last delivered value, so a moved `continueCursor` or a
+flipped `isDone` always arrives as a full `data` snapshot instead.
+
+**`pageEnvelope` in detail.** In a newest-first page every new row moves
+`continueCursor`, so under `pageDelta` alone each one re-sends the page. A client
+that also announces `pageEnvelope` gets the rows as deltas and the other fields in
+`envelope`, an object on the **last** frame of the run (§5.4):
+
+```json
+{ "type": "delta", "id": "sub_1", "delta": { … }, "envelope": { "continueCursor": "…", "isDone": false }, "cursor": 9, "epoch": "e1" }
+```
+
+`envelope` holds every field of the value except `page`, encoded as a `data` payload
+is. It replaces the held ones as a whole: a field it lacks is gone. Apply it with the
+run's rows, in one commit. It is absent when no such field changed, and a change to
+those fields alone still arrives as a `data` snapshot. A client that holds a bare
+array for the subscription when an `envelope` arrives treats the run as unmergeable.
+The golden is `pageEnvelopeFrames` in [`fixtures/ws-frames.json`](./fixtures/ws-frames.json).
 
 **`delta.table`.** A **re-execution** row delta's `table` is a real table name only when the
 query's read set is exactly one table and nothing else. A query that read several tables, read

@@ -83,8 +83,8 @@ export interface ShapeSubscriptionQuery {
 export interface SubscriptionEnvelope {
     /**
      * Optional capability tokens carried by the `connect` envelope, naming wire
-     * behaviours this client can handle that older ones cannot (`"pageDelta"`,
-     * see `shared/page-result.ts`, and `"refreshBatch"`, see `shared/refresh-batch.ts`). Resolved to the decisions
+     * behaviours this client can handle that older ones cannot (`"pageDelta"` and
+     * `"pageEnvelope"`, see `shared/page-result.ts`, and `"refreshBatch"`, see `shared/refresh-batch.ts`). Resolved to the decisions
      * they gate and recorded on the attachment; an unrecognised token is simply
      * never matched, so a newer client talking to an older server degrades
      * silently. Strictly opt-in: absent means the server keeps to the wire
@@ -338,6 +338,9 @@ export interface SocketAttachment {
      * socket would quietly fall back to snapshots for the rest of its life.
      */
     pageDeltas?: boolean;
+
+    /** `true` when `connect` announced `pageEnvelope` (`shared/page-result.ts`); persisted for the same reason as `pageDeltas`. */
+    pageEnvelopes?: boolean;
 
     /**
      * Epoch ms the `authenticated: false` upgrade was accepted. The shard closes a

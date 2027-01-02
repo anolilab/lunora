@@ -363,7 +363,7 @@ import type { LogFields } from "../../../shared/log-fields";
 import type { MetricEvent } from "../../../shared/metric-event";
 import { ORIGIN_PAYWALL_APPLIED, ORIGIN_PAYWALL_HEADER } from "../../../shared/origin-paywall";
 import { buildTraceparent, LUNORA_ATTR, parseTraceparent } from "../../../shared/otlp";
-import { PAGE_DELTA_CAPABILITY } from "../../../shared/page-result";
+import { PAGE_DELTA_CAPABILITY, PAGE_ENVELOPE_CAPABILITY } from "../../../shared/page-result";
 import { RAY_ID_HEADER } from "../../../shared/ray-id";
 import { BATCH_END_FRAME, BATCH_START_FRAME, REFRESH_BATCH_CAPABILITY } from "../../../shared/refresh-batch";
 import { RELATION_HOP_KEY_INSTANCE, RELATION_HOP_KEY_PATH } from "../../../shared/relation-hop";
@@ -1620,6 +1620,9 @@ interface SocketDelivery {
 
     /** Whether this socket announced {@link PAGE_DELTA_CAPABILITY} on `connect`. */
     pageDeltas: boolean;
+
+    /** Whether this socket announced {@link PAGE_ENVELOPE_CAPABILITY} on `connect`. */
+    pageEnvelopes: boolean;
 }
 
 /**
@@ -10226,6 +10229,7 @@ abstract class ShardDO {
         // it understands, so keeping them would store input with no reader.
         if (Array.isArray(envelope.caps)) {
             attachment.pageDeltas = envelope.caps.includes(PAGE_DELTA_CAPABILITY);
+            attachment.pageEnvelopes = envelope.caps.includes(PAGE_ENVELOPE_CAPABILITY);
             attachment.refreshBatch = envelope.caps.includes(REFRESH_BATCH_CAPABILITY);
         }
 
@@ -17558,6 +17562,7 @@ abstract class ShardDO {
         return {
             clientWatermark: this.socketClientWatermark(attachment),
             pageDeltas: attachment.pageDeltas === true,
+            pageEnvelopes: attachment.pageEnvelopes === true,
         };
     }
 
@@ -20194,7 +20199,7 @@ abstract class ShardDO {
 
         const { cursor, epoch, generation } = stamp;
         const cursorSuffix = cdcSuffix(cursor, epoch);
-        const { clientWatermark, pageDeltas } = delivery;
+        const { clientWatermark, pageDeltas, pageEnvelopes } = delivery;
 
         // Wire-encode the result so a `bytes`/`bigint` column survives the frame
         // (raw `JSON.stringify` drops a buffer to `{}` / throws on a bigint). A
@@ -20246,6 +20251,7 @@ abstract class ShardDO {
             lastMutationId: clientWatermark,
             nextResult: outcome.result,
             pageDeltas,
+            pageEnvelopes,
             previousJson: existing?.lastJson,
             snapshotJson: json,
             subId,

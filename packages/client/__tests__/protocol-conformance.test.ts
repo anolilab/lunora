@@ -424,6 +424,9 @@ interface WsFixtures {
     clientFrames: Record<string, unknown>;
     /** Merge cases, only for a client that announced the `pageDelta` capability. */
     pageDeltaFrames: WsServerCase[];
+    /** A delta run that moves the fields beside `page`, only for a client that announced the `pageEnvelope` capability. */
+    pageEnvelopeFrames: { baseWire: unknown; expect: { deliveredBeforeEnd: number; valueWire: unknown }; frames: Record<string, unknown>[] };
+
     /** A bracketed refresh, only for a client that announced the `refreshBatch` capability. */
     refreshBatchFrames: { expect: { deliveredBeforeEnd: number; valuesWire: unknown[] }; frames: Record<string, unknown>[] };
     serverFrames: WsServerCase[];
@@ -524,6 +527,29 @@ describe("ws-frames fixtures", () => {
 
         expect(values).toHaveLength(2);
         expect(encodeWire(values[1])).toStrictEqual(testCase.expect.valueWire);
+    });
+
+    it("takes the fields beside `page` from a run's last frame", () => {
+        expect.assertions(2);
+
+        const client = makeWsClient();
+        const values: unknown[] = [];
+        const { baseWire, expect: expected, frames } = ws.pageEnvelopeFrames;
+
+        client.subscribe(fnRef("messages:list"), { channel: "general" }, (value) => values.push(value));
+        latestSocket().open();
+        latestSocket().receive({ data: baseWire, id: "sub_1", type: "data" });
+        values.length = 0;
+
+        for (const frame of frames.slice(0, -1)) {
+            latestSocket().receive(frame);
+        }
+
+        expect(values).toHaveLength(expected.deliveredBeforeEnd);
+
+        latestSocket().receive(frames.at(-1) ?? {});
+
+        expect(values.map((value) => encodeWire(value))).toStrictEqual([expected.valueWire]);
     });
 
     // Separate from `serverFrames` for the same reason as `pageDeltaFrames`: only an SDK that announced the capability holds the bracket.
